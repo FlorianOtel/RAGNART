@@ -2,8 +2,8 @@
 title: "RAGNART -- v0 implementation log"
 created_at: 2026-11-13--14-04
 created_by: Claude Code (/brain pipeline -- Claude Opus 5.5 orchestrating, Claude Haiku 5.5 implementing)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations)
-updated_at: 2026-11-20--20-30
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry)
+updated_at: 2026-11-20--23-50
 context: >
   Per-session log for RAGNART's v0 train (v0.1 spin-off through v0.5 tenancy),
   mirroring AYA's docs/v0--Implementation-log.md format. The plan is
@@ -37,6 +37,35 @@ log records what happened, including what diverged.
 ## v0.4 -- Project mode
 
 Plan: `docs/Implementation-plan.md` Section 6, v0.4. Status: **planned** (see Plan Section 9), in two parts: v0.4a and v0.4b.
+
+### 2026-11-20--23-50 -- v0.4a kickoff amendments
+
+Documentation only, in this Claude Code session (`/brain` pipeline). Before v0.4a is built, this
+session checked the v0.4a plan against the code and settled nine amendments with the operator,
+applied to Plan Section 6 v0.4 and to design §4.5, §4.8, §10.6, §14 and §15.
+
+**Decisions** (operator).
+
+| # | Decision | Recorded in |
+| --- | --- | --- |
+| 1 | Managed files belong to `commit`: the scheduled NAS run never plans, tombstones or deletes a `ragnart://` key. v0.4a's notebooks are homed on the `nas` source and worked on from Server 2 | design §10.6 R15; Plan Section 6 v0.4a |
+| 2 | An interactive submission is applied within about a minute: `ragnart-intake.timer` runs every minute, with no priority lane in v0.4a | Plan Section 6 v0.4a, item 6 |
+| 3 | `add` and `commit` retry for a bounded few minutes when the NAS-ingestion lock is held — measured at 1.5 to 7 minutes — before they exit 75 and name the holder | Plan Section 6 v0.4a, Risks |
+| 4 | The migration is a code change (removing the holding-directory and `launch_dir` assignment rules) and removing the RAGNART marker, in one step; the existing reconciliation does the payload rewrite; no separate migration tool | Plan Section 6 v0.4a, Data migration |
+| 5 | Rename detection moves to v0.4b, with `mv` and `repair`; v0.4a records the registered project folder's path in a table of `rag_state.db` | Plan Section 6 v0.4a item 4; v0.4b |
+| 6 | A page enters a notebook as the harness's fetch tool returned it, saved by the `/ragnart` skill and `add`ed; the CLI never fetches a URL itself. Whether `ragnart capture <url>` should do the same, instead of fetching the page itself, is a v0.4b checkpoint question | Plan Section 6 v0.4a item 6; v0.4b |
+| 7 | `min_relevance` is set by hand from a handful of test questions on the test notebook; the labelled set and `ragnart calibrate` move to v0.4b | Plan Section 6 v0.4a item 9; v0.4b |
+| 8 | design §15.2's P1, P3, P4 in part and P5 are adopted; P2 is deferred to v0.4b; P6 and P7 are already the design | design §14 D43 to D46, §15 |
+| 9 | v0.4a is two sessions: session 1 is the migration and the relevance verdict, under one bench gate; session 2 is the rest | Plan Section 6 v0.4a, Estimated sessions |
+
+**Deviations from the plan.** None in the order of the versions. The v0.4a work-item list is
+reordered: the labelled set (previously item 10) moves to v0.4b, and the CLI and `/ragnart` skill
+items renumber to 10 and 11.
+
+**Handover to v0.4a.**
+- Read Plan Section 6 v0.4a in full, and design §10.6 R15, §14 D43 to D46 and §15.2.
+- Session 1: the migration (item 1) and the relevance verdict (item 9), under one bench gate.
+- Session 2: the rest of the work items.
 
 ### 2026-11-20--19-55 to 2026-11-20--20-30 -- checkpoint evaluation: where the notebook stands; v0.4 in two parts; future considerations
 
