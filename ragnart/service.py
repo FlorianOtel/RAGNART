@@ -11,6 +11,7 @@ Run (systemd — see scripts/ragnart-search.service):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,11 +20,12 @@ import httpx
 import yaml
 from fastapi import FastAPI, HTTPException, Query
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
+from qdrant_client.models import FieldCondition, Filter, MatchValue
 
 from ragnart.cli import FatalError, open_queue_read_only, open_registry_read_only
-from ragnart.collection import ensure_collection, get_client
+from ragnart.collection import DOCUMENTS_COLLECTION, ensure_collection, get_client
 from ragnart.registry import RegistryDB
-from ragnart.schema import GLOBAL_PROJECT_ID
+from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_PATH, GLOBAL_PROJECT_ID
 from ragnart.scope import ScopeError, resolve_scope
 from ragnart.search import resolve_max_hits_per_source, search_rag
 from ragnart.state import StateDB
@@ -49,6 +51,15 @@ _HEALTH_TIMEOUT_S = 2.0
 
 # The owner value that every search also includes (shared La-Familia content).
 _SHARED_OWNER = "la-familia"
+
+# A notebook's item count is one exact facet over its project_id. Qdrant returns at most this many
+# distinct values per facet, so a notebook with more distinct items than this is undercounted.
+# 100 000 is far above the items one notebook holds.
+_ITEM_COUNT_FACET_LIMIT = 100_000
+
+# Timeout of that facet request, in seconds. It equals the client default set in get_client()
+# (ragnart/collection.py), so the count waits as long as a search does.
+_ITEM_COUNT_TIMEOUT_S = 60
 
 with open(_CONFIG_PATH) as f:
     _config = yaml.safe_load(f)
@@ -231,21 +242,63 @@ async def search(
     }
 
 
+def _count_notebook_items(qdrant_client, project_id: str) -> int | None:
+    """
+    Return the number of items of one project, counted in Qdrant.
+
+    An item is one distinct source_path value whose points carry this project_id. A notebook's
+    managed files are 'ragnart://<project id>/...' keys and exist only in Qdrant, so the queue
+    database cannot count them. The exact facet returns each distinct value with its point count.
+    A value with count 0 is left over from deleted points, so it is not an item.
+
+    Returns None when Qdrant cannot answer. The caller then reports the count as unknown.
+    Runs in a worker thread (asyncio.to_thread), because the Qdrant client is synchronous.
+    """
+    try:
+        response = qdrant_client.facet(
+            collection_name=DOCUMENTS_COLLECTION,
+            key=FIELD_SOURCE_PATH,
+            facet_filter=Filter(
+                must=[FieldCondition(key=FIELD_PROJECT_ID, match=MatchValue(value=project_id))]
+            ),
+            limit=_ITEM_COUNT_FACET_LIMIT,
+            exact=True,
+            timeout=_ITEM_COUNT_TIMEOUT_S,
+        )
+    except (ResponseHandlingException, UnexpectedResponse) as exc:
+        # ResponseHandlingException covers transport failures, including timeouts. UnexpectedResponse
+        # covers any HTTP error. Either way the listing still answers 200, with the count unknown.
+        logger.warning("Qdrant could not count the items of project %s; item_count is null: %s", project_id, exc)
+        return None
+    return sum(1 for hit in response.hits if hit.count > 0)
+
+
 @app.get("/v1/projects")
 async def projects(user: str | None = Query(None)):
     """
     List the RAGNART projects plus the reserved `global` row.
 
     Each entry has id, path, name, owner, source_id (the project's home source), tags
-    and item_count. The projects and tags come from the hub registry; item_count is
-    counted from the queue database. Both must be open, or the endpoint answers 503.
+    and item_count. The projects and tags come from the hub registry. Both the hub
+    registry and the queue database must be open, or the endpoint answers 503.
+
+    item_count of `global` is the number of completed items in the queue database
+    (rag_state.db). item_count of every other project is the number of distinct items
+    in Qdrant whose project_id is that project. A notebook's managed files live only in
+    Qdrant, so the queue database cannot count them. It is null when Qdrant cannot
+    answer; the endpoint still answers 200.
+
     `global` has no path and is always listed. Other projects are listed only
     when their owner is `user` or `la-familia`; with no `user`, every project is
     listed. Order: `global` first, then by path.
+
+    Plain `async def` on purpose: the Qdrant calls are blocking, so each one runs in a
+    worker thread via asyncio.to_thread. The SQLite reads stay on the event loop thread.
     """
     registry_db = _require_registry_db()
     state_db = _require_state_db()
-    item_counts = state_db.item_counts_by_project()
+    # Since v0.4a every rag_state row is `global`, so this is the global count only.
+    global_item_count = state_db.item_counts_by_project().get(GLOBAL_PROJECT_ID, 0)
 
     visible = [
         p for p in registry_db.list_projects()
@@ -255,20 +308,24 @@ async def projects(user: str | None = Query(None)):
     ]
     visible.sort(key=lambda p: (p["id"] != GLOBAL_PROJECT_ID, p["path"] or ""))
 
-    return {
-        "projects": [
-            {
-                "id": p["id"],
-                "path": p["path"],
-                "name": p["name"],
-                "owner": p["owner"],
-                "source_id": p["home_source_id"],
-                "tags": registry_db.project_tags(p["id"]),
-                "item_count": item_counts.get(p["id"], 0),
-            }
-            for p in visible
-        ]
-    }
+    entries = []
+    for p in visible:
+        if p["id"] == GLOBAL_PROJECT_ID:
+            item_count = global_item_count
+        else:
+            item_count = await asyncio.to_thread(
+                _count_notebook_items, app.state.qdrant_client, p["id"]
+            )
+        entries.append({
+            "id": p["id"],
+            "path": p["path"],
+            "name": p["name"],
+            "owner": p["owner"],
+            "source_id": p["home_source_id"],
+            "tags": registry_db.project_tags(p["id"]),
+            "item_count": item_count,
+        })
+    return {"projects": entries}
 
 
 def _qdrant_healthy(qdrant_url: str) -> bool:
