@@ -2,8 +2,8 @@
 title: "RAGNART — RAG strategy"
 created_at: 2026-03-30--00-00
 created_by: Florian Otel
-updated_by: Claude Code (Claude Opus 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion, scan-failure deletion bug, venv exclusions, orchestrator ingest endpoints removed, state DB single-host rule); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state reference); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore inclusion and exclusion, admission, sync guards, rescan tool); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048 and rejection of over-length input); Claude Code (Claude Haiku 5.5, 2026-11-14 -- global and per-directory exclusion files paragraph); Claude Code (Claude Haiku 5.5, 2026-11-14 -- ls-files accepts <path> arguments in §8.3); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: continuous worker pool, max_hits_per_source, OpenCode database backup §9.6); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: schema version and v2 columns §5.1, payload fields §4.3, Claude Code session keys §2.4, metadata backfill runbook §5.7; one item per session uuid §2.4 and §5.3; collision handling and snapshot step §5.7); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: ragnart project markers and attachment §5.1, plan-then-apply sync, moves and tombstones §5.3, scope and GET /v1/projects §6.4, collapse by content_hash §6.1, reconciliation §5.8, La-Familia in every scheduled run §2.1 and §8.2); Claude Code (Claude Fable 5.2, 2026-11-16 -- §-table of state tables: grants version renumbered to v0.6); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved v0.3 session A proposal: §1.3 and §9 restore triples with hub_registry.db, copies inspected with immutable=1); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B1 proposal revised after B2: endpoint host, spool, units, §8.8 sources and secrets, §9.4 restore order); Claude Code (Claude Opus 5.5, 2026-11-19 -- §5.6: reset and the backfill/migrate tools take both locks); Claude Code (Claude Opus 5.5, 2026-11-20 -- §8.8 removal guard: a source that homes a project); Claude Code (Claude Opus 5.5, 2026-11-20 -- Mac runner through RAGNART Ingest.app); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §6.3 and §6.4 response fields `id`, `good_hits`, `reranked`; stale attachment and verdict wording elsewhere)
-updated_at: 2026-11-21--10-15
+updated_by: Claude Code (Claude Opus 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion, scan-failure deletion bug, venv exclusions, orchestrator ingest endpoints removed, state DB single-host rule); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state reference); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore inclusion and exclusion, admission, sync guards, rescan tool); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048 and rejection of over-length input); Claude Code (Claude Haiku 5.5, 2026-11-14 -- global and per-directory exclusion files paragraph); Claude Code (Claude Haiku 5.5, 2026-11-14 -- ls-files accepts <path> arguments in §8.3); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: continuous worker pool, max_hits_per_source, OpenCode database backup §9.6); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: schema version and v2 columns §5.1, payload fields §4.3, Claude Code session keys §2.4, metadata backfill runbook §5.7; one item per session uuid §2.4 and §5.3; collision handling and snapshot step §5.7); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: ragnart project markers and attachment §5.1, plan-then-apply sync, moves and tombstones §5.3, scope and GET /v1/projects §6.4, collapse by content_hash §6.1, reconciliation §5.8, La-Familia in every scheduled run §2.1 and §8.2); Claude Code (Claude Fable 5.2, 2026-11-16 -- §-table of state tables: grants version renumbered to v0.6); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved v0.3 session A proposal: §1.3 and §9 restore triples with hub_registry.db, copies inspected with immutable=1); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B1 proposal revised after B2: endpoint host, spool, units, §8.8 sources and secrets, §9.4 restore order); Claude Code (Claude Opus 5.5, 2026-11-19 -- §5.6: reset and the backfill/migrate tools take both locks); Claude Code (Claude Opus 5.5, 2026-11-20 -- §8.8 removal guard: a source that homes a project); Claude Code (Claude Opus 5.5, 2026-11-20 -- Mac runner through RAGNART Ingest.app); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §6.3 and §6.4 response fields `id`, `good_hits`, `reranked`; stale attachment and verdict wording elsewhere); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: `name:` scope term, the `label` response and payload field, `source_type` `collateral`, the managed-file `project_id` and keys, registration in the hub registry, the NAS run's removal and R15 skip, `GET /v1/projects` fields as built, intake cadence every minute)
+updated_at: 2026-11-21--18-15
 context: >
   Current-state reference for RAGNART, the self-hosted RAG retrieval service
   (repository /mnt/nfs/Florian/Gin-AI/projects/RAGNART). It describes how the
@@ -42,7 +42,7 @@ transcripts and OpenCode sessions into one Qdrant collection, and answers
 | | Qdrant snapshot working space (transient, normally empty) | `/var/lib/qdrant/snapshots` |
 | **Server 2** — NucBoxK11, 192.168.1.95 | Search service `ragnart-search.service` (uvicorn, `ragnart.service:app`) | `http://192.168.1.95:8100` — `GET /v1/search`, `GET /health` |
 | | Ingestion `ragnart-ingest.timer` → `ragnart-ingest.service` | 01:00, 07:00, 13:00, 19:00 local time |
-| | Hub intake `ragnart-intake.timer` → `ragnart-intake.service` | every 10 minutes |
+| | Hub intake `ragnart-intake.timer` → `ragnart-intake.service` | every minute |
 | | Ingestion API `ragnart-ingest-api.service` | port 8101, always on |
 | | Ollama, `bge-m3` dense embeddings | `http://192.168.1.95:11434/api/embeddings` |
 | | Reranker `bge-reranker-v2-m3` behind llama-swap | `http://192.168.1.95:8000/v1/rerank` |
@@ -58,10 +58,10 @@ servers run the same code. The Python environment is the shared venv
 ### 1.2 Data flow
 
 ```
-                     ingestion (Server 2, ragnart-ingest.timer 4x/day for the NAS side; ragnart-intake.timer every 10 min for the hub)
+                     ingestion (Server 2, ragnart-ingest.timer 4x/day for the NAS side; ragnart-intake.timer every minute for the hub)
  NAS files ──────┐
  Claude Code     ├─▶ rag_sync_nfs.py ──▶ ingestion API (:8101) ──▶ intake worker
- .jsonl sessions │     (scan, diff, plan,   request table +        (every 10 min, 3 workers)
+ .jsonl sessions │     (scan, diff, plan,   request table +        (every minute, 3 workers)
  OpenCode API ───┘      reconcile, submit)   spool, hub registry     parse → chunk →
                         rag_state.db                                 bge-m3 dense (Ollama)
                         (its state)                                  + BM25 sparse (fastembed)
@@ -403,8 +403,9 @@ Field names are constants in `ragnart/schema.py`; no other module uses string li
 | `session_id` | session UUID / OpenCode id | `claude_chat`, `opencode` |
 | `project` | basename of the session's cwd | `claude_chat` only |
 | `session_title` | human-readable session title | `claude_chat`, `opencode` |
-| `project_id` | `global`: no rule assigns an item to a ragnart project by path or `launch_dir` (§5.1) | all |
-| `source_type` | `file`, `claude_session` or `opencode_session` | all |
+| `project_id` | `global`, or the id of a notebook for its managed files, which are keyed `ragnart://<project id>/<path>` (`docs/RAGNART-design.md` §4.5). No rule assigns an item to a ragnart project by path or `launch_dir` (§5.1) | all |
+| `source_type` | `file`, `claude_session` or `opencode_session`; `collateral` for a managed file under a notebook's `collateral/`, derived by the hub from its key | all |
+| `label` | The notebook label of a managed file, `Resource-<n>` or `Collateral-<n>` (`docs/RAGNART-design.md` §4.5); empty for any other item | managed files |
 | `modified_at` | ISO 8601 UTC of the queue row's `last_modified` (file mtime, or OpenCode `time.updated`) | all |
 | `ingested_at` | ISO 8601 UTC of the time the points were written; the same value as the row's `completed_at` | all |
 | `content_hash` | MD5 hex digest of the source bytes. No value for `opencode`: `null` on points written by the new ingest code, absent on points written by the backfill (§5.7) | all |
@@ -478,13 +479,17 @@ The purpose of the `global` project and of these tables is in `docs/RAGNART-desi
 project. The model is in `docs/RAGNART-design.md` §4.5 and §4.6. The NAS scan reads each marker
 during its walk (`ragnart/scanner.py`). A marker missing `name` or `id`, or not valid TOML, is
 logged at ERROR and ignored: its directory stays an ordinary directory (`ragnart/projects.py`). Each
-sync upserts the marker's project and tags. A project whose marker is gone is removed, unless a root
-was skipped in that run (§5.3). The RAGNART repository holds no ragnart project.
+sync upserts the marker's project and tags. A project whose marker is gone is removed in the same sync, after
+its managed `ragnart://` items are deleted through the API, unless a root was skipped in that run (§5.3). A
+notebook is registered by its row in the hub registry, which `init` publishes; the NAS run reads the registered
+rows there, and reads each registered folder's marker at its registered path, also outside the crawl roots
+(`docs/RAGNART-design.md` §4.5). The RAGNART repository holds no ragnart project.
 
-Every completed item carries a `project_id`. No rule assigns an item to a ragnart project by its path
-or its `launch_dir`, so every item is `global`. Ingestion writes the value when it writes the points.
-Each sync corrects any completed row whose `project_id` is not `global`, in both SQLite and the points
-(§5.3, step 7).
+Every completed row in `rag_state.db` carries a `project_id`. No rule assigns an item to a ragnart project by its
+path or its `launch_dir`, so every row is `global`. The managed files of a notebook never enter `rag_state.db`:
+`commit` submits them through the ingestion API with the notebook's `project_id`, and the hub holds them. Ingestion
+writes the value when it writes the points. Each sync corrects any completed row whose `project_id` is not
+`global`, in both SQLite and the points (§5.3, step 7).
 
 The `StateDB()` constructor writes (`PRAGMA journal_mode=WAL`, `CREATE TABLE IF NOT EXISTS`,
 the migrations above, commit) — opening the DB with it is never read-only.
@@ -523,7 +528,9 @@ or purges another owner's data.
    A `claude_chats` scan queues one copy per session key: the newest copy wins (§2.4).
 2. **Plan.** `build_sync_plan()` reads the queue and writes nothing. It works out:
    - **Project upserts and removals.** Each marker is upserted with its tags. A project whose marker
-     is gone is removed, and its items are re-attached in the same plan.
+     is gone is removed in the same sync, after its managed `ragnart://` items are deleted through the API. A
+     refused deletion keeps the project, and the next run retries it. Its other rows are re-attached by the
+     attachment rule below.
    - **Moves.** A completed row that vanished and a new file with the same non-empty `content_hash`,
      one of each in this run. The key is rewritten; nothing is re-embedded. The empty-file hash never
      pairs, and a session key never moves.
@@ -818,6 +825,9 @@ Qdrant. A source whose listing cannot be read is skipped for that run. The listi
 | (c) older version | A completed present row whose hub `pipeline_version` is older than `GET /v1/info`'s | Set `pending`; at most `rag.nas_ingest.resubmit_batch_size` (200) per run |
 | (d) drift | A completed row whose hub `owner` or `project_id` differs from the local value | A `change_metadata` request with the local value |
 
+Keys under `ragnart://` are skipped by all four rules, and by `--rebuild-from-hub`: only a notebook's `commit`
+plans, deletes or re-attaches them (`docs/RAGNART-design.md` §10.6, R15).
+
 - **Dry run.** `python utils/rag_sync_nfs.py --dry-run` reads the live hub (listing, info, statuses), counts
   each rule (`orphan_would_delete`, `orphan_guard_tripped`, `orphan_skipped_no_completed_rows`,
   `missing_would_resubmit`, `version_would_resubmit`, `version_deferred`, `drift_would_fix`,
@@ -919,7 +929,7 @@ mode it is accepted and ignored. Callers that want one ranking key use
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
 | `q` | string | required | query text |
-| `scope` | repeated string | required, no default | `all`, `<path>` (the ragnart project at exactly that path), `<path>/` (that project, if any, and every ragnart project below it), or `tag:<key>=<value>` (every ragnart project with that tag). Repeats are unioned. `all` also searches `global` items. Each term is validated, even with `all`. A missing `scope`, an empty term, a malformed tag, or a path or tag that matches no ragnart project is **422**, before any embedding or Qdrant call. The resolved selection is echoed in `scope` |
+| `scope` | repeated string | required, no default | `all`, `<path>` (the ragnart project at exactly that path), `<path>/` (that project, if any, and every ragnart project below it), or `tag:<key>=<value>` (every ragnart project with that tag), or `name:<name>` (the ragnart project with that name, compared without regard to case; built in v0.4a session 2). Repeats are unioned. `all` also searches `global` items. Each term is validated, even with `all`. A missing `scope`, an empty term, a malformed tag, or a path or tag that matches no ragnart project is **422**, before any embedding or Qdrant call. The resolved selection is echoed in `scope` |
 | `user` | string | none | owner scope (§10); none = search everything |
 | `top_k` | int 1–100 | 5 | |
 | `file_types` | repeated string | none | e.g. `&file_types=pdf&file_types=claude_chat` |
@@ -933,7 +943,7 @@ Response: `{"query", "user", "scope", "max_hits_per_source", "reranked", "good_h
 (`docs/RAGNART-design.md` §9.4). `scope` is
 `{"all": bool, "global": bool, "projects": [{"id", "path", "name"}]}`: the projects that were searched,
 and whether `global` was included. Each result has `id` (1, 2, … within the response), `content` (parent text), `source_path`, `locations`,
-`score`, `file_name`, `file_type`, `session_title` (empty for NAS files), `text` (child chunk) and, when
+`score`, `file_name`, `file_type`, `session_title` (empty for NAS files), `text` (child chunk), `label` (the notebook label of a managed file, empty otherwise) and, when
 reranked, `rerank_score`. `locations` lists every `source_path` the hit stands for: its own path, then the
 paths of identical copies collapsed into it (§6.1, step 5). When Qdrant is unreachable a search
 answers **503** `Qdrant unavailable`. The next search after
@@ -942,8 +952,8 @@ not mapped to 503. When the queue database could not be opened at service start,
 **503** `Queue database unavailable` until the service is restarted (§5.6).
 
 **`GET /v1/projects`** lists `global` and every ragnart project, with tags and item counts. Each entry
-has `id`, `path` (`null` for `global`), `name`, `parent`, `owner`, `mode`, `tags` (an object) and
-`item_count` (completed queue items attached to the project). `global` is always listed first; the other
+has `id`, `path` (`null` for `global`), `name`, `owner`, `source_id`, `tags` (an object) and
+`item_count` (completed queue items attached to the project; a notebook's managed items are not queue items, so a notebook shows 0). `global` is always listed first; the other
 entries follow in `path` order. With `user`, a project is listed when its owner is that user or
 `la-familia`; without `user`, every project is listed.
 
@@ -1041,7 +1051,7 @@ Anything that touches `rag_state.db` runs on **Server 2** (§5.6).
 | `ragnart-opencode-backup.service` (Server 2) | oneshot | runs `scripts/opencode-db-backup.sh` as `florian`; backs up `opencode.db` (§9.6) |
 | `ragnart-opencode-backup.timer` (Server 2) | timer | `OnCalendar=*-*-* 03:30:00`, `AccuracySec=10min`, `Persistent=true` (a slot missed while down runs at next boot) |
 | `ragnart-ingest-api.service` (Server 2) | simple, `Restart=on-failure` | `uvicorn ragnart.ingest_api:app --host 0.0.0.0 --port 8101`, `User=florian`; separate from search; enabled by hand |
-| `ragnart-intake.timer` (Server 2) | timer | `OnCalendar=*:0/10` (every 10 minutes), `Persistent=false` (the next slot drains the queue) |
+| `ragnart-intake.timer` (Server 2) | timer | `OnCalendar=*:0/1` (every minute), `Persistent=false` (the next slot drains the queue) |
 | `ragnart-intake.service` (Server 2) | oneshot | `python -m ragnart.intake_worker` as `florian`; `SuccessExitStatus=75` (a held index lock is a skipped slot) |
 | `qdrant.service` (Server 1) | simple | §4.1 |
 | `/etc/logrotate.d/ragnart-ingest` (Server 2) | logrotate | §8.6 |
@@ -1071,8 +1081,8 @@ Qdrant on Server 1 has its own installer, `scripts/qdrant/install-qdrant.sh` (§
    exists, or if `RAG_FORCE_SNAPSHOT=1`. The snapshot step takes the index lock as well as the NAS lock; if
    the intake worker holds the index lock, the snapshot is skipped (exit 75) and logged.
 
-The run submits; it does not parse, embed or write Qdrant. The intake worker (`ragnart-intake.timer`, every 10
-minutes, §5.4) applies the requests, so a changed file is searchable after the next intake run following the
+The run submits; it does not parse, embed or write Qdrant. The intake worker (`ragnart-intake.timer`, every
+minute, §5.4) applies the requests, so a changed file is searchable after the next intake run following the
 submit.
 
 A sync that exits non-zero (a guard in §5.3 tripped, or a crash) is logged as `WARN: sync exited <rc>`. Steps

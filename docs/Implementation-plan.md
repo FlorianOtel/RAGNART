@@ -2,8 +2,8 @@
 title: "RAGNART — Implementation plan"
 created_at: 2026-11-13--08-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels)
-updated_at: 2026-11-21--10-05
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: §3 intake cadence; §6 v0.4a items 2, 3, 4 and 12 as built; the "Reduced in v0.4a" rows for commit locking and the marker removal; the risks and the definition-of-done wording a live result contradicted; §9 row done, 2 of 2)
+updated_at: 2026-11-21--18-15
 context: >
   Versioned, staged implementation plan for RAGNART, a self-hosted RAG
   retrieval service, built out into a nested, three-tier (Archive / Runtime /
@@ -175,7 +175,7 @@ repository and the live services; operational detail is in
 8. **Services and hosts.** Qdrant on Server 1 (192.168.1.93:6333).
    `ragnart-search.service` (`GET /v1/search`, `GET /health`, port 8100) and
    `ragnart-ingest.timer` (01:00, 07:00, 13:00, 19:00; the NAS ingestion side, which submits to the ingestion API on loopback with one secret per source, holds the NAS-ingestion lock and never opens a Qdrant client) on Server 2
-   (192.168.1.95), which is the only host that opens `rag_state.db`. Also on Server 2: `ragnart-ingest-api.service` (ingestion API, port 8101; it records requests and never writes Qdrant) and `ragnart-intake.timer` (hub intake worker, every 10 minutes, under the index lock, three workers; the only process that writes the index). The endpoint host is the operator's Mac (192.168.1.3), which runs the endpoint runner every 6 hours from a LaunchAgent (§7). The search service reads the hub registry (read-only)
+   (192.168.1.95), which is the only host that opens `rag_state.db`. Also on Server 2: `ragnart-ingest-api.service` (ingestion API, port 8101; it records requests and never writes Qdrant) and `ragnart-intake.timer` (hub intake worker, every minute, under the index lock, three workers; the only process that writes the index). The endpoint host is the operator's Mac (192.168.1.3), which runs the endpoint runner every 6 hours from a LaunchAgent (§7). The search service reads the hub registry (read-only)
    for scope and the project listing, and `rag_state.db` (read-only) for item counts. Both
    `/rag` command copies (`~/.claude/commands/rag.md`,
    `~/.config/opencode/commands/rag.md`) call
@@ -879,26 +879,31 @@ from another host is open (design §13.3) and out of scope here.
      there (design §4.5, D41). This rule is delivered with the one before it: once
      the crawl stops at a marker, a marker placed by hand would otherwise remove
      its folder's content from the index.
-   - Add `.ragnart/` to the global git-ignore file (`core.excludesFile`); add
-     `.ragnart/`, `.opencode/` and `.agents/` to `config/ragignore`, so the NAS
-     crawl never ingests them, including under a refused marker
-     (`docs/RAGNART-design.md` §1.2, §4.5).
+   - `config/ragignore` excludes `.ragnart/`, so the NAS crawl never ingests it, including under a refused
+     marker (`docs/RAGNART-design.md` §1.2, §4.5). `.opencode/` and `.agents/` are not excluded: the operator
+     decided, during session 2, to keep the 38 OpenCode definition files indexed. The entry for `.ragnart/` in
+     the global git-ignore file (`core.excludesFile`) awaits the operator's approval.
 3. **`init`** (design §4.5): it creates the folder `<name>` with `.ragnart/`, the
    managed folders and a `project.toml` with a format version (design §15.2
    P1), `name`, a new `id`,
-   `grounding = "strict"` and `capture = true`; prints them; registers the
-   folder; publishes the project record to the hub at once, so the new project is
-   known to search immediately. It commits nothing. When the hub cannot be
-   reached it still succeeds, says so, and the next commit or sync publishes
-   the record. It refuses a folder `<name>` that already exists. It never
-   changes what is indexed.
-4. **Registration** (design §4.5): `init` registers the project folder's path,
-   in a table of the ingestion side's state database (`rag_state.db` on
-   Server 2) — a state-database migration. The sync reads the registered
-   project folders as well as walking the crawl roots. The registered path is
-   what `commit` and the rule of item 2 (above) need. v0.4a does not detect a
-   project folder renamed or moved: that, with `ragnart mv` and
-   `ragnart repair`, is v0.4b.
+   `grounding = "strict"` and `capture = true`; prints them; publishes the project
+   record to the hub at once, which is its registration (item 4), so the new project
+   is known to search immediately. It publishes before it creates the folder: a name
+   the hub holds for another `id` is refused with nothing created, and a folder that
+   cannot be created after the record was published withdraws the record. It commits
+   nothing. When the hub cannot be reached it still creates the folder, says that the
+   record is not published, and the next commit or sync publishes it. It refuses a
+   folder `<name>` that already exists, and a folder outside a `nas` crawl root of
+   `ragnart.yaml`. It never changes what is indexed.
+4. **Registration** (design §4.5): the registration is the project's row in the hub
+   registry's `projects` table, with its `id`, `name`, `path`, `owner` and
+   `home_source_id` (`nas`). `init` publishes that row. The NAS run reads the
+   registered rows of its source from the hub registry, and reads each registered
+   folder's marker at its registered path on every run, also when the folder lies
+   outside the crawl roots. No table of `rag_state.db` holds a registration, and no
+   state-database migration is made. The registered path is what `commit` and the
+   rule of item 2 (above) need. v0.4a does not detect a project folder renamed or
+   moved by hand: that, with `ragnart mv` and `ragnart repair`, is v0.4b.
 5. **Names** (design §4.5, §8.8, §15.2 P4, P5): `name` unique across the hub
    registry without regard to case, checked at `init` and at every
    publication; a name contains no `/` and no `:`; the scope term
@@ -962,16 +967,16 @@ from another host is open (design §13.3) and out of scope here.
     and answers under the project's `grounding` (`strict` by default) (design
     §8.1, §8.3, §8.8). `/rag` is unchanged.
 
-12. **The notebook reference index** (session 2, not built in session 1; design §4.5,
-    §14 D47): each file in a managed folder, and each reference, gets a stable label.
-    The labels are whole words, one sequence per type, four types: `Resource-<n>` for
-    the files of `resources/`, `Collateral-<n>` for `collateral/`, `Inbox-<n>` for
-    `inbox/`, and `Reference-<n>` for references (the `.reference` files naming a
-    session or a ragnart project, v0.4b). `Reference-<n>` numbers start when references
-    are built (v0.4b), and `Inbox-<n>` numbers start when the inbox is built (v0.4b). A
-    number is never reused, a renamed file gets a new number, and gaps are tolerated.
-    The index is a table in `.ragnart/` with a format version (design §14 D43). A hit
-    from a notebook file carries its label next to its per-response `id`.
+12. **The notebook reference index** (built in session 2 for `Resource-<n>` and
+    `Collateral-<n>`; design §4.5, §14 D47): each file in a managed folder, and each
+    reference, gets a stable label. The labels are whole words, one sequence per type,
+    four types: `Resource-<n>` for the files of `resources/`, `Collateral-<n>` for
+    `collateral/`, `Inbox-<n>` for `inbox/`, and `Reference-<n>` for references (the
+    `.reference` files naming a session or a ragnart project). `Inbox-<n>` and
+    `Reference-<n>` are v0.4b, and their numbers start when the inbox and references
+    are built. A number is never reused, a renamed file gets a new number, and gaps
+    are tolerated. The index is `.ragnart/index.json`, format 1 (design §14 D43). A
+    hit from a notebook item carries its label next to its per-response `id`.
 
 **Reduced in v0.4a.** Each row is completed by v0.4b.
 
@@ -979,9 +984,9 @@ from another host is open (design §13.3) and out of scope here.
 | --- | --- |
 | The ragnart project a command or `/ragnart ask` acts on is the one that holds the shell's working directory, found each time | A session's current project, set once for its life and recorded by its working reference (D38) |
 | `strict` governs `/ragnart ask` only | `strict` governs every informational answer of a session in a ragnart project; the hook re-injects the librarian rules (§7.4, §8.1) |
-| A commit or an `add` that meets another running commit exits 75 at once and names the holder; one that meets the scheduled NAS run's NAS-ingestion lock retries for a bounded few minutes, then exits 75 and names the holder | Commits coalesce per ragnart project, and an add waits for the first commit that started after its files were in place (D36, R4, R5) |
+| A commit or an `add` that meets another running commit of its ragnart project exits 75 at once and names the holder. A commit does not take the NAS-ingestion lock, so it never meets the scheduled NAS run, and it does not retry | Commits coalesce per ragnart project, and an add waits for the first commit that started after its files were in place (D36, R4, R5) |
 | An interactive submission is applied within about a minute, not ahead of an already-queued bulk | An interactive submission has priority over a scheduled run's bulk (design §7.3) |
-| A ragnart project whose marker is missing or malformed is removed in the same sync, as built in v0.2 | The marker guards: last good record, and a 24-hour tombstone (D29) |
+| A ragnart project whose marker is missing or malformed is removed in the same sync, after its managed items are deleted through the API; a refused deletion keeps the project for the next run | The marker guards: last good record, and a 24-hour tombstone (D29) |
 | Material is files, folders and pages | Also references to sessions and to ragnart projects (D34) |
 | Scope `project` is the ragnart project alone | The ragnart project, the sessions it references and the ragnart projects it references (§8.1) |
 | Uncommitted changes are listed by `ragnart status` | Also counted by the session-start hook and the status line (§7.4) |
@@ -1028,8 +1033,9 @@ migration (§4) applies, after a restore triple.
 - A file placed into `resources/` by hand is listed as not indexed by
   `ragnart status`, is not indexed by the scheduled run, and is indexed by
   `ragnart commit`. A file that an exclusion rule would match is indexed there
-  all the same. A file deleted from `resources/` leaves the index at the next
-  commit.
+  all the same. A file deleted from `resources/` is removed from the index by the
+  next commit, which has the hub accept the deletion; its points leave when the
+  intake worker applies it, within about a minute.
 - A scheduled NAS run, run while a ragnart project holds material, plans,
   tombstones and deletes nothing under its `ragnart://` keys: only `commit`
   changes them (design §10.6 R15).
@@ -1049,10 +1055,10 @@ migration (§4) applies, after a restore triple.
 **Risks.** Staying within the evidence under `strict` depends on the skill being
 followed; nothing enforces it (design §8.1). The change of project content alters
 built v0.2 behaviour: a scoped search of a ragnart project no longer returns the
-other files of its folder. An `add` or a `commit` started while the scheduled NAS
-run holds the NAS-ingestion lock retries for a bounded few minutes, then exits
-75 and names the holder (above, "Reduced in v0.4a"); the scheduled NAS run
-holds that lock for about 1.5 to 7 minutes.
+other files of its folder. A commit does not take the NAS-ingestion lock, so it
+does not wait for the scheduled NAS run, which holds that lock for about 1.5 to 7
+minutes. A commit that meets another commit of its ragnart project exits 75 at
+once and names the holder (above, "Reduced in v0.4a").
 
 **Decisions to confirm at kickoff.**
 - The first value of `min_relevance` (item 9) is decided: 1.0, set 2026-11-21 (`docs/RAGNART-design.md` §9.4).
@@ -1061,7 +1067,7 @@ holds that lock for about 1.5 to 7 minutes.
 verdict (item 9), the two items that change what a search returns, under one
 bench gate. Session 2: everything else — the rule that only `commit` plans,
 tombstones or deletes a `ragnart://` key (item 2), `init` (item 3), the
-registration table (item 4), the `name:` index (item 5), `add` and `commit`
+registration (item 4), the `name:` index (item 5), `add` and `commit`
 with the one-minute intake timer (item 6), provenance (item 7), the
 concurrency rules (item 8), the CLI including `where` (item 10), and the
 `/ragnart ask` and `status` skill (item 11), and the notebook reference index (item 12).
@@ -1370,7 +1376,7 @@ is scoped by source.
   from `rag.nas_ingest.secrets`; the plaintext secrets are in `/home/florian/.ragnart/secrets/<source-id>` (directory 0700,
   files 0600). The service exits 75 when the lock is held, and systemd counts that as success. The sync exits 1 when a
   guard refuses a deletion, which marks the unit failed. `--dry-run` reads the live hub and sends nothing. The intake
-  worker drains the requests, so a change appears in search after the next intake run (every 10 minutes).
+  worker drains the requests, so a change appears in search after the next intake run (every minute).
 - Rebuild of a lost `rag_state.db`: `python utils/rag_sync_nfs.py --rebuild-from-hub` (add `--state-db <path>` to write a
   scratch file). It reads the hub's listings, hashes each NAS file and re-renders each Claude Code session.
 - Hub services on Server 2: `ragnart-ingest-api.service` (`uvicorn ragnart.ingest_api:app`, port 8101) and
@@ -1542,7 +1548,7 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
 | v0.1 Spin-off | done | 1 | RAGNART: `e4de8a3` (import), `1d702fe` (adaptation), `796635f` (comparison tool, pins); SoHoAI: `95d5d0d` (removal, 307 stub) |
 | v0.2 Nested | done | 5 | `c41c08c` (items 0-4), `b88d4a4` (item 5), `c4e5616` (session A), `8a0f6b3` (session B), `64472db` (session C phase 1), `c7c4999` (session C phase 2), `49e03de` (session C phase 3) |
 | v0.3 Sources | done | 3 of 3 (A, B1, B2) | `969d741`, `ebfa3de` (session A); `d68634d` (session B1); `4e2d9df` (session B2) |
-| v0.4a Project mode: the notebook loop | in progress | 1 of 2 (items 1, 9) | `27f4184` (session 1) |
+| v0.4a Project mode: the notebook loop | done | 2 of 2 (session 1: items 1, 9; session 2: items 2–8, 10–12) | `27f4184` (session 1); `7520fee` (session 2) |
 | v0.4b Project mode: the rest | planned; starts after the checkpoint of §6 v0.4 | — | — |
 | v0.5 Kotaemon | planned | — | — |
 | v0.6 Tenancy & authentication | planned | — | — |
