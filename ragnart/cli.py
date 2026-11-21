@@ -682,7 +682,10 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser with one subcommand per command."""
     parser = argparse.ArgumentParser(
         prog="ragnart",
-        description="Read-only inspection of the RAGNART NAS corpus. Nothing is written.",
+        description=(
+            "RAGNART notebooks and the NAS corpus. check-ignore, ls-files, status and where only read; "
+            "init, add and commit create and index a notebook through the hub."
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
@@ -706,7 +709,8 @@ def build_parser() -> argparse.ArgumentParser:
         "ls-files",
         help="list indexed files by default, or --ignored/--others/--stage, under optional paths (mirrors git ls-files)",
         description=(
-            "With no flag, list indexed files (completed queue rows). "
+            "Inside a notebook, with no flag and no path: list the notebook's files, as status does there. "
+            "Otherwise, with no flag, list indexed files (completed queue rows). "
             "--ignored lists on-disk files a .ragignore rule excludes. "
             "--others lists on-disk files that are neither excluded nor queued. "
             "--stage lists every queue row as status<TAB>path. "
@@ -729,7 +733,11 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser(
         "status",
         help="queue counts and Qdrant point counts (mirrors git status)",
-        description="Show queue counts and Qdrant point counts. Same display as utils/rag_status.py.",
+        description=(
+            "Inside a notebook, with no option: list the notebook's files with their labels and outcomes, and the "
+            "files not indexed and why. Otherwise: show queue counts and Qdrant point counts, the same display as "
+            "utils/rag_status.py."
+        ),
     )
     status.add_argument("--user", metavar="OWNER", help="filter counts by owner (e.g. florian)")
     status.add_argument("--ignored", action="store_true", help="also list ignored files with retry count and reason")
@@ -774,7 +782,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Submit the notebook's new, changed and missing files to the hub under ragnart:// keys, wait for each "
             "outcome, record it in .ragnart/index.json, and delete the hub items of files that are gone. Exit 1 when "
-            "a file was refused or failed. Exit 75 when another commit or the NAS run holds the lock."
+            "a file was refused or failed. Exit 75 when another commit of this notebook holds its lock "
+            "(.ragnart/commit.lock); a commit never waits for the scheduled NAS run."
         ),
     )
     commit_cmd.set_defaults(handler=cmd_commit)
