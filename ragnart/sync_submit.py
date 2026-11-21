@@ -11,8 +11,7 @@ hub has accepted the request the change depends on:
 
 1. Projects. Each marker is published, then each removal is sent. The hub writes its registry row
    synchronously, so the project exists when its answer comes back. A project the hub refuses or cannot
-   be reached for is logged and skipped. Its items then attach to 'global' or to another project, and
-   the attachment step skips a change the hub refuses.
+   be reached for is logged and skipped. Its items are unaffected: every item is 'global'.
 2. Moves. change_key is sent first. Only after the hub accepts it is the scan's pending row at the new
    key deleted and the completed row renamed. A crash between the two leaves the move to be detected
    again on the next run: the old file is still gone, the new one is still pending, and change_key is
@@ -69,7 +68,6 @@ import httpx
 from .chat_render import _parse_claude_chat, _parse_opencode_session
 from .endpoint_client import HubClient, HubError
 from .hashing import hash_file
-from .projects import project_id_for_path
 from .registry import RegistryDB
 from .schema import (
     GLOBAL_PROJECT_ID,
@@ -109,23 +107,6 @@ DEFAULT_OPENCODE_API_URL = "http://localhost:4096"
 def _iso_utc(last_modified: float) -> str:
     """The row's last_modified (UNIX seconds) as an ISO-8601 UTC string, the form stored as modified_at."""
     return datetime.fromtimestamp(last_modified, tz=timezone.utc).isoformat()
-
-
-def _project_for(match_path: str | None, registered: list[tuple[str, str]]) -> str:
-    """
-    The project an item attaches to: the closest enclosing project of
-    match_path, or 'global' when there is no match_path or no project encloses it.
-
-    match_path is the file's own key for a file, and the launch directory for a session.
-    """
-    if not match_path:
-        return GLOBAL_PROJECT_ID
-    return project_id_for_path(match_path, registered, GLOBAL_PROJECT_ID)
-
-
-def _registered_projects(registry_db: RegistryDB) -> list[tuple[str, str]]:
-    """(id, path) of every registry project that has a path. Read after the project step, so a refused project is absent."""
-    return [(project["id"], project["path"]) for project in registry_db.list_projects() if project["path"]]
 
 
 def check_nas_sources_have_no_fixed_owner(registry_db: RegistryDB) -> None:
@@ -288,20 +269,21 @@ def _submit_attachments(plan: SyncPlan, state_db: StateDB, clients: dict[str, Hu
 def _send_item(
     row: dict,
     client: HubClient,
-    registered: list[tuple[str, str]],
     oc_api_url: str,
     oc_password_env_file: str | None,
-) -> tuple[dict, str | None, str, tuple[int, str, str] | None]:
+) -> tuple[dict, str | None, tuple[int, str, str] | None]:
     """
-    Render (for a session) and send one pending row.
+    Render (for a session) and send one pending row. Every item is sent with project_id 'global'.
 
-    Returns (the hub's answer, launch_dir, project_id, fingerprint):
+    Returns (the hub's answer, launch_dir, fingerprint):
+      - launch_dir is the session's launch directory, or None for a file. It is recorded on the row, but
+        no longer decides the item's project.
       - fingerprint is (size_bytes, content_hash, hashed_at) for an uploaded file, and None for a session.
         The caller stores it when the hub accepts the request.
 
     A file is uploaded as its bytes, read from origin_path (the file the scan found) or from the key.
     Its file type is the suffix of the key. A session is rendered with the chat parser of
-    ragnart/chat_render.py, and sent as text with its chat metadata. launch_dir is None for a file.
+    ragnart/chat_render.py, and sent as text with its chat metadata.
     """
     key = row["file_path"]
     modified_at = _iso_utc(row["last_modified"])
@@ -312,24 +294,21 @@ def _send_item(
         if not origin:
             raise RuntimeError(f"claude-session key with no origin_path recorded: {key}")
         text, metadata, launch_dir = _parse_claude_chat(Path(origin))
-        project_id = _project_for(launch_dir, registered)
         answer = client.upsert_text(
             key, text, metadata=metadata, modified_at=modified_at,
-            owner=row["owner"], project_id=project_id,
+            owner=row["owner"], project_id=GLOBAL_PROJECT_ID,
         )
-        return answer, launch_dir, project_id, None
+        return answer, launch_dir, None
 
     if key.startswith(OPENCODE_KEY_PREFIX):
         text, metadata, launch_dir = _parse_opencode_session(key, oc_api_url, oc_password_env_file)
-        project_id = _project_for(launch_dir, registered)
         answer = client.upsert_text(
             key, text, metadata=metadata, modified_at=modified_at,
-            owner=row["owner"], project_id=project_id,
+            owner=row["owner"], project_id=GLOBAL_PROJECT_ID,
         )
-        return answer, launch_dir, project_id, None
+        return answer, launch_dir, None
 
-    # A NAS file. Attachment matches the file's own key.
-    project_id = _project_for(key, registered)
+    # A NAS file.
     file_type = Path(key).suffix.lstrip(".").lower()
     source_path = row["origin_path"] or key
 
@@ -342,9 +321,9 @@ def _send_item(
     hashed_at = datetime.now(timezone.utc).isoformat()
     answer = client.upsert_bytes(
         source_path, key, file_type, modified_at=modified_at,
-        owner=row["owner"], project_id=project_id,
+        owner=row["owner"], project_id=GLOBAL_PROJECT_ID,
     )
-    return answer, None, project_id, (size_bytes, content_hash, hashed_at)
+    return answer, None, (size_bytes, content_hash, hashed_at)
 
 
 def _refuse_at_door(key: str, client: HubClient, state_db: StateDB, exc: HubError, counts: Counter) -> None:
@@ -366,9 +345,8 @@ def _refuse_at_door(key: str, client: HubClient, state_db: StateDB, exc: HubErro
     logger.info("refused by the hub %s: %s", key, exc.detail)
 
 
-def _submit_upserts(state_db: StateDB, registry_db: RegistryDB, clients: dict[str, HubClient], config: dict, counts: Counter) -> None:
+def _submit_upserts(state_db: StateDB, clients: dict[str, HubClient], config: dict, counts: Counter) -> None:
     """Step 8. Send every pending row, oldest first. Outcomes are as described in the module docstring."""
-    registered = _registered_projects(registry_db)
     rag_cfg = config.get("rag", {})
     oc_api_url = rag_cfg.get("opencode_api_url", DEFAULT_OPENCODE_API_URL)
     oc_password_env_file = config.get("opencode", {}).get("password_env_file")
@@ -377,8 +355,8 @@ def _submit_upserts(state_db: StateDB, registry_db: RegistryDB, clients: dict[st
         key = row["file_path"]
         client = clients[source_id_for_key(key)]
         try:
-            answer, launch_dir, project_id, fingerprint = _send_item(
-                row, client, registered, oc_api_url, oc_password_env_file,
+            answer, launch_dir, fingerprint = _send_item(
+                row, client, oc_api_url, oc_password_env_file,
             )
         except HubError as exc:
             if exc.status_code == ADMISSION_REFUSED:
@@ -409,7 +387,7 @@ def _submit_upserts(state_db: StateDB, registry_db: RegistryDB, clients: dict[st
 
         if key.startswith(CLAUDE_KEY_PREFIX) or key.startswith(OPENCODE_KEY_PREFIX):
             state_db.set_launch_dir(key, launch_dir)
-        state_db.set_project_id(key, project_id)
+        state_db.set_project_id(key, GLOBAL_PROJECT_ID)
         if fingerprint is not None:
             # An uploaded file: the size and MD5 of the bytes the hub accepted, for the row's fingerprint columns.
             state_db.set_fingerprint(key, *fingerprint)
@@ -436,8 +414,8 @@ def submit_plan(
     Args:
         plan:        The SyncPlan from build_sync_plan(). Read only.
         state_db:    The NAS side's rag_state.db. Written after each accepted request.
-        registry_db: The hub registry, opened for reading. It is read for the project list used to attach
-                     uploads, after the project step has run. Nothing is written to it here.
+        registry_db: The hub registry, opened for reading. It is read only by check_nas_sources_have_no_fixed_owner.
+                     Nothing is written to it here.
         clients:     One HubClient per source id, keyed by SOURCE_ID_* (see REQUIRED_SOURCES).
         config:      The full ragnart.yaml dict. Reads rag.opencode_api_url and opencode.password_env_file.
         now_iso:     The run's time, ISO-8601 UTC. Written to missing_since.
@@ -461,5 +439,5 @@ def submit_plan(
     _submit_local_tombstones(plan, state_db, now_iso, counts)
     _submit_purges(plan, state_db, clients, counts)
     _submit_attachments(plan, state_db, clients, counts)
-    _submit_upserts(state_db, registry_db, clients, config, counts)
+    _submit_upserts(state_db, clients, config, counts)
     return counts

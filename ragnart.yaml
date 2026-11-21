@@ -59,6 +59,7 @@ rag:
     fetch_multiplier: 6                       # Qdrant fetch = min(top_k * fetch_multiplier, fetch_cap)
     fetch_cap: 30                             # hard cap on Qdrant fetch pool
     timeout_seconds: 10.0                     # per-request HTTP timeout
+    min_relevance: 1.0                        # raw rerank score; hits at or above it count as good hits. Provisional (2026-11-21): set from a probe of 8 answerable and 4 off-corpus questions at scope=all; see docs/RAGNART-design.md "Retrieval parameter tuning"
     # Served by llama-swap on Server 2 (port 8000), which routes /v1/rerank by the
     # "model" field above -- so `model` must match the llama-swap model key exactly.
     # Backing llama-server runs with -c 768 -b 768 -ub 768 --reranking --pooling rank,

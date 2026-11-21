@@ -1,13 +1,10 @@
 """
-Ragnart project markers (`.ragnart/project.toml`) and path-based project matching.
+Ragnart project markers (`.ragnart/project.toml`): parsing only.
 
-A directory containing `.ragnart/project.toml` is a ragnart project. Every item
-is attached to the closest enclosing ragnart project by path, or to the `global`
-project when no ragnart project encloses it.
-
-Path matching is verbatim string comparison. No ``realpath`` call is made and no
-normalisation is applied beyond stripping a trailing ``/`` from a project path.
-A session launched through a symlinked path therefore does not attach.
+A directory containing `.ragnart/project.toml` is a ragnart project. This module parses the marker.
+It does not attach any item to a project: every item is `global` (ragnart/sync_plan_core.py and
+ragnart/sync_submit.py). A parsed marker is used only to publish or remove the project
+(ragnart/sync_plan_core.py _plan_projects).
 """
 
 from __future__ import annotations
@@ -75,54 +72,3 @@ def parse_project_toml(toml_path: str) -> dict | None:
         "mode": data.get("mode"),
         "tags": tags,
     }
-
-
-def _is_self_or_descendant(path: str, project_path: str) -> bool:
-    """
-    True when `path` equals `project_path` or lies below it as a directory.
-
-    The trailing ``/`` is stripped from `project_path` before the prefix test, so
-    the root project ``/`` still matches every absolute path.
-    """
-    return path == project_path or path.startswith(project_path.rstrip("/") + "/")
-
-
-def resolve_parent(path: str, other_paths: list[str]) -> str | None:
-    """
-    Return the longest entry of `other_paths` that is a proper ancestor of `path`.
-
-    An entry equal to `path` is not a parent of it. Returns None when no entry
-    encloses `path`.
-    """
-    best: str | None = None
-    for other in other_paths:
-        if other == path:
-            continue
-        if not _is_self_or_descendant(path, other):
-            continue
-        # Keep the longest enclosing path, the closest ancestor.
-        if best is None or len(other) > len(best):
-            best = other
-    return best
-
-
-def project_id_for_path(
-    path: str, projects: list[tuple[str, str]], global_id: str
-) -> str:
-    """
-    Return the id of the project that attaches `path`, or `global_id`.
-
-    `projects` is a list of ``(id, path)`` pairs. A project attaches `path` when
-    the project path equals `path` or encloses it. When several projects match,
-    the one with the longest path wins.
-    """
-    best_id: str | None = None
-    best_len = -1
-    for project_id, project_path in projects:
-        if not _is_self_or_descendant(path, project_path):
-            continue
-        # Longest project path wins, so the closest enclosing project is chosen.
-        if len(project_path) > best_len:
-            best_id = project_id
-            best_len = len(project_path)
-    return best_id if best_id is not None else global_id

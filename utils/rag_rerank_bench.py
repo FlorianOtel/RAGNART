@@ -135,7 +135,7 @@ async def run_dense(
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking disabled (Qdrant cosine order)."""
     t0 = time.perf_counter()
-    results = await search_rag(
+    results, _reranked, _good_hits = await search_rag(
         query=query,
         user_id=user_id,
         limit=top_k,
@@ -152,7 +152,7 @@ async def run_rerank(
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking enabled (cross-encoder rescoring)."""
     t0 = time.perf_counter()
-    results = await search_rag(
+    results, _reranked, _good_hits = await search_rag(
         query=query,
         user_id=user_id,
         limit=top_k,
@@ -169,7 +169,7 @@ async def run_hybrid(
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode enabled (bge-m3 sparse + dense combined, no reranking)."""
     t0 = time.perf_counter()
-    results = await search_rag(
+    results, _reranked, _good_hits = await search_rag(
         query=query,
         user_id=user_id,
         limit=top_k,
@@ -187,7 +187,7 @@ async def run_hybrid_rerank(
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode and reranking enabled."""
     t0 = time.perf_counter()
-    results = await search_rag(
+    results, _reranked, _good_hits = await search_rag(
         query=query,
         user_id=user_id,
         limit=top_k,

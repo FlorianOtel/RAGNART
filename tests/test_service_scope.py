@@ -43,7 +43,8 @@ def served(monkeypatch):
 
     async def fake_search_rag(**kwargs):
         recorder.calls.append(kwargs)
-        return []
+        # (results, reranked, good_hits), as search_rag() returns them.
+        return [], False, 0
 
     monkeypatch.setattr(service, "search_rag", fake_search_rag)
     return recorder
@@ -214,3 +215,25 @@ def test_path_scope_also_returns_503_when_registry_is_missing(seeded, served, mo
 
     assert response.status_code == 503
     assert served.calls == []
+
+
+def test_search_echoes_the_relevance_verdict_and_results_exactly_as_returned(seeded, served, monkeypatch):
+    """
+    The handler passes reranked and good_hits through as search_rag() returned them, and the results list
+    unchanged. Nothing is recomputed here: the verdict is decided in ragnart/search.py.
+    """
+    returned = [
+        {"id": 1, "source_path": "/nas/a.md", "rerank_score": 3.1},
+        {"id": 2, "source_path": "/nas/b.md", "rerank_score": 2.5},
+    ]
+
+    async def fake_search_rag(**kwargs):
+        return returned, True, 2
+
+    monkeypatch.setattr(service, "search_rag", fake_search_rag)
+    with TestClient(service.app) as client:
+        body = client.get("/v1/search", params={"q": "hello", "scope": "all"}).json()
+
+    assert body["reranked"] is True
+    assert body["good_hits"] == 2
+    assert body["results"] == returned

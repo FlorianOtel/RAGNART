@@ -62,7 +62,8 @@ def _run_search(points: list, **kwargs) -> tuple[list[dict], MagicMock]:
     """
     qdrant_client = MagicMock(name="qdrant_client")
     qdrant_client.query_points.return_value = SimpleNamespace(points=points)
-    results = asyncio.run(
+    # search_rag() returns (results, reranked, good_hits). This file checks only the results.
+    results, _reranked, _good_hits = asyncio.run(
         search.search_rag(
             query="q",
             qdrant_client=qdrant_client,

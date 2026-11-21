@@ -44,6 +44,12 @@ logger = logging.getLogger(__name__)
 # resolve_max_hits_per_source() is the single place that applies it.
 DEFAULT_MAX_HITS_PER_SOURCE = 3
 
+# Fallback relevance threshold, used only when rag.rerank.min_relevance is not set in ragnart.yaml.
+# float("inf") means no hit is ever counted as good_hits until a real threshold is calibrated and
+# configured. This is deliberate: a default that counts hits as relevant would claim a confidence
+# nothing has earned yet.
+DEFAULT_MIN_RELEVANCE = float("inf")
+
 
 def resolve_max_hits_per_source(value: int | None, rag_cfg: dict) -> int:
     """
@@ -145,7 +151,7 @@ async def search_rag(
     hybrid: bool | None = None,
     max_hits_per_source: int | None = None,
     project_filter: Filter | None = None,
-) -> list[dict]:
+) -> tuple[list[dict], bool, int]:
     """
     Semantic search over the user's documents + shared (la-familia) content.
 
@@ -154,10 +160,11 @@ async def search_rag(
       2. Build a Qdrant filter scoped to user_id + "la-familia", ANDed with the
          optional project_filter and file_types conditions.
       3. query_points() → ranked ScoredPoint list (hybrid RRF or dense-only).
-      4. Optionally rerank via cross-encoder.
+      4. Optionally rerank via cross-encoder. Records whether the rerank succeeded.
       5. Collapse identical copies by content_hash (each kept hit lists every location).
       6. Apply the per-source cap, then the limit slice.
-      7. Return parent_text (richer context for the LLM) + provenance metadata.
+      7. Number the returned hits (id) and count the good ones (good_hits).
+      8. Return parent_text (richer context for the LLM) + provenance metadata.
 
     If user_id is None (pre-auth / dev mode), no ownership filter is applied
     and all documents are searched.
@@ -181,7 +188,11 @@ async def search_rag(
                          conditions. None = no project scoping.
 
     Returns:
-        List of dicts with keys:
+        A tuple (results, reranked, good_hits):
+
+        results: list of dicts with keys:
+          id              — 1-based position of the hit in this response. Valid within one
+                            response only; it is not a stable identifier across searches.
           content         — parent_text injected into the LLM prompt
           source_path     — full NFS path returned to the user as provenance
           source_id       — the source the point came from (e.g. 'nas'); None on a point
@@ -194,6 +205,14 @@ async def search_rag(
           locations       — every source_path this hit stands for: [source_path] alone for
                             a unique hit; the kept hit's own path followed by the paths of
                             the identical copies it absorbed
+
+        reranked: True when the cross-encoder reranked the order. False when reranking was
+                  off, or when the reranker failed and the Qdrant order was kept. True for an
+                  empty candidate pool with reranking on (nothing to fail at).
+        good_hits: how many returned hits have rerank_score at or above min_relevance
+                  (rag.rerank.min_relevance, else DEFAULT_MIN_RELEVANCE). Always 0 when
+                  reranked is False, because a Qdrant cosine score cannot be judged against
+                  the threshold.
     """
     model      = rag_cfg.get("embedding_model", "bge-m3")
     ollama_url = rag_cfg.get("ollama_url", "http://192.168.1.95:11434/api/embeddings")
@@ -325,8 +344,15 @@ async def search_rag(
     ]
 
     # -- 5. Optionally rerank ----
-    if effective_rerank and results_full:
-        results_full = await _rerank_candidates(query, results_full, effective_rerank_cfg)
+    # reranked records whether the order below was actually reranked. It stays False when reranking
+    # is off, and becomes False too when the reranker failed (rerank() then keeps the Qdrant order).
+    reranked = False
+    if effective_rerank:
+        if results_full:
+            results_full, reranked = await _rerank_candidates(query, results_full, effective_rerank_cfg)
+        else:
+            # An empty pool has nothing that could fail, so the rerank counts as a success.
+            reranked = True
 
     # -- 6. Collapse identical copies (after rerank, before the per-source cap) ----
     # Fixed shaping order (docs/RAGNART-design.md §9.1): rerank, collapse, cap, top_k.
@@ -339,8 +365,23 @@ async def search_rag(
     # -- 8. Slice to limit ----
     results = results_full[:limit]
 
+    # -- 9. Number the hits. id is the 1-based position in this response only. ----
+    for position, hit in enumerate(results, start=1):
+        hit["id"] = position
+
+    # -- 10. Count the good hits. ----
+    # A hit is good when its rerank_score reaches the threshold. Without a reranked order there is no
+    # rerank_score to judge, so good_hits is 0 (the same rule the caller sees as reranked=false).
+    if not reranked:
+        good_hits = 0
+    else:
+        min_relevance = effective_rerank_cfg.get("min_relevance", DEFAULT_MIN_RELEVANCE)
+        good_hits = sum(
+            1 for hit in results if hit.get("rerank_score", float("-inf")) >= min_relevance
+        )
+
     logger.debug(
-        "search_rag: user_id=%s  query=%r  hybrid=%s  rerank=%s → %d result(s)",
-        user_id, query[:60], effective_hybrid, effective_rerank, len(results),
+        "search_rag: user_id=%s  query=%r  hybrid=%s  rerank=%s reranked=%s → %d result(s), %d good",
+        user_id, query[:60], effective_hybrid, effective_rerank, reranked, len(results), good_hits,
     )
-    return results
+    return results, reranked, good_hits

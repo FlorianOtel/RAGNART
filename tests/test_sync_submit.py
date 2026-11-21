@@ -165,8 +165,12 @@ def _run(plan: SyncPlan, state, registry, clients, config=CONFIG) -> Counter:
 # Upserts: owner, tag and project_id
 # ---------------------------------------------------------------------------
 
-def test_nas_file_is_uploaded_as_bytes_with_owner_and_project(state, registry, clients, calls):
-    """A pending NAS file under a registered project is uploaded with the row's owner and the project's id."""
+def test_nas_file_under_a_registered_project_is_still_sent_to_global(state, registry, clients, calls):
+    """
+    A pending NAS file under a registered project is uploaded with the row's owner and project_id 'global'.
+
+    The project is registered on purpose: a registered project no longer decides an item's project_id.
+    """
     registry.upsert_project("proj-1", "/mnt/nfs/Florian/proj", "Proj", "florian", SOURCE_ID_NAS)
     path = "/mnt/nfs/Florian/proj/notes.MD"
     _queue_file(state, path)
@@ -179,15 +183,15 @@ def test_nas_file_is_uploaded_as_bytes_with_owner_and_project(state, registry, c
     assert label == "nas"
     # The file type is the key's suffix, lowercased. No tag is sent: this row has none.
     assert args == (path, path, "md")
-    assert kwargs == {"modified_at": MTIME_ISO, "owner": "florian", "project_id": "proj-1"}
+    assert kwargs == {"modified_at": MTIME_ISO, "owner": "florian", "project_id": "global"}
     row = _row(state, path)
     assert row["status"] == "processing"
-    assert row["project_id"] == "proj-1"
+    assert row["project_id"] == "global"
     assert counts["submitted"] == 1
 
 
 def test_nas_file_outside_every_project_is_sent_to_global(state, registry, clients, calls):
-    """A file no registered project encloses attaches to 'global'."""
+    """A file outside every project is sent to 'global', as every file is."""
     path = "/mnt/nfs/La-Familia/menu.md"
     _queue_file(state, path, owner="la-familia")
 
@@ -202,7 +206,8 @@ def test_claude_session_is_rendered_and_sent_as_text_with_its_chat_metadata(stat
     """
     A pending Claude session is rendered by the real parser and sent as text with its chat metadata.
 
-    Its project comes from its launch directory (the transcript's cwd), not from its key.
+    Its launch directory (the transcript's cwd) is recorded on the row, but it does not decide the project:
+    the session is sent as 'global' even though the registered project encloses that directory.
     """
     registry.upsert_project("proj-cwd", "/home/x/demo", "Demo", "florian", SOURCE_ID_NAS)
     transcript = tmp_path / "projects" / f"{CLAUDE_UUID}.jsonl"
@@ -229,19 +234,18 @@ def test_claude_session_is_rendered_and_sent_as_text_with_its_chat_metadata(stat
     assert kwargs["metadata"]["session_id"] == CLAUDE_UUID
     assert kwargs["modified_at"] == MTIME_ISO
     assert kwargs["owner"] == "florian"
-    assert kwargs["project_id"] == "proj-cwd"
+    assert kwargs["project_id"] == "global"
     row = _row(state, key)
     assert row["status"] == "processing"
     assert row["launch_dir"] == "/home/x/demo/sub"
-    assert row["project_id"] == "proj-cwd"
+    assert row["project_id"] == "global"
 
 
 def test_claude_session_with_no_launch_directory_attaches_to_global(state, registry, clients, calls, tmp_path):
     """
-    A session whose transcript records no cwd has no launch directory, so it attaches to 'global' and sends no launch_dir.
+    A session whose transcript records no cwd has no launch directory. It is sent as 'global' and its row records no launch_dir.
 
-    The registry holds a project, and the session is not under it: attachment must not match anything when there is no
-    directory to match on.
+    The registry holds a project. It is registered only to show that no project is matched, whatever the directory.
     """
     registry.upsert_project("proj-cwd", "/home/x/demo", "Demo", "florian", SOURCE_ID_NAS)
     transcript = tmp_path / "projects" / f"{CLAUDE_UUID}.jsonl"
@@ -765,7 +769,7 @@ def _marker(project_id: str, path: str, owner: str = "florian") -> dict:
 def test_projects_are_published_before_the_uploads_that_name_them(state, registry, clients, calls):
     """
     A new marker is published (and written to the registry by the hub) before the upload of a file inside it.
-    The upload therefore carries that project's id.
+    The upload is still sent as 'global': publishing a project does not change the id of an upload inside it.
     """
     _queue_file(state, "/mnt/nfs/Florian/new-proj/x.md")
     plan = SyncPlan(project_upserts=[_marker("new-proj", "/mnt/nfs/Florian/new-proj")])
@@ -777,11 +781,14 @@ def test_projects_are_published_before_the_uploads_that_name_them(state, registr
     publish = _calls_of(calls, "publish_project")[0]
     assert publish[2] == ("new-proj", "New-Proj")
     assert publish[3] == {"path": "/mnt/nfs/Florian/new-proj", "owner": "florian", "tags": {"kind": "repo"}}
-    assert _calls_of(calls, "upsert_bytes")[0][3]["project_id"] == "new-proj"
+    assert _calls_of(calls, "upsert_bytes")[0][3]["project_id"] == "global"
 
 
 def test_a_project_the_hub_refuses_is_not_used_for_attachment(state, registry, clients, calls):
-    """A refused publish leaves no registry row, so the upload attaches to 'global', not to the refused project."""
+    """
+    A refused publish leaves no registry row. The upload is 'global' either way: no rule attaches an item
+    to a project by its path any more, so the refusal changes nothing about the upload.
+    """
     _queue_file(state, "/mnt/nfs/Florian/homed-elsewhere/x.md")
     clients[SOURCE_ID_NAS].publish_project.side_effect = None
     clients[SOURCE_ID_NAS].publish_project.return_value = {"refused": True, "reason": "homed on MBP"}

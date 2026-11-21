@@ -349,7 +349,7 @@ def test_skipped_root_blocks_moves_and_newly_missing_but_not_purge_or_attachment
     expired = "/nas/expired.md"
     _tombstone(state_db, expired, EXPIRED)
     inside_project = "/nas/proj/doc.md"
-    _completed(state_db, inside_project, project_id=GLOBAL_PROJECT_ID)
+    _completed(state_db, inside_project, project_id="pid-stale")
     scan = _scan(
         existing={new, inside_project},
         new_hashes={new: "h1"},
@@ -363,7 +363,7 @@ def test_skipped_root_blocks_moves_and_newly_missing_but_not_purge_or_attachment
     assert plan.moves == {}
     assert plan.newly_missing == []
     assert plan.purge_ready == [expired]
-    assert plan.attachment_changes == {inside_project: "pid-proj"}
+    assert plan.attachment_changes == {inside_project: GLOBAL_PROJECT_ID}
     assert [m["id"] for m in plan.project_upserts] == ["pid-proj"]
 
 
@@ -441,49 +441,46 @@ def test_removal_is_limited_to_the_scanned_owner(state_db, registry_db):
     assert plan.project_removals == []
 
 
-def test_attachment_changes_only_rows_whose_project_id_actually_differs(state_db, registry_db):
-    _completed(state_db, "/root/p/a.md", project_id=GLOBAL_PROJECT_ID)  # should attach
-    _completed(state_db, "/root/p/b.md", project_id="pid-p")            # already attached
-    _completed(state_db, "/elsewhere/c.md", project_id=GLOBAL_PROJECT_ID)  # not under the project
-    scan = _scan(
-        existing={"/root/p/a.md", "/root/p/b.md", "/elsewhere/c.md"},
-        markers=[_marker("/root/p", "pid-p")],
-    )
+def test_attachment_corrects_any_non_global_project_id(state_db, registry_db):
+    """Only the row still carrying a non-global project_id is corrected. No marker is needed for that."""
+    _completed(state_db, "/root/p/a.md", project_id=GLOBAL_PROJECT_ID)  # already global: no change
+    _completed(state_db, "/root/p/b.md", project_id="pid-stale")        # stale: corrected
+    scan = _scan(existing={"/root/p/a.md", "/root/p/b.md"})
 
     plan = build_sync_plan(state_db, registry_db, scan, _config(), NOW)
 
-    assert plan.attachment_changes == {"/root/p/a.md": "pid-p"}
+    assert plan.attachment_changes == {"/root/p/b.md": GLOBAL_PROJECT_ID}
 
 
-def test_attachment_uses_launch_dir_for_sessions_not_file_path(state_db, registry_db):
-    inside = "claude-session://in-project"
-    outside = "claude-session://elsewhere"
-    no_dir = "claude-session://no-launch-dir"
-    for key, launch_dir in ((inside, "/root/p/sub"), (outside, "/elsewhere"), (no_dir, None)):
-        _completed(state_db, key, source_type="claude_session", launch_dir=launch_dir)
-    scan = _scan(markers=[_marker("/root/p", "pid-p")])
+def test_attachment_corrects_a_session_regardless_of_its_launch_dir(state_db, registry_db):
+    """A session's launch_dir no longer decides its project: a stale id is corrected, a global one is left alone."""
+    stale = "claude-session://stale-with-launch-dir"
+    already_global = "claude-session://global-no-launch-dir"
+    _completed(state_db, stale, source_type="claude_session", launch_dir="/root/p/sub", project_id="pid-stale")
+    _completed(state_db, already_global, source_type="claude_session", launch_dir=None)
+    scan = _scan()
 
     plan = build_sync_plan(state_db, registry_db, scan, _config(), NOW)
 
-    assert plan.attachment_changes == {inside: "pid-p"}
+    assert plan.attachment_changes == {stale: GLOBAL_PROJECT_ID}
 
 
-def test_moved_item_is_attached_once_under_its_new_path(state_db, registry_db):
+def test_a_stale_attachment_is_corrected_under_the_moved_item_s_new_key(state_db, registry_db):
     """
-    A file moved from outside a project into it: the attachment is keyed by the new path.
+    A file moved from a stale project into a new path: the correction is keyed by the new path.
 
     Dropped: the apply-time Qdrant set_payload sequence (move then attachment). Their order is covered by
     tests/test_sync_submit.py (test_the_whole_plan_runs_in_the_documented_order).
     """
     old, new = "/outside/a.md", "/root/p/a.md"
-    _completed(state_db, old, content_hash="h1", project_id=GLOBAL_PROJECT_ID)
+    _completed(state_db, old, content_hash="h1", project_id="pid-stale")
     state_db.discover_or_update(new, OWNER, 2.0, origin_path=new, source_type="file")
-    scan = _scan(existing={new}, new_hashes={new: "h1"}, markers=[_marker("/root/p", "pid-p")])
+    scan = _scan(existing={new}, new_hashes={new: "h1"})
 
     plan = build_sync_plan(state_db, registry_db, scan, _config(), NOW)
 
     assert plan.moves == {old: new}
-    assert plan.attachment_changes == {new: "pid-p"}
+    assert plan.attachment_changes == {new: GLOBAL_PROJECT_ID}
 
 
 # ----------------------------------------------------------------------------

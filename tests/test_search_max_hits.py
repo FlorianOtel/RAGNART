@@ -90,7 +90,8 @@ def test_search_rag_applies_cap_before_top_k_slice(monkeypatch):
     qdrant_client.query_points.return_value = SimpleNamespace(points=points)
 
     # An empty rag_cfg keeps rerank and hybrid off, so the dense-only branch runs.
-    results = asyncio.run(
+    # search_rag() returns (results, reranked, good_hits). This test checks only the results.
+    results, _reranked, _good_hits = asyncio.run(
         search.search_rag(
             query="q",
             user_id=None,

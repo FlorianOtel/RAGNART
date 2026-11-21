@@ -16,8 +16,8 @@ The plan covers:
   - tombstones: a completed row that vanished gets missing_since. Its points stay searchable.
   - reappearance: a tombstoned row found again has its tombstone cleared.
   - purge: a tombstone older than the grace period loses its points, then its row.
-  - attachment: every completed item's project_id is its closest enclosing ragnart
-    project (sessions by launch_dir), else 'global'.
+  - attachment: every item's project_id is 'global'. A completed row still carrying
+    another value is corrected to 'global'.
 
 The scan itself writes to the queue (new rows, re-queued rows). build_sync_plan() is
 therefore only called after the scan has run; --dry-run runs the whole sync on a copy
@@ -32,7 +32,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from .moves import detect_moves
-from .projects import project_id_for_path
 from .registry import RegistryDB
 from .scanner import include_extensions_from_config, is_includable
 from .schema import GLOBAL_PROJECT_ID, SOURCE_ID_NAS
@@ -43,7 +42,7 @@ logger = logging.getLogger(__name__)
 # Tombstones are purged this many hours after they were first seen missing.
 DEFAULT_GRACE_HOURS = 24
 
-# Keys that are not file paths. These items attach by launch_dir, not by their key.
+# Keys that are not file paths (Claude Code and OpenCode sessions).
 SESSION_KEY_PREFIXES = ("claude-session://", "opencode://")
 
 # Reason written to the purge log line.
@@ -108,14 +107,14 @@ def _plan_projects(
     markers: list[dict],
     owners: list[str] | None,
     skipped: bool,
-) -> tuple[list[dict], list[str], list[tuple[str, str]]]:
+) -> tuple[list[dict], list[str]]:
     """
-    Work out project upserts, removals and the project set used for attachment.
+    Work out project upserts and removals.
 
     Projects live in the hub registry, so the existing ones are read from registry_db.
 
-    Returns (upserts, removals, attach_projects). attach_projects is a list of (id, path)
-    for every project that still exists after this run, markers included.
+    Returns (upserts, removals). upserts are the markers kept after the duplicate and
+    reserved-id checks. removals are the ids of projects whose marker is gone.
 
     Removal rule: an existing project whose marker was not found is removed, but only
     when no root was skipped (a skipped root may simply not have been visited), only
@@ -123,7 +122,7 @@ def _plan_projects(
     project is homed on the NAS source. A project homed on another source (a MBP or
     claude-linux-shared-nfs project) was never found by this crawl, so its absence here
     says nothing about it, and it is never planned for removal. Its items are
-    re-attached to the enclosing project or global by the attachment step of the same run.
+    corrected to 'global' by the attachment sweep of the same run.
     """
     # A marker is ignored when its id is reserved, or when an earlier marker already
     # claimed the id (a copied project directory). Both are logged loudly.
@@ -160,18 +159,7 @@ def _plan_projects(
             if owners is not None and project["owner"] not in owners:
                 continue
             removals.append(project["id"])
-    removed = set(removals)
-
-    # Projects that stay: existing ones with no marker this run, minus the removals.
-    kept_existing = [
-        p for p in existing if p["id"] not in claimed_ids and p["id"] not in removed
-    ]
-
-    # Attachment needs every project that exists after this run: the kept stored ones and the markers.
-    attach_projects = [(p["id"], p["path"]) for p in kept_existing if p["path"]] + [
-        (m["id"], m["path"]) for m in kept_markers
-    ]
-    return kept_markers, removals, attach_projects
+    return kept_markers, removals
 
 
 def _plan_vanished(
@@ -245,33 +233,24 @@ def _plan_vanished(
 def _plan_attachment(
     state_db: StateDB,
     plan: SyncPlan,
-    attach_projects: list[tuple[str, str]],
 ) -> None:
     """
-    Record every completed item whose project_id differs from its closest enclosing project.
+    Correct every completed item whose project_id is not 'global'.
 
-    Files match by their key; sessions match by launch_dir (None means global). Matching
-    is verbatim (projects.project_id_for_path). Items queued for purge are skipped, since
-    they are about to lose their points. Each change is keyed by the row's key after this
-    plan moves, because submit_plan() sends the moves first.
+    Every item's project_id is 'global'. This sweep corrects any row still carrying a stale
+    non-global value, most commonly the items of a project whose marker just vanished. Items
+    queued for purge are skipped, since they are about to lose their points. Each change is
+    keyed by the row's key after this plan's moves, because submit_plan() sends the moves first.
     """
     purge_set = set(plan.purge_ready)
     for row in state_db.rows_for_attachment():
         path = row["file_path"]
         if path in purge_set:
             continue
-        # A moved row carries its new key from here on.
-        key = plan.moves.get(path, path)
-        if path.startswith(SESSION_KEY_PREFIXES):
-            match_path = row["launch_dir"]
-        else:
-            match_path = key
-        if match_path:
-            desired = project_id_for_path(match_path, attach_projects, GLOBAL_PROJECT_ID)
-        else:
-            desired = GLOBAL_PROJECT_ID
-        if desired != row["project_id"]:
-            plan.attachment_changes[key] = desired
+        if row["project_id"] != GLOBAL_PROJECT_ID:
+            # A moved row carries its new key from here on.
+            key = plan.moves.get(path, path)
+            plan.attachment_changes[key] = GLOBAL_PROJECT_ID
 
 
 def build_sync_plan(
@@ -334,7 +313,7 @@ def build_sync_plan(
 
     # Projects. Markers are upserted even when a root was skipped: they only describe
     # what is present, and a skipped root only ever hides markers (so no removal).
-    plan.project_upserts, plan.project_removals, attach_projects = _plan_projects(
+    plan.project_upserts, plan.project_removals = _plan_projects(
         registry_db, nfs["project_markers"], owners, plan.skipped,
     )
 
@@ -362,7 +341,7 @@ def build_sync_plan(
             owners, include_exts, max_delete_fraction, allow_mass_delete,
         )
 
-    _plan_attachment(state_db, plan, attach_projects)
+    _plan_attachment(state_db, plan)
     return plan
 
 

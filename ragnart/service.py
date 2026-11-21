@@ -185,7 +185,9 @@ async def search(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     try:
-        results = await search_rag(
+        # reranked and good_hits are the relevance verdict of search_rag(). They are echoed here as they
+        # were returned, not recomputed.
+        results, reranked, good_hits = await search_rag(
             query=q,
             user_id=user,
             limit=top_k,
@@ -221,6 +223,8 @@ async def search(
         "user": user,
         "scope": scope_echo,
         "max_hits_per_source": effective_cap,
+        "reranked": reranked,
+        "good_hits": good_hits,
         "results": results,
     }
 

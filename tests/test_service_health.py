@@ -170,7 +170,8 @@ def fake_search(monkeypatch):
     async def fake_search_rag(**kwargs):
         if recorder.error is not None:
             raise recorder.error
-        return []
+        # (results, reranked, good_hits), as search_rag() returns them.
+        return [], False, 0
 
     monkeypatch.setattr(service, "search_rag", fake_search_rag)
     return recorder
@@ -227,12 +228,14 @@ def test_search_success_still_returns_results(qdrant_client, ensure_ok, fake_sea
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 200
-    # max_hits_per_source is echoed with the config default (ragnart.yaml: 3).
+    # max_hits_per_source is echoed with the config default (ragnart.yaml: 3). The fake search was not reranked.
     assert response.json() == {
         "query": "hello",
         "user": None,
         "scope": {"all": True, "global": True, "projects": []},
         "max_hits_per_source": 3,
+        "reranked": False,
+        "good_hits": 0,
         "results": [],
     }
 

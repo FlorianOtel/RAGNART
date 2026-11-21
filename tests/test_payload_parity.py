@@ -39,7 +39,6 @@ import pytest
 from ragnart import ingest
 from ragnart.chat_render import _parse_claude_chat, _parse_opencode_session
 from ragnart.ingest import IngestResult, ingest_content
-from ragnart.projects import project_id_for_path
 from ragnart.schema import (
     GLOBAL_PROJECT_ID,
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
@@ -214,12 +213,12 @@ def _doubles() -> ExitStack:
 # The content arguments of each case, as the NAS submitter sends them
 # ---------------------------------------------------------------------------
 
-def _plain_file(root: Path, rel: str, body: bytes, tag: str = "", projects: list[dict] | None = None) -> dict:
+def _plain_file(root: Path, rel: str, body: bytes, tag: str = "", project_id: str = GLOBAL_PROJECT_ID) -> dict:
     """
     The ingest_content arguments for one NAS file at root/rel.
 
     The file's key is its absolute path. The bytes go in a spool copy with no suffix, as the API spools an
-    upload. Its project is attached as the NAS side attaches a file: by its path, against the projects.
+    upload. The project_id is passed in: the sender sends 'global' for every file, so the default is 'global'.
     """
     key = str(root / rel)
     spool_dir = root / "spool"
@@ -227,8 +226,6 @@ def _plain_file(root: Path, rel: str, body: bytes, tag: str = "", projects: list
     spool = spool_dir / uuid.uuid4().hex
     spool.write_bytes(body)
 
-    projects = projects or []
-    project_id = project_id_for_path(key, [(p["id"], p["path"]) for p in projects], GLOBAL_PROJECT_ID)
     return {
         "source_id": SOURCE_ID_NAS,
         "connector": "filesystem",
@@ -307,9 +304,9 @@ def _build_content_args(name: str, root: Path) -> dict:
     if name == "plain_txt":
         return _plain_file(root, "notes/minutes.txt", b"Minutes of the household meeting.\nThe boiler is due a service.\n")
     if name == "project_attached":
-        # The project's path encloses the file, so the sender attaches it and sends the project's id.
-        projects = [{"id": "proj-1", "path": str(root / "proj")}]
-        return _plain_file(root, "proj/plan.md", b"# Plan\n\nThe project plan for the printer.\n", projects=projects)
+        # An explicit project_id is passed in. This proves ingest_content() still records whatever explicit
+        # project_id it is given. It does not show that the sender derives one from a path: it no longer does.
+        return _plain_file(root, "proj/plan.md", b"# Plan\n\nThe project plan for the printer.\n", project_id="proj-1")
     if name == "tagged":
         return _plain_file(root, "notes/course.md", b"# Course\n\nA note about a certificate course.\n", tag=TAG_CERTIFICATIONS)
     if name == "claude_session":

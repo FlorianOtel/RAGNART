@@ -26,6 +26,10 @@ comparable to the Qdrant cosine score and the two must never be mixed or average
 If the reranker becomes unavailable or any exception occurs during HTTP request
 or parsing, a single WARN is logged and candidates are returned unchanged
 (graceful fallback to Qdrant order).
+
+rerank() returns (candidates, success); success is False exactly when the fallback
+(unchanged candidates, Qdrant order) was taken. The caller uses it to report
+whether the order it sends out was actually reranked.
 """
 
 from __future__ import annotations
@@ -43,14 +47,14 @@ async def rerank(
     query: str,
     candidates: list[dict],
     rerank_cfg: dict,
-) -> list[dict]:
+) -> tuple[list[dict], bool]:
     """
     Rerank candidates using a cross-encoder model (bge-reranker-v2-m3).
 
     Candidates must include FIELD_TEXT in their payload for the reranker to
     score them (child chunk content, not parent_text). If any candidate lacks
     FIELD_TEXT, reranking is skipped entirely and candidates are returned
-    unchanged.
+    unchanged, with success False.
 
     Args:
         query:        User's query string (sent as-is to the reranker).
@@ -64,13 +68,18 @@ async def rerank(
                       - timeout_seconds:        per-request timeout
 
     Returns:
-        Reranked candidates list, sorted by rerank_score desc.
-        Each dict gains a rerank_score field.
-        On any exception, candidates are returned unchanged with a WARN logged.
+        (candidates, success) where:
+        - candidates is the reranked list, sorted by rerank_score desc, and each dict
+          gains a rerank_score field. On the fallback paths below it is the input list
+          unchanged, in Qdrant order.
+        - success is True when the reranker answered and its scores were applied, and
+          also for an empty input (nothing to fail at). It is False exactly when the
+          fallback was taken: a candidate lacked FIELD_TEXT, the HTTP call failed, or
+          the response could not be parsed. A WARN is logged on each fallback.
     """
     # -- 0. Check for FIELD_TEXT in all candidates ----
     if not candidates:
-        return candidates
+        return candidates, True
 
     for cand in candidates:
         if FIELD_TEXT not in cand:
@@ -78,7 +87,7 @@ async def rerank(
                 "rerank: candidate missing %s field — skipping reranker entirely",
                 FIELD_TEXT,
             )
-            return candidates
+            return candidates, False
 
     # -- 1. Extract raw text from candidates ----
     documents = [cand[FIELD_TEXT] for cand in candidates]
@@ -102,7 +111,7 @@ async def rerank(
             "reranker failed: %s — falling back to Qdrant order",
             exc,
         )
-        return candidates
+        return candidates, False
 
     # -- 3. Parse response and remap by index ----
     try:
@@ -118,7 +127,7 @@ async def rerank(
             "reranker response parse failed: %s — falling back to Qdrant order",
             exc,
         )
-        return candidates
+        return candidates, False
 
     # -- 4. Attach rerank_score to candidates and sort desc ----
     for i, cand in enumerate(candidates):
@@ -130,4 +139,4 @@ async def rerank(
         len(candidates),
         reranked[0]["rerank_score"] if reranked else 0.0,
     )
-    return reranked
+    return reranked, True

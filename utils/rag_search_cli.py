@@ -30,7 +30,8 @@ from ragnart.search import resolve_max_hits_per_source, search_rag
 async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_cfg: dict, file_types: list[str] | None = None, score_threshold: float = 0.0, rerank: bool | None = None, max_hits_per_source: int | None = None) -> None:
     qdrant_client = get_client(qdrant_url)
 
-    results = await search_rag(
+    # search_rag() returns (results, reranked, good_hits). This CLI does not print the verdict yet.
+    results, _reranked, _good_hits = await search_rag(
         query=query,
         user_id=user_id,
         limit=top_k,
