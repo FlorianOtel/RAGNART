@@ -29,8 +29,12 @@ def registry(tmp_path):
     db.close()
 
 
-def _project(registry: RegistryDB, project_id: str, name: str = "P") -> None:
-    registry.upsert_project(project_id, f"/nas/{project_id}", name, "tester", SOURCE_ID_NAS)
+def _project(registry: RegistryDB, project_id: str, name: str | None = None) -> None:
+    """
+    Insert one project. Its name is the id unless given: project names are unique (migration 4), so a
+    shared default name would make the second project's insert fail.
+    """
+    registry.upsert_project(project_id, f"/nas/{project_id}", name or project_id, "tester", SOURCE_ID_NAS)
 
 
 def test_upsert_inserts_a_new_project(registry) -> None:
@@ -71,6 +75,33 @@ def test_list_projects_has_only_the_v03_columns(registry) -> None:
 
     for project in registry.list_projects():
         assert set(project) == {"id", "path", "name", "owner", "home_source_id"}
+
+
+def test_project_by_name_finds_the_project_in_any_letter_case(registry) -> None:
+    registry.upsert_project("pid-a", "/nas/a", "ACME-Q2", "tester", SOURCE_ID_NAS)
+
+    found = registry.project_by_name("acme-q2")
+
+    assert found == {
+        "id": "pid-a",
+        "path": "/nas/a",
+        "name": "ACME-Q2",
+        "owner": "tester",
+        "home_source_id": SOURCE_ID_NAS,
+    }
+
+
+def test_project_by_name_returns_none_for_an_unknown_name(registry) -> None:
+    _project(registry, "pid-a", name="Alpha")
+
+    assert registry.project_by_name("Beta") is None
+
+
+def test_project_by_name_returns_none_for_a_project_with_no_name(registry) -> None:
+    """A project row with a NULL name cannot match any name."""
+    registry.upsert_project("pid-a", "/nas/a", None, "tester", SOURCE_ID_NAS)
+
+    assert registry.project_by_name("") is None
 
 
 def test_replace_project_tags_replaces_the_whole_set(registry) -> None:

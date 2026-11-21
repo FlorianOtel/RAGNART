@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from qdrant_client.models import FieldCondition, Filter, MatchValue
@@ -44,6 +44,7 @@ from ragnart.registry import RegistryDB
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
     FIELD_FILE_TYPE,
+    FIELD_LABEL,
     FIELD_OWNER,
     FIELD_PIPELINE_VERSION,
     FIELD_PROJECT_ID,
@@ -56,7 +57,9 @@ from ragnart.schema import (
     GLOBAL_PROJECT_ID,
     OPENCODE_KEY_PREFIX,
     PIPELINE_VERSION_P1,
+    RAGNART_KEY_PREFIX,
     SOURCES_WITH_PROJECT_SUPPORT,
+    project_name_is_valid,
 )
 
 logger = logging.getLogger(__name__)
@@ -236,7 +239,8 @@ def _check_key(source: dict, key: str) -> None:
     Refuse a key that is outside the source's namespace, with 422.
 
     A claude_code source keys by 'claude-session://...'. An opencode source keys by 'opencode://...'.
-    A filesystem source keys by absolute path.
+    A filesystem source keys by absolute path, or by 'ragnart://<project id>/...' for a managed file
+    of a notebook (design §10.6 R15). _check_ragnart_key() checks the project of such a key.
     """
     connector = source["connector"]
     if connector == CONNECTOR_CLAUDE_CODE:
@@ -252,8 +256,13 @@ def _check_key(source: dict, key: str) -> None:
     if connector == CONNECTOR_FILESYSTEM:
         if key.startswith(FILESYSTEM_KEY_PREFIX):
             return
+        # A managed file (ragnart://) is accepted only from a source with project support: today nas. An
+        # endpoint source that has no projects of its own may not write into a notebook.
+        if key.startswith(RAGNART_KEY_PREFIX) and _has_project_support(source["id"]):
+            return
         raise HTTPException(422, f"key {key!r} is outside the {source['id']} namespace: "
-                                 f"keys for a filesystem source are absolute paths")
+                                 f"keys for a filesystem source are absolute paths, or ragnart:// keys "
+                                 "from a source with project support")
     # Unreachable for the connectors named above. Refusing is the safe answer for any other.
     raise HTTPException(422, f"source {source['id']} has connector {connector!r}, which takes no keys here")
 
@@ -270,17 +279,26 @@ def is_text_like_file_type(file_type: str) -> bool:
     return raw not in _DOCLING_FILE_TYPES and raw not in _NON_TEXT_FILE_TYPES
 
 
-def _check_upsert_metadata(metadata: dict | None) -> None:
-    """Refuse upsert metadata with a field outside ALLOWED_UPSERT_METADATA, with 422."""
+def _check_upsert_metadata(metadata: dict | None, key: str) -> None:
+    """
+    Refuse upsert metadata with a field the key may not carry, with 422.
+
+    The allowed fields are ALLOWED_UPSERT_METADATA. A ragnart:// key (a managed file of a notebook) may also
+    carry its reference label, FIELD_LABEL (design §14 D47). A plain path key may not: its label would be a
+    claim the NAS side cannot make.
+    """
     if metadata is None:
         return
-    unknown = set(metadata) - ALLOWED_UPSERT_METADATA
+    allowed = ALLOWED_UPSERT_METADATA
+    if key.startswith(RAGNART_KEY_PREFIX):
+        allowed = ALLOWED_UPSERT_METADATA | {FIELD_LABEL}
+    unknown = set(metadata) - allowed
     if unknown:
         raise HTTPException(422, f"metadata field(s) not allowed on an upsert: {sorted(unknown)}")
 
 
-def _parse_metadata_form(raw: str | None) -> dict | None:
-    """Parse the metadata form field (a JSON object string), or refuse it with 422."""
+def _parse_metadata_form(raw: str | None, key: str) -> dict | None:
+    """Parse the metadata form field (a JSON object string), or refuse it with 422. The key decides the allowed fields."""
     if raw is None:
         return None
     try:
@@ -289,7 +307,7 @@ def _parse_metadata_form(raw: str | None) -> dict | None:
         raise HTTPException(422, f"metadata is not valid JSON: {exc.msg}") from exc
     if not isinstance(value, dict):
         raise HTTPException(422, "metadata must be a JSON object")
-    _check_upsert_metadata(value)
+    _check_upsert_metadata(value, key)
     return value
 
 
@@ -377,6 +395,26 @@ def _checked_project_id(registry: RegistryDB, project_id: str | None) -> str | N
     if project_id not in known:
         raise HTTPException(422, f"project {project_id!r} does not exist in the registry")
     return project_id
+
+
+def _check_ragnart_key(registry: RegistryDB, key: str, project_id: str | None) -> None:
+    """
+    Refuse a ragnart:// key whose project is not the request's project, with 422.
+
+    The key is 'ragnart://<project id>/<relative path>'. The request must name that same project in
+    project_id, and the project must exist in the registry. The reserved 'global' id is refused as the owner
+    of a managed file: a managed file always belongs to a notebook project. A key with any other prefix is
+    not checked here.
+    """
+    if not key.startswith(RAGNART_KEY_PREFIX):
+        return
+    owning_id = key[len(RAGNART_KEY_PREFIX):].split("/", 1)[0]
+    if owning_id == GLOBAL_PROJECT_ID:
+        raise HTTPException(422, f"key {key!r}: a managed file may not belong to the reserved project {GLOBAL_PROJECT_ID!r}")
+    if project_id != owning_id:
+        raise HTTPException(422, f"key {key!r} names project {owning_id!r}, but the request names project {project_id!r}")
+    if _project_by_id(registry, owning_id) is None:
+        raise HTTPException(422, f"project {owning_id!r} does not exist in the registry")
 
 
 def _accepted(request: Request, source: dict, request_id: str) -> JSONResponse:
@@ -482,12 +520,13 @@ async def upsert_bytes(
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: only a filesystem "
                                  "source sends bytes; send its sessions with POST /v1/upsert/text")
     _check_key(source, key)
-    parsed_metadata = _parse_metadata_form(metadata)
+    parsed_metadata = _parse_metadata_form(metadata, key)
     parsed_modified_at = _checked_modified_at(modified_at)
 
     state = request.app.state
     checked_owner = _checked_owner(state.config, source, owner)
     checked_project_id = _checked_project_id(state.registry, project_id)
+    _check_ragnart_key(state.registry, key, checked_project_id)
     # From here on the canonical type is used: the one stored on the row and the one the size rule sees.
     file_type = _checked_file_type(state.config, file_type)
     size_cap = None
@@ -535,11 +574,12 @@ async def upsert_text(
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: send its files as bytes "
                                  "with POST /v1/upsert/bytes, not as text")
     _check_key(source, body.key)
-    _check_upsert_metadata(body.metadata)
+    _check_upsert_metadata(body.metadata, body.key)
     parsed_modified_at = _checked_modified_at(body.modified_at)
     state = request.app.state
     checked_owner = _checked_owner(state.config, source, body.owner)
     checked_project_id = _checked_project_id(state.registry, body.project_id)
+    _check_ragnart_key(state.registry, body.key, checked_project_id)
     request_id = state.registry.insert_intake(
         source["id"], "upsert", body.key, text=body.text, metadata=body.metadata,
         modified_at=parsed_modified_at,
@@ -631,15 +671,17 @@ async def request_status(
     return {field: row[field] for field in STATUS_FIELDS}
 
 
-def _scroll_source_points(client: Any, source_id: str) -> list[dict]:
+def _scroll_source_points(client: Any, source_id: str, project_id: str | None = None) -> list[dict]:
     """
     Return the payload of every point whose source_id is `source_id`, read from Qdrant page by page.
 
+    When project_id is given, only the points whose project_id is that value are read as well.
     Runs in a worker thread (asyncio.to_thread), because the Qdrant client is synchronous.
     """
-    scroll_filter = Filter(must=[
-        FieldCondition(key=FIELD_SOURCE_ID, match=MatchValue(value=source_id)),
-    ])
+    conditions = [FieldCondition(key=FIELD_SOURCE_ID, match=MatchValue(value=source_id))]
+    if project_id is not None:
+        conditions.append(FieldCondition(key=FIELD_PROJECT_ID, match=MatchValue(value=project_id)))
+    scroll_filter = Filter(must=conditions)
     payloads: list[dict] = []
     offset = None
     while True:
@@ -700,16 +742,20 @@ def group_points_by_key(payloads: list[dict]) -> list[dict]:
 @app.get("/v1/items")
 async def list_items(
     request: Request,
+    project_id: str | None = Query(default=None),
     source: dict = Depends(authenticated_source),
 ):
     """
     List this source's items, derived live from the Qdrant points whose source_id is this source.
 
+    With project_id, only the items of that project are listed (GET /v1/items?project_id=...). The commit
+    of a notebook and the removal of a project use it to find the managed items of one project.
+
     Only this source's points are read: the filter carries the authenticated source's id, never a
-    value from the request.
+    value from the request. The project_id is an extra condition on top of that, not a replacement.
     """
     client = _qdrant_client(request.app.state)
-    payloads = await asyncio.to_thread(_scroll_source_points, client, source["id"])
+    payloads = await asyncio.to_thread(_scroll_source_points, client, source["id"], project_id)
     return {"items": group_points_by_key(payloads)}
 
 
@@ -810,7 +856,9 @@ async def publish_project(
 
     Refused with 409 when the project id is already homed on another source (D21, checked first),
     or when project support is not built for the source. Refused with 422 when the id is the
-    reserved 'global', or when the owner does not pass _checked_owner. On success the registry matches the request.
+    reserved 'global', when the name contains '/' or ':' (design §14 D45), or when the owner does not pass
+    _checked_owner. Refused with 409 when the name is already held by a different project id: names are
+    unique case-insensitively (migration 4 of ragnart/registry.py). On success the registry matches the request.
     Re-publishing the same project from the same source updates it (upsert, idempotent).
     """
     if body.id == GLOBAL_PROJECT_ID:
@@ -822,6 +870,16 @@ async def publish_project(
         return _home_refusal(source, existing)
     if not _has_project_support(source["id"]):
         return _unsupported_refusal(source, body.id, body.name)
+    # A name names the project in scope terms (name:<name>), so it may not carry their separators.
+    if not project_name_is_valid(body.name):
+        raise HTTPException(422, f"project name {body.name!r} may not contain '/' or ':' (design §14 D45)")
+    # A name held by another project is refused: two projects may not share one name, in any letter case.
+    holder = registry.project_by_name(body.name)
+    if holder is not None and holder["id"] != body.id:
+        return _project_refusal(
+            source, body.id, body.name,
+            f"project name {body.name!r} is already held by project {holder['id']!r} (names are unique)",
+        )
     checked_owner = _checked_owner(request.app.state.config, source, body.owner)
 
     # The project row and its tags are written in turn. Both writes are idempotent, so a failure

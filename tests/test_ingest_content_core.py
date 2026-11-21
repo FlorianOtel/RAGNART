@@ -25,6 +25,7 @@ from ragnart.schema import (
     FIELD_CONTENT_HASH,
     FIELD_FILE_NAME,
     FIELD_FILE_TYPE,
+    FIELD_LABEL,
     FIELD_PIPELINE_VERSION,
     FIELD_PROJECT_ID,
     FIELD_SOURCE_ID,
@@ -437,3 +438,51 @@ class TestConnectorAndPerItemFields:
         with pytest.raises(ValueError, match="unknown connector"):
             _ingest(connector="ftp", source_id="MBP", key="/a.md", owner="florian",
                     spool_path=spool, file_type="md")
+
+
+# ---------------------------------------------------------------------------
+# Managed files (v0.4a): source_type from the key, and the label on every point
+# ---------------------------------------------------------------------------
+
+class TestManagedFileSourceTypeAndLabel:
+    def test_managed_collateral_key_is_stored_as_collateral(self, tmp_path):
+        spool = _spool(tmp_path, b"# Brochure\n\nA piece of collateral for the client.\n")
+
+        result, client = _ingest(source_id="nas", key="ragnart://proj-1/collateral/x.md", owner="florian",
+                                 spool_path=spool, file_type="md", project_id="proj-1")
+
+        assert result.status == "completed"
+        points = _points(client)
+        assert points
+        for point in points:
+            assert point.payload[FIELD_SOURCE_TYPE] == "collateral"
+
+    def test_managed_resource_key_is_stored_as_file(self, tmp_path):
+        spool = _spool(tmp_path, b"# Notes\n\nA resource the notebook was given.\n")
+
+        _, client = _ingest(source_id="nas", key="ragnart://proj-1/resources/x.md", owner="florian",
+                            spool_path=spool, file_type="md", project_id="proj-1")
+
+        assert {p.payload[FIELD_SOURCE_TYPE] for p in _points(client)} == {"file"}
+
+    def test_plain_path_is_stored_as_file(self, tmp_path):
+        """A plain NAS path is 'file' even when a folder named collateral is in its path."""
+        spool = _spool(tmp_path, b"# Notes\n\nAn ordinary NAS note.\n")
+
+        _, client = _ingest(source_id="nas", key="/mnt/nfs/Florian/collateral/x.md", owner="florian",
+                            spool_path=spool, file_type="md")
+
+        assert {p.payload[FIELD_SOURCE_TYPE] for p in _points(client)} == {"file"}
+
+    def test_label_passed_as_chat_meta_lands_unchanged_on_every_point(self, tmp_path):
+        """The label reaches the payload through chat_fields, with no payload-building code of its own."""
+        spool = _spool(tmp_path, b"# Notes\n\nA resource with a label. " * 20)
+
+        _, client = _ingest(source_id="nas", key="ragnart://proj-1/resources/Resource-3.md", owner="florian",
+                            spool_path=spool, file_type="md", project_id="proj-1",
+                            chat_meta={"label": "Resource-3"})
+
+        points = _points(client)
+        assert points
+        for point in points:
+            assert point.payload[FIELD_LABEL] == "Resource-3"

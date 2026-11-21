@@ -2,11 +2,11 @@
 Tests for the hub-registry schema in ragnart/registry.py: migration 1, the seeds and the open modes.
 
 Covers:
-  - a fresh registry reaching user_version 3 with the six tables;
+  - a fresh registry reaching user_version 4 with the six tables;
   - the three seeded sources (secret_hash NULL, kind 'hub') and the reserved 'global' project row;
   - migration 2 on a registry at version 1: the rename, the new columns, the hub kinds, the
     case-insensitive unique index, and the same schema as a fresh registry;
-  - no unique index on projects.name (v0.4 adds it);
+  - migration 4: a unique index on projects.name, case-insensitive, and its refusal on existing duplicates;
   - the project_references kind CHECK;
   - re-opening a migrated registry (idempotent);
   - read-only opens: a missing file is never created, and a write raises.
@@ -25,7 +25,7 @@ from ragnart.registry import RegistryDB
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
 # The schema version that the newest registry migration produces.
-LATEST_VERSION = 3
+LATEST_VERSION = 4
 
 # The six tables: five from migration 1, plus intake from migration 2.
 TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake"}
@@ -182,15 +182,71 @@ def test_global_project_row_is_seeded_as_the_state_db_seeds_it(tmp_path) -> None
         db.close()
 
 
-def test_projects_has_no_unique_index_on_name(tmp_path) -> None:
-    """Name uniqueness is a v0.4 rule. Only the primary key may be a unique index on projects."""
+def _open_at_version_three(path: str, monkeypatch) -> None:
+    """
+    Create a registry at user_version 3: open it with migrations 1 to 3 only, then close it.
+
+    As _open_at_version_one, the patch is in force only for that open.
+    """
+    with monkeypatch.context() as patch:
+        patch.setattr(registry_module, "_MIGRATIONS", registry_module._MIGRATIONS[:3])
+        RegistryDB(path).close()
+
+
+def test_migration_four_makes_project_names_unique_case_insensitively(tmp_path) -> None:
+    """Migration 4 adds a unique index on projects(name COLLATE NOCASE): a case-only duplicate name is refused."""
     db = RegistryDB(str(tmp_path / "hub_registry.db"))
     try:
-        indexes = db._conn.execute("PRAGMA index_list(projects)").fetchall()
-        # origin 'pk' is the primary-key index on id; anything else would be a CREATE INDEX.
-        assert all(row["origin"] == "pk" for row in indexes)
+        index_rows = db._conn.execute("PRAGMA index_list(projects)").fetchall()
+        unique = {row["name"]: row["unique"] for row in index_rows}
+        assert unique["idx_projects_name_nocase"] == 1
+
+        db.upsert_project("pid-a", "/nas/a", "ACME", "tester", SOURCE_ID_NAS)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.upsert_project("pid-b", "/nas/b", "acme", "tester", SOURCE_ID_NAS)
     finally:
         db.close()
+
+
+def test_migration_four_does_not_compare_null_names(tmp_path) -> None:
+    """Two projects with no name do not clash: SQLite treats NULLs as distinct in a unique index."""
+    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    try:
+        db.upsert_project("pid-a", "/nas/a", None, "tester", SOURCE_ID_NAS)
+        db.upsert_project("pid-b", "/nas/b", None, "tester", SOURCE_ID_NAS)
+        assert {"pid-a", "pid-b"} <= {p["id"] for p in db.list_projects()}
+    finally:
+        db.close()
+
+
+def test_migration_four_on_duplicate_names_refuses_to_open_and_stays_at_version_three(tmp_path, monkeypatch) -> None:
+    """
+    A version-3 registry that already holds two projects whose names differ only in case cannot take migration 4.
+
+    The CREATE UNIQUE INDEX raises sqlite3.IntegrityError, which the migration loop does not swallow, so opening
+    the registry raises. user_version stays at 3 and no index is made. Nothing is changed silently: the operator
+    must rename one of the two projects before the registry opens again. This is the documented behaviour.
+    """
+    path = str(tmp_path / "old" / "hub_registry.db")
+    _open_at_version_three(path, monkeypatch)
+    raw = sqlite3.connect(path)
+    try:
+        raw.execute("INSERT INTO projects (id, path, name, owner, home_source_id) VALUES ('pid-a', '/nas/a', 'ACME', 'o', 'nas')")
+        raw.execute("INSERT INTO projects (id, path, name, owner, home_source_id) VALUES ('pid-b', '/nas/b', 'acme', 'o', 'nas')")
+        raw.commit()
+    finally:
+        raw.close()
+
+    with pytest.raises(sqlite3.IntegrityError):
+        RegistryDB(path)
+
+    check = sqlite3.connect(path)
+    try:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 3
+        indexes = {row[1] for row in check.execute("PRAGMA index_list(projects)")}
+        assert "idx_projects_name_nocase" not in indexes
+    finally:
+        check.close()
 
 
 def test_project_references_kind_is_checked(tmp_path) -> None:

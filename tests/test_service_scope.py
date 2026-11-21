@@ -135,13 +135,46 @@ def test_source_that_cannot_hold_projects_returns_422(seeded, served):
     assert served.calls == []
 
 
-def test_name_scope_returns_422(seeded, served):
+def test_name_scope_resolves_to_the_named_project(seeded, served):
     with TestClient(service.app) as client:
-        response = client.get("/v1/search", params={"q": "hello", "scope": "name:RAGNART"})
+        response = client.get("/v1/search", params={"q": "hello", "scope": "name:ragnart"})
+
+    assert response.status_code == 200
+    assert response.json()["scope"]["projects"] == [
+        {"id": "proj-ragnart", "path": RAGNART_PATH, "name": "RAGNART", "source_id": SOURCE_ID_NAS},
+    ]
+    assert _filter_project_ids(served.calls[0]) == ["proj-ragnart"]
+
+
+def test_unknown_name_scope_returns_422(seeded, served):
+    with TestClient(service.app) as client:
+        response = client.get("/v1/search", params={"q": "hello", "scope": "name:NoSuchProject"})
 
     assert response.status_code == 422
-    assert response.json() == {"detail": "name: terms are not supported yet"}
+    assert response.json() == {"detail": "name:NoSuchProject: no ragnart project has this name"}
     assert served.calls == []
+
+
+def test_search_passes_the_request_user_as_the_principal(seeded, served, monkeypatch):
+    """
+    The handler hands the request's own `user` to resolve_scope as the principal (design D46, P5).
+    The real resolve_scope still runs, so the search itself is unchanged; only the argument is recorded.
+    """
+    principals: list = []
+    real_resolve_scope = service.resolve_scope
+
+    def recording_resolve_scope(scope_terms, registry_db, principal=None):
+        principals.append(principal)
+        return real_resolve_scope(scope_terms, registry_db, principal)
+
+    monkeypatch.setattr(service, "resolve_scope", recording_resolve_scope)
+    with TestClient(service.app) as client:
+        with_user = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "florian"})
+        without_user = client.get("/v1/search", params={"q": "hello", "scope": "all"})
+
+    assert with_user.status_code == 200
+    assert without_user.status_code == 200
+    assert principals == ["florian", None]
 
 
 def test_search_echoes_resolved_projects(seeded, served):

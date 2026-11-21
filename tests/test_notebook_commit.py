@@ -1,0 +1,533 @@
+"""
+Tests for ragnart/notebook.py commit (C.6): the managed files submitted to the hub, the outcome of each, the
+deletions, and the guards (R1, R2, R13, R14, the publish refusal and the commit lock).
+
+The hub is a FakeHub that implements the HubClient methods commit uses. It keeps what the hub would list (`held`),
+answers each request with a verdict the test chooses, and never waits for real. No live hub is contacted.
+"""
+
+from __future__ import annotations
+
+import copy
+import multiprocessing
+import shutil
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+import ragnart.notebook as notebook_module
+from ragnart.endpoint_client import HubError
+from ragnart.hashing import hash_file
+from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
+from ragnart.notebook import NotebookError, acquire_commit_lock, commit, commit_lock_path, init, read_index
+from ragnart.projects import parse_project_toml
+
+PROJECT_NAME = "ACME-Q2"
+
+
+class FakeHub:
+    """
+    Stands in for HubClient. The hub 'holds' an item once its request completes, and lists only held items.
+
+    verdicts maps a key to what its next request(s) answer: 'completed' (the default), 'ignored' (refused at
+    admission), 'failed', or 'timeout' (the wait raises TimeoutError). during_wait, when set, is called at the start
+    of every wait(), so a test can change the folder while a commit is running.
+    """
+
+    def __init__(self) -> None:
+        self.publish_answer: dict = {"published": True}
+        self.publishes: list[dict] = []
+        self.upserts: list[dict] = []
+        self.deletes: list[str] = []
+        self.held: dict[str, str] = {}
+        self.verdicts: dict[str, str] = {}
+        self.upload_error: Exception | None = None
+        self.delete_error: Exception | None = None
+        self.during_wait = None
+        self._requests: dict[str, tuple[str, str]] = {}
+
+    def publish_project(self, project_id, name, path=None, *, owner=None, tags=None):
+        self.publishes.append({"id": project_id, "name": name, "path": path, "owner": owner, "tags": tags})
+        return self.publish_answer
+
+    def upsert_bytes(
+        self, path, key, file_type, modified_at=None, *, owner=None, tag=None, project_id=None, metadata=None,
+    ):
+        if self.upload_error is not None:
+            raise self.upload_error
+        _size, digest = hash_file(path)
+        self.upserts.append({
+            "key": key,
+            "file_type": file_type,
+            "modified_at": modified_at,
+            "owner": owner,
+            "project_id": project_id,
+            "metadata": metadata,
+            "content_hash": digest,
+        })
+        request_id = f"req-{len(self._requests) + 1}"
+        self._requests[request_id] = (key, digest)
+        return {"request_id": request_id, "status": "received"}
+
+    def wait(self, request_id, timeout_seconds=90, poll_interval_seconds=2.0):
+        if self.during_wait is not None:
+            self.during_wait()
+        key, digest = self._requests[request_id]
+        verdict = self.verdicts.get(key, "completed")
+        if verdict == "timeout":
+            raise TimeoutError(f"request {request_id} is still received after {timeout_seconds:g} s")
+        if verdict == "completed":
+            self.held[key] = digest
+            return {"status": "completed", "content_hash": digest, "admission_reason": None, "error": None}
+        self.held.pop(key, None)
+        if verdict == "ignored":
+            return {"status": "ignored", "content_hash": None, "admission_reason": "file is too large", "error": None}
+        return {"status": "failed", "content_hash": None, "admission_reason": None, "error": "the chunker crashed"}
+
+    def items(self, project_id=None):
+        prefix = f"ragnart://{project_id}/"
+        return [
+            {"key": key, "content_hash": digest, "chunk_count": 1}
+            for key, digest in self.held.items()
+            if key.startswith(prefix)
+        ]
+
+    def delete(self, key):
+        if self.delete_error is not None:
+            raise self.delete_error
+        self.deletes.append(key)
+        self.held.pop(key, None)
+        return {"request_id": "req-delete", "status": "received"}
+
+
+@dataclass
+class Notebook:
+    """A freshly initialised notebook, the config that commit reads, and the fake hub it talks to."""
+
+    root: Path
+    config: dict
+    hub: FakeHub
+
+
+def _config(crawl: Path, secret: Path) -> dict:
+    """A ragnart.yaml dict: one shared nas crawl root owned by 'florian', and the nas secret file of this host."""
+    return {
+        "shared": {"owner": "florian", "nfs_roots": [str(crawl)]},
+        "rag": {"nas_ingest": {"secrets": {"nas": str(secret)}}},
+    }
+
+
+@pytest.fixture
+def nb(tmp_path, monkeypatch) -> Notebook:
+    """An initialised notebook on the ingestion host, with no ragnart run wrapper in the environment."""
+    monkeypatch.delenv(ENV_HOLDERS, raising=False)
+    crawl = tmp_path / "crawl"
+    crawl.mkdir()
+    secret = tmp_path / "nas.secret"
+    secret.write_text("not-a-real-secret", encoding="utf-8")
+    config = _config(crawl, secret)
+    hub = FakeHub()
+    init(PROJECT_NAME, crawl, hub, config)
+    hub.publishes.clear()
+    return Notebook(root=crawl / PROJECT_NAME, config=config, hub=hub)
+
+
+def write(path: Path, text: str) -> None:
+    """Write a text file, making its folder first."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def project_id(root: Path) -> str:
+    """The id of the notebook, read from its marker."""
+    return parse_project_toml(str(root / ".ragnart" / "project.toml"))["id"]
+
+
+def key_of(root: Path, rel: str) -> str:
+    """The hub key of a managed file: ragnart://<id>/<rel>."""
+    return f"ragnart://{project_id(root)}/{rel}"
+
+
+def items_by_path(root: Path) -> dict[str, dict]:
+    """The index items of the notebook, keyed by relative path."""
+    return {item["path"]: item for item in read_index(root)["items"]}
+
+
+def _holder_child(project_root: str, ready) -> None:
+    """Child process body: take the notebook's commit lock, announce it, and keep holding it until terminated."""
+    acquire_commit_lock(project_root)
+    ready.set()
+    time.sleep(60)
+
+
+# ---------------------------------------------------------------------------
+# New, unchanged and changed files
+# ---------------------------------------------------------------------------
+
+def test_a_new_resource_is_indexed_with_a_fresh_label_key_and_metadata(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert len(nb.hub.upserts) == 1
+    upsert = nb.hub.upserts[0]
+    assert upsert["key"] == key_of(nb.root, "resources/notes.md")
+    assert upsert["file_type"] == "md"
+    assert upsert["owner"] == "florian"
+    assert upsert["project_id"] == project_id(nb.root)
+    assert upsert["metadata"] == {"label": "Resource-1"}
+    assert upsert["modified_at"].endswith("+00:00")
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert item["label"] == "Resource-1"
+    assert item["outcome"] == "indexed"
+    assert item["key"] == upsert["key"]
+    assert result["counts"]["indexed"] == 1
+
+
+def test_a_collateral_file_gets_a_collateral_label(nb):
+    write(nb.root / "collateral" / "brief.md", "brief")
+
+    commit(nb.root, nb.hub, nb.config)
+
+    assert nb.hub.upserts[0]["metadata"] == {"label": "Collateral-1"}
+    assert items_by_path(nb.root)["collateral/brief.md"]["label"] == "Collateral-1"
+
+
+def test_an_unchanged_file_is_not_submitted_again(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    commit(nb.root, nb.hub, nb.config)
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert len(nb.hub.upserts) == 1
+    assert result["unchanged"] == 1
+    assert result["files"] == []
+
+
+def test_a_changed_file_is_resubmitted_under_its_existing_label(nb):
+    path = nb.root / "resources" / "notes.md"
+    write(path, "hello")
+    commit(nb.root, nb.hub, nb.config)
+    first_hash = items_by_path(nb.root)["resources/notes.md"]["content_hash"]
+
+    write(path, "hello, changed")
+    commit(nb.root, nb.hub, nb.config)
+
+    assert len(nb.hub.upserts) == 2
+    assert nb.hub.upserts[1]["metadata"] == {"label": "Resource-1"}
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert item["label"] == "Resource-1"
+    assert item["outcome"] == "indexed"
+    assert item["content_hash"] != first_hash
+
+
+def test_all_uploads_are_submitted_before_the_first_wait(nb):
+    # Submit all, then wait on each (so the hub works on the files in parallel): both uploads exist at each wait.
+    write(nb.root / "resources" / "a.md", "a")
+    write(nb.root / "resources" / "b.md", "b")
+    uploads_seen_by_each_wait: list[int] = []
+    nb.hub.during_wait = lambda: uploads_seen_by_each_wait.append(len(nb.hub.upserts))
+
+    commit(nb.root, nb.hub, nb.config)
+
+    assert uploads_seen_by_each_wait == [2, 2]
+
+
+def test_the_index_and_the_hub_agree_on_the_key_and_the_hash(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+
+    commit(nb.root, nb.hub, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert item["content_hash"] == nb.hub.upserts[0]["content_hash"]
+    assert nb.hub.held[item["key"]] == item["content_hash"]
+
+
+# ---------------------------------------------------------------------------
+# Outcomes (C3)
+# ---------------------------------------------------------------------------
+
+def test_a_refused_file_is_recorded_with_its_reason_and_not_resubmitted_while_unchanged(nb):
+    path = nb.root / "resources" / "big.md"
+    write(path, "too big")
+    nb.hub.verdicts[key_of(nb.root, "resources/big.md")] = "ignored"
+    commit(nb.root, nb.hub, nb.config)
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    item = items_by_path(nb.root)["resources/big.md"]
+    assert item["outcome"] == "refused"
+    assert item["reason"] == "file is too large"
+    assert len(nb.hub.upserts) == 1
+    assert result["unchanged"] == 1
+
+
+def test_a_refused_file_is_resubmitted_once_its_content_changes(nb):
+    path = nb.root / "resources" / "big.md"
+    write(path, "too big")
+    nb.hub.verdicts[key_of(nb.root, "resources/big.md")] = "ignored"
+    commit(nb.root, nb.hub, nb.config)
+
+    write(path, "smaller now")
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert len(nb.hub.upserts) == 2
+    assert result["counts"]["refused"] == 1
+    assert items_by_path(nb.root)["resources/big.md"]["label"] == "Resource-1"
+
+
+def test_a_failed_request_is_recorded_with_its_error_and_retried_next_run(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    nb.hub.verdicts[key_of(nb.root, "resources/notes.md")] = "failed"
+
+    first = commit(nb.root, nb.hub, nb.config)
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert item["outcome"] == "failed"
+    assert item["reason"] == "the chunker crashed"
+    assert first["counts"]["failed"] == 1
+
+    nb.hub.verdicts.clear()
+    commit(nb.root, nb.hub, nb.config)
+
+    assert len(nb.hub.upserts) == 2
+    assert items_by_path(nb.root)["resources/notes.md"]["outcome"] == "indexed"
+
+
+def test_an_upload_the_hub_refuses_as_a_request_is_recorded_as_failed(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    nb.hub.upload_error = HubError(422, "file type not accepted")
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert item["outcome"] == "failed"
+    assert "file type not accepted" in item["reason"]
+    assert result["counts"]["failed"] == 1
+
+
+def test_a_wait_that_times_out_leaves_the_item_pending(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    nb.hub.verdicts[key_of(nb.root, "resources/notes.md")] = "timeout"
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert item["outcome"] == "pending"
+    assert "still received" in item["reason"]
+    assert result["counts"]["pending"] == 1
+
+
+# ---------------------------------------------------------------------------
+# The hub's copy (a file the index says is indexed but the hub lacks)
+# ---------------------------------------------------------------------------
+
+def test_a_file_the_hub_lacks_is_resubmitted_under_its_label(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    commit(nb.root, nb.hub, nb.config)
+    del nb.hub.held[key_of(nb.root, "resources/notes.md")]
+
+    commit(nb.root, nb.hub, nb.config)
+
+    assert len(nb.hub.upserts) == 2
+    assert nb.hub.upserts[1]["metadata"] == {"label": "Resource-1"}
+    assert key_of(nb.root, "resources/notes.md") in nb.hub.held
+
+
+# ---------------------------------------------------------------------------
+# Deletions (R13 and the removal rule)
+# ---------------------------------------------------------------------------
+
+def test_a_deleted_file_has_its_item_deleted_and_its_index_item_removed(nb):
+    path = nb.root / "resources" / "notes.md"
+    write(path, "hello")
+    commit(nb.root, nb.hub, nb.config)
+    path.unlink()
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert nb.hub.deletes == [key_of(nb.root, "resources/notes.md")]
+    assert "resources/notes.md" not in items_by_path(nb.root)
+    assert result["deleted"] == ["resources/notes.md"]
+
+
+def test_a_label_of_a_deleted_file_is_never_given_to_a_later_file(nb):
+    gone = nb.root / "resources" / "gone.md"
+    write(gone, "gone")
+    commit(nb.root, nb.hub, nb.config)
+    gone.unlink()
+    commit(nb.root, nb.hub, nb.config)
+
+    write(nb.root / "resources" / "new.md", "new")
+    commit(nb.root, nb.hub, nb.config)
+
+    assert items_by_path(nb.root)["resources/new.md"]["label"] == "Resource-2"
+
+
+def test_a_managed_hub_key_with_no_file_is_deleted_too(nb):
+    # An item the index never recorded (a copy the hub holds from an earlier, lost index) is still removed.
+    nb.hub.held[key_of(nb.root, "resources/ghost.md")] = "abc"
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert nb.hub.deletes == [key_of(nb.root, "resources/ghost.md")]
+    assert result["deleted"] == ["resources/ghost.md"]
+
+
+def test_a_failed_delete_keeps_the_index_item_for_the_next_run(nb):
+    path = nb.root / "resources" / "notes.md"
+    write(path, "hello")
+    commit(nb.root, nb.hub, nb.config)
+    path.unlink()
+    nb.hub.delete_error = HubError(503, "busy")
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert result["delete_failed"] and result["delete_failed"][0]["path"] == "resources/notes.md"
+    assert "resources/notes.md" in items_by_path(nb.root)
+
+
+def test_a_marker_that_names_another_id_during_the_commit_skips_the_deletions(nb):
+    keep = nb.root / "resources" / "keep.md"
+    gone = nb.root / "resources" / "gone.md"
+    write(keep, "keep")
+    write(gone, "gone")
+    commit(nb.root, nb.hub, nb.config)
+    gone.unlink()
+    write(keep, "keep, changed")  # a submission, so the hub's wait runs while the folder is being changed
+
+    original_id = project_id(nb.root)
+
+    def replace_marker():
+        marker = nb.root / ".ragnart" / "project.toml"
+        marker.write_text(marker.read_text(encoding="utf-8").replace(original_id, "other-id"), encoding="utf-8")
+
+    nb.hub.during_wait = replace_marker
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert nb.hub.deletes == []
+    assert "now names id other-id" in result["deletion_skipped"]
+    assert "resources/gone.md" in items_by_path(nb.root)
+
+
+def test_a_missing_managed_folder_skips_the_deletions(nb):
+    write(nb.root / "collateral" / "brief.md", "brief")
+    commit(nb.root, nb.hub, nb.config)
+    shutil.rmtree(nb.root / "collateral")
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert nb.hub.deletes == []
+    assert "collateral/ is missing" in result["deletion_skipped"]
+    assert "collateral/brief.md" in items_by_path(nb.root)
+
+
+# ---------------------------------------------------------------------------
+# R1, the folder contents, and the publish and host guards
+# ---------------------------------------------------------------------------
+
+def test_a_file_that_changes_while_it_is_hashed_is_skipped(nb, monkeypatch):
+    path = nb.root / "resources" / "notes.md"
+    write(path, "first")
+    real_hash_file = notebook_module.hash_file
+
+    def hash_then_edit(file_path):
+        answer = real_hash_file(file_path)
+        Path(file_path).write_text("second, and longer", encoding="utf-8")
+        return answer
+
+    monkeypatch.setattr(notebook_module, "hash_file", hash_then_edit)
+
+    result = commit(nb.root, nb.hub, nb.config)
+
+    assert result["skipped"] == ["resources/notes.md"]
+    assert nb.hub.upserts == []
+    assert items_by_path(nb.root) == {}
+
+
+def test_a_temporary_copy_of_an_add_is_not_indexed(nb):
+    write(nb.root / "resources" / ".ragnart-tmp-9f2c", "half copied")
+    write(nb.root / "resources" / "real.md", "real")
+
+    commit(nb.root, nb.hub, nb.config)
+
+    assert [upsert["key"] for upsert in nb.hub.upserts] == [key_of(nb.root, "resources/real.md")]
+    assert list(items_by_path(nb.root)) == ["resources/real.md"]
+
+
+def test_a_file_a_default_exclusion_would_skip_is_still_a_member(nb):
+    write(nb.root / "resources" / "~$test.md", "office lock file name")
+
+    commit(nb.root, nb.hub, nb.config)
+
+    assert items_by_path(nb.root)["resources/~$test.md"]["outcome"] == "indexed"
+
+
+def test_inbox_files_are_never_submitted(nb):
+    write(nb.root / "inbox" / "draft.md", "draft")
+    write(nb.root / "notes-at-the-top.md", "top level")
+
+    commit(nb.root, nb.hub, nb.config)
+
+    assert nb.hub.upserts == []
+
+
+def test_a_publish_refused_for_the_name_aborts_before_any_submission(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    nb.hub.publish_answer = {"refused": True, "reason": "the name is held by another project"}
+
+    with pytest.raises(NotebookError, match="the name is held by another project"):
+        commit(nb.root, nb.hub, nb.config)
+
+    assert len(nb.hub.publishes) == 1
+    assert nb.hub.upserts == []
+
+
+def test_every_commit_publishes_the_project_record(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+
+    commit(nb.root, nb.hub, nb.config)
+
+    assert nb.hub.publishes == [{
+        "id": project_id(nb.root),
+        "name": PROJECT_NAME,
+        "path": str(nb.root),
+        "owner": "florian",
+        "tags": {},
+    }]
+
+
+def test_a_host_without_the_nas_secret_refuses_the_commit(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    config = copy.deepcopy(nb.config)
+    config["rag"]["nas_ingest"]["secrets"]["nas"] = str(nb.root / "no-such-secret")
+
+    with pytest.raises(NotebookError, match="not the ingestion host"):
+        commit(nb.root, nb.hub, config)
+
+    assert nb.hub.publishes == []
+    assert nb.hub.upserts == []
+    assert not Path(commit_lock_path(nb.root)).exists()
+
+
+def test_a_commit_that_finds_the_lock_held_exits_75_before_anything_is_sent(nb, capsys):
+    write(nb.root / "resources" / "notes.md", "hello")
+    ctx = multiprocessing.get_context("fork")
+    ready = ctx.Event()
+    holder = ctx.Process(target=_holder_child, args=(str(nb.root), ready))
+    holder.start()
+    try:
+        assert ready.wait(timeout=10), "holder child did not take the commit lock in time"
+
+        with pytest.raises(SystemExit) as refused:
+            commit(nb.root, nb.hub, nb.config)
+
+        assert refused.value.code == EXIT_LOCK_HELD
+        assert f"pid {holder.pid} on " in capsys.readouterr().err
+        assert nb.hub.publishes == []
+        assert nb.hub.upserts == []
+    finally:
+        holder.terminate()
+        holder.join(timeout=10)

@@ -15,12 +15,18 @@ header of each request. It is never logged, and it is not part of repr() or of a
 
 from __future__ import annotations
 
+import json
+import time
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+# The statuses after which a request will not change again. `wait()` stops polling on any of them.
+# Anything else ('received', 'processing') means the hub has not finished with the request yet.
+TERMINAL_STATUSES = ("completed", "ignored", "failed")
 
 
 class HubError(Exception):
@@ -158,6 +164,7 @@ class HubClient:
         owner: str | None = None,
         tag: str | None = None,
         project_id: str | None = None,
+        metadata: dict | None = None,
     ) -> dict:
         """
         Submit one local file's bytes as an upsert.
@@ -167,10 +174,16 @@ class HubClient:
         modified_at, when given, must be an ISO-8601 string with a UTC offset.
         owner, tag and project_id are optional and sent only when given: owner only to a source with
         no fixed owner (the API refuses it otherwise), project_id must name a registry project or 'global'.
+        metadata, when given, is sent as the 'metadata' form field, JSON-encoded, as upsert_text sends it
+        in its JSON body. For a ragnart:// key the API accepts the 'label' field only (a notebook item's
+        reference label); any other field is refused with 422.
         """
         data = {"key": key, "file_type": file_type}
         if modified_at is not None:
             data["modified_at"] = modified_at
+        if metadata is not None:
+            # A multipart form carries strings only, so the metadata object travels as its JSON text.
+            data["metadata"] = json.dumps(metadata)
         data.update(_item_fields(owner, tag, project_id))
         with open(path, "rb") as stream:
             response = self._send(
@@ -269,9 +282,38 @@ class HubClient:
         """Return how far one request has got, with its admission result and error when it has them."""
         return _json_or_raise(self._send("GET", f"/v1/status/{quote(request_id, safe='')}"))
 
-    def items(self) -> list[dict]:
-        """Return this source's items as the hub sees them: key, chunk_count, content_hash, pipeline_version."""
-        return _json_or_raise(self._send("GET", "/v1/items"))["items"]
+    def wait(self, request_id: str, timeout_seconds: float = 90, poll_interval_seconds: float = 2.0) -> dict:
+        """
+        Poll one request's status until it reaches a terminal status, and return that status dict.
+
+        The terminal statuses are 'completed', 'ignored' (refused at admission, with admission_reason) and
+        'failed' (with error). The status is read at once, then again every poll_interval_seconds, until
+        it is terminal or timeout_seconds have passed since the first read. A request still not terminal
+        then raises TimeoutError, naming the request and its last status. The hub's own answer for a
+        status read (HubError) is not caught here.
+
+        `add` and `commit` use this to wait on each item they submitted; no other caller is expected.
+        """
+        start = time.monotonic()
+        while True:
+            answer = self.status(request_id)
+            if answer["status"] in TERMINAL_STATUSES:
+                return answer
+            if time.monotonic() - start >= timeout_seconds:
+                raise TimeoutError(
+                    f"request {request_id} is still {answer['status']} after {timeout_seconds:g} s"
+                )
+            time.sleep(poll_interval_seconds)
+
+    def items(self, project_id: str | None = None) -> list[dict]:
+        """
+        Return this source's items as the hub sees them: key, chunk_count, content_hash, pipeline_version.
+
+        project_id, when given, narrows the listing to the items of that project (GET /v1/items?project_id=...).
+        Without it, every item of the source is listed. The query parameter is sent only when given.
+        """
+        params = {} if project_id is None else {"project_id": project_id}
+        return _json_or_raise(self._send("GET", "/v1/items", params=params))["items"]
 
     def info(self) -> dict:
         """Return the pipeline version, the accepted file types and the admission limits."""

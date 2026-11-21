@@ -206,11 +206,85 @@ def test_path_term_only_matches_projects_homed_in_its_source(tmp_path):
         resolve_scope([_nas("/mnt/nfs/x/elsewhere")], registry_db)
 
 
-def test_name_term_is_refused_until_v04(tmp_path):
+# ----------------------------------------------------------------------
+# name (design §8.8): resolved through the registry's project names, never the global row
+
+def test_name_term_selects_the_project_with_that_name(tmp_path):
     registry_db = _new_db(tmp_path)
 
-    with pytest.raises(ScopeError, match="name: terms are not supported yet"):
-        resolve_scope(["name:RAGNART"], registry_db)
+    query_filter, echo = resolve_scope(["name:Root"], registry_db)
+
+    assert _filter_ids(query_filter) == ["p-root"]
+    assert echo == {
+        "all": False,
+        "global": False,
+        "projects": [{"id": "p-root", "path": ROOT_PATH, "name": "Root", "source_id": SOURCE_ID_NAS}],
+    }
+
+
+@pytest.mark.parametrize("term", ["name:root", "name:ROOT", "name:rOoT"])
+def test_name_term_is_case_insensitive(tmp_path, term):
+    registry_db = _new_db(tmp_path)
+
+    query_filter, echo = resolve_scope([term], registry_db)
+
+    assert _filter_ids(query_filter) == ["p-root"]
+    assert _selected_ids(echo) == {"p-root"}
+
+
+def test_name_term_unions_with_other_terms(tmp_path):
+    registry_db = _new_db(tmp_path)
+
+    query_filter, echo = resolve_scope([_nas(ROOT_PATH), "name:Other"], registry_db)
+
+    assert sorted(_filter_ids(query_filter)) == ["p-other", "p-root"]
+    assert _selected_ids(echo) == {"p-root", "p-other"}
+
+
+def test_unknown_name_raises_scope_error(tmp_path):
+    registry_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="no ragnart project has this name"):
+        resolve_scope(["name:Nowhere"], registry_db)
+
+
+@pytest.mark.parametrize("term", ["name:Global", "name:global"])
+def test_name_term_never_selects_the_global_row(tmp_path, term):
+    # The reserved 'global' row is named 'Global' in the registry, but it is never a selection.
+    registry_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="no ragnart project has this name"):
+        resolve_scope([term], registry_db)
+
+
+@pytest.mark.parametrize("bad_term", ["name:", "name:   "])
+def test_empty_name_term_raises(tmp_path, bad_term):
+    registry_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="non-empty name"):
+        resolve_scope([bad_term], registry_db)
+
+
+# ----------------------------------------------------------------------
+# principal (design D46, P5): accepted by every caller, enforced by nothing yet
+
+def test_principal_is_accepted_and_does_not_change_the_result(tmp_path):
+    registry_db = _new_db(tmp_path)
+
+    without = resolve_scope(["tag:kind=customer"], registry_db)
+    with_principal = resolve_scope(["tag:kind=customer"], registry_db, principal="florian")
+
+    assert sorted(_filter_ids(with_principal[0])) == sorted(_filter_ids(without[0]))
+    assert with_principal[1] == without[1]
+
+
+def test_principal_with_all_still_returns_no_filter(tmp_path):
+    registry_db = _new_db(tmp_path)
+
+    query_filter, echo = resolve_scope(["all"], registry_db, principal="someone-else")
+
+    assert query_filter is None
+    assert echo["all"] is True
 
 
 # ----------------------------------------------------------------------

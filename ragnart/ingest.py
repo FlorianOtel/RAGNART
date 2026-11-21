@@ -83,6 +83,7 @@ from .schema import (
     FIELD_TEXT,
     GLOBAL_PROJECT_ID,
     PIPELINE_VERSION_P1,
+    RAGNART_KEY_PREFIX,
     SPARSE_VECTOR_NAME,
 )
 from .textquality import GATE_THRESHOLD, printable_ratio, sniff_binary_text
@@ -617,6 +618,22 @@ _CONNECTOR_CLAUDE_CODE = "claude_code"
 _CONNECTOR_OPENCODE = "opencode"
 
 
+def _filesystem_source_type(key: str) -> str:
+    """
+    The source_type of a filesystem item: 'collateral' for a managed piece of collateral, otherwise 'file'.
+
+    A managed key is 'ragnart://<project id>/<relative path>' (docs/RAGNART-design.md §7.3). When the path after
+    the project id starts with 'collateral/', the item is collateral. Every other key, including a managed file
+    under resources/ and every plain NAS path, is an ordinary 'file'.
+    """
+    if key.startswith(RAGNART_KEY_PREFIX):
+        # Split once: the project id, then the path inside the project.
+        parts = key[len(RAGNART_KEY_PREFIX):].split("/", 1)
+        if len(parts) == 2 and parts[1].startswith("collateral/"):
+            return "collateral"
+    return "file"
+
+
 async def ingest_content(
     *,
     source_id: str,
@@ -639,8 +656,9 @@ async def ingest_content(
 
     The connector of the source says what the item is, and which content form it takes:
       filesystem  spool_path + file_type: uploaded bytes. The file type is the one the request
-                  declared. The item is stored with source_type 'file' and that file_type. Its
-                  content hash is the MD5 of the bytes, the same hash the NAS side computes for a file.
+                  declared. The item is stored with source_type 'file' and that file_type, or with
+                  source_type 'collateral' when its key is a managed collateral key (_filesystem_source_type).
+                  Its content hash is the MD5 of the bytes, the same hash the NAS side computes for a file.
       claude_code text: a Claude Code session rendered by the sender. Not parsed. Stored with
                   source_type 'claude_session' and file_type 'claude_chat'. Its content hash is the
                   MD5 of the text as UTF-8 (B1 behaviour, unchanged).
@@ -707,7 +725,7 @@ async def ingest_content(
     if connector == _CONNECTOR_FILESYSTEM:
         raw_file_type = _declared_file_type(file_type)
         stored_file_type = raw_file_type
-        source_type = "file"
+        source_type = _filesystem_source_type(key)
     elif connector == _CONNECTOR_OPENCODE:
         raw_file_type = None
         stored_file_type = "opencode"

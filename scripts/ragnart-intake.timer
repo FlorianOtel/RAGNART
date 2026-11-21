@@ -1,9 +1,9 @@
 [Unit]
-Description=RAGNART intake worker — every 10 minutes
+Description=RAGNART intake worker — every minute
 
 [Timer]
-# Every 10 minutes, on the hour and at :10, :20, ... (endpoint requests wait at most one slot).
-OnCalendar=*:0/10
+# Every minute, on the minute (endpoint requests wait at most one slot).
+OnCalendar=*:0/1
 # A missed slot needs no catch-up: the next slot drains the queue anyway.
 Persistent=false
 Unit=ragnart-intake.service

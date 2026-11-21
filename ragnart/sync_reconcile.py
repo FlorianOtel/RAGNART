@@ -36,6 +36,11 @@ Reconcile rules, applied to each source in this order:
 
 Keys are compared exactly. In dry-run mode every rule is counted, and nothing is sent or written.
 
+Managed items are excluded (design §10.6 R15, and the operator's session-1 correction): a key starting with
+RAGNART_KEY_PREFIX ('ragnart://') is a file that the notebook commit manages. The NAS side never plans,
+tombstones, deletes or re-attaches such a key. reconcile_source() drops these keys from the hub listing before
+any rule sees it, and rebuild_from_hub() skips them, so no rule can act on one.
+
 Rebuild rules (rebuild_from_hub). Each hub item that is restored becomes a completed row, with its key, owner,
 chunk count, content hash, pipeline version, project_id, source_type and file_type. The rebuild is refused
 (nothing read, nothing written) when rag_state.db holds rows, or when a NAS crawl root (the scanner's
@@ -77,6 +82,7 @@ from .hashing import hash_file, hash_text
 from .scanner import collect_claude_session_winners, nfs_roots_from_config
 from .schema import (
     DEFAULT_RESUBMIT_BATCH_SIZE,
+    RAGNART_KEY_PREFIX,
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
     SOURCE_ID_OPENCODE_K11,
@@ -309,7 +315,9 @@ def reconcile_source(
 
     current_version = client.info()["pipeline_version"]
     listing = client.items() if hub_items is None else hub_items
-    hub = {item["key"]: item for item in listing}
+    # Managed items (ragnart:// keys, design §10.6 R15) are left out here, before any rule sees the listing.
+    # Otherwise a managed item with no local row would be an orphan, and rule (a) would delete it.
+    hub = {item["key"]: item for item in listing if not item["key"].startswith(RAGNART_KEY_PREFIX)}
     local = _local_rows_of_source(state_db, source_id)
 
     counts: Counter = Counter()
@@ -517,6 +525,10 @@ def rebuild_from_hub(
     for source_id in REQUIRED_SOURCES:
         for item in listings[source_id]:
             key = item["key"]
+            # A managed item (design §10.6 R15) has no file on this host to restore. It is left to the commit.
+            if key.startswith(RAGNART_KEY_PREFIX):
+                counts["managed_skipped"] += 1
+                continue
             if item["owner"] is None:
                 counts["skipped_no_owner"] += 1
                 logger.warning("%s: %s has no owner on the hub; not restored", source_id, key)

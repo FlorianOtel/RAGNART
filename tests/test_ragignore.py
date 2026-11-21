@@ -555,6 +555,57 @@ def test_shipped_global_file_narrowed_sidecar_and_lock_rules(tmp_path) -> None:
 
 
 # ----------------------------------------------------------------------------
+# RAGNART project folder: excluded at any depth (config/ragignore)
+# ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("dirname", [".ragnart"])
+@pytest.mark.parametrize("parent_parts", [(), ("a",), ("a", "b", "c")], ids=["top", "depth1", "depth3"])
+def test_shipped_global_file_excludes_project_folder_at_any_depth(dirname, parent_parts, tmp_path) -> None:
+    """
+    A folder named .ragnart is excluded wherever it sits, and so is everything in it.
+
+    The rule has no slash other than its trailing one, so it matches at any depth (config/ragignore's header).
+    """
+    (tmp_path / "rag").mkdir()
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    parent = tmp_path / "rag"
+    for part in parent_parts:
+        parent = parent / part
+
+    assert matcher.is_dir_excluded(str(parent), dirname) is True
+    assert matcher.is_path_excluded(str(parent / dirname / "notes.md")) is True
+    assert matcher.is_path_excluded(str(parent / dirname / "sub" / "deeper.pdf")) is True
+
+
+@pytest.mark.parametrize("name", [".ragnart-notes", "ragnart", "opencode", "agents", "x.agents"])
+def test_shipped_global_file_does_not_exclude_similar_names(name, tmp_path) -> None:
+    """Only the exact folder name .ragnart is excluded: a name that merely contains or resembles it is admitted."""
+    (tmp_path / "rag").mkdir()
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    root = tmp_path / "rag"
+
+    assert matcher.is_dir_excluded(str(root / "x"), name) is False
+    assert matcher.is_path_excluded(str(root / "x" / name / "notes.md")) is False
+
+
+@pytest.mark.parametrize("dirname", [".opencode", ".agents"])
+def test_shipped_global_file_admits_agent_tool_folders(dirname, tmp_path) -> None:
+    """
+    Operator decision (Checkpoint 3a, 2026-11-21): .opencode/ and .agents/ are NOT excluded.
+
+    Excluding them would tombstone the 38 OpenCode definition files already indexed. This is a
+    regression guard: a future edit that re-adds either rule to config/ragignore fails here.
+    """
+    (tmp_path / "rag").mkdir()
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    root = tmp_path / "rag"
+
+    assert matcher.is_dir_excluded(str(root), dirname) is False
+    assert matcher.is_path_excluded(str(root / dirname / "notes.md")) is False
+    assert matcher.is_path_excluded(str(root / "a" / dirname / "sub" / "deeper.pdf")) is False
+
+
+# ----------------------------------------------------------------------------
 # POSIX character classes, checked character by character against git
 # ----------------------------------------------------------------------------
 

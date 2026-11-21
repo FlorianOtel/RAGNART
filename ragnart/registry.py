@@ -13,11 +13,14 @@ The registry is one SQLite file, sqlite/hub_registry.db, beside rag_state.db. It
 
 The ingestion queue (ingestion_queue) stays in rag_state.db (ragnart/state.py). The two
 files are separate, so each has its own schema version (PRAGMA user_version). The
-registry's schema version is 3; its migrations are in _MIGRATIONS below.
+registry's schema version is 4; its migrations are in _MIGRATIONS below. Migration 3 added the
+intake owner, tag and project_id columns, and migration 4 (v0.4a) the unique index on project names.
 
 Source ids are case-preserving for storage and display, and every comparison of them is
 case-insensitive. A unique index on sources(id COLLATE NOCASE) makes 'MBP' and 'mbp' the
-same source, so only one of them can be registered.
+same source, so only one of them can be registered. Project names get the same rule from
+migration 4: a unique index on projects(name COLLATE NOCASE), so 'ACME' and 'acme' cannot both
+name a project (design §14 D45).
 
 Opening a RegistryDB with read_only=False creates the file if needed and applies any
 pending migration. Opening it with read_only=True never writes.
@@ -166,6 +169,15 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         "ALTER TABLE intake ADD COLUMN owner TEXT",
         "ALTER TABLE intake ADD COLUMN tag TEXT",
         "ALTER TABLE intake ADD COLUMN project_id TEXT",
+    ]),
+    (4, [
+        # Project names are unique case-insensitively (design §14 D45): a name is what a scope term
+        # (name:<name>) resolves, so two projects must never share one. NULL names are not compared,
+        # because SQLite treats NULLs as distinct in a unique index.
+        # Two existing projects with names that differ only in case make this statement raise
+        # sqlite3.IntegrityError. That is not an OperationalError, so the loop below does not swallow it:
+        # RegistryDB() raises, and the registry stays at version 3 until the duplicate name is resolved.
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_name_nocase ON projects(name COLLATE NOCASE)",
     ]),
 ]
 
@@ -531,6 +543,19 @@ class RegistryDB:
             "SELECT id, path, name, owner, home_source_id FROM projects ORDER BY id"
         )
         return [dict(row) for row in cur.fetchall()]
+
+    def project_by_name(self, name: str) -> dict | None:
+        """
+        Return the project whose name equals name, compared case-insensitively, or None.
+
+        The dict has the same keys as list_projects(). Migration 4 makes names unique case-insensitively,
+        so at most one row matches. The ingestion API uses this to refuse a publish under a taken name (409).
+        """
+        row = self._conn.execute(
+            "SELECT id, path, name, owner, home_source_id FROM projects WHERE name = ? COLLATE NOCASE",
+            (name,),
+        ).fetchone()
+        return dict(row) if row is not None else None
 
     def remove_project(self, project_id: str) -> None:
         """

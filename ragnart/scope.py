@@ -8,13 +8,16 @@ The grammar, one term per `scope` value. Repeated terms are unioned.
     <source>:<path>/          the ragnart project at this path (if any) and every
                               ragnart project below it, in this source
     tag:<key>=<value>         every ragnart project carrying that tag
+    name:<name>               the ragnart project with this name (case-insensitive)
 
 A path term names its source first. The text before the first ':' is the source id
 (for example `nas`), and the rest is the path. A path term with no ':' is refused: a
 bare path does not say which store it is in. The source must be registered, and its
 project support must be built for it (only `nas`, in v0.3).
 
-`name:` terms are reserved for v0.4 and are refused for now.
+A name term is matched against the names of the ragnart projects only, never against
+the reserved `global` row. A name matching no project is refused, like any other term
+that selects nothing.
 
 `global` is never part of a selection. It is only included by `all`, and the echo
 reports it through the `global` flag. Path terms never match the `global` row,
@@ -39,7 +42,7 @@ ALL_TERM = "all"
 # Prefix of a tag term. The text after it must be `<key>=<value>`.
 TAG_PREFIX = "tag:"
 
-# Prefix of a name term. Reserved: name terms are not built until v0.4.
+# Prefix of a name term. The text after it is a project name, compared case-insensitively.
 NAME_PREFIX = "name:"
 
 # The project-holding sources, casefolded, so that a term's source can be checked against
@@ -55,7 +58,11 @@ class ScopeError(ValueError):
     """
 
 
-def resolve_scope(scope_terms: list[str], registry_db: RegistryDB) -> tuple[Filter | None, dict]:
+def resolve_scope(
+    scope_terms: list[str],
+    registry_db: RegistryDB,
+    principal: str | None = None,
+) -> tuple[Filter | None, dict]:
     """
     Turn a list of scope terms into a Qdrant filter and an echo of the selection.
 
@@ -65,6 +72,10 @@ def resolve_scope(scope_terms: list[str], registry_db: RegistryDB) -> tuple[Filt
     Args:
         scope_terms: The raw `scope` values, in request order. Must not be empty.
         registry_db: The RegistryDB holding the projects, the tags and the sources.
+        principal:   The search request's `user`, or None. Every caller passes it (design
+                     D46, P5), but it is NOT enforced yet: the result does not depend on it.
+                     It is accepted here so that access rules can be added later without
+                     changing the callers. Until then, this argument is a forward-compatible no-op.
 
     Returns:
         (filter, echo). `filter` is None when `all` was one of the terms, which
@@ -73,9 +84,8 @@ def resolve_scope(scope_terms: list[str], registry_db: RegistryDB) -> tuple[Filt
         where each project is {"id", "path", "name", "source_id"}.
 
     Raises:
-        ScopeError: if there are no terms, a term is empty, a name term is used, a
-                    path term is not qualified by a usable source, or a path or tag
-                    term matches no ragnart project.
+        ScopeError: if there are no terms, a term is empty, a path term is not qualified
+                    by a usable source, or a path, name or tag term matches no ragnart project.
     """
     if not scope_terms:
         raise ScopeError(
@@ -100,7 +110,7 @@ def resolve_scope(scope_terms: list[str], registry_db: RegistryDB) -> tuple[Filt
         elif term.startswith(TAG_PREFIX):
             matched_ids |= _ids_for_tag_term(term, registry_db)
         elif term.startswith(NAME_PREFIX):
-            raise ScopeError("name: terms are not supported yet")
+            matched_ids |= _ids_for_name_term(term, projects)
         else:
             matched_ids |= _ids_for_path_term(term, projects, source_ids)
 
@@ -180,6 +190,26 @@ def _ids_for_subtree_term(term: str, path: str, projects: list[dict]) -> set[str
     }
     if not ids:
         raise ScopeError(f"{term}: no ragnart project at or below this path")
+    return ids
+
+
+def _ids_for_name_term(term: str, projects: list[dict]) -> set[str]:
+    """
+    Return the id of the ragnart project named by `name:<name>`, compared case-insensitively.
+
+    `projects` is the list without the reserved `global` row, so `name:global` matches nothing and is
+    refused: the global row is never part of a selection. Migration 4 makes project names unique
+    case-insensitively, so at most one project matches; a set is returned all the same, for symmetry
+    with the other term kinds.
+    """
+    name = term[len(NAME_PREFIX):]
+    if not name.strip():
+        raise ScopeError(f"{term}: name term must be name:<name> with a non-empty name")
+    wanted = name.casefold()
+    # A project row may carry no name (the column is nullable); such a row never matches a name term.
+    ids = {p["id"] for p in projects if p["name"] is not None and p["name"].casefold() == wanted}
+    if not ids:
+        raise ScopeError(f"{term}: no ragnart project has this name")
     return ids
 
 

@@ -24,6 +24,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 import ragnart.cli as cli
+import ragnart.endpoint_client as endpoint_client
 import ragnart.ingest_api as ingest_api
 from ragnart.cli import registry_db_path
 from ragnart.endpoint_client import HubClient, HubError
@@ -274,6 +275,25 @@ def test_items_gets_the_list_and_returns_only_the_items(mbp, sent, qdrant):
     }]
 
 
+def test_items_with_a_project_id_sends_it_as_a_query_parameter(mbp, sent, qdrant):
+    """items(project_id=...) sends GET /v1/items?project_id=<id>; the hub narrows its listing to that project."""
+    qdrant.scroll.return_value = ([], None)
+
+    mbp.items(project_id="proj-a")
+
+    assert (sent[-1].method, sent[-1].url.path) == ("GET", "/v1/items")
+    assert sent[-1].url.params["project_id"] == "proj-a"
+
+
+def test_items_without_a_project_id_sends_no_query_parameter(mbp, sent, qdrant):
+    """items() with no project_id sends the plain GET /v1/items, exactly as before."""
+    qdrant.scroll.return_value = ([], None)
+
+    mbp.items()
+
+    assert "project_id" not in sent[-1].url.params
+
+
 def test_info_gets_the_pipeline_and_limits(mbp, sent):
     """info gets /v1/info and returns the pipeline version, the include list and the admission limits."""
     info = mbp.info()
@@ -517,3 +537,124 @@ def test_user_agent_default_when_no_agent_or_source_is_given(tmp_path):
     """A client made without agent and source_id still sends a User-Agent, with the default names."""
     assert _user_agent_of_one_request(tmp_path).startswith("ragnart-client/")
     assert _user_agent_of_one_request(tmp_path).endswith(" (source unknown)")
+
+
+# ---------------------------------------------------------------------------
+# Session C (H.14): upsert_bytes metadata, and wait() on a request's status
+# ---------------------------------------------------------------------------
+
+def test_upsert_bytes_sends_metadata_as_a_json_form_field(nas, sent, config, tmp_path):
+    """metadata travels as the JSON-encoded 'metadata' form field and lands on the row; a ragnart:// key takes its label."""
+    _seed_project(config, "proj-1", home="nas")
+    local = tmp_path / "q2.md"
+    local.write_bytes(b"# Q2\n")
+
+    answer = nas.upsert_bytes(
+        str(local), "ragnart://proj-1/resources/q2.md", "md",
+        owner="florian", project_id="proj-1", metadata={"label": "Resource-3"},
+    )
+
+    assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/upsert/bytes")
+    assert _row(config, answer["request_id"])["metadata"] == {"label": "Resource-3"}
+
+
+class _FakeClock:
+    """
+    Stands in for the time module inside ragnart/endpoint_client.py.
+
+    Time moves only when the client sleeps, so wait() can be run through its whole budget with no real delay.
+    """
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def fake_clock(monkeypatch) -> _FakeClock:
+    """Replace the client's clock and sleep with a fake one for the duration of one test."""
+    clock = _FakeClock()
+    monkeypatch.setattr(endpoint_client, "time", clock)
+    return clock
+
+
+def _scripted_status_client(tmp_path, statuses: list[str]) -> tuple[HubClient, list[str]]:
+    """
+    A HubClient whose status reads answer `statuses` in order, the last one repeating.
+
+    Returns the client and the list of request paths it sends, so a test can count its reads.
+    """
+    secret_file = tmp_path / "scripted.secret"
+    secret_file.write_text("s3cret", encoding="utf-8")
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        status = statuses[min(len(paths), len(statuses)) - 1]
+        return httpx.Response(200, json={"request_id": "req-1", "status": status})
+
+    http = httpx.Client(base_url=BASE_URL, transport=httpx.MockTransport(handler))
+    return HubClient(BASE_URL, secret_file, http_client=http), paths
+
+
+def test_wait_returns_the_first_terminal_status_and_polls_until_then(tmp_path, fake_clock):
+    """Two non-terminal reads, then 'completed': wait returns that answer and sleeps only between reads."""
+    client, paths = _scripted_status_client(tmp_path, ["received", "processing", "completed"])
+
+    answer = client.wait("req-1")
+
+    assert answer["status"] == "completed"
+    assert paths == ["/v1/status/req-1"] * 3
+    assert fake_clock.sleeps == [2.0, 2.0]
+
+
+@pytest.mark.parametrize("terminal", ["ignored", "failed"])
+def test_wait_returns_a_refusal_or_a_failure_as_a_terminal_status(tmp_path, fake_clock, terminal):
+    """'ignored' (refused at admission) and 'failed' end the wait just as 'completed' does."""
+    client, paths = _scripted_status_client(tmp_path, ["received", terminal])
+
+    assert client.wait("req-1")["status"] == terminal
+    assert len(paths) == 2
+
+
+def test_wait_returns_at_once_when_the_request_is_already_terminal(tmp_path, fake_clock):
+    """A request already terminal at the first read costs one read and no sleep."""
+    client, paths = _scripted_status_client(tmp_path, ["completed"])
+
+    client.wait("req-1")
+
+    assert len(paths) == 1
+    assert fake_clock.sleeps == []
+
+
+def test_wait_raises_timeout_naming_the_request_and_its_last_status(tmp_path, fake_clock):
+    """
+    A request that never turns terminal raises TimeoutError after 90 s by default.
+
+    Reads happen at 0 s, 2 s, ... 90 s: 46 reads and 45 sleeps of 2 s, all on the fake clock.
+    """
+    client, paths = _scripted_status_client(tmp_path, ["received"])
+
+    with pytest.raises(TimeoutError, match="request req-1 is still received after 90 s"):
+        client.wait("req-1")
+
+    assert len(paths) == 46
+    assert fake_clock.sleeps == [2.0] * 45
+    assert fake_clock.now == 90.0
+
+
+def test_wait_honours_a_custom_timeout_and_poll_interval(tmp_path, fake_clock):
+    """The budget and the poll interval are the caller's to set."""
+    client, _ = _scripted_status_client(tmp_path, ["processing"])
+
+    with pytest.raises(TimeoutError, match="still processing after 5 s"):
+        client.wait("req-1", timeout_seconds=5, poll_interval_seconds=1.0)
+
+    assert fake_clock.sleeps == [1.0] * 5

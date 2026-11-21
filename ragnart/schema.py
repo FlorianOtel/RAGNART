@@ -34,6 +34,7 @@ SPARSE_VECTOR_NAME = "sparse_text"   # named sparse vector space in the Qdrant c
 
 FIELD_SOURCE_ID = "source_id"               # the source (store) the point came from; see SOURCE_ID_* below
 FIELD_PIPELINE_VERSION = "pipeline_version" # version of the ingestion pipeline that produced the point
+FIELD_LABEL = "label"                       # a managed file's reference label, e.g. "Resource-3" (design §14 D47)
 
 # Reserved project id for items that do not belong to a user-defined project.
 # Every item carries it until ragnart projects are introduced.
@@ -81,6 +82,35 @@ def validate_source_id(source_id: str) -> None:
         )
     if source_id.casefold() in RESERVED_SOURCE_IDS:
         raise ValueError(f"source id {source_id!r} is reserved")
+
+
+# ---------------------------------------------------------------------------
+# Project names and managed-file keys (v0.4a). A project name appears in scope
+# terms (name:<name>), and ':' and '/' separate parts of a scope term and of a
+# key, so neither may appear in a name (design §14 D45).
+# ---------------------------------------------------------------------------
+
+# The prefix of every key of a ragnart-managed file: ragnart://<project id>/<relative path>.
+# Only the notebook commit submits these keys. The NAS reconcile and the scanner never see
+# them (design §10.6 R15, docs/RAGNART-design.md).
+RAGNART_KEY_PREFIX = "ragnart://"
+
+
+def project_name_is_valid(name: str) -> bool:
+    """
+    True when name may name a project: it contains neither '/' nor ':'.
+
+    Only these two characters are refused. Case, spaces and other characters are kept as the
+    operator typed them. Uniqueness of the name is a separate check, made by the hub registry
+    (ragnart/registry.py), not here.
+
+    Args:
+        name: The candidate project name, as the operator typed it.
+
+    Returns:
+        False when the name has a '/' or a ':', True otherwise.
+    """
+    return "/" not in name and ":" not in name
 
 # The sources whose ingestion side has ragnart-project support built: marker
 # discovery, publishing and attachment (design §4.5). It is not a property or a

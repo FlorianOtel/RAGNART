@@ -116,6 +116,11 @@ def _plan_projects(
     Returns (upserts, removals). upserts are the markers kept after the duplicate and
     reserved-id checks. removals are the ids of projects whose marker is gone.
 
+    `markers` may include projects found outside the crawl roots: the scanner reads each
+    registered project's marker directly from its registered path (ragnart/scanner.py
+    scan_nfs_roots). So "not found by the walk" is no longer the removal trigger by itself;
+    a project is removed only when no marker with its id was found at all.
+
     Removal rule: an existing project whose marker was not found is removed, but only
     when no root was skipped (a skipped root may simply not have been visited), only
     for owners that were scanned (`owners` is None for every owner), and only when the

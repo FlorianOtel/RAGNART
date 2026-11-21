@@ -1,0 +1,180 @@
+"""
+Tests for ragnart/notebook.py where and project_status (C.8): the notebook a directory lies in, and the per-file
+rows of the project view (label, outcome, reason) built from index.json and the folders on disk.
+
+Every notebook is made under pytest's tmp_path with init and a fake hub that only accepts the publish. Nothing here
+contacts a hub, and the view only reads.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ragnart.notebook import NotebookError, init, project_status, read_index, where, write_index
+
+
+class FakeHub:
+    """Accepts the publish that init makes, and nothing else is needed by the view."""
+
+    def publish_project(self, project_id, name, path=None, *, owner=None, tags=None):
+        return {"published": True}
+
+
+@pytest.fixture
+def config(tmp_path) -> dict:
+    """A ragnart.yaml dict with one nas crawl root, which init needs to place the notebook."""
+    crawl = tmp_path / "crawl"
+    crawl.mkdir()
+    return {"shared": {"owner": "florian", "nfs_roots": [str(crawl)]}}
+
+
+@pytest.fixture
+def root(tmp_path, config) -> Path:
+    """A freshly initialised notebook ACME-Q2 under the crawl root, with an empty index."""
+    crawl = Path(config["shared"]["nfs_roots"][0])
+    init("ACME-Q2", crawl, FakeHub(), config)
+    return crawl / "ACME-Q2"
+
+
+def _write(path: Path, text: str = "x\n") -> Path:
+    """Write a file, making its folder first."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _item(path: str, label: str, outcome: str, reason: str | None = None) -> dict:
+    """An index item as commit writes it, with only the fields the view reads."""
+    return {"path": path, "label": label, "key": None, "content_hash": None, "outcome": outcome, "reason": reason}
+
+
+def _rows(root: Path) -> list[tuple]:
+    """The project view's rows as (path, label, outcome, reason) tuples, which is what the tests compare."""
+    return [(r["path"], r["label"], r["outcome"], r["reason"]) for r in project_status(root)["files"]]
+
+
+# ---------------------------------------------------------------------------
+# where
+# ---------------------------------------------------------------------------
+
+def test_where_names_the_notebook_from_its_folder_and_from_below_it(root):
+    assert where(root) == {"name": "ACME-Q2", "path": str(root)}
+    assert where(root / "resources") == {"name": "ACME-Q2", "path": str(root)}
+
+
+def test_where_outside_any_notebook_is_none(tmp_path):
+    assert where(tmp_path) is None
+
+
+def test_where_with_an_invalid_marker_is_refused(root):
+    (root / ".ragnart" / "project.toml").write_text("name = 'no id here'\n", encoding="utf-8")
+
+    with pytest.raises(NotebookError, match="not a valid project marker"):
+        where(root)
+
+
+# ---------------------------------------------------------------------------
+# project_status
+# ---------------------------------------------------------------------------
+
+def test_an_indexed_file_shows_its_label_and_outcome(root):
+    _write(root / "resources" / "notes.md")
+    write_index(root, {
+        "format": 1,
+        "next": {"Resource": 2, "Collateral": 1},
+        "items": [_item("resources/notes.md", "Resource-1", "indexed")],
+    })
+
+    assert _rows(root) == [("resources/notes.md", "Resource-1", "indexed", None)]
+
+
+def test_a_refused_file_shows_the_reason_the_last_commit_recorded(root):
+    _write(root / "resources" / "huge.pdf")
+    write_index(root, {
+        "format": 1,
+        "next": {"Resource": 2, "Collateral": 1},
+        "items": [_item("resources/huge.pdf", "Resource-1", "refused", "file is too large")],
+    })
+
+    assert _rows(root) == [("resources/huge.pdf", "Resource-1", "refused", "file is too large")]
+
+
+def test_a_hand_placed_file_is_shown_as_not_indexed(root):
+    _write(root / "collateral" / "brochure.md")
+
+    assert _rows(root) == [("collateral/brochure.md", None, "not indexed (not committed)", None)]
+
+
+def test_an_item_whose_file_is_gone_is_shown_as_removed_pending_commit(root):
+    write_index(root, {
+        "format": 1,
+        "next": {"Resource": 2, "Collateral": 1},
+        "items": [_item("resources/gone.md", "Resource-1", "indexed")],
+    })
+
+    assert _rows(root) == [("resources/gone.md", "Resource-1", "removed, pending commit", None)]
+
+
+def test_a_file_an_exclusion_rule_would_skip_is_still_listed(root):
+    # Office lock files and dot-files are excluded from the NAS crawl; inside a notebook they are members (design D35).
+    _write(root / "resources" / "~$test.md")
+    _write(root / "resources" / ".hidden.md")
+
+    assert [row["path"] for row in project_status(root)["files"]] == [
+        "resources/.hidden.md",
+        "resources/~$test.md",
+    ]
+
+
+def test_inbox_files_and_in_progress_copies_are_not_listed(root):
+    _write(root / "inbox" / "working.md")
+    _write(root / "resources" / ".ragnart-tmp-abc123")
+
+    assert project_status(root)["files"] == []
+
+
+def test_rows_are_sorted_by_path_and_each_file_appears_once(root):
+    _write(root / "resources" / "b.md")
+    _write(root / "resources" / "a.md")
+    _write(root / "collateral" / "c.md")
+    write_index(root, {
+        "format": 1,
+        "next": {"Resource": 3, "Collateral": 2},
+        "items": [
+            _item("resources/b.md", "Resource-2", "indexed"),
+            _item("collateral/c.md", "Collateral-1", "pending"),
+        ],
+    })
+
+    assert _rows(root) == [
+        ("collateral/c.md", "Collateral-1", "pending", None),
+        ("resources/a.md", None, "not indexed (not committed)", None),
+        ("resources/b.md", "Resource-2", "indexed", None),
+    ]
+
+
+def test_a_missing_managed_folder_is_reported_as_an_error(root):
+    (root / "collateral").rmdir()
+
+    result = project_status(root)
+
+    assert result["errors"] == ["collateral/ is missing or is not a folder"]
+
+
+def test_project_status_reports_the_name_and_path(root):
+    result = project_status(root)
+
+    assert result["name"] == "ACME-Q2"
+    assert result["path"] == str(root)
+
+
+def test_project_status_refuses_an_index_of_another_format(root):
+    index = read_index(root)
+    index["format"] = 99
+    (root / ".ragnart" / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    with pytest.raises(NotebookError, match="format"):
+        project_status(root)

@@ -54,6 +54,46 @@ def test_parse_reserved_keys_are_not_tags(tmp_path):
     assert {"name", "id", "mode", "grounding", "capture"} <= RESERVED_PROJECT_KEYS
 
 
+def test_parse_returns_init_fields_when_set(tmp_path):
+    # The four keys `init` writes come back as their raw values.
+    path = _write_toml(
+        tmp_path,
+        'format = 1\nname = "ACME-Q2"\nid = "acme-q2"\n'
+        'grounding = "strict"\ncapture = true\ninbox_expiry_days = 14\n',
+    )
+
+    parsed = parse_project_toml(path)
+
+    assert parsed is not None
+    assert parsed["format"] == 1
+    assert parsed["grounding"] == "strict"
+    assert parsed["capture"] is True
+    assert parsed["inbox_expiry_days"] == 14
+
+
+def test_parse_init_fields_are_none_when_absent(tmp_path):
+    path = _write_toml(tmp_path, 'name = "Acme"\nid = "acme"\n')
+
+    parsed = parse_project_toml(path)
+
+    assert parsed is not None
+    assert parsed["format"] is None
+    assert parsed["grounding"] is None
+    assert parsed["capture"] is None
+    assert parsed["inbox_expiry_days"] is None
+
+
+def test_format_key_is_reserved_not_a_tag(tmp_path):
+    # A `format` key must never become a stray tag (design §14 D43).
+    path = _write_toml(tmp_path, 'format = 1\nname = "Acme"\nid = "acme"\n')
+
+    parsed = parse_project_toml(path)
+
+    assert parsed is not None
+    assert parsed["tags"] == {}
+    assert "format" in RESERVED_PROJECT_KEYS
+
+
 def test_parse_missing_name_or_id_logs_and_returns_none(tmp_path, caplog):
     path = _write_toml(tmp_path, 'id = "acme"\n')
 

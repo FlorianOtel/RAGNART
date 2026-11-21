@@ -820,6 +820,85 @@ def test_project_removal_refused_with_409_is_counted_as_refused(state, registry,
     assert counts["project_refused"] == 1
 
 
+def _managed_item(key: str) -> dict:
+    """One item of the hub's listing, as GET /v1/items?project_id=... returns it (only the key matters here)."""
+    return {"key": key, "chunk_count": 1, "content_hash": "h", "pipeline_version": "p1", "owner": "florian",
+            "project_id": "old-proj", "source_type": "file", "file_type": "md", "inconsistent": []}
+
+
+def test_removal_deletes_the_managed_items_before_the_row_and_counts_them(state, registry, clients, calls):
+    """
+    A removal lists the project's items on the hub and deletes each ragnart:// one, then removes the row.
+    A plain NAS file that carries the project id is not deleted: the planner re-attaches it.
+    """
+    registry.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
+    nas = clients[SOURCE_ID_NAS]
+    nas.items.return_value = [
+        _managed_item("ragnart://old-proj/resources/a.md"),
+        _managed_item("/mnt/nfs/Florian/old/plain.md"),
+        _managed_item("ragnart://old-proj/collateral/b.md"),
+    ]
+
+    counts = _run(SyncPlan(project_removals=["old-proj"]), state, registry, clients)
+
+    nas.items.assert_called_once_with(project_id="old-proj")
+    assert [call.args[0] for call in nas.delete.call_args_list] == [
+        "ragnart://old-proj/resources/a.md",
+        "ragnart://old-proj/collateral/b.md",
+    ]
+    assert counts["managed_items_deleted"] == 2
+    assert counts["project_removed"] == 1
+    assert "managed_item_delete_failed" not in counts
+    # Every delete is sent before the row is removed, so a failed delete can keep the row.
+    order = [method for _, method, _, _ in calls]
+    assert order == ["delete", "delete", "remove_project"]
+
+
+def test_removal_of_a_project_with_no_managed_items_is_unchanged(state, registry, clients):
+    """A project the hub lists no managed item for is removed exactly as before: no delete is sent."""
+    registry.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
+    nas = clients[SOURCE_ID_NAS]
+    nas.items.return_value = []
+
+    counts = _run(SyncPlan(project_removals=["old-proj"]), state, registry, clients)
+
+    nas.delete.assert_not_called()
+    nas.remove_project.assert_called_once_with("old-proj")
+    assert counts == Counter({"project_removed": 1})
+
+
+def test_a_managed_item_that_is_not_deleted_keeps_the_project_for_the_next_run(state, registry, clients, caplog):
+    """
+    A managed delete the hub does not accept is logged at ERROR, and the project row is kept. The next
+    run's plan then lists the same removal again, so the delete is retried.
+    """
+    registry.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
+    nas = clients[SOURCE_ID_NAS]
+    nas.items.return_value = [_managed_item("ragnart://old-proj/resources/a.md")]
+    nas.delete.side_effect = httpx.ConnectError("hub down")
+
+    with caplog.at_level(logging.ERROR):
+        counts = _run(SyncPlan(project_removals=["old-proj"]), state, registry, clients)
+
+    nas.remove_project.assert_not_called()
+    assert counts["managed_item_delete_failed"] == 1
+    assert "project_removed" not in counts
+    assert "ragnart://old-proj/resources/a.md" in caplog.text
+
+
+def test_a_failed_managed_item_listing_keeps_the_project_for_the_next_run(state, registry, clients):
+    """If the hub cannot list the project's items, nothing is deleted and the project row is kept."""
+    registry.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
+    nas = clients[SOURCE_ID_NAS]
+    nas.items.side_effect = httpx.ConnectError("hub down")
+
+    counts = _run(SyncPlan(project_removals=["old-proj"]), state, registry, clients)
+
+    nas.delete.assert_not_called()
+    nas.remove_project.assert_not_called()
+    assert counts["managed_item_delete_failed"] == 1
+
+
 def test_a_project_transport_failure_is_skipped_and_the_run_goes_on(state, registry, clients):
     """A publish the hub could not receive is counted, and the uploads after it still go."""
     path = "/mnt/nfs/Florian/a.md"

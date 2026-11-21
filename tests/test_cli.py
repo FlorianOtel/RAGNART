@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import yaml
 
@@ -22,7 +23,10 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 from ragnart import cli
+from ragnart import notebook as notebook_module
 from ragnart import status as status_module
+from ragnart.endpoint_client import HubError
+from ragnart.notebook import NotebookError
 from ragnart.state import StateDB
 
 
@@ -739,3 +743,372 @@ def test_python_dash_m_runs_the_cli_from_the_checkout():
 
     assert result.returncode == 0, result.stderr
     assert "usage: ragnart check-ignore" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Notebook commands (C.9): init, add, commit, where, and the project view of status and ls-files
+#
+# The notebook logic in ragnart/notebook.py is replaced by fakes here, except where a test reads a real notebook
+# folder. No hub is contacted: build_hub_client is replaced, and every hub call happens inside a fake.
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def notebook_here(tmp_path, monkeypatch):
+    """
+    A real notebook folder ACME-Q2 (marker, index, the three managed folders), with the working directory set inside
+    its resources/ folder. Returns the notebook's root.
+    """
+    root = tmp_path / "ACME-Q2"
+    (root / ".ragnart" / "provenance").mkdir(parents=True)
+    for sub in ("resources", "collateral", "inbox"):
+        (root / sub).mkdir()
+    (root / ".ragnart" / "project.toml").write_text(
+        'format = 1\nname = "ACME-Q2"\nid = "11111111-2222-3333-4444-555555555555"\ngrounding = "strict"\n',
+        encoding="utf-8",
+    )
+    (root / ".ragnart" / "index.json").write_text(
+        '{"format": 1, "next": {"Resource": 1, "Collateral": 1}, "items": []}', encoding="utf-8",
+    )
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(root / "resources"))
+    return root
+
+
+@pytest.fixture
+def outside_notebooks(tmp_path, monkeypatch):
+    """The working directory is a plain folder with no notebook at or above it. The config is a stub."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(plain))
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    return plain
+
+
+class _NoHub:
+    """Stands in for a HubClient in tests where the notebook logic is faked and never calls the hub."""
+
+
+def _commit_result(files=(), deletion_skipped=None, delete_failed=()) -> dict:
+    """A commit result as ragnart/notebook.py returns it, with the counts recomputed from its rows."""
+    counts = {"indexed": 0, "refused": 0, "failed": 0, "pending": 0, "unchanged": 0,
+              "skipped": 0, "deleted": 0, "delete_failed": len(delete_failed)}
+    for row in files:
+        counts[row["outcome"]] += 1
+    return {
+        "name": "ACME-Q2",
+        "id": "11111111-2222-3333-4444-555555555555",
+        "path": "/nfs/ACME-Q2",
+        "files": list(files),
+        "unchanged": 0,
+        "skipped": [],
+        "deleted": [],
+        "delete_failed": list(delete_failed),
+        "deletion_skipped": deletion_skipped,
+        "counts": counts,
+    }
+
+
+def _row(label, outcome, path, reason=None) -> dict:
+    """One file row, as add and commit return it."""
+    return {"path": path, "label": label, "outcome": outcome, "reason": reason}
+
+
+def test_parser_reads_the_notebook_commands_and_their_options():
+    parser = cli.build_parser()
+
+    init_args = parser.parse_args(["init", "ACME-Q2"])
+    add_args = parser.parse_args(["add", "a.md", "folder", "--no-commit"])
+    page_args = parser.parse_args(["add", "page.md", "--page-url", "https://example.test/", "--fetched-at", "T"])
+    commit_args = parser.parse_args(["commit"])
+    where_args = parser.parse_args(["where"])
+
+    assert init_args.name == "ACME-Q2" and init_args.handler is cli.cmd_init
+    assert add_args.paths == ["a.md", "folder"] and add_args.no_commit is True and add_args.handler is cli.cmd_add
+    assert page_args.page_url == "https://example.test/" and page_args.fetched_at == "T" and page_args.no_commit is False
+    assert commit_args.handler is cli.cmd_commit
+    assert where_args.handler is cli.cmd_where
+
+
+def test_status_inside_a_notebook_shows_its_files_with_the_project_header(notebook_here, capsys):
+    (notebook_here / "resources" / "notes.md").write_text("x", encoding="utf-8")
+
+    rc, out, _ = _run(capsys, "status")
+
+    assert rc == 0
+    assert out.splitlines()[0] == f"ragnart project ACME-Q2 at {notebook_here}"
+    assert "-  not indexed (not committed)  resources/notes.md" in out
+
+
+def test_ls_files_inside_a_notebook_lists_its_files_without_a_header(notebook_here, capsys):
+    (notebook_here / "collateral" / "brochure.md").write_text("x", encoding="utf-8")
+
+    rc, out, _ = _run(capsys, "ls-files")
+
+    assert rc == 0
+    assert out == "-  not indexed (not committed)  collateral/brochure.md\n"
+
+
+def test_status_with_the_queue_options_inside_a_notebook_keeps_the_queue_view(env, notebook_here, capsys, fake_qdrant, monkeypatch):
+    # --user asks about the queue, so the project view is not used even inside a notebook.
+    monkeypatch.setattr(notebook_module, "project_status", lambda root: pytest.fail("the project view must not run"))
+    _seed_queue(env.db_path, {str(env.nas / "notes.txt"): "pending"})
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(notebook_here / "resources"))
+
+    rc, out, _ = _run(capsys, "status", "--user", "florian")
+
+    assert rc == 0
+    assert "Ingestion queue (owner=florian):" in out
+
+
+def test_ls_files_with_a_mode_inside_a_notebook_keeps_the_nas_listing(env, notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(notebook_module, "project_status", lambda root: pytest.fail("the project view must not run"))
+    _seed_queue(env.db_path, {str(env.nas / "doc.md"): "completed"})
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(notebook_here / "resources"))
+
+    rc, out, _ = _run(capsys, "ls-files", "--stage")
+
+    assert rc == 0
+    assert out == f"completed\t{env.nas / 'doc.md'}\n"
+
+
+def test_status_outside_a_notebook_is_the_queue_view(env, capsys, fake_qdrant, monkeypatch):
+    # The NAS folder of the env fixture holds no notebook, so the queue view runs with the real config of the fixture.
+    monkeypatch.setattr(notebook_module, "project_status", lambda root: pytest.fail("the project view must not run"))
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(env.nas))
+    _seed_queue(env.db_path, {str(env.nas / "notes.txt"): "pending"})
+
+    rc, out, _ = _run(capsys, "status")
+
+    assert rc == 0
+    assert "Ingestion queue (all users):" in out
+
+
+def test_where_names_the_notebook_and_its_folder(notebook_here, capsys):
+    rc, out, _ = _run(capsys, "where")
+
+    assert rc == 0
+    assert out == f"ACME-Q2\t{notebook_here}\n"
+
+
+def test_where_outside_a_notebook_exits_one(outside_notebooks, capsys):
+    rc, out, err = _run(capsys, "where")
+
+    assert rc == 1
+    assert out == ""
+    assert "not inside a ragnart project" in err
+
+
+def test_init_prints_the_notebook_logic_message(tmp_path, capsys, monkeypatch):
+    calls = {}
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path))
+    monkeypatch.setattr(cli, "load_config", lambda: {"config": True})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+
+    def fake_init(name, cwd, hub, config):
+        calls.update(name=name, cwd=cwd, config=config)
+        return {"message": "notebook ACME-Q2 created at somewhere and published to the hub"}
+
+    monkeypatch.setattr(notebook_module, "init", fake_init)
+
+    rc, out, _ = _run(capsys, "init", "ACME-Q2")
+
+    assert rc == 0
+    assert out == "notebook ACME-Q2 created at somewhere and published to the hub\n"
+    assert calls == {"name": "ACME-Q2", "cwd": tmp_path, "config": {"config": True}}
+
+
+def test_init_refused_by_the_notebook_logic_exits_one(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path))
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+
+    def refuse(name, cwd, hub, config):
+        raise NotebookError("the hub refused the notebook name 'ACME-Q2': taken")
+
+    monkeypatch.setattr(notebook_module, "init", refuse)
+
+    rc, out, err = _run(capsys, "init", "ACME-Q2")
+
+    assert rc == 1
+    assert out == ""
+    assert "ragnart: refused: the hub refused the notebook name 'ACME-Q2': taken" in err
+
+
+def test_add_prints_each_copy_and_commit_row_and_exits_zero_when_indexed(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    commit_result = _commit_result(files=[_row("Resource-1", "indexed", "resources/notes.md")])
+
+    def fake_add(paths, root, hub, config, no_commit, page_url, fetched_at):
+        return {"copies": [_row("Resource-1", "pending", "resources/notes.md")], "commit": commit_result}
+
+    monkeypatch.setattr(notebook_module, "add", fake_add)
+
+    rc, out, _ = _run(capsys, "add", "notes.md")
+
+    assert rc == 0
+    # The pending copy is not printed twice: the commit's row gives its final outcome.
+    file_lines = [line for line in out.splitlines() if line.startswith("Resource-1")]
+    assert file_lines == ["Resource-1  indexed  resources/notes.md"]
+
+
+def test_add_with_a_refused_copy_exits_one_even_without_a_commit(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: pytest.fail("no hub client for --no-commit"))
+
+    def fake_add(paths, root, hub, config, no_commit, page_url, fetched_at):
+        assert hub is None and no_commit is True
+        return {
+            "copies": [_row("Resource-1", "refused", "resources/notes.md", "already holds different content")],
+            "commit": None,
+        }
+
+    monkeypatch.setattr(notebook_module, "add", fake_add)
+
+    rc, out, _ = _run(capsys, "add", "--no-commit", "notes.md")
+
+    assert rc == 1
+    assert out == "Resource-1  refused  resources/notes.md  [already holds different content]\n"
+
+
+def test_add_passes_the_paths_relative_to_the_working_directory(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    seen = {}
+
+    def fake_add(paths, root, hub, config, no_commit, page_url, fetched_at):
+        seen["paths"] = paths
+        seen["page"] = (page_url, fetched_at)
+        return {"copies": [], "commit": _commit_result()}
+
+    monkeypatch.setattr(notebook_module, "add", fake_add)
+
+    rc, _out, _ = _run(
+        capsys, "add", "notes.md", "--page-url", "https://example.test/", "--fetched-at", "2026-11-21T09:59:00+00:00",
+    )
+
+    assert rc == 0
+    assert seen["paths"] == [str(notebook_here / "resources" / "notes.md")]
+    assert seen["page"] == ("https://example.test/", "2026-11-21T09:59:00+00:00")
+
+
+def test_add_outside_a_notebook_exits_one(outside_notebooks, capsys, monkeypatch):
+    monkeypatch.setattr(notebook_module, "add", lambda *a, **k: pytest.fail("add must not run outside a notebook"))
+
+    rc, out, err = _run(capsys, "add", "notes.md", "--no-commit")
+
+    assert rc == 1
+    assert "not inside a ragnart project" in err
+
+
+def test_commit_exits_one_when_a_file_was_refused_or_failed(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    result = _commit_result(files=[
+        _row("Resource-1", "indexed", "resources/a.md"),
+        _row("Resource-2", "refused", "resources/b.pdf", "file is too large"),
+    ])
+    monkeypatch.setattr(notebook_module, "commit", lambda root, hub, config: result)
+
+    rc, out, _ = _run(capsys, "commit")
+
+    assert rc == 1
+    assert "Resource-1  indexed  resources/a.md" in out
+    assert "Resource-2  refused  resources/b.pdf  [file is too large]" in out
+    assert "commit ACME-Q2: indexed 1, refused 1, failed 0, pending 0, unchanged 0, deleted 0" in out
+
+
+def test_commit_exits_zero_when_every_file_is_indexed(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    result = _commit_result(files=[_row("Resource-1", "indexed", "resources/a.md")])
+    monkeypatch.setattr(notebook_module, "commit", lambda root, hub, config: result)
+
+    rc, _out, _ = _run(capsys, "commit")
+
+    assert rc == 0
+
+
+def test_commit_exits_one_when_the_deletion_phase_was_skipped(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    result = _commit_result(deletion_skipped="the marker now names id other")
+    monkeypatch.setattr(notebook_module, "commit", lambda root, hub, config: result)
+
+    rc, out, _ = _run(capsys, "commit")
+
+    assert rc == 1
+    assert "-  deletion skipped  [the marker now names id other]" in out
+
+
+def test_commit_lock_held_exits_75_through_the_notebook_logic(notebook_here, capsys, monkeypatch):
+    # acquire_or_exit raises SystemExit(75) inside notebook.commit; the CLI does not catch it, so it reaches the caller.
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+
+    def held(root, hub, config):
+        raise SystemExit(75)
+
+    monkeypatch.setattr(notebook_module, "commit", held)
+
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["commit"])
+
+    assert caught.value.code == 75
+
+
+def test_commit_with_the_hub_unreachable_exits_one(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+
+    def unreachable(root, hub, config):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(notebook_module, "commit", unreachable)
+
+    rc, _out, err = _run(capsys, "commit")
+
+    assert rc == 1
+    assert "ragnart: refused: the hub could not be reached" in err
+
+
+def test_commit_answered_by_the_hub_with_an_error_exits_one(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+
+    def rejected(root, hub, config):
+        raise HubError(422, "bad key")
+
+    monkeypatch.setattr(notebook_module, "commit", rejected)
+
+    rc, _out, err = _run(capsys, "commit")
+
+    assert rc == 1
+    assert "ragnart: refused: the hub answered: hub answered HTTP 422: bad key" in err
+
+
+def test_commit_outside_a_notebook_exits_one_without_a_hub(outside_notebooks, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "build_hub_client", lambda config: pytest.fail("no hub outside a notebook"))
+
+    rc, _out, err = _run(capsys, "commit")
+
+    assert rc == 1
+    assert "not inside a ragnart project" in err
+
+
+def test_build_hub_client_uses_the_nas_secret_and_the_hub_url(tmp_path):
+    secret = tmp_path / "nas.secret"
+    secret.write_text("a-secret-value\n", encoding="utf-8")
+    config = {"rag": {"nas_ingest": {"hub_url": "http://hub.example.test:8101", "secrets": {"nas": str(secret)}}}}
+
+    client = cli.build_hub_client(config)
+
+    # The repr names the hub only; the secret never appears in it.
+    assert "hub.example.test" in repr(client)
+    assert "a-secret-value" not in repr(client)
+
+
+def test_build_hub_client_refuses_a_config_without_the_nas_settings():
+    with pytest.raises(cli.FatalError, match="rag.nas_ingest"):
+        cli.build_hub_client({})
+    with pytest.raises(cli.FatalError, match="no path for source 'nas'"):
+        cli.build_hub_client({"rag": {"nas_ingest": {"hub_url": "http://hub.example.test:8101", "secrets": {}}}})

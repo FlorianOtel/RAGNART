@@ -20,6 +20,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .schema import GLOBAL_PROJECT_ID
+
 logger = logging.getLogger(__name__)
 
 _SCHEMA = """
@@ -367,6 +369,22 @@ class StateDB:
         row = self._conn.execute(
             "SELECT COUNT(*) AS n FROM ingestion_queue WHERE substr(file_path, 1, ?) = ?",
             (len(prefix), prefix),
+        ).fetchone()
+        return int(row["n"])
+
+    def count_global_completed_with_prefix(self, prefix: str) -> int:
+        """
+        Return how many completed 'global' rows have a file_path starting with prefix.
+
+        Read-only. The scanner (ragnart/scanner.py scan_nfs_roots) uses it with "<folder>/" to decide
+        whether an unknown project marker may be published: a folder holding indexed global items is
+        refused, not published (docs/RAGNART-design.md §4.5, D41). Only completed rows count, because
+        only those have Qdrant points. Rows of other projects, and rows not yet completed, do not count.
+        """
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM ingestion_queue "
+            "WHERE status = 'completed' AND project_id = ? AND substr(file_path, 1, ?) = ?",
+            (GLOBAL_PROJECT_ID, len(prefix), prefix),
         ).fetchone()
         return int(row["n"])
 

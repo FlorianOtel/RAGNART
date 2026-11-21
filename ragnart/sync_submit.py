@@ -12,6 +12,11 @@ hub has accepted the request the change depends on:
 1. Projects. Each marker is published, then each removal is sent. The hub writes its registry row
    synchronously, so the project exists when its answer comes back. A project the hub refuses or cannot
    be reached for is logged and skipped. Its items are unaffected: every item is 'global'.
+   A removal first deletes the project's managed items (its ragnart:// keys, found with
+   GET /v1/items?project_id=...), and removes the project row only once every one of those deletes is
+   accepted. A failed managed delete therefore keeps the project registered, so the next run's plan lists
+   the same removal again and retries both. Plain NAS files are never deleted here: the planner re-attaches
+   them (design §10.6 R15, docs/RAGNART-design.md §4.5).
 2. Moves. change_key is sent first. Only after the hub accepts it is the scan's pending row at the new
    key deleted and the completed row renamed. A crash between the two leaves the move to be detected
    again on the next run: the old file is still gone, the new one is still pending, and change_key is
@@ -47,6 +52,14 @@ Outcomes of one upsert:
   - an OpenCode session that cannot be read now (the OpenCode server is down, or its password is
     missing): the row stays pending, because the server's state is not the item's fault.
 
+Outcomes of one project removal (step 1):
+  - every managed item of the project is accepted for deletion, and the removal is accepted (or the hub
+    already has no such project, 404): counted as project_removed, with managed_items_deleted per item.
+  - a managed item is refused or cannot be sent, or the item listing fails: counted as
+    managed_item_delete_failed, logged at ERROR, and the project row is kept for the next run.
+  - the removal is refused by the hub (409) or cannot be sent: counted as project_refused or
+    project_failed, as before. The managed items already deleted stay deleted.
+
 Source of each request: the source the row's key belongs to (ragnart/schema.py source_id_for_key). The
 owner is the row's owner, which the scanner set from the configured root. It is always sent, because the three NAS-side sources must have no fixed owner in the registry.
 check_nas_sources_have_no_fixed_owner() refuses to run when one has, before anything is sent.
@@ -72,6 +85,7 @@ from .registry import RegistryDB
 from .schema import (
     GLOBAL_PROJECT_ID,
     OPENCODE_KEY_PREFIX,
+    RAGNART_KEY_PREFIX,
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
     SOURCE_ID_OPENCODE_K11,
@@ -140,8 +154,55 @@ def check_nas_sources_have_no_fixed_owner(registry_db: RegistryDB) -> None:
 # Steps 1 to 7
 # ---------------------------------------------------------------------------
 
+def _delete_managed_items(project_id: str, nas: HubClient, counts: Counter) -> bool:
+    """
+    Delete the ragnart:// items of a project that is being removed. Returns True when none is left undeleted.
+
+    The items are listed with GET /v1/items?project_id=..., and only the keys that start with
+    RAGNART_KEY_PREFIX are deleted. A plain NAS file can carry the same project id, because the planner
+    re-attaches such files when their project goes. Those files are not managed items and stay.
+
+    Returns False when the listing fails or any delete is not accepted. The caller then keeps the project
+    row, so the next run plans the same removal again and retries these deletes (see _submit_projects).
+    """
+    try:
+        listing = nas.items(project_id=project_id)
+    except HUB_ERRORS as exc:
+        counts["managed_item_delete_failed"] += 1
+        logger.error(
+            "project %s: its items could not be listed; the project is kept and its removal retried next run: %s",
+            project_id, exc,
+        )
+        return False
+
+    all_deleted = True
+    for item in listing:
+        key = item["key"]
+        if not key.startswith(RAGNART_KEY_PREFIX):
+            continue
+        try:
+            nas.delete(key)
+        except HUB_ERRORS as exc:
+            counts["managed_item_delete_failed"] += 1
+            all_deleted = False
+            logger.error(
+                "project %s: managed item %s not deleted; the project is kept and its removal retried next run: %s",
+                project_id, key, exc,
+            )
+            continue
+        counts["managed_items_deleted"] += 1
+        logger.info("project %s: deleted managed item %s", project_id, key)
+    return all_deleted
+
+
 def _submit_projects(plan: SyncPlan, nas: HubClient, counts: Counter) -> None:
-    """Step 1. Publish each marker, then remove each project whose marker is gone. Failures are logged and skipped."""
+    """
+    Step 1. Publish each marker, then remove each project whose marker is gone. Failures are logged and skipped.
+
+    A removal deletes the project's managed items first, and removes the row only when all of them are
+    accepted (_delete_managed_items). This ordering is what lets a failed item delete be retried: a removed
+    project would never be planned again.
+    """
     for marker in plan.project_upserts:
         try:
             answer = nas.publish_project(
@@ -160,6 +221,9 @@ def _submit_projects(plan: SyncPlan, nas: HubClient, counts: Counter) -> None:
             logger.info("project %s published from %s", marker["id"], marker["path"])
 
     for project_id in plan.project_removals:
+        if not _delete_managed_items(project_id, nas, counts):
+            # The project row stays, so the next run plans this removal again.
+            continue
         try:
             nas.remove_project(project_id)
         except HubError as exc:

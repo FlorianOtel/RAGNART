@@ -74,6 +74,46 @@ def test_scan_admits_only_non_excluded_included_files(tmp_path) -> None:
     assert result["skipped_roots"] == []
 
 
+def test_ragnart_folders_are_never_admitted_at_any_depth(tmp_path) -> None:
+    """
+    The crawl never ingests a .ragnart/ folder (config/ragignore), at the top or deep down.
+
+    A .ragnart/ folder is pruned unconditionally by the scanner, so its files are never admitted either.
+    The .md files here would be admitted if they sat anywhere else.
+    """
+    root = tmp_path / "nas"
+    _write(str(root / "keep.md"))
+    _write(str(root / ".ragnart" / "marker.md"))             # top level
+    _write(str(root / "a" / "b" / ".ragnart" / "notes.md"))  # depth 3, no marker: still pruned as config
+
+    _, admitted = _scan(tmp_path, root)
+
+    assert _rel(root, admitted) == {"keep.md"}
+
+
+def test_agent_tool_folders_are_admitted_like_other_content(tmp_path) -> None:
+    """
+    .opencode/ and .agents/ content is ingested like any other file (operator decision, Checkpoint 3a, 2026-11-21).
+
+    Excluding them would tombstone the 38 OpenCode definition files already indexed. This is a
+    regression guard for config/ragignore: re-adding either rule makes this test fail.
+    """
+    root = tmp_path / "nas"
+    _write(str(root / ".opencode" / "skill.md"))             # top level
+    _write(str(root / ".agents" / "rules.md"))               # top level
+    _write(str(root / "a" / "b" / ".opencode" / "cmd.md"))   # depth 3
+    _write(str(root / "a" / ".agents" / "x" / "deep.pdf"))   # depth 2, nested further
+
+    _, admitted = _scan(tmp_path, root)
+
+    assert _rel(root, admitted) == {
+        ".opencode/skill.md",
+        ".agents/rules.md",
+        "a/b/.opencode/cmd.md",
+        "a/.agents/x/deep.pdf",
+    }
+
+
 def test_nested_ragignore_excludes_only_below_its_directory(tmp_path) -> None:
     root = tmp_path / "nas"
     _write(str(root / "proj" / ".ragignore"), "secret.md\n")

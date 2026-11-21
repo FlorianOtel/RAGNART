@@ -188,7 +188,8 @@ def test_phases_run_in_the_documented_order_poll_scan_plan_reconcile_then_submit
         order.append("poll")
         return Counter()
 
-    def nfs(state, config, user_filter=None):
+    def nfs(state, config, user_filter=None, **kwargs):
+        # **kwargs: the NAS run also passes registered_projects (utils/rag_sync_nfs.py).
         order.append("scan_nfs")
         return dict(empty_scan)
 
@@ -640,3 +641,18 @@ def test_the_script_loads_no_qdrant_client_and_has_no_apply_step(sync_module):
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {"heavy": [], "apply": False, "get_client": False}
+
+
+def test_nas_registered_projects_maps_only_nas_homed_projects_that_have_a_path(sync_module, registry_db):
+    # The map handed to scan_nfs_roots: {id: (path, owner)} for nas-homed projects with a path. The
+    # reserved 'global' row (no path, no home) and projects homed elsewhere are left out.
+    registry_db.upsert_project("nas-proj", "/mnt/nfs/Florian/nb", "NB", "florian", SOURCE_ID_NAS)
+    # home_source_id is compared case-insensitively, as the registry compares source ids.
+    registry_db.upsert_project("upper-proj", "/mnt/nfs/Florian/up", "Up", "florian", "NAS")
+    registry_db.upsert_project("elsewhere-proj", "/Users/x/p", "MBP", "florian", "MBP")
+    registry_db.upsert_project("no-path-proj", None, "NoPath", "florian", SOURCE_ID_NAS)
+
+    assert sync_module._nas_registered_projects(registry_db) == {
+        "nas-proj": ("/mnt/nfs/Florian/nb", "florian"),
+        "upper-proj": ("/mnt/nfs/Florian/up", "florian"),
+    }

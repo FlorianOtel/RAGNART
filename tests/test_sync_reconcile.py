@@ -807,6 +807,62 @@ def test_a_rebuilt_state_reconciles_clean_against_the_same_listing(state, tmp_pa
 
 
 # ---------------------------------------------------------------------------
+# Managed items (ragnart://, design §10.6 R15): never planned, deleted, resubmitted or re-attached
+# ---------------------------------------------------------------------------
+
+MANAGED_KEY = "ragnart://proj-a/resources/Resource-1.md"
+
+
+def test_managed_item_with_no_local_row_is_never_an_orphan_so_it_is_not_deleted(state, hub):
+    """
+    The hub lists a managed item the NAS side has no row for. The source has completed rows, so rule (a) would
+    delete an ordinary orphan; the managed one is left alone.
+    """
+    _fill(state, 20)
+    hub.items.return_value = [_item(MANAGED_KEY, project_id="proj-a")]
+
+    counts = _reconcile(state, hub)
+
+    hub.delete.assert_not_called()
+    assert "orphan_deleted" not in counts
+    assert "orphan_would_delete" not in counts
+
+
+def test_managed_item_is_never_resubmitted_nor_drift_fixed(state, hub):
+    """
+    A managed item that is present on disk, older on the hub and owned differently locally is still left alone:
+    the rules (b) to (d) never see a ragnart:// key.
+    """
+    hub.items.return_value = [_item(MANAGED_KEY, project_id="proj-a", pipeline_version="p0", owner="eva")]
+
+    counts = _reconcile(state, hub, present={MANAGED_KEY})
+
+    hub.change_metadata.assert_not_called()
+    hub.delete.assert_not_called()
+    assert counts == Counter()
+
+
+def test_managed_items_do_not_change_the_counts_of_ordinary_items(state, hub):
+    """An ordinary orphan beside a managed item is still deleted, and the managed item is not counted."""
+    _fill(state, 20)  # limit = 0.10 * 20 = 2 orphans
+    hub.items.return_value = [_item(MANAGED_KEY, project_id="proj-a"), _item(NAS_A)]
+
+    counts = _reconcile(state, hub)
+
+    hub.delete.assert_called_once_with(NAS_A)
+    assert counts == Counter({"orphan_deleted": 1})
+
+
+def test_rebuild_skips_a_managed_item_and_writes_no_row_for_it(state, tmp_path):
+    """rebuild_from_hub restores no row for a ragnart:// item: it has no file on this host, and the commit owns it."""
+    counts = rebuild_from_hub(state, _clients(nas_items=[_item(MANAGED_KEY, project_id="proj-a")]), _config(tmp_path))
+
+    assert _raw_rows(state) == []
+    assert counts["managed_skipped"] == 1
+    assert counts["rows_written"] == 0
+
+
+# ---------------------------------------------------------------------------
 # claude_session_paths: the scanner's winner rule, read without writing
 # ---------------------------------------------------------------------------
 

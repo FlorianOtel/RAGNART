@@ -29,6 +29,7 @@ from .schema import (
     FIELD_CONTENT_HASH,
     FIELD_FILE_NAME,
     FIELD_FILE_TYPE,
+    FIELD_LABEL,
     FIELD_OWNER,
     FIELD_PARENT_TEXT,
     FIELD_SESSION_TITLE,
@@ -201,6 +202,9 @@ async def search_rag(
           rerank_score    — (optional) cross-encoder relevance score
           file_name       — filename for display
           file_type       — pdf | md | ipynb | etc.
+          label           — the reference label of a managed notebook file (e.g. 'Resource-3',
+                            'Collateral-1'); '' when the point carries none (every file that is
+                            not a notebook item)
           content_hash    — MD5 of the source content, or None when the point has none
           locations       — every source_path this hit stands for: [source_path] alone for
                             a unique hit; the kept hit's own path followed by the paths of
@@ -337,6 +341,7 @@ async def search_rag(
             "file_name":     (hit.payload or {}).get(FIELD_FILE_NAME, ""),
             "file_type":     (hit.payload or {}).get(FIELD_FILE_TYPE, ""),
             "session_title": (hit.payload or {}).get(FIELD_SESSION_TITLE, ""),
+            "label":         (hit.payload or {}).get(FIELD_LABEL, ""),
             "content_hash":  (hit.payload or {}).get(FIELD_CONTENT_HASH),
             FIELD_TEXT:      (hit.payload or {}).get(FIELD_TEXT, ""),
         }

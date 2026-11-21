@@ -23,6 +23,7 @@ import ragnart.search as search
 from ragnart.moves import EMPTY_FILE_MD5
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
+    FIELD_LABEL,
     FIELD_OWNER,
     FIELD_PARENT_TEXT,
     FIELD_PROJECT_ID,
@@ -203,6 +204,30 @@ def test_search_results_carry_source_id_and_none_when_the_point_has_none(stub_se
 
     assert results[0]["source_id"] == "nas"
     assert results[1]["source_id"] is None
+
+
+def test_search_hit_returns_the_label_it_carries_unchanged(stub_search):
+    # A notebook file's point carries its reference label; the hit returns it as stored.
+    labelled = SimpleNamespace(
+        payload={
+            FIELD_SOURCE_PATH: "/mnt/nfs/Florian/RAGNART-notebooks/ACME-Q2/resources/q2.md",
+            FIELD_PARENT_TEXT: "q2 text",
+            FIELD_CONTENT_HASH: "h1",
+            FIELD_LABEL: "Resource-3",
+        },
+        score=1.0,
+    )
+
+    results, _ = _run_search([labelled], user_id=None, limit=10)
+
+    assert results[0]["label"] == "Resource-3"
+
+
+def test_search_hit_without_a_label_returns_an_empty_string(stub_search):
+    # A point with no label in its payload (every file that is not a notebook item) reads as "".
+    results, _ = _run_search([_hit("A", "h1")], user_id=None, limit=10)
+
+    assert results[0]["label"] == ""
 
 
 # ---------------------------------------------------------------------------

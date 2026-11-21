@@ -1,0 +1,1251 @@
+"""
+Notebook folders: the client side of a ragnart project (docs/RAGNART-design.md §4.5, §10.6).
+
+A notebook is a folder holding `.ragnart/project.toml`, the marker that ragnart/projects.py parses. This module
+holds the folder-level operations the notebook commands build on:
+
+- find_project_root: the nearest notebook at or above a directory.
+- init: create a new notebook folder and publish its record to the hub.
+- read_index, write_index, next_label: `.ragnart/index.json`, the notebook reference index (design §4.5).
+- acquire_commit_lock: `.ragnart/commit.lock`, which serialises the commands that change one notebook (§10.6).
+- write_provenance and its origin helpers: one JSON file per copy RAGNART placed, keyed by the copy's label (§4.5).
+- commit: submits the notebook's managed files to the hub under `ragnart://<id>/...` keys, records each outcome in
+  the index, and deletes the managed items of files that are gone (§7.3, §10.6).
+- add: copies files or folders into resources/ without ever replacing a file, gives each copy its label, records
+  its provenance, and then (unless asked not to) runs commit (§7.3, §10.6 R3).
+- where and project_status: the project-scoped views that `ragnart where`, `status` and `ls-files` show inside a
+  notebook (§7.3). Both only read.
+
+Dependencies are injected. The hub is reached only through a HubClient the caller passes in, and ragnart.yaml
+is passed in as a dict, so tests use fakes and never contact a live hub. No service imports this module: the
+ingestion API, the search service and the NAS run do not use it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+
+import httpx
+
+from .endpoint_client import HubError
+from .hashing import hash_file
+from .lock import acquire_or_exit
+from .projects import parse_project_toml
+from .schema import RAGNART_KEY_PREFIX, project_name_is_valid, source_id_for_key
+from .scanner import PROJECT_MARKER_FILENAME, RAGNART_DIRNAME, nfs_roots_from_config
+
+# The format version of every file that `init` and the notebook commands write (design §14 D43).
+PROJECT_FORMAT_VERSION = 1
+
+# The file names inside `.ragnart/`.
+INDEX_FILENAME = "index.json"
+COMMIT_LOCK_FILENAME = "commit.lock"
+PROVENANCE_DIRNAME = "provenance"
+
+# The three managed folders of a notebook (design §4.5). `init` creates them; only resources/ and collateral/
+# hold indexed material, and inbox/ is working material that is never indexed.
+MANAGED_FOLDERS = ("resources", "collateral", "inbox")
+
+# The label kinds in use in v0.4a (design §4.5, D47). Inbox- and Reference- start in v0.4b.
+LABEL_KINDS = ("Resource", "Collateral")
+
+# The two folders whose files commit indexes (design §4.5). inbox/ is working material and is never indexed.
+CONTENT_FOLDERS = ("resources", "collateral")
+
+# The label kind a content folder's files are given when they enter the index (design §4.5).
+_KIND_OF_FOLDER = {"resources": "Resource", "collateral": "Collateral"}
+
+# The name prefix of an in-progress `add` copy (C.7). commit skips any file whose name starts with it, so a copy
+# that has not been linked into place yet is never indexed (design §10.6 R3).
+TEMP_PREFIX = ".ragnart-tmp-"
+
+# The three kinds of origin a provenance entry can record (design §15.2 P3, D44).
+ORIGIN_KINDS = ("item", "page", "path")
+
+
+class NotebookError(Exception):
+    """
+    A notebook command refused, with a message the operator can act on.
+
+    The command-line wrapper prints the message and exits non-zero. Nothing is left half-done when this is raised
+    before the folder is created.
+    """
+
+
+# ---------------------------------------------------------------------------
+# Discovery (C.1)
+# ---------------------------------------------------------------------------
+
+def _marker_path(folder: Path) -> Path:
+    """The marker file of the notebook at `folder`: `<folder>/.ragnart/project.toml`."""
+    return folder / RAGNART_DIRNAME / PROJECT_MARKER_FILENAME
+
+
+def find_project_root(start: Path) -> Path | None:
+    """
+    Return the nearest notebook folder at or above `start`, or None when there is none.
+
+    The search is git-style: `start` itself is checked first, then each parent in turn, so the innermost
+    notebook wins when notebooks are nested (design §4.5: a notebook has no parent).
+
+    A folder counts as a notebook only when `.ragnart/project.toml` exists as a file. A bare `.ragnart/` directory
+    does not count: the operator's home folder holds one for its secrets, and it must not make every command under
+    the home folder act on a notebook. The path is made absolute without resolving symbolic links, so the
+    logical path the operator is in is the one reported.
+
+    Args:
+        start: The directory to search from. It need not exist.
+
+    Returns:
+        The notebook folder as an absolute path, or None when no ancestor holds a marker.
+    """
+    current = Path(os.path.abspath(start))
+    for candidate in (current, *current.parents):
+        if _marker_path(candidate).is_file():
+            return candidate
+    return None
+
+
+# ---------------------------------------------------------------------------
+# init (C.2)
+# ---------------------------------------------------------------------------
+
+def init(name: str, cwd: Path, hub_client, config: dict) -> dict:
+    """
+    Create the notebook folder `<cwd>/<name>` and publish its record to the hub.
+
+    The order is fixed. The name is checked first, then the folder is checked for existence and for a place under a
+    nas crawl root, then the record is published with the planned path, and only after the hub accepts it is the
+    folder created. So a name the hub already holds (409) creates nothing. When the hub cannot be reached (a
+    transport error, or a 5xx answer) the folder is created anyway and the result says the record is not published.
+    The next commit publishes it (design §4.5).
+
+    The folder layout is `.ragnart/` (with `provenance/` and `project.toml`, and `index.json`), `resources/`,
+    `collateral/` and `inbox/`. Nothing is indexed here (design §4.5: `init` is not a commit).
+
+    Args:
+        name: The notebook's name. It may not be empty and may not hold '/' or ':' (design §14 D45).
+        cwd: The directory the folder is created in. Only where the folder goes; the folder has no other relation to it.
+        hub_client: A HubClient, or a fake with publish_project(project_id, name, path=, owner=, tags=).
+        config: The loaded ragnart.yaml. Its crawl roots decide where the folder may go and who owns it.
+
+    Returns:
+        A dict with name, id, path (absolute), owner, published (bool) and message (a line for the operator).
+
+    Raises:
+        NotebookError: the name is invalid, the folder exists, the folder is not under a nas crawl root, or the hub
+            refused the name (409). Nothing is created in these cases.
+        HubError: the hub answered with a 4xx other than the 409 refusal, which is not an unreachable hub.
+    """
+    _check_name(name)
+    folder = Path(os.path.abspath(Path(cwd) / name))
+    if os.path.lexists(folder):
+        raise NotebookError(f"{folder} already exists; init creates a new folder and never adopts an existing one")
+    owner = _owner_of_crawl_root(folder, config)
+
+    project_id = str(uuid.uuid4())
+    published = _publish_before_create(hub_client, project_id, name, folder, owner)
+    try:
+        _create_folder(folder, name, project_id)
+    except BaseException:
+        # The hub holds a record with no folder behind it, so the record is removed again before the error goes up.
+        if published:
+            _remove_record_best_effort(hub_client, project_id)
+        raise
+
+    if published:
+        message = f"notebook {name} created at {folder} and published to the hub"
+    else:
+        message = (
+            f"notebook {name} created at {folder}; record not published (the hub was unreachable), "
+            "the next commit publishes it"
+        )
+    return {
+        "name": name,
+        "id": project_id,
+        "path": str(folder),
+        "owner": owner,
+        "published": published,
+        "message": message,
+    }
+
+
+def _check_name(name: str) -> None:
+    """Raise NotebookError unless `name` can name a notebook: not blank, and no '/' or ':'."""
+    if not name.strip():
+        raise NotebookError("a notebook needs a name")
+    if not project_name_is_valid(name):
+        raise NotebookError(f"the name {name!r} holds a '/' or a ':', and a notebook name may hold neither")
+
+
+def _owner_of_crawl_root(folder: Path, config: dict) -> str:
+    """
+    Return the owner of the innermost nas crawl root that holds `folder`.
+
+    A notebook is homed on the nas source (design §4.5), and it must lie under one of its crawl roots so the NAS
+    run can reach it. The owner is the one the config maps to that root (ragnart/scanner.py nfs_roots_from_config).
+    With nested roots, the deepest one that holds the folder decides the owner.
+
+    Raises NotebookError when no crawl root holds the folder.
+    """
+    best_root: Path | None = None
+    best_owner: str | None = None
+    for root, owner in nfs_roots_from_config(config):
+        root_path = Path(os.path.abspath(root))
+        # `in folder.parents` means strictly under the root: the root folder itself is not a place for a notebook.
+        if root_path in folder.parents:
+            if best_root is None or len(root_path.parts) > len(best_root.parts):
+                best_root, best_owner = root_path, owner
+    if best_owner is None:
+        raise NotebookError(
+            f"{folder} is not under a nas crawl root of ragnart.yaml; a notebook must lie under one so the NAS run can reach it"
+        )
+    return best_owner
+
+
+def _publish_before_create(hub_client, project_id: str, name: str, folder: Path, owner: str) -> bool:
+    """
+    Publish the notebook's record before its folder exists.
+
+    Returns True when the hub accepted the record, and False when the hub could not be reached (a transport error,
+    or a 5xx answer). Raises NotebookError when the hub refused the name (its 409 answer, returned as a dict by
+    HubClient.publish_project). Any other 4xx answer is raised as HubError, since retrying later cannot fix it.
+    """
+    try:
+        answer = hub_client.publish_project(project_id, name, path=str(folder), owner=owner, tags={})
+    except httpx.TransportError:
+        return False
+    except HubError as exc:
+        if exc.status_code >= 500:
+            return False
+        raise
+    if answer.get("refused"):
+        raise NotebookError(f"the hub refused the notebook name {name!r}: {answer.get('reason')}")
+    return True
+
+
+def _remove_record_best_effort(hub_client, project_id: str) -> None:
+    """
+    Remove the hub record of a notebook whose folder could not be created (follow-up 1 of session 2).
+
+    Best effort: a failure to remove the record is ignored, because the error that stopped `init` is the one the
+    operator must see. A record left behind can still be removed later with ragnart's project removal.
+    """
+    with contextlib.suppress(HubError, httpx.HTTPError):
+        hub_client.remove_project(project_id)
+
+
+def _create_folder(folder: Path, name: str, project_id: str) -> None:
+    """
+    Create the folder layout and its files: `.ragnart/` (with project.toml, index.json and provenance/) and the
+    three managed folders.
+
+    os.mkdir is used for the folder itself, so a folder that appeared in the meantime is an error, never reused.
+    """
+    try:
+        os.mkdir(folder)
+    except FileExistsError:
+        raise NotebookError(f"{folder} appeared while the notebook was being published; nothing was created") from None
+    for sub in MANAGED_FOLDERS:
+        (folder / sub).mkdir()
+    marker_dir = folder / RAGNART_DIRNAME
+    marker_dir.mkdir()
+    (marker_dir / PROVENANCE_DIRNAME).mkdir()
+    _write_project_toml(folder, name, project_id)
+    write_index(folder, _empty_index())
+
+
+def _project_toml_text(name: str, project_id: str) -> str:
+    """
+    The text of a new project.toml (design §4.5's template, with the format version of D43).
+
+    The name is written as a JSON string. With ensure_ascii off, JSON's escapes for quote, backslash and control
+    characters are all valid TOML basic-string escapes, so the name reads back exactly.
+    """
+    return (
+        "# Written once by `ragnart init` (docs/RAGNART-design.md §4.5). RAGNART never rewrites this file.\n"
+        f"format = {PROJECT_FORMAT_VERSION}\n"
+        f"name = {json.dumps(name, ensure_ascii=False)}\n"
+        f'id = "{project_id}"\n'
+        'grounding = "strict"\n'
+        "capture = true\n"
+    )
+
+
+def _write_project_toml(folder: Path, name: str, project_id: str) -> None:
+    """Write project.toml exclusively: mode 'x' refuses to overwrite, so the file is written once."""
+    marker = _marker_path(folder)
+    with open(marker, "x", encoding="utf-8") as handle:
+        handle.write(_project_toml_text(name, project_id))
+
+
+# ---------------------------------------------------------------------------
+# The notebook reference index (C.3)
+# ---------------------------------------------------------------------------
+
+def index_path(project_root: Path) -> Path:
+    """The reference index of a notebook: `<project_root>/.ragnart/index.json`."""
+    return Path(project_root) / RAGNART_DIRNAME / INDEX_FILENAME
+
+
+def _empty_index() -> dict:
+    """The index `init` writes: no items, and the label counters at 1 (design §4.5)."""
+    return {
+        "format": PROJECT_FORMAT_VERSION,
+        "next": {kind: 1 for kind in LABEL_KINDS},
+        "items": [],
+    }
+
+
+def read_index(project_root: Path) -> dict:
+    """
+    Read `.ragnart/index.json` and return it as a dict.
+
+    Raises NotebookError when the file's format is not PROJECT_FORMAT_VERSION, so an index written by a later
+    RAGNART is never misread.
+    """
+    path = index_path(project_root)
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+        found = data.get("format") if isinstance(data, dict) else None
+        raise NotebookError(f"{path} has format {found!r}; this RAGNART reads format {PROJECT_FORMAT_VERSION}")
+    return data
+
+
+def write_index(project_root: Path, data: dict) -> None:
+    """Write `data` to `.ragnart/index.json` atomically (see _write_json_atomic)."""
+    _write_json_atomic(index_path(project_root), data)
+
+
+def next_label(index: dict, kind: Literal["Resource", "Collateral"]) -> str:
+    """
+    Return the next label of `kind` (e.g. 'Resource-3') and advance the counter in `index`.
+
+    The counter lives in index["next"], not in the items list, so a label is never reused: removing an item from
+    index["items"] does not lower the counter. Gaps are allowed (design §4.5, D47). The caller must write the index
+    afterwards for the new counter to persist.
+
+    Args:
+        index: The index dict as read_index returns it. It is changed in place.
+        kind: 'Resource' or 'Collateral'.
+
+    Raises:
+        ValueError: kind is not one of LABEL_KINDS.
+    """
+    if kind not in LABEL_KINDS:
+        raise ValueError(f"unknown label kind {kind!r}: use one of {', '.join(LABEL_KINDS)}")
+    number = index["next"][kind]
+    index["next"][kind] = number + 1
+    return f"{kind}-{number}"
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    """
+    Write `data` as JSON to `path` so that a reader sees the old file or the new one, never a part-written file.
+
+    The text goes to a temporary file in the same folder, which is then moved over `path` with os.replace. The
+    temporary file is removed again when the write fails.
+    """
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp_name)
+        raise
+
+
+# ---------------------------------------------------------------------------
+# The commit lock (C.4)
+# ---------------------------------------------------------------------------
+
+def commit_lock_path(project_root: Path) -> str:
+    """The commit lock of a notebook: `<project_root>/.ragnart/commit.lock`."""
+    return str(Path(project_root) / RAGNART_DIRNAME / COMMIT_LOCK_FILENAME)
+
+
+def acquire_commit_lock(project_root: Path) -> int | None:
+    """
+    Take the notebook's commit lock, or exit the process with EXIT_LOCK_HELD (75) naming the holder.
+
+    This is ragnart/lock.py's acquire_or_exit on the notebook's own lock file, so the holder-line format and the
+    fail-fast rule are the same as for the index lock. There is no retry: a second commit on the same notebook, or
+    an overlapping run, is told at once who holds the lock (design §10.6, R5 as reduced in v0.4a).
+
+    Returns:
+        The lock's file descriptor. The process keeps the lock until it exits. None only when an ancestor process
+        already holds this lock (see ragnart/lock.py held_by_ancestor).
+
+    Raises:
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the lock. The holder is printed to stderr.
+    """
+    return acquire_or_exit(commit_lock_path(project_root))
+
+
+# ---------------------------------------------------------------------------
+# Provenance (C.5)
+# ---------------------------------------------------------------------------
+
+def provenance_path(project_root: Path, label: str) -> Path:
+    """
+    The provenance file of the copy with this label: `<project_root>/.ragnart/provenance/<label>.json`.
+
+    It is keyed by the label, which `add` assigns at copy time (design §4.5 reference index), so a copy made with
+    --no-commit has its provenance file before any commit runs.
+    """
+    return Path(project_root) / RAGNART_DIRNAME / PROVENANCE_DIRNAME / f"{label}.json"
+
+
+def page_origin(url: str, fetched_at: str) -> dict:
+    """The origin of a web page that was saved to a file and added (design §15.2 P3): its URL and fetch time."""
+    return {"kind": "page", "url": url, "fetched_at": fetched_at}
+
+
+def path_origin(original: Path) -> dict:
+    """The origin of a file that is not an indexed item: the path it was copied from."""
+    return {"kind": "path", "path": os.path.abspath(original)}
+
+
+def item_origin_for_path(original: Path, state_db_path: Path) -> dict | None:
+    """
+    Return the item origin of `original` when it is an indexed item in rag_state.db, else None.
+
+    The lookup is read-only: the queue database is opened through a mode=ro URI (the same way the other read-only
+    commands open it), and it matches a completed row whose file_path or origin_path is `original`. The origin
+    records the row's key and its source id (design D44, §15.2 P3). A missing database gives None, not an error.
+
+    Args:
+        original: The file the operator is adding, as typed or as found.
+        state_db_path: The path of rag_state.db (ragnart.yaml db_base_path/sqlite/rag_state.db).
+    """
+    db = Path(state_db_path)
+    if not db.is_file():
+        return None
+    absolute = os.path.abspath(original)
+    uri = db.absolute().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        row = conn.execute(
+            "SELECT file_path FROM ingestion_queue "
+            "WHERE status = 'completed' AND (file_path = ? OR origin_path = ?) LIMIT 1",
+            (absolute, absolute),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    key = row[0]
+    return {"kind": "item", "source_id": source_id_for_key(key), "key": key}
+
+
+def file_origin(original: Path, state_db_path: Path) -> dict:
+    """The item origin of `original` when it is an indexed item, otherwise its path origin."""
+    item = item_origin_for_path(original, state_db_path)
+    if item is not None:
+        return item
+    return path_origin(original)
+
+
+def write_provenance(project_root: Path, label: str, rel_path: str, origin: dict, added_at: str) -> Path:
+    """
+    Write the provenance file of one copy and return its path.
+
+    The file is {"format": 1, "label", "path", "origin", "added_at"}. `rel_path` is the copy's path relative to the
+    notebook folder, with '/' separators (for example "resources/notes.md"). The file is written atomically and is
+    never overwritten: a label is never reused, so an existing file means a bug, and it is refused.
+
+    Args:
+        project_root: The notebook folder.
+        label: The copy's label, e.g. 'Resource-3'.
+        rel_path: The copy's path relative to the notebook folder.
+        origin: One of page_origin, path_origin or item_origin_for_path's result.
+        added_at: When the copy was added, as an ISO-8601 string.
+
+    Raises:
+        ValueError: origin's kind is not one of ORIGIN_KINDS.
+        NotebookError: a provenance file for this label already exists.
+    """
+    if origin.get("kind") not in ORIGIN_KINDS:
+        raise ValueError(f"unknown origin kind {origin.get('kind')!r}: use one of {', '.join(ORIGIN_KINDS)}")
+    path = provenance_path(project_root, label)
+    if path.exists():
+        raise NotebookError(f"a provenance file for {label} already exists at {path}; labels are never reused")
+    _write_json_atomic(
+        path,
+        {
+            "format": PROJECT_FORMAT_VERSION,
+            "label": label,
+            "path": rel_path,
+            "origin": origin,
+            "added_at": added_at,
+        },
+    )
+    return path
+
+
+# ---------------------------------------------------------------------------
+# commit (C.6)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class _Candidate:
+    """
+    One file this commit will submit.
+
+    rel is the path relative to the notebook folder ('resources/notes.md'); path is the file on disk; content_hash
+    and modified_at describe the bytes read for this run; item is the file's index item, or None when the index
+    has no item for it yet (the file was placed by hand).
+    """
+
+    rel: str
+    path: Path
+    content_hash: str
+    modified_at: str
+    item: dict | None
+
+
+def commit(project_root: Path, hub_client, config: dict) -> dict:
+    """
+    Make the hub's copy of the notebook's managed files match the folder, and report what was done.
+
+    The steps, in order (docs/RAGNART-design.md §10.6, §7.3):
+      1. R14: refuse a commit that is not run on the ingestion host.
+      2. Read the marker, then take .ragnart/commit.lock. A second commit, or the NAS run, is refused at once (exit 75).
+      3. Publish the project record. Publishing is idempotent; a refusal (for example the name is taken) aborts here,
+         before any file is submitted.
+      4. Walk resources/ and collateral/ and hash each file (R1, R2). Read the hub's items of this project.
+      5. Plan: a file is submitted when it is new to the index, changed, or missing from the hub (see _needs_submit).
+      6. Submit every planned file first, then wait for each request, so the hub works on them in parallel.
+      7. Delete the managed items of files that are gone, when the marker still names this project (R13).
+
+    The index is written after each phase. A label therefore reaches the disk before its file is submitted.
+
+    Args:
+        project_root: The notebook folder.
+        hub_client: A HubClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
+        config: The loaded ragnart.yaml. rag.nas_ingest.secrets.nas proves the host; the crawl roots give the owner.
+
+    Returns:
+        A dict with name, id, path; files (one row per file submitted this run: path, label, outcome, reason);
+        unchanged (a count); skipped (paths changed while they were hashed, not submitted); deleted (paths whose hub
+        item was deleted); delete_failed ([{path, error}]); deletion_skipped (None, or why the deletion phase did not
+        run); and counts (the number of rows per outcome, plus unchanged, skipped, deleted and delete_failed).
+
+    Raises:
+        NotebookError: this is not the ingestion host, the folder has no readable marker, the folder is not under a
+            nas crawl root, or the hub refused the project record.
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    _refuse_off_host(config)
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; commit needs a notebook")
+    project_id = marker["id"]
+    owner = _owner_of_crawl_root(root, config)
+
+    lock_fd = acquire_commit_lock(root)
+    try:
+        _publish_record_for_commit(hub_client, marker, root, owner)
+        index = read_index(root)
+        hub_hashes = _hub_hashes(hub_client, project_id)
+        files, walk_errors = _list_content_files(root)
+        result = _new_result(marker, root)
+        candidates = _plan_submissions(files, index, hub_hashes, project_id, result)
+        submissions = _submit_candidates(hub_client, root, index, candidates, project_id, owner)
+        _settle_submissions(hub_client, root, index, submissions)
+        result["files"] = _file_rows([item for item, _request_id in submissions])
+        _delete_phase(hub_client, root, index, files, hub_hashes, project_id, walk_errors, result)
+    finally:
+        # Closing the descriptor releases the lock. A commit started under a `run` wrapper holds no fd (None).
+        if lock_fd is not None:
+            os.close(lock_fd)
+    return _with_counts(result)
+
+
+def _refuse_off_host(config: dict) -> None:
+    """
+    Refuse a commit that is not started on the ingestion host (docs/RAGNART-design.md §10.6 R14).
+
+    Only the ingestion host holds the nas secret file, so the host is the ingestion host when that file
+    (rag.nas_ingest.secrets.nas) exists and is readable here. No new config key is needed for this.
+
+    Raises:
+        NotebookError: the secret file is not configured, missing or unreadable on this host.
+    """
+    try:
+        secret = config["rag"]["nas_ingest"]["secrets"]["nas"]
+    except (KeyError, TypeError):
+        secret = None
+    if not secret or not os.path.isfile(secret) or not os.access(secret, os.R_OK):
+        raise NotebookError(
+            "this host is not the ingestion host: the nas secret file (rag.nas_ingest.secrets.nas) is not readable "
+            "here, so commit cannot submit; run commit on the ingestion host"
+        )
+
+
+def _read_marker_or_none(root: Path) -> dict | None:
+    """Return the parsed .ragnart/project.toml of the notebook, or None when it is missing, unreadable or invalid."""
+    try:
+        return parse_project_toml(str(_marker_path(root)))
+    except OSError:
+        return None
+
+
+def _publish_record_for_commit(hub_client, marker: dict, root: Path, owner: str) -> None:
+    """
+    Publish the project record on every commit, so a record that `init` could not publish appears now.
+
+    The publish is idempotent. A refusal (409: the name is held by another project, or the project is homed on
+    another source) raises NotebookError before any file is submitted.
+    """
+    answer = hub_client.publish_project(marker["id"], marker["name"], path=str(root), owner=owner, tags=marker["tags"])
+    if answer.get("refused"):
+        raise NotebookError(
+            f"the hub refused the record of notebook {marker['name']!r}: {answer.get('reason')}; nothing was submitted"
+        )
+
+
+def _hub_hashes(hub_client, project_id: str) -> dict[str, str | None]:
+    """Return {key: content_hash} for every managed item the hub holds for this project."""
+    return {item["key"]: item.get("content_hash") for item in hub_client.items(project_id=project_id)}
+
+
+def _list_content_files(root: Path) -> tuple[dict[str, Path], list[str]]:
+    """
+    Return the files under resources/ and collateral/ as {relative path: absolute path}, with the errors met.
+
+    Every sub-folder is walked and no exclusion rule is applied (design D35): a file that a rule would normally skip
+    is still a member of the notebook. The one exception is an in-progress `add` copy, whose name starts with
+    TEMP_PREFIX. A managed folder that is missing or cannot be read adds an error and contributes no files. The
+    caller then skips the deletion phase, because an empty listing must never read as "every file is gone".
+    """
+    files: dict[str, Path] = {}
+    errors: list[str] = []
+    for folder in CONTENT_FOLDERS:
+        top = root / folder
+        if not top.is_dir():
+            errors.append(f"{folder}/ is missing or is not a folder")
+            continue
+        # os.walk reports an unreadable sub-folder through onerror and then skips it, so the error is recorded here.
+        for dirpath, _dirnames, filenames in os.walk(top, onerror=lambda exc: errors.append(str(exc))):
+            for name in filenames:
+                if name.startswith(TEMP_PREFIX):
+                    continue
+                path = Path(dirpath) / name
+                files[path.relative_to(root).as_posix()] = path
+    return files, errors
+
+
+def _hash_if_unchanged(path: Path) -> tuple[str, str] | None:
+    """
+    Return (md5 hex digest, ISO-8601 UTC modified time) of the file, or None when it cannot be hashed unchanged (R1).
+
+    The size and mtime are read before and after the hash. A file whose size or mtime moved while it was read may be
+    a mix of two versions, so it is not used. A file that vanished or became unreadable is not used either. In both
+    cases this run does not submit the file, and the next run will.
+    """
+    try:
+        before = os.stat(path)
+        _size, digest = hash_file(str(path))
+        after = os.stat(path)
+    except OSError:
+        return None
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        return None
+    modified_at = datetime.fromtimestamp(after.st_mtime, tz=timezone.utc).isoformat()
+    return digest, modified_at
+
+
+def _needs_submit(item: dict | None, digest: str, hub_hash: str | None) -> bool:
+    """
+    Decide whether a file with this digest must be submitted this run.
+
+    - A file with no index item is new: submit it.
+    - A file whose recorded hash differs from the digest is changed: submit it under its existing label.
+    - A file the index recorded as refused, with the same hash, is not resubmitted. It is resubmitted once its
+      content changes (design C3).
+    - A file the index recorded as indexed, with the same hash, is submitted only when the hub does not hold it with
+      that hash (the hub lost it, or holds another version).
+    - Any other outcome (pending, failed) with the same hash is submitted again.
+    """
+    if item is None:
+        return True
+    if item.get("content_hash") != digest:
+        return True
+    outcome = item.get("outcome")
+    if outcome == "refused":
+        return False
+    if outcome == "indexed":
+        return hub_hash != digest
+    return True
+
+
+def _key_prefix(project_id: str) -> str:
+    """The key prefix of every managed item of a notebook: 'ragnart://<id>/'."""
+    return f"{RAGNART_KEY_PREFIX}{project_id}/"
+
+
+def _key_for(project_id: str, rel: str) -> str:
+    """The hub key of the managed file at `rel`: 'ragnart://<id>/<rel>'."""
+    return _key_prefix(project_id) + rel
+
+
+def _managed_rel(key: str, project_id: str) -> str | None:
+    """
+    Return the relative path of a hub key of this notebook when it names a managed folder, else None.
+
+    A key of this notebook under inbox/, or any key of another project, is not a managed item and returns None.
+    """
+    prefix = _key_prefix(project_id)
+    if not key.startswith(prefix):
+        return None
+    rel = key[len(prefix):]
+    return rel if rel.split("/", 1)[0] in CONTENT_FOLDERS else None
+
+
+def _plan_submissions(
+    files: dict[str, Path],
+    index: dict,
+    hub_hashes: dict[str, str | None],
+    project_id: str,
+    result: dict,
+) -> list[_Candidate]:
+    """
+    Hash each file and return the ones this run must submit. Unchanged files are counted; skipped files are listed.
+
+    A file that could not be hashed unchanged goes to result["skipped"] and is not submitted.
+    """
+    items_by_path = {item["path"]: item for item in index["items"]}
+    candidates: list[_Candidate] = []
+    for rel in sorted(files):
+        stable = _hash_if_unchanged(files[rel])
+        if stable is None:
+            result["skipped"].append(rel)
+            continue
+        digest, modified_at = stable
+        item = items_by_path.get(rel)
+        if _needs_submit(item, digest, hub_hashes.get(_key_for(project_id, rel))):
+            candidates.append(_Candidate(rel, files[rel], digest, modified_at, item))
+        else:
+            result["unchanged"] += 1
+    return candidates
+
+
+def _new_item(index: dict, rel: str) -> dict:
+    """
+    Add an index item for a file the index does not know yet, with a fresh label, and return it.
+
+    The label comes from next_label, so it is never a label the index used before. The item's other fields are set
+    by _set_fields before the file is submitted.
+    """
+    kind = _KIND_OF_FOLDER[rel.split("/", 1)[0]]
+    item = {
+        "path": rel,
+        "label": next_label(index, kind),
+        "key": None,
+        "content_hash": None,
+        "outcome": None,
+        "reason": None,
+        "updated_at": None,
+    }
+    index["items"].append(item)
+    return item
+
+
+def _set_fields(item: dict, **fields) -> None:
+    """Set the given fields of an index item and stamp its updated_at."""
+    item.update(fields)
+    item["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+
+def _file_type(rel: str) -> str:
+    """The declared file type the hub checks against its include list: the suffix without the dot, lower-cased."""
+    return Path(rel).suffix.lstrip(".").lower()
+
+
+def _submit_candidates(
+    hub_client,
+    root: Path,
+    index: dict,
+    candidates: list[_Candidate],
+    project_id: str,
+    owner: str,
+) -> list[tuple[dict, str | None]]:
+    """
+    Submit each planned file and return (item, request id) for each, the request id being None when it was refused.
+
+    For each file the item is first set to outcome `pending` with the new hash and key, and the index is written. Only
+    then is the file uploaded. So a label is on disk before its file reaches the hub. An upload that the hub refuses
+    as a request (HubError, for example a file type it does not take) sets the item to `failed` with the hub's
+    message. A transport error is not caught: the commit stops, and the items left pending are settled by a later
+    commit, which resubmits them.
+    """
+    submissions: list[tuple[dict, str | None]] = []
+    for cand in candidates:
+        key = _key_for(project_id, cand.rel)
+        item = cand.item if cand.item is not None else _new_item(index, cand.rel)
+        _set_fields(item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None)
+        write_index(root, index)
+        try:
+            answer = hub_client.upsert_bytes(
+                str(cand.path),
+                key,
+                _file_type(cand.rel),
+                modified_at=cand.modified_at,
+                owner=owner,
+                project_id=project_id,
+                metadata={"label": item["label"]},
+            )
+        except HubError as exc:
+            _set_fields(item, outcome="failed", reason=str(exc))
+            submissions.append((item, None))
+            continue
+        submissions.append((item, answer["request_id"]))
+    write_index(root, index)
+    return submissions
+
+
+def _record_status(item: dict, status: dict) -> None:
+    """
+    Record one terminal hub status on its item (design C3: the outcome mapping).
+
+    completed → indexed. The item keeps the hash the hub reports for the bytes it received, which is the hash of
+    the bytes this commit submitted (R2); the locally read hash is kept when the hub reports none.
+    ignored → refused, with the hub's admission_reason. failed → failed, with the hub's error.
+    Any other status (not reached: wait() returns only terminal statuses) is recorded as pending.
+    """
+    state = status["status"]
+    if state == "completed":
+        _set_fields(
+            item,
+            outcome="indexed",
+            reason=None,
+            content_hash=status.get("content_hash") or item["content_hash"],
+        )
+    elif state == "ignored":
+        _set_fields(item, outcome="refused", reason=status.get("admission_reason"))
+    elif state == "failed":
+        _set_fields(item, outcome="failed", reason=status.get("error"))
+    else:
+        _set_fields(item, outcome="pending", reason=f"the hub reports status {state!r}")
+
+
+def _settle_submissions(hub_client, root: Path, index: dict, submissions: list[tuple[dict, str | None]]) -> None:
+    """
+    Wait for each submitted request and record its outcome. A request whose wait times out stays `pending`.
+
+    Waiting is done after every upload is submitted, so the hub works on the files in parallel. The index is written
+    once, after the last wait. An item whose upload already failed (request id None) is left as it is.
+    """
+    for item, request_id in submissions:
+        if request_id is None:
+            continue
+        try:
+            status = hub_client.wait(request_id)
+        except TimeoutError as exc:
+            _set_fields(item, outcome="pending", reason=str(exc))
+            continue
+        _record_status(item, status)
+    write_index(root, index)
+
+
+def _file_rows(items: list[dict]) -> list[dict]:
+    """The per-file rows of the commit result: path, label, outcome and reason of each submitted item."""
+    return [
+        {"path": item["path"], "label": item["label"], "outcome": item["outcome"], "reason": item["reason"]}
+        for item in items
+    ]
+
+
+def _new_result(marker: dict, root: Path) -> dict:
+    """The empty commit result for this notebook. The lists and counts are filled in as the phases run."""
+    return {
+        "name": marker["name"],
+        "id": marker["id"],
+        "path": str(root),
+        "files": [],
+        "unchanged": 0,
+        "skipped": [],
+        "deleted": [],
+        "delete_failed": [],
+        "deletion_skipped": None,
+    }
+
+
+def _with_counts(result: dict) -> dict:
+    """Add the 'counts' entry to the result: the number of rows per outcome, and the other lists' lengths."""
+    counts = {"indexed": 0, "refused": 0, "failed": 0, "pending": 0}
+    for row in result["files"]:
+        counts[row["outcome"]] += 1
+    counts["unchanged"] = result["unchanged"]
+    counts["skipped"] = len(result["skipped"])
+    counts["deleted"] = len(result["deleted"])
+    counts["delete_failed"] = len(result["delete_failed"])
+    result["counts"] = counts
+    return result
+
+
+def _deletion_refusal(root: Path, project_id: str, walk_errors: list[str]) -> str | None:
+    """
+    Return why the deletion phase must not run now, or None when it may run (design §10.6 R13).
+
+    The phase is skipped when a managed folder could not be read, and when the marker is gone or names another id
+    now. The marker is read again here, because the folder may have been replaced while the commit ran.
+    """
+    if walk_errors:
+        return "a managed folder could not be read: " + "; ".join(walk_errors)
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        return "the marker .ragnart/project.toml is missing or unreadable"
+    if marker["id"] != project_id:
+        return f"the marker now names id {marker['id']}, not {project_id}"
+    return None
+
+
+def _doomed_keys(index: dict, files: dict[str, Path], hub_hashes: dict[str, str | None], project_id: str) -> list[str]:
+    """
+    Return the hub keys whose files are gone: the keys of index items with no file on disk, and the managed keys the
+    hub holds with no file on disk (an item the index never recorded). Sorted, so the run is repeatable.
+    """
+    keys = {item["key"] for item in index["items"] if item["path"] not in files}
+    for key in hub_hashes:
+        rel = _managed_rel(key, project_id)
+        if rel is not None and rel not in files:
+            keys.add(key)
+    return sorted(keys)
+
+
+def _delete_phase(
+    hub_client,
+    root: Path,
+    index: dict,
+    files: dict[str, Path],
+    hub_hashes: dict[str, str | None],
+    project_id: str,
+    walk_errors: list[str],
+    result: dict,
+) -> None:
+    """
+    Delete the hub item of each gone file and drop its index item (design §10.6 R13).
+
+    Nothing is tombstoned: the delete is sent at once. The index item is removed, and its label is retired, never
+    reused, because the counter lives in index["next"]. A failed delete keeps its index item, so the next commit
+    retries it. When the deletion phase is refused, the reason is recorded in result["deletion_skipped"] and nothing
+    is deleted.
+    """
+    reason = _deletion_refusal(root, project_id, walk_errors)
+    if reason is not None:
+        result["deletion_skipped"] = reason
+        return
+    prefix = _key_prefix(project_id)
+    for key in _doomed_keys(index, files, hub_hashes, project_id):
+        rel = key[len(prefix):]
+        try:
+            hub_client.delete(key)
+        except HubError as exc:
+            result["delete_failed"].append({"path": rel, "error": str(exc)})
+            continue
+        index["items"] = [item for item in index["items"] if item["key"] != key]
+        result["deleted"].append(rel)
+    write_index(root, index)
+
+
+# ---------------------------------------------------------------------------
+# add (C.7)
+# ---------------------------------------------------------------------------
+
+# The folder that add copies into (design §4.5). collateral/ is filled by hand, never by add.
+ADD_FOLDER = "resources"
+
+# The default folder of the queue databases when ragnart.yaml sets no db_base_path. It is the value cli.py uses. It
+# is repeated here because cli.py imports this module, so this module cannot import cli.py.
+_DEFAULT_DB_BASE = "/mnt/nfs/__Backups/RAGNART--databases"
+
+
+def _state_db_path(config: dict) -> Path:
+    """The queue database file_origin looks in: <db_base_path>/sqlite/rag_state.db, as cli.py builds it."""
+    base = config.get("db_base_path", _DEFAULT_DB_BASE)
+    return Path(base) / "sqlite" / "rag_state.db"
+
+
+def _check_add_arguments(paths: list[str], page_url: str | None, fetched_at: str | None) -> None:
+    """
+    Refuse an add whose arguments do not make sense, before anything is copied.
+
+    A page is added with both --page-url and --fetched-at, or with neither. A page is one saved file, so --page-url
+    takes exactly one path, and that path must be a file.
+    """
+    if not paths:
+        raise NotebookError("add needs at least one path")
+    if (page_url is None) != (fetched_at is None):
+        raise NotebookError("--page-url and --fetched-at go together: give both for a web page, or neither")
+    if page_url is not None:
+        if len(paths) != 1:
+            raise NotebookError("a web page is added one saved file at a time: give exactly one path with --page-url")
+        if not os.path.isfile(paths[0]):
+            raise NotebookError(f"{paths[0]} is not a file: a web page is the saved output of one fetch")
+
+
+def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
+    """
+    Return (original file, path inside the notebook) for every file the operator asked to add.
+
+    A file goes to resources/<its name>. A folder's files go to resources/<folder name>/, and the layout below the
+    folder is kept: resources/notes/sub/a.md for notes/sub/a.md. Originals are absolute, as typed, with no symlink
+    resolved.
+
+    Raises NotebookError when a path does not exist, is neither a file nor a folder, or overlaps the notebook: a path
+    inside the notebook is not copied into it (moving files between its folders is v0.4b), and a folder that holds the
+    notebook would copy the notebook into itself.
+    """
+    planned: list[tuple[Path, str]] = []
+    for given in paths:
+        original = Path(os.path.abspath(given))
+        if not os.path.lexists(original):
+            raise NotebookError(f"{given} does not exist")
+        if original == root or root in original.parents or original in root.parents:
+            raise NotebookError(f"{given} overlaps the notebook folder {root}; add takes files from outside the notebook")
+        if original.is_file():
+            planned.append((original, f"{ADD_FOLDER}/{original.name}"))
+        elif original.is_dir():
+            for dirpath, dirnames, filenames in os.walk(original):
+                # Sorted, so the same folder always gives the same order of copies and labels.
+                dirnames.sort()
+                for name in sorted(filenames):
+                    source = Path(dirpath) / name
+                    inside = source.relative_to(original).as_posix()
+                    planned.append((source, f"{ADD_FOLDER}/{original.name}/{inside}"))
+        else:
+            raise NotebookError(f"{given} is neither a file nor a folder")
+    return planned
+
+
+def _place_copy(original: Path, final: Path, rel: str) -> tuple[str, str | None, str]:
+    """
+    Place a copy of `original` at `final` without ever replacing a file (design §10.6 R3).
+
+    The bytes are first copied to a temporary name in final's own folder, so the hard link below stays on one
+    filesystem. os.link refuses to replace an existing file, and that is the point: the copy is linked into place
+    only when nothing is there. When something is there, the two contents are compared.
+
+    Returns (outcome, reason, content hash of the original bytes):
+      'pending': the copy is in place, and commit will index it.
+      'already present': the same bytes are already in place, so nothing new is added.
+      'refused': different bytes, or a folder, are in place. Nothing is replaced.
+    The temporary copy is removed in every case.
+    """
+    final.parent.mkdir(parents=True, exist_ok=True)
+    temp = final.parent / f"{TEMP_PREFIX}{uuid.uuid4().hex}"
+    try:
+        shutil.copy2(original, temp)
+        _size, digest = hash_file(str(temp))
+        try:
+            os.link(temp, final)
+        except FileExistsError:
+            if final.is_dir():
+                return "refused", f"{rel} is a folder; nothing was added", digest
+            if hash_file(str(final))[1] == digest:
+                return "already present", None, digest
+            return "refused", f"{rel} already holds different content; nothing was replaced", digest
+        return "pending", None, digest
+    finally:
+        # The temporary name is gone on every path, so a later commit never sees it (commit skips TEMP_PREFIX).
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp)
+
+
+def _item_for_path(index: dict, rel: str) -> dict | None:
+    """The index item for the file at `rel`, or None when the index has none."""
+    return next((item for item in index["items"] if item["path"] == rel), None)
+
+
+def _add_one(
+    root: Path,
+    index: dict,
+    project_id: str,
+    config: dict,
+    original: Path,
+    rel: str,
+    page_url: str | None,
+    fetched_at: str | None,
+    added_at: str,
+) -> dict:
+    """
+    Copy one file into the notebook and record it. Returns its row: path, label, outcome and reason.
+
+    For a new copy the order is fixed. The copy is linked into place first. Then its index item is written as
+    `pending` with a label, and only then its provenance file. A crash between steps leaves a file the index does not
+    know (commit labels it later) or a label without provenance (harmless). It never leaves a label that is not
+    on disk, so no label is reused.
+
+    A file already in the index under the same path keeps its label, since it is the same file coming back. A
+    provenance file that already exists is kept, not replaced: its origin is the first copy's origin.
+    """
+    final = root / rel
+    outcome, reason, digest = _place_copy(original, final, rel)
+    item = _item_for_path(index, rel)
+    if outcome == "refused":
+        return {"path": rel, "label": item["label"] if item else None, "outcome": "refused", "reason": reason}
+    if outcome == "already present":
+        return {"path": rel, "label": item["label"] if item else None, "outcome": "already present", "reason": None}
+
+    if item is None:
+        item = _new_item(index, rel)
+    _set_fields(item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None)
+    write_index(root, index)
+
+    if page_url is not None:
+        origin = page_origin(page_url, fetched_at)
+    else:
+        origin = file_origin(original, _state_db_path(config))
+    if not provenance_path(root, item["label"]).exists():
+        write_provenance(root, item["label"], rel, origin, added_at)
+    return {"path": rel, "label": item["label"], "outcome": "pending", "reason": None}
+
+
+def add(
+    paths: list[str],
+    project_root: Path,
+    hub_client,
+    config: dict,
+    no_commit: bool = False,
+    page_url: str | None = None,
+    fetched_at: str | None = None,
+) -> dict:
+    """
+    Copy files or folders into the notebook's resources/ folder, and by default commit them (design §7.3, §10.6 R3).
+
+    Each file is copied with a non-replacing hard link (see _place_copy), so an existing file is never overwritten:
+    the same bytes are reported as 'already present', and different bytes are 'refused' with the conflict named. A new
+    copy gets its label and index item at once, as `pending`, and its provenance (design §4.5, §15.2 P3): a web page
+    when --page-url is given, otherwise the item it came from in the queue or its path. The copies and the index are
+    written under commit.lock, so a commit running at the same time cannot overwrite them. The lock is released before
+    commit runs, which takes its own.
+
+    Args:
+        paths: The files or folders to add, as typed (relative paths are taken from the process's directory).
+        project_root: The notebook folder.
+        hub_client: A HubClient, or a fake for commit.
+        config: The loaded ragnart.yaml. The ingestion-host check and the queue database path come from it.
+        no_commit: When True, the copies are indexed as `pending` but nothing is submitted to the hub.
+        page_url: The URL of a web page that was saved to the one file in `paths`.
+        fetched_at: When that page was fetched, as an ISO-8601 string. Given with page_url, and only then.
+
+    Returns:
+        A dict: copies (one row per file: path, label, outcome, reason, where the outcome is 'pending', 'already
+        present' or 'refused'), and commit (the commit result, or None when no_commit). When commit ran, its rows give
+        the final outcome of each pending copy.
+
+    Raises:
+        NotebookError: the arguments are inconsistent, a path does not exist or overlaps the notebook, this is not the
+            ingestion host, or the folder has no readable marker.
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    _check_add_arguments(paths, page_url, fetched_at)
+    _refuse_off_host(config)
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; add needs a notebook")
+    planned = _planned_copies(paths, root)
+    added_at = datetime.now(timezone.utc).isoformat()
+
+    rows: list[dict] = []
+    lock_fd = acquire_commit_lock(root)
+    try:
+        index = read_index(root)
+        for original, rel in planned:
+            rows.append(
+                _add_one(root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at)
+            )
+    finally:
+        # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+    result = {"copies": rows, "commit": None}
+    if not no_commit:
+        result["commit"] = commit(root, hub_client, config)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# The project view: where, and the status of the notebook's files (C.8)
+# ---------------------------------------------------------------------------
+
+def where(cwd: Path) -> dict | None:
+    """
+    Return the notebook at or above `cwd` as {'name', 'path'}, or None when `cwd` is not inside a notebook.
+
+    Raises NotebookError when a notebook is found but its marker cannot be read or is not valid, since then the
+    notebook's name is unknown.
+    """
+    root = find_project_root(Path(cwd))
+    if root is None:
+        return None
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{_marker_path(root)} is not a valid project marker")
+    return {"name": marker["name"], "path": str(root)}
+
+
+def _status_row(label: str | None, rel: str, outcome: str, reason: str | None) -> dict:
+    """One row of the project view, in the same shape as an add or commit row."""
+    return {"path": rel, "label": label, "outcome": outcome, "reason": reason}
+
+
+def project_status(project_root: Path) -> dict:
+    """
+    Describe every file of the notebook's content folders, from the index and the folders on disk. Only reads.
+
+    Each file on disk gets its index item's label, outcome and reason. A file on disk with no index item is 'not
+    indexed (not committed)', which includes a file placed by hand. An index item whose file is gone is 'removed,
+    pending commit': the next commit deletes its hub item. Rows are sorted by path.
+
+    Exclusion rules do not apply here: a file a rule would skip is still listed, as it is a member of the notebook
+    (design D35).
+
+    Returns:
+        A dict with name, path, files (the rows) and errors (a managed folder that is missing or unreadable, so its
+        files may be missing from the rows).
+
+    Raises:
+        NotebookError: no readable marker, or an index of another format.
+    """
+    root = Path(os.path.abspath(project_root))
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; the project view needs a notebook")
+    index = read_index(root)
+    items_by_path = {item["path"]: item for item in index["items"]}
+    files, errors = _list_content_files(root)
+
+    rows: list[dict] = []
+    for rel in files:
+        item = items_by_path.get(rel)
+        if item is None:
+            rows.append(_status_row(None, rel, "not indexed (not committed)", None))
+        else:
+            rows.append(_status_row(item["label"], rel, item.get("outcome"), item.get("reason")))
+    for item in index["items"]:
+        if item["path"] not in files:
+            rows.append(_status_row(item["label"], item["path"], "removed, pending commit", None))
+    rows.sort(key=lambda row: row["path"])
+    return {"name": marker["name"], "path": str(root), "files": rows, "errors": errors}

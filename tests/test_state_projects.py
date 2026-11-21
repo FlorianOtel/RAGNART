@@ -246,3 +246,37 @@ def test_item_counts_by_project_empty_when_nothing_completed(tmp_path) -> None:
         assert state_db.item_counts_by_project() == {}
     finally:
         state_db.close()
+
+
+# ----------------------------------------------------------------------
+# count_global_completed_with_prefix (read by the scanner's marker rule)
+
+FOLDER_PREFIX = "/mnt/nfs/x/notebook/"
+
+
+def test_count_global_completed_zero_when_no_rows(tmp_path) -> None:
+    state_db = _new_db(tmp_path)
+    try:
+        assert state_db.count_global_completed_with_prefix(FOLDER_PREFIX) == 0
+    finally:
+        state_db.close()
+
+
+def test_count_global_completed_counts_only_completed_global_rows_under_prefix(tmp_path) -> None:
+    state_db = _new_db(tmp_path)
+    try:
+        # Counted: completed, project 'global', under the folder.
+        _completed(state_db, FOLDER_PREFIX + "a.md")
+        # Not counted: under the folder but still pending (no Qdrant points yet).
+        state_db.discover_or_update(FOLDER_PREFIX + "pending.md", OWNER, 1000.0)
+        # Not counted: under the folder and completed, but attached to another project.
+        _completed(state_db, FOLDER_PREFIX + "other-project.md")
+        state_db.set_project_id(FOLDER_PREFIX + "other-project.md", "p-x")
+        # Not counted: completed and global, but outside the folder.
+        _completed(state_db, "/mnt/nfs/x/elsewhere/d.md")
+        # Not counted: a sibling folder whose name starts with the same letters. The prefix ends in '/'.
+        _completed(state_db, "/mnt/nfs/x/notebook2/e.md")
+
+        assert state_db.count_global_completed_with_prefix(FOLDER_PREFIX) == 1
+    finally:
+        state_db.close()

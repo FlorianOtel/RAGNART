@@ -40,6 +40,10 @@ node_modules/
 dot.claude-Linux/
 .vscode/
 .venv/
+# RAGNART project configuration: the .ragnart/ folder of a project (its marker, its reference
+# index, its provenance) is configuration, not content. Excluded at any depth, including under
+# a refused marker, so the crawl never ingests it (docs/RAGNART-design.md §1.2, §4.5).
+.ragnart/
 # macOS stuff
 Library/
 Applications/

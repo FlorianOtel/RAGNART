@@ -165,6 +165,76 @@ def _read_project_marker(dirpath: str, owner: str) -> dict | None:
     }
 
 
+# The verdicts of _take_marker (docs/RAGNART-design.md §4.5, "Registration" and "Copies").
+MARKER_TAKEN = "taken"      # a project: published, and its folder is not crawled
+MARKER_COPY = "copy"        # a copy of a registered project: not published, but its folder is not crawled
+MARKER_REFUSED = "refused"  # not a project: the folder is walked as ordinary content
+
+
+def _take_marker(
+    marker: dict,
+    dirpath: str,
+    registered_projects: dict[str, tuple[str, str]],
+    state_db: StateDB,
+) -> str:
+    """
+    Decide what the walk does with a marker it found in `dirpath`. Returns one of the MARKER_* verdicts.
+
+    MARKER_TAKEN means the folder is a ragnart project: the marker is published, and the walk neither
+    enters the folder nor admits any file in it (docs/RAGNART-design.md §1.2 D).
+    MARKER_COPY means the folder is a copy of a registered project: nothing is published, but the walk
+    still neither enters the folder nor admits any file in it, so its files never become global items.
+    MARKER_REFUSED means the marker is refused, and the folder is walked as ordinary content.
+
+    The decision depends on the marker's id (docs/RAGNART-design.md §4.5, D41):
+      - a registered id found at its registered path is taken;
+      - a registered id found at another path is a copy when the registered path still carries a
+        marker with that id (an ERROR names both paths and the id, on every run until one of them is
+        removed); otherwise the project moved here, and it is taken so the registry takes the new path;
+      - an unknown id is taken when the folder holds no indexed `global` item: a new project;
+      - an unknown id over indexed `global` items is refused. An ERROR is logged on every run until
+        the marker or the content is removed. Nothing is published or pruned, so nothing leaves the index.
+
+    Paths are compared with os.path.normpath, not realpath.
+
+    Args:
+        marker:              The parsed marker of `dirpath` (see _read_project_marker).
+        dirpath:             The folder that holds the `.ragnart/` directory.
+        registered_projects: {project id: (registered path, owner)} for the nas-homed projects.
+        state_db:            Read only here: the count of indexed global items under the folder.
+    """
+    project_id = marker["id"]
+    if project_id in registered_projects:
+        registered_path, registered_owner = registered_projects[project_id]
+        if os.path.normpath(registered_path) == os.path.normpath(dirpath):
+            return MARKER_TAKEN
+        # The registered folder is elsewhere. Does it still carry this id? Then this folder is a copy.
+        # Otherwise the registered folder no longer carries the marker, and the project has moved here.
+        original = _read_project_marker(registered_path, registered_owner)
+        if original is None or original["id"] != project_id:
+            return MARKER_TAKEN
+        logger.error(
+            "project marker %s carries the id %s of the registered project at %s; it is a copy, "
+            "not published, and its folder is not crawled. Remove the copy's marker or the copy "
+            "to clear this error.",
+            os.path.join(dirpath, RAGNART_DIRNAME, PROJECT_MARKER_FILENAME),
+            project_id,
+            os.path.join(registered_path, RAGNART_DIRNAME, PROJECT_MARKER_FILENAME),
+        )
+        return MARKER_COPY
+    # The prefix ends in a separator, so a sibling folder with a longer name is not counted.
+    if state_db.count_global_completed_with_prefix(os.path.join(dirpath, "")) == 0:
+        return MARKER_TAKEN
+    logger.error(
+        "project marker %s has the unknown id %s, but its folder holds indexed global items; "
+        "refused, the folder is walked as ordinary content. Remove the marker or the indexed "
+        "content to clear this error.",
+        os.path.join(dirpath, RAGNART_DIRNAME, PROJECT_MARKER_FILENAME),
+        project_id,
+    )
+    return MARKER_REFUSED
+
+
 def _hash_new_file(filepath: str) -> tuple[int | None, str | None, str | None]:
     """
     Hash a genuinely new file and return (size_bytes, content_hash, hashed_at).
@@ -185,6 +255,7 @@ def scan_nfs_roots(
     state_db: StateDB,
     config: dict,
     user_filter: str | None = None,
+    registered_projects: dict[str, tuple[str, str]] | None = None,
 ) -> dict:
     """
     Walk all configured NFS roots and update the ingestion queue.
@@ -201,9 +272,14 @@ def scan_nfs_roots(
     their Qdrant points should be cleaned up separately.
 
     Args:
-        state_db:    StateDB instance to populate.
-        config:      Full config dict (reads 'users' + 'shared' sections).
-        user_filter: If set (e.g. "florian"), only scan that owner's NFS roots.
+        state_db:             StateDB instance to populate.
+        config:               Full config dict (reads 'users' + 'shared' sections).
+        user_filter:          If set (e.g. "florian"), only scan that owner's NFS roots.
+        registered_projects:  {project id: (registered path, owner)} for the projects homed on the
+                              nas source, read from the hub registry by the caller (utils/rag_sync_nfs.py).
+                              The registered path is non-empty. None means no project is registered.
+                              The owner is the registry's owner: a marker found by the direct check
+                              below is published with it, and the hub overwrites the owner with it.
 
     Project markers:
         A directory holding `.ragnart/project.toml` is a ragnart project. The marker is
@@ -211,6 +287,17 @@ def scan_nfs_roots(
         because of a rule on its children. A directory excluded by .ragignore is not a
         project, so its marker is skipped. The `.ragnart` directory itself is never
         walked as content.
+
+        A marker the walk reads gets a verdict from _take_marker(). A taken marker makes its folder a
+        project folder: the walk does not enter its subfolders, and admits no file directly in it
+        (docs/RAGNART-design.md §1.2 D, §4.5). A copy of a registered project is logged at ERROR and is
+        not published, but its folder is pruned the same way. A refused marker leaves the folder as
+        ordinary content.
+
+        After the walk, each registered project the walk did not find is read directly from its
+        registered path. Its marker is added when it still carries the registered id. A project
+        outside the crawl roots, or under an excluded directory, is therefore not seen as removed.
+        A project whose marker is gone or changed is not added, so the planner removes it.
 
     New-file hashing:
         A file with no queue row yet is hashed here, so a move can be detected in the
@@ -222,7 +309,7 @@ def scan_nfs_roots(
           'scanned': N,                  # files admitted to the queue this scan
           'existing_paths': set[str],    # every admitted path, for find_deleted()
           'skipped_roots': list[str],    # roots that could not be trusted this scan
-          'project_markers': list[dict], # {path, owner, name, id, inherit_access, mode, tags}
+          'project_markers': list[dict], # {path, owner, name, id, inherit_access, mode, format, grounding, capture, inbox_expiry_days, tags}
           'new_hashes': dict[str, str],  # file_path -> content_hash, for genuinely new files only
         }
 
@@ -233,6 +320,7 @@ def scan_nfs_roots(
     """
     # Inclusion rules and the removed-key check (fail loud, no silent fallback).
     include_exts = include_extensions_from_config(config)
+    registered = registered_projects or {}
 
     roots_to_scan = nfs_roots_from_config(config, user_filter)
 
@@ -277,8 +365,17 @@ def scan_nfs_roots(
             # is not a project, so its marker is skipped.
             if RAGNART_DIRNAME in dirnames and not _dirpath_is_excluded(matcher, root, dirpath):
                 marker = _read_project_marker(dirpath, owner)
-                if marker is not None:
+                verdict = _take_marker(marker, dirpath, registered, state_db) if marker is not None else None
+                if verdict == MARKER_TAKEN:
+                    # Only a taken project is published. A copy is not (docs/RAGNART-design.md §4.5, "Copies").
                     project_markers.append(marker)
+                if verdict in (MARKER_TAKEN, MARKER_COPY):
+                    # A project folder, or a copy of one, is not crawled: no subfolder is entered and no
+                    # file directly in it is admitted (docs/RAGNART-design.md §1.2 D). Its material is
+                    # managed by `commit`, not by the crawl, so a copy's files must not become global items.
+                    # Clearing both lists stops the walk here.
+                    dirnames.clear()
+                    filenames.clear()
 
             # Prune excluded subtrees in-place — prevents os.walk from descending.
             # Because an excluded directory is never entered, a .ragignore inside it
@@ -341,6 +438,19 @@ def scan_nfs_roots(
                 root,
             )
             skipped_roots.append(root)
+
+    # Direct check of the registered projects the walk did not take. A registered folder may lie
+    # outside the crawl roots, or under an excluded directory, so the walk never reaches its marker.
+    # Reading the registered path directly means such a project is not seen as removed.
+    # The planner removes a registered project only when no marker with its id was found, so a marker
+    # that is gone, or that carries another id, is not added here.
+    found_ids = {marker["id"] for marker in project_markers}
+    for project_id, (registered_path, registered_owner) in registered.items():
+        if project_id in found_ids:
+            continue
+        marker = _read_project_marker(registered_path, registered_owner)
+        if marker is not None and marker["id"] == project_id:
+            project_markers.append(marker)
 
     return {
         "scanned": scanned,

@@ -1,22 +1,38 @@
 """
-Read-only command-line interface for RAGNART.
+Command-line interface for RAGNART.
 
 Run it from the repository checkout as `python -m ragnart <command>`. Once the
 package is installed, `ragnart <command>` runs the same code (pyproject.toml
 [project.scripts]).
 
-Every command is read-only. None of them writes to the queue database, to Qdrant
-or to the NAS. The queue is opened through a `mode=ro` URI (StateDB(read_only=True)),
-and the NAS is only listed and read for its metadata.
+There are two kinds of command, and they must not be confused.
+
+- Read-only commands: check-ignore, where, and ls-files and status when they are run outside a notebook. None of
+  them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro` URI
+  (StateDB(read_only=True)), and the NAS is only listed and read for its metadata.
+- Notebook commands: init, add and commit. They write. init creates a notebook folder and publishes its record to
+  the hub. add copies files into a notebook's resources/ folder and records their labels and provenance. commit
+  submits the notebook's managed files to the hub and records each outcome in the notebook's index. Their folder
+  logic lives in ragnart/notebook.py, and the hub is reached through HubClient (ragnart/endpoint_client.py).
+
+ls-files and status look at the notebook they are run in when the working directory is inside one (design
+docs/RAGNART-design.md §7.3). The plain command then lists the notebook's files and their outcomes. Outside a
+notebook, and with the options that ask about the queue or the NAS, they behave as before.
 
 Commands, each named after the git command it mirrors:
-  check-ignore  explain which .ragignore rule excludes each path   (git check-ignore)
-  ls-files      list indexed, ignored, untracked or queued files   (git ls-files)
-  status        queue counts and Qdrant point counts               (git status)
+  check-ignore  explain which .ragignore rule excludes each path   (git check-ignore)   read-only
+  ls-files      list indexed, ignored, untracked or queued files   (git ls-files)       read-only
+  status        queue counts and Qdrant point counts               (git status)         read-only
+  init <name>   create a notebook folder here and publish it       (git init)           writes
+  add <path>    copy files or folders into the notebook            (git add)            writes
+  commit        submit the notebook's files to the hub             (git commit)         writes
+  where         name the notebook the working directory is in      (no git analogue)    read-only
 
 Exit codes follow git's conventions:
   0    success. For check-ignore: at least one path matched a rule.
-  1    check-ignore only: no path matched a rule.
+  1    check-ignore only: no path matched a rule. For the notebook commands: a refusal, a file refused or failed by
+       the hub, or a notebook command that could not run (for example, not inside a notebook).
+  75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py).
   128  fatal error: unreadable config, path outside every root, unopenable database.
   2    usage error, reported by argparse. Git uses 129 here; this CLI does not.
 """
@@ -30,11 +46,15 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import yaml
 
+from . import notebook
+from .endpoint_client import HubClient, HubError
 from .ragignore import RagIgnoreMatcher, Verdict
 from .registry import RegistryDB
 from .scanner import include_extensions_from_config, is_includable, nfs_roots_from_config
+from .schema import SOURCE_ID_NAS
 from .state import StateDB
 from .status import print_status
 
@@ -49,6 +69,10 @@ _DEFAULT_QDRANT_URL = "http://192.168.1.93:6333"
 EXIT_OK = 0
 EXIT_NO_MATCH = 1
 EXIT_FATAL = 128
+
+# The exit code of a notebook command that was refused, or whose files were refused or failed by the hub. check-ignore
+# also uses 1, for "no path matched", which has a different meaning there.
+EXIT_NOTEBOOK_REFUSED = 1
 
 
 class FatalError(Exception):
@@ -338,6 +362,114 @@ def in_scope(file_path: str, targets: list[str] | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Notebook helpers: the hub client, the notebook the working directory is in, and the printed outcomes
+# ---------------------------------------------------------------------------
+
+def build_hub_client(config: dict) -> HubClient:
+    """
+    Make the HubClient the notebook commands use: the nas source's client, built as utils/rag_sync_nfs.py builds it.
+
+    The hub URL is rag.nas_ingest.hub_url and the secret is rag.nas_ingest.secrets.nas. The client is named
+    'ragnart-cli' in the hub's log. utils/rag_sync_nfs.py cannot be imported here: it changes sys.path and configures
+    logging when it is loaded. So the few lines are repeated, and they read the same config keys.
+
+    Raises:
+        FatalError: the config lacks the hub URL or the nas secret path, or the secret file cannot be read.
+    """
+    block = (config.get("rag") or {}).get("nas_ingest")
+    if not isinstance(block, dict):
+        raise FatalError("ragnart.yaml is missing the 'rag.nas_ingest' block")
+    hub_url = block.get("hub_url")
+    if not isinstance(hub_url, str) or not hub_url:
+        raise FatalError("ragnart.yaml rag.nas_ingest.hub_url must be a non-empty URL string")
+    secret_path = (block.get("secrets") or {}).get(SOURCE_ID_NAS)
+    if not secret_path:
+        raise FatalError(f"ragnart.yaml rag.nas_ingest.secrets has no path for source '{SOURCE_ID_NAS}'")
+    try:
+        return HubClient(hub_url, secret_path, source_id=SOURCE_ID_NAS, agent="ragnart-cli")
+    except (OSError, ValueError) as exc:
+        raise FatalError(f"cannot build the hub client: {exc}") from exc
+
+
+def _notebook_here() -> Path:
+    """
+    Return the notebook the working directory is in, or raise NotebookError when it is not in one.
+
+    The directory is the logical one the shell reports (see logical_cwd), so a notebook reached through a symlink is
+    found under the operator's own spelling.
+    """
+    root = notebook.find_project_root(Path(logical_cwd()))
+    if root is None:
+        raise notebook.NotebookError(
+            "not inside a ragnart project: run this in a notebook folder, or `ragnart init <name>` makes one"
+        )
+    return root
+
+
+def _notebook_at_cwd() -> Path | None:
+    """Return the notebook the working directory is in, or None when it is not inside one. Never raises."""
+    return notebook.find_project_root(Path(logical_cwd()))
+
+
+def _print_outcome_row(row: dict) -> None:
+    """
+    Print one file as '<label>  <outcome>  <path>  [reason]'. A file with no label shows '-'.
+
+    The same line format is used by add, commit and the project view, so the operator reads one shape everywhere.
+    """
+    label = row.get("label") or "-"
+    line = f"{label}  {row['outcome']}  {row['path']}"
+    if row.get("reason"):
+        line += f"  [{row['reason']}]"
+    print(line)
+
+
+def _print_commit_result(result: dict) -> bool:
+    """
+    Print a commit's result: one line per file it submitted, the deletions, and a summary.
+
+    Returns True when the commit did not complete cleanly: a file was refused or failed, a hub item could not be
+    deleted, or the deletion phase was skipped (its reason is printed). Changed-while-read files are not a failure:
+    the next commit submits them.
+    """
+    for row in result["files"]:
+        _print_outcome_row(row)
+    for rel in result["deleted"]:
+        print(f"-  removed  {rel}")
+    for failure in result["delete_failed"]:
+        print(f"-  delete failed  {failure['path']}  [{failure['error']}]")
+    for rel in result["skipped"]:
+        print(f"-  skipped  {rel}  [changed while it was read; the next commit submits it]")
+    if result["deletion_skipped"]:
+        print(f"-  deletion skipped  [{result['deletion_skipped']}]")
+    counts = result["counts"]
+    print(
+        f"commit {result['name']}: indexed {counts['indexed']}, refused {counts['refused']}, "
+        f"failed {counts['failed']}, pending {counts['pending']}, unchanged {counts['unchanged']}, "
+        f"deleted {counts['deleted']}"
+    )
+    return bool(
+        counts["refused"] or counts["failed"] or counts["delete_failed"] or result["deletion_skipped"]
+    )
+
+
+def _print_project_view(root: Path, header: bool) -> int:
+    """
+    Print the notebook's files, one line each, and any managed folder that could not be read.
+
+    With `header`, the first line names the notebook (status shows it; ls-files does not, as git ls-files does not).
+    """
+    view = notebook.project_status(root)
+    if header:
+        print(f"ragnart project {view['name']} at {view['path']}")
+    for row in view["files"]:
+        _print_outcome_row(row)
+    for error in view["errors"]:
+        print(f"ragnart: warning: {error}", file=sys.stderr)
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 
@@ -383,7 +515,18 @@ def cmd_check_ignore(args: argparse.Namespace) -> int:
 
 
 def cmd_ls_files(args: argparse.Namespace) -> int:
-    """List files, as git ls-files does. The default lists the indexed files."""
+    """
+    List files, as git ls-files does. The default lists the indexed files.
+
+    Inside a notebook, the plain command (no mode flag, no path) lists the notebook's own files with their labels and
+    outcomes (the project view). Any flag or path keeps the NAS behaviour below.
+    """
+    plain = not (args.ignored or args.others or args.stage or args.paths)
+    if plain:
+        notebook_root = _notebook_at_cwd()
+        if notebook_root is not None:
+            return _print_project_view(notebook_root, header=False)
+
     config = load_config()
     roots = configured_roots(config)
 
@@ -435,7 +578,17 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    """Show queue and Qdrant counts, as git status does for the working tree."""
+    """
+    Show queue and Qdrant counts, as git status does for the working tree.
+
+    Inside a notebook, the plain command shows the notebook's files and their outcomes (the project view), with the
+    notebook's name first. --user and --ignored ask about the queue, so they keep the queue view.
+    """
+    if args.user is None and not args.ignored:
+        notebook_root = _notebook_at_cwd()
+        if notebook_root is not None:
+            return _print_project_view(notebook_root, header=True)
+
     config = load_config()
     qdrant_url = config.get("rag", {}).get("qdrant_url", _DEFAULT_QDRANT_URL)
     db = open_queue_read_only(config)
@@ -443,6 +596,81 @@ def cmd_status(args: argparse.Namespace) -> int:
         print_status(db, qdrant_url=qdrant_url, user=args.user, show_ignored=args.ignored)
     finally:
         db.close()
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# Notebook commands: init, add, commit, where
+# ---------------------------------------------------------------------------
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Create the notebook folder <name> in the working directory and publish it (ragnart/notebook.py init)."""
+    config = load_config()
+    hub = build_hub_client(config)
+    result = notebook.init(args.name, Path(logical_cwd()), hub, config)
+    print(result["message"])
+    return EXIT_OK
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    """
+    Copy files or folders into the notebook the working directory is in, and by default commit them.
+
+    The paths are taken relative to the working directory. With --no-commit no hub client is needed, so none is built.
+    """
+    config = load_config()
+    root = _notebook_here()
+    hub = None if args.no_commit else build_hub_client(config)
+    cwd = Path(logical_cwd())
+    paths = [str(cwd / given) for given in args.paths]
+    result = notebook.add(
+        paths,
+        root,
+        hub,
+        config,
+        no_commit=args.no_commit,
+        page_url=args.page_url,
+        fetched_at=args.fetched_at,
+    )
+    return _print_add_result(result)
+
+
+def _print_add_result(result: dict) -> int:
+    """
+    Print an add's result and return its exit code.
+
+    The copies are printed first. When a commit ran, a copy that is still pending is not printed here, because the
+    commit's own row for that file gives its final outcome. The exit code is EXIT_NOTEBOOK_REFUSED when a copy was
+    refused, or when the commit did not complete cleanly.
+    """
+    copies = result["copies"]
+    commit_result = result["commit"]
+    for row in copies:
+        if commit_result is None or row["outcome"] != "pending":
+            _print_outcome_row(row)
+    refused_copy = any(row["outcome"] == "refused" for row in copies)
+    if commit_result is None:
+        return EXIT_NOTEBOOK_REFUSED if refused_copy else EXIT_OK
+    commit_failed = _print_commit_result(commit_result)
+    return EXIT_NOTEBOOK_REFUSED if (refused_copy or commit_failed) else EXIT_OK
+
+
+def cmd_commit(args: argparse.Namespace) -> int:
+    """Submit the notebook's managed files to the hub and record each outcome (ragnart/notebook.py commit)."""
+    config = load_config()
+    root = _notebook_here()
+    hub = build_hub_client(config)
+    result = notebook.commit(root, hub, config)
+    return EXIT_NOTEBOOK_REFUSED if _print_commit_result(result) else EXIT_OK
+
+
+def cmd_where(args: argparse.Namespace) -> int:
+    """Print the notebook the working directory is in, as '<name>', a tab, and its folder. Outside one, exit 1."""
+    found = notebook.where(Path(logical_cwd()))
+    if found is None:
+        print("ragnart: not inside a ragnart project", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    print(f"{found['name']}\t{found['path']}")
     return EXIT_OK
 
 
@@ -507,6 +735,57 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--ignored", action="store_true", help="also list ignored files with retry count and reason")
     status.set_defaults(handler=cmd_status)
 
+    init_cmd = sub.add_parser(
+        "init",
+        help="create a notebook folder here and publish it to the hub",
+        description=(
+            "Create the notebook folder <name> in the working directory, with .ragnart/project.toml, resources/, "
+            "collateral/ and inbox/, and publish its record to the hub. The folder must lie under a nas crawl root of "
+            "ragnart.yaml. Nothing is indexed: use `ragnart add` and then `ragnart commit`."
+        ),
+    )
+    init_cmd.add_argument("name", metavar="<name>", help="the notebook's name: no '/' and no ':'")
+    init_cmd.set_defaults(handler=cmd_init)
+
+    add_cmd = sub.add_parser(
+        "add",
+        help="copy files or folders into the notebook's resources/, and commit them",
+        description=(
+            "Copy each file (or each folder's files, with their layout) into resources/ of the notebook the working "
+            "directory is in. An existing file is never replaced: the same bytes are 'already present', different "
+            "bytes are refused. Each new copy gets a label and its provenance. Unless --no-commit is given, the copies "
+            "are then committed. A web page is added with --page-url and --fetched-at, one saved file at a time."
+        ),
+    )
+    add_cmd.add_argument("paths", nargs="+", metavar="<path>", help="files or folders to copy into the notebook")
+    add_cmd.add_argument(
+        "--no-commit", action="store_true",
+        help="copy and record the files, but do not submit them to the hub (run `ragnart commit` later)",
+    )
+    add_cmd.add_argument("--page-url", metavar="URL", help="the URL of the web page the one saved file came from")
+    add_cmd.add_argument(
+        "--fetched-at", metavar="TIME", help="when the page was fetched, as an ISO-8601 time with a UTC offset",
+    )
+    add_cmd.set_defaults(handler=cmd_add)
+
+    commit_cmd = sub.add_parser(
+        "commit",
+        help="submit the notebook's files to the hub and record each outcome",
+        description=(
+            "Submit the notebook's new, changed and missing files to the hub under ragnart:// keys, wait for each "
+            "outcome, record it in .ragnart/index.json, and delete the hub items of files that are gone. Exit 1 when "
+            "a file was refused or failed. Exit 75 when another commit or the NAS run holds the lock."
+        ),
+    )
+    commit_cmd.set_defaults(handler=cmd_commit)
+
+    where_cmd = sub.add_parser(
+        "where",
+        help="name the notebook the working directory is in",
+        description="Print the notebook's name, a tab, and its folder. Exit 1 when the directory is not in a notebook.",
+    )
+    where_cmd.set_defaults(handler=cmd_where)
+
     return parser
 
 
@@ -530,6 +809,16 @@ def main(argv: list[str] | None = None) -> int:
     except sqlite3.Error as exc:
         print(f"ragnart: fatal: queue database: {exc}", file=sys.stderr)
         return EXIT_FATAL
+    except notebook.NotebookError as exc:
+        # A notebook command that could not run, or a folder the notebook logic refused. Nothing was left half-done.
+        print(f"ragnart: refused: {exc}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    except HubError as exc:
+        print(f"ragnart: refused: the hub answered: {exc}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    except httpx.TransportError as exc:
+        print(f"ragnart: refused: the hub could not be reached: {exc}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
     except BrokenPipeError:
         # The reader went away, as with `ragnart ls-files | head`. Point stdout at
         # devnull so the interpreter's final flush does not print a second error.

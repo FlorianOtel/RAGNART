@@ -194,6 +194,25 @@ def _counter_text(counts: Counter, keys: tuple[str, ...] = ()) -> str:
     return " ".join(shown) if shown else "none"
 
 
+def _nas_registered_projects(registry_db: RegistryDB) -> dict[str, tuple[str, str]]:
+    """
+    The projects homed on the nas source, from the hub registry, as {project id: (registered path, owner)}.
+
+    The NAS scan reads each of these markers directly (ragnart/scanner.py scan_nfs_roots), so a project outside
+    the crawl roots is not seen as removed. home_source_id is compared case-insensitively, as the registry compares
+    source ids (ragnart/scope.py). A project with no recorded path is left out, because there is nothing to read.
+    The reserved 'global' row has no path and no home, so it never enters the map.
+    """
+    registered: dict[str, tuple[str, str]] = {}
+    for project in registry_db.list_projects():
+        if (project["home_source_id"] or "").casefold() != SOURCE_ID_NAS.casefold():
+            continue
+        if not project["path"]:
+            continue
+        registered[project["id"]] = (project["path"], project["owner"])
+    return registered
+
+
 def _would_submit(plan: SyncPlan, state_db: StateDB) -> dict[str, Counter]:
     """
     How many requests the submit would send for each source, counted from the plan and the pending rows.
@@ -326,8 +345,12 @@ def sync(
     # Phase 1. Poll the rows that earlier runs submitted, before the scan changes the queue.
     poll_counts = poll_outstanding(state_db, clients)
 
-    # Phase 2. Scan. Unchanged from the pre-B2 sync.
-    result_nfs = scan_nfs_roots(state_db, config, user_filter=args.user)
+    # Phase 2. Scan. The NAS crawl also reads each registered nas project's marker directly, from the registry's path
+    # (see _nas_registered_projects), so a project outside the crawl roots is not seen as removed.
+    result_nfs = scan_nfs_roots(
+        state_db, config, user_filter=args.user,
+        registered_projects=_nas_registered_projects(registry_db),
+    )
     result_chats = scan_claude_chats(state_db, config, user_filter=args.user)
     result_opencode = scan_opencode_sessions(state_db, config, user_filter=args.user)
     scan_result = {"nfs": result_nfs, "chats": result_chats, "opencode": result_opencode}

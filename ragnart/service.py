@@ -178,9 +178,11 @@ async def search(
     effective_cap = resolve_max_hits_per_source(max_hits_per_source, app.state.rag_cfg)
 
     # Resolve the scope before any embedding or Qdrant call, so a bad scope fails
-    # fast. The echo says exactly which projects were searched.
+    # fast. The echo says exactly which projects were searched. The request's own
+    # `user` is passed as the principal (design D46, P5): resolve_scope accepts it but
+    # does not enforce anything with it yet.
     try:
-        project_filter, scope_echo = resolve_scope(scope, _require_registry_db())
+        project_filter, scope_echo = resolve_scope(scope, _require_registry_db(), user)
     except ScopeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

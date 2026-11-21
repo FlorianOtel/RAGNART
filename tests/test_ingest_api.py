@@ -1232,3 +1232,177 @@ def test_accepted_write_logs_route_source_user_agent_and_request_id(api, caplog)
     assert lines[0] == f"/v1/delete from MBP ({ua}) -> request {request_id}"
     # The secret is never in the log line.
     assert MBP_SECRET not in lines[0]
+
+
+# ---------------------------------------------------------------------------
+# Managed files (v0.4a): ragnart://<project id>/... keys, the label, the project filter of GET /v1/items
+#
+# A managed file is a file of a notebook project. Only a source with project support (nas today) may
+# send one, and only for the project the key names (design §10.6 R15, §14 D47). Its label is the one
+# metadata field a managed file adds to the chat fields.
+# ---------------------------------------------------------------------------
+
+MANAGED_KEY = f"ragnart://{PROJECT_ID}/resources/Resource-1.md"
+
+
+def _post_nas_bytes(api, key: str, *, project_id: str | None = None, metadata: dict | None = None,
+                    secret: str = NAS_SECRET):
+    """A bytes upsert from nas, the owner configured in the tmp ragnart.yaml, with the optional project and metadata."""
+    data = {"key": key, "file_type": "md", "owner": CONFIGURED_OWNER}
+    if project_id is not None:
+        data["project_id"] = project_id
+    if metadata is not None:
+        data["metadata"] = json.dumps(metadata)
+    return api.post(
+        "/v1/upsert/bytes",
+        headers=_auth(secret),
+        files={"file": ("Resource-1.md", b"managed text", "text/markdown")},
+        data=data,
+    )
+
+
+def test_managed_key_with_its_own_registered_project_is_accepted_from_nas(api, config):
+    """A ragnart:// key from nas, whose project_id is the id in the key and is registered, is spooled and recorded."""
+    response = _post_nas_bytes(api, MANAGED_KEY, project_id=PROJECT_ID)
+
+    assert response.status_code == 202
+    registry = _registry(config)
+    try:
+        row = registry.intake_by_id(response.json()["request_id"])
+    finally:
+        registry.close()
+    assert row["key"] == MANAGED_KEY
+    assert row["project_id"] == PROJECT_ID
+
+
+def test_managed_key_naming_another_project_is_422_and_not_spooled(api, config):
+    """The key names project 'other', but the request names proj-1: refused before anything is spooled."""
+    response = _post_nas_bytes(api, "ragnart://other/resources/Resource-1.md", project_id=PROJECT_ID)
+
+    assert response.status_code == 422
+    assert _spool_files(config) == []
+
+
+def test_managed_key_without_a_project_id_is_422(api, config):
+    """A managed key must name its project in project_id as well: a request without one is refused."""
+    response = _post_nas_bytes(api, MANAGED_KEY)
+
+    assert response.status_code == 422
+    assert _spool_files(config) == []
+
+
+def test_managed_key_of_an_unregistered_project_is_422(api, config):
+    """The key names a project the registry does not hold: refused with 422, not stored."""
+    response = _post_nas_bytes(api, "ragnart://ghost/resources/Resource-1.md", project_id="ghost")
+
+    assert response.status_code == 422
+    assert _spool_files(config) == []
+
+
+def test_managed_key_of_the_global_project_is_422(api, config):
+    """'global' is a registry row, but a managed file always belongs to a notebook: refused with 422."""
+    response = _post_nas_bytes(api, "ragnart://global/resources/Resource-1.md", project_id="global")
+
+    assert response.status_code == 422
+    assert _spool_files(config) == []
+
+
+def test_managed_key_from_a_source_without_project_support_is_422(api, config):
+    """MBP has no project support, so it may not send a managed file, even for a project that exists."""
+    response = api.post(
+        "/v1/upsert/bytes",
+        headers=_auth(MBP_SECRET),
+        files={"file": ("a.md", b"x", "text/markdown")},
+        data={"key": MANAGED_KEY, "file_type": "md", "project_id": PROJECT_ID},
+    )
+
+    assert response.status_code == 422
+    assert _spool_files(config) == []
+
+
+def test_label_is_accepted_on_a_managed_key(api, config):
+    """The label metadata is allowed on a ragnart:// key, and it is stored on the row."""
+    response = _post_nas_bytes(api, MANAGED_KEY, project_id=PROJECT_ID, metadata={"label": "Resource-1"})
+
+    assert response.status_code == 202
+    registry = _registry(config)
+    try:
+        row = registry.intake_by_id(response.json()["request_id"])
+    finally:
+        registry.close()
+    assert row["metadata"] == {"label": "Resource-1"}
+
+
+def test_label_is_refused_on_a_plain_path_key(api, config):
+    """A plain NAS path may not carry a label: only a managed file has one."""
+    response = _post_nas_bytes(api, "/mnt/nfs/Florian/a.md", metadata={"label": "Resource-1"})
+
+    assert response.status_code == 422
+    assert _spool_files(config) == []
+
+
+def test_items_with_a_project_id_adds_the_project_condition_to_the_filter(api, qdrant):
+    """GET /v1/items?project_id=... keeps the source condition and adds the project condition, on every page."""
+    qdrant.scroll.return_value = ([], None)
+
+    response = api.get(f"/v1/items?project_id={PROJECT_ID}", headers=_auth(NAS_SECRET))
+
+    assert response.status_code == 200
+    scroll_filter = qdrant.scroll.call_args.kwargs["scroll_filter"]
+    conditions = {(c.key, c.match.value) for c in scroll_filter.must}
+    assert conditions == {("source_id", SOURCE_ID_NAS), ("project_id", PROJECT_ID)}
+
+
+def test_items_without_a_project_id_has_only_the_source_condition(api, qdrant):
+    """Without project_id the listing is the source's own, exactly as before."""
+    qdrant.scroll.return_value = ([], None)
+
+    api.get("/v1/items", headers=_auth(NAS_SECRET))
+
+    (condition,) = qdrant.scroll.call_args.kwargs["scroll_filter"].must
+    assert (condition.key, condition.match.value) == ("source_id", SOURCE_ID_NAS)
+
+
+def _registry_project_ids(config) -> set[str]:
+    """The ids of every registry project row, read through a read-only registry."""
+    registry = _registry(config)
+    try:
+        return {project["id"] for project in registry.list_projects()}
+    finally:
+        registry.close()
+
+
+def test_publish_with_a_colon_in_the_name_is_422(api, config):
+    """A project name may not carry ':' (design §14 D45): refused with 422, and no row is written."""
+    response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body(name="Q2: Plan"))
+
+    assert response.status_code == 422
+    assert _registry_project_ids(config) == {PROJECT_ID, "global"}
+
+
+def test_publish_with_a_slash_in_the_name_is_422(api, config):
+    """A project name may not carry '/' (design §14 D45): refused with 422, and no row is written."""
+    response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body(name="Q2/Plan"))
+
+    assert response.status_code == 422
+    assert _registry_project_ids(config) == {PROJECT_ID, "global"}
+
+
+def test_publish_under_a_name_another_project_holds_is_409_in_any_case(api, config):
+    """'my project' is 'My Project' held by proj-1 in another letter case: refused 409, and the new id is not written."""
+    response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body(name="my project"))
+
+    assert response.status_code == 409
+    assert response.json()["refused"] is True
+    assert PROJECT_ID in response.json()["reason"]
+    assert "marker-proj" not in _registry_project_ids(config)
+
+
+def test_republishing_a_project_under_its_own_name_is_not_a_clash(api, config):
+    """The holder of the name is the same id: a re-publish under the same name is accepted."""
+    response = api.post(
+        "/v1/projects", headers=_auth(NAS_SECRET),
+        json=_publish_body(id=PROJECT_ID, name="My Project", path="/mnt/nfs/Florian/proj", owner=CONFIGURED_OWNER),
+    )
+
+    assert response.status_code == 200
