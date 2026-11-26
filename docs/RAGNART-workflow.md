@@ -2,12 +2,14 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b))
+updated_at: 2026-11-26--23-17
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
   how research is done, how and when indexing happens — and a complete reference of the
   `ragnart` commands. It describes what is built (v0.4a, commits 7520fee and fd224c9) and marks
-  each designed but unbuilt part "Not built (v0.4b)", with a pointer to
+  each designed but unbuilt part "Not built (v0.4c)", with a pointer to
   `docs/RAGNART-design.md`. The design is the authority for intent; this document is the
   operator's guide to what works today.
 ---
@@ -20,7 +22,7 @@ from that material, with citations, or ends in "no good hits" (`docs/RAGNART-des
 §8.1).
 
 **Status.** v0.4a is built: create, add, commit, ask, status. Parts of the design that are not
-built yet are marked **Not built (v0.4b)**. v0.4b starts after v0.4a has been used for real work,
+built yet are marked **Not built (v0.4c)**. v0.4c starts after v0.4a has been used for real work,
 and its kickoff confirms, changes or drops each of those parts (`docs/Implementation-plan.md`
 §6 v0.4). Where this document and the design differ, the design states the intent and this
 document states what runs today.
@@ -46,7 +48,7 @@ Where things live:
 |---|---|---|
 | `resources/` | The material: copies made by `add`, files you place there | Yes, by `commit` |
 | `collateral/` | Material derived from the resources (summaries, notes you write) | Yes, by `commit`, as `source_type = collateral` |
-| `inbox/` | Working material | No. **Not built (v0.4b):** capture into the inbox, keep and drop |
+| `inbox/` | Working material | No. **Not built (v0.4c):** capture into the inbox, keep and drop |
 | Any other file of the folder | Your working files | No |
 | `.ragnart/project.toml` | `format`, `name`, `id`, `grounding`, `capture`, and any tags you add | No |
 | `.ragnart/index.json` | Each file's label, key, content hash and last outcome | No |
@@ -89,7 +91,7 @@ capture = true
 You may add tags (`customer = "ACME"`); a commit publishes them with the record. Do not edit
 `id`.
 
-**Not built (v0.4b):** creating a notebook from inside a Claude Code session, with the session
+**Not built (v0.4c):** creating a notebook from inside a Claude Code session, with the session
 moved into the new folder; `ragnart init --from`. (`docs/RAGNART-design.md` §7.3.)
 
 ## 3. Using a notebook from Claude Code
@@ -106,7 +108,7 @@ The `/ragnart` skill finds the notebook from the working directory each time it 
 (`ragnart where`). Nothing is remembered between commands: the notebook is the one that holds the
 shell's working directory.
 
-**Not built (v0.4b):** a session's *current project*, set once and recorded by a reference to the
+**Not built (v0.4c):** a session's *current project*, set once and recorded by a reference to the
 session in the notebook; the session-start hook; `/ragnart open <name>`; resuming a session in a
 notebook folder with its context restored. (`docs/RAGNART-design.md` §4.5, §7.3, §7.4.)
 
@@ -142,8 +144,8 @@ widen the scope.
 | Status line at the head of every `/ragnart ask` answer | The answer | Yes |
 | `id` and label on every citation | The answer | Yes |
 | `ragnart status` listing: label, outcome, path, reason | The shell | Yes |
-| Status line in the Claude Code interface: notebook, scope, grounding, uncommitted changes | The harness | **Not built (v0.4b)** (`docs/RAGNART-design.md` §7.4) |
-| Uncommitted changes counted at session start | The hook | **Not built (v0.4b)** |
+| Status line in the Claude Code interface: notebook, scope, grounding, uncommitted changes | The harness | **Not built (v0.4c)** (`docs/RAGNART-design.md` §7.4) |
+| Uncommitted changes counted at session start | The hook | **Not built (v0.4c)** |
 
 ### 3.4 Scope and grounding
 
@@ -168,11 +170,11 @@ Toggles:
 | Toggle | Built |
 |---|---|
 | One question at another scope: `/ragnart ask --scope all <question>` (the term is sent as given) | Yes |
-| `/ragnart scope project \| <selection> \| all \| web \| none` for the rest of the conversation | **Not built (v0.4b)** |
-| `/ragnart grounding strict \| open` | **Not built (v0.4b)** |
-| `/ragnart source <source id>`: the source that completes a bare path | **Not built (v0.4b)** |
-| `web` as a scope: the skill searches the web through the harness's tools | **Not built (v0.4b)** |
-| Defaults at three levels (`ragnart.yaml`, `project.toml`, the session) | **Not built (v0.4b)**: the skill always uses the notebook's scope and `strict` |
+| `/ragnart scope project \| <selection> \| all \| web \| none` for the rest of the conversation | **Not built (v0.4c)** |
+| `/ragnart grounding strict \| open` | **Not built (v0.4c)** |
+| `/ragnart source <source id>`: the source that completes a bare path | **Not built (v0.4c)** |
+| `web` as a scope: the skill searches the web through the harness's tools | **Not built (v0.4c)** |
+| Defaults at three levels (`ragnart.yaml`, `project.toml`, the session) | **Not built (v0.4c)**: the skill always uses the notebook's scope and `strict` |
 
 The agent never widens or narrows the scope, or opens the grounding, on its own initiative
 (`docs/RAGNART-design.md` §8.4).
@@ -182,7 +184,7 @@ The agent never widens or narrows the scope, or opens the grounding, on its own 
 | Mode | Searches | Answers |
 |---|---|---|
 | `/ragnart ask <question>` | The notebook (`name:<notebook>`), or `--scope <term>` | Strict, cited, or "no good hits" |
-| `/rag search <query>` | `scope=all` | A ranked list of hits, no verdict. Unchanged by v0.4a; it becomes an alias of `/ragnart` in v0.4b |
+| `/rag search <query>` | `scope=all` | A ranked list of hits, no verdict. Unchanged by v0.4a; it becomes an alias of `/ragnart` in v0.4c |
 | `GET http://192.168.1.95:8100/v1/search?q=…&scope=…&user=florian` | Any scope above | JSON: `results` (each with `id`, `label`, `rerank_score`, `source_path`, passage), `reranked`, `good_hits`, the echoed `scope` |
 
 ## 4. Doing research
@@ -215,7 +217,7 @@ Ask the agent to add the page. The skill:
 The page's provenance records its URL and fetch time. From a shell, without an agent, the same
 works with a file you saved yourself.
 
-**Not built (v0.4b):** automatic capture of every page the agent fetches into `inbox/` (the
+**Not built (v0.4c):** automatic capture of every page the agent fetches into `inbox/` (the
 capture hook, `capture = true`), with keep, drop and a 30-day expiry; `ragnart capture <url>`.
 (`docs/RAGNART-design.md` §7.3, §7.5.)
 
@@ -224,7 +226,7 @@ capture hook, `capture = true`), with keep, drop and a 30-day expiry; `ragnart c
 Web searches are made by the agent with the harness's own tools, as in any session. Their results
 are not stored; a page worth keeping is added as in §4.2.
 
-**Not built (v0.4b):** `web` as a scope of `/ragnart` (`docs/RAGNART-design.md` §8.1).
+**Not built (v0.4c):** `web` as a scope of `/ragnart` (`docs/RAGNART-design.md` §8.1).
 
 ### 4.4 Creating collateral
 
@@ -233,7 +235,7 @@ briefing. Ask the agent to write it from `/ragnart ask` answers into `collateral
 file, then run `ragnart commit`. It is indexed with `source_type = collateral` and a
 `Collateral-<n>` label, so later answers can cite it.
 
-**Not built (v0.4b):** the skill's own collateral action; `sources:` in the front matter, with
+**Not built (v0.4c):** the skill's own collateral action; `sources:` in the front matter, with
 stale collateral reported when its sources change; adding collateral back as a resource
 (`ragnart add collateral/<file>`). (`docs/RAGNART-design.md` §7.3.)
 
@@ -244,8 +246,8 @@ stale collateral reported when its sources change; adding collateral back as a r
 | Use another file | Copy it in with `ragnart add` | Yes |
 | Ask across two notebooks | One question: `/ragnart ask --scope name:<other> <question>`; through the API, repeat `scope=` for each | Yes |
 | Ask across everything | `/ragnart ask --scope all <question>` | Yes |
-| Include another notebook in this one, by reference | — | **Not built (v0.4b)**: `ragnart add <notebook name>`, a `Reference-<n>` |
-| Include a Claude Code session, by reference | — | **Not built (v0.4b)**: `ragnart add session:current`, a session id |
+| Include another notebook in this one, by reference | — | **Not built (v0.4c)**: `ragnart add <notebook name>`, a `Reference-<n>` |
+| Include a Claude Code session, by reference | — | **Not built (v0.4c)**: `ragnart add session:current`, a session id |
 
 A reference is not a copy: it names its target, which stays where it is (`docs/RAGNART-design.md`
 §4.5).
@@ -289,7 +291,7 @@ Labels are permanent: a file keeps its label while it stays at its path; a renam
 file with a new label; numbers are never reused, and gaps are normal
 (`docs/RAGNART-design.md` §14 D47).
 
-**Not built (v0.4b):** commits that coalesce (ten quick adds cost at most two commits); a priority
+**Not built (v0.4c):** commits that coalesce (ten quick adds cost at most two commits); a priority
 lane for interactive submissions; uncommitted changes shown by the status line.
 
 ### Removing, renaming and moving
@@ -298,9 +300,9 @@ lane for interactive submissions; uncommitted changes shown by the status line.
 |---|---|
 | Remove a file | Delete it from `resources/` or `collateral/`, then `ragnart commit` |
 | Remove a notebook | Delete its folder. The next NAS run removes its record and deletes its index entries |
-| Rename or move a notebook on the same host | The next NAS run finds it at the new path by its `id` and updates its record. The index entries keep their keys; their stored locations are not rewritten (**Not built (v0.4b)**) |
+| Rename or move a notebook on the same host | The next NAS run finds it at the new path by its `id` and updates its record. The index entries keep their keys; their stored locations are not rewritten (**Not built (v0.4c)**) |
 | Copy a notebook folder | The copy is refused with an ERROR in the NAS run log and is not indexed; the original keeps its id |
-| `ragnart mv`, `ragnart repair` | **Not built (v0.4b)** |
+| `ragnart mv`, `ragnart repair` | **Not built (v0.4c)** |
 
 ## 6. Command reference
 
@@ -399,7 +401,7 @@ and the path, for each path a rule matches; with `-v -n`, also `::`, a tab and t
 path no rule matches. Explains the NAS crawl's exclusions. It does not apply inside a notebook, where exclusion rules
 are not used.
 
-#### Not built (v0.4b)
+#### Not built (v0.4c)
 
 `init --from`, `rm`, `mv`, `repair`, `diff`, `fsck`, `gc`, `capture`, `drop`, `note`, `expect`,
 `calibrate`, `grant`, `revoke`, `transfer`, and `ls` with type and time filters
@@ -416,10 +418,10 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | `/ragnart ask --scope <term> <question>` | The same, at another scope, for one question | Yes |
 | `/ragnart status` | Runs `ragnart status` | Yes |
 | Adding a page on request | WebFetch, save, `ragnart add --page-url` | Yes |
-| `/ragnart scope …`, `/ragnart grounding …`, `/ragnart source …` | Session toggles | **Not built (v0.4b)** |
-| `/ragnart open <name>` | Open a notebook from inside a session | **Not built (v0.4b)** |
-| Keep, drop, note, expect, the collateral action | The action vocabulary | **Not built (v0.4b)** |
-| OpenCode | The same skill in OpenCode | **Not built (v0.4b)** |
+| `/ragnart scope …`, `/ragnart grounding …`, `/ragnart source …` | Session toggles | **Not built (v0.4c)** |
+| `/ragnart open <name>` | Open a notebook from inside a session | **Not built (v0.4c)** |
+| Keep, drop, note, expect, the collateral action | The action vocabulary | **Not built (v0.4c)** |
+| OpenCode | The same skill in OpenCode | **Not built (v0.4c)** |
 
 ### 6.3 `/rag` (the global search command)
 
@@ -442,5 +444,5 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | The collateral action and stale collateral | `docs/RAGNART-design.md` §7.3 |
 | Marker guards (tombstone a notebook whose marker disappears), `mv`, `repair`, rewritten locations | `docs/RAGNART-design.md` §4.5 |
 | Coalescing commits; a priority lane for interactive submissions | `docs/RAGNART-design.md` §7.3, §10.6 |
-| OpenCode support | `docs/Implementation-plan.md` §6 v0.4b |
+| OpenCode support | `docs/Implementation-plan.md` §6 v0.4c |
 | Calibration of `min_relevance` with a labelled set | `docs/RAGNART-design.md` §9.3, §9.4 |
