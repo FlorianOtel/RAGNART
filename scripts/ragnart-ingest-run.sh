@@ -45,6 +45,8 @@ cd "$PROJECT"
 # The data root (db_base_path) comes from the registrar's configuration, read through the same loader the services use.
 # RAGNART_CONFIG must name that configuration; the invoking unit sets it. A failure here stops the run (set -e).
 DATA_ROOT="$("$RAGNART_PYTHON" -m ragnart.config get db_base_path)"
+# The snapshot directory is the one scripts/sqlite-qdrant-snapshot.sh writes to: the same two keys, the same derivation.
+COLLECTION="$("$RAGNART_PYTHON" -m ragnart.config get rag.qdrant_collection)"
 LOGFILE="${RAG_LOGFILE:-${DATA_ROOT}/logs/rag-ingest.log}"
 
 mkdir -p "$(dirname "$LOGFILE")"
@@ -110,7 +112,7 @@ fi
 # is idempotent, so a restore to the last daily pair loses nothing that the next run
 # will not re-ingest. Snapshot when the newest pair on the NAS is older than
 # SNAPSHOT_MIN_AGE_H hours (or none exists), or when RAG_FORCE_SNAPSHOT=1.
-SNAP_DIR="${DATA_ROOT}/qdrant-snapshots/documents"
+SNAP_DIR="${DATA_ROOT}/qdrant-snapshots/${COLLECTION}"
 NEWEST_SNAP=""
 while IFS= read -r -d '' snap_file; do
     snap_mtime="$(file_mtime "$snap_file")"

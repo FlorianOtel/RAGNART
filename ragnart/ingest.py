@@ -42,7 +42,11 @@ from typing import Literal
 import tiktoken
 from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
 from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import ConvertPipelineOptions, ThreadedPdfPipelineOptions
+from docling.datamodel.pipeline_options import (
+    ConvertPipelineOptions,
+    RapidOcrOptions,
+    ThreadedPdfPipelineOptions,
+)
 from docling.document_converter import (
     DocumentConverter,
     PdfFormatOption,
@@ -173,10 +177,31 @@ def _build_converter() -> DocumentConverter:
         type we handle reports the same explicit device, and it costs nothing.
 
     Thread count is left at docling's default. Only the device is pinned here.
+
+    OCR engine is pinned to RapidOCR (onnxruntime) on every registrar. Docling's default is
+    OcrAutoOptions, which picks whatever engine the host has: ocrmac on macOS, RapidOCR on Linux.
+    The same PDF then gave different text on each registrar. RapidOcrOptions below is exactly what
+    docling's OcrAutoModel builds when it picks RapidOCR on Linux (docling 2.89.0,
+    docling/models/stages/ocr/auto_ocr_model.py: RapidOcrOptions(backend="onnxruntime",
+    bitmap_area_threshold=..., force_full_page_ocr=...), with lang at RapidOcrOptions' default
+    ["chinese"], which is written out below), so Linux output is unchanged. The models ship inside
+    the rapidocr wheel (rapidocr/models/ in site-packages).
+    Changing the engine here changes it for every registrar at once.
+    Only the PDF pipeline runs OCR. DOCX and PPTX get no OCR options.
     """
     cpu_accelerator = AcceleratorOptions(device=AcceleratorDevice.CPU)
 
-    pdf_options = ThreadedPdfPipelineOptions(accelerator_options=cpu_accelerator)
+    pdf_ocr = RapidOcrOptions(
+        lang=["chinese"],
+        backend="onnxruntime",
+        bitmap_area_threshold=0.05,
+        force_full_page_ocr=False,
+    )
+    pdf_options = ThreadedPdfPipelineOptions(
+        accelerator_options=cpu_accelerator,
+        do_ocr=True,
+        ocr_options=pdf_ocr,
+    )
     docx_options = ConvertPipelineOptions(accelerator_options=cpu_accelerator)
     pptx_options = ConvertPipelineOptions(accelerator_options=cpu_accelerator)
 

@@ -277,7 +277,7 @@ async def search_rag(
     # Hybrid or dense-only query
     if effective_hybrid:
         # Check if collection supports sparse vectors; fall back to dense if not
-        if not collection_has_sparse(qdrant_client):
+        if not collection_has_sparse(qdrant_client, collection_name):
             logger.info(
                 "hybrid query requested but collection lacks sparse_text; using dense-only"
             )

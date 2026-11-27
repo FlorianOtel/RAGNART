@@ -8,9 +8,11 @@
 #     transient: it is downloaded to the NAS and then deleted, so Server 1's NVMe holds
 #     at most one snapshot (~21 GB), and only while this script runs.
 #   - The NAS keeps the newest KEEP restore pairs (default 7 = one week of daily pairs):
-#       ${DATA_ROOT}/qdrant-snapshots/documents/<name>.snapshot
-#       ${DATA_ROOT}/qdrant-snapshots/documents/rag_state-<timestamp>.db
-#       ${DATA_ROOT}/qdrant-snapshots/documents/registry-<timestamp>.db  (when the registry exists, v0.3)
+#       ${DATA_ROOT}/qdrant-snapshots/<collection>/<name>.snapshot
+#       ${DATA_ROOT}/qdrant-snapshots/<collection>/rag_state-<timestamp>.db
+#       ${DATA_ROOT}/qdrant-snapshots/<collection>/registry-<timestamp>.db  (when the registry exists, v0.3)
+#   where <collection> is rag.qdrant_collection (the physical collection). The NAS run script
+#   (scripts/ragnart-ingest-run.sh) reads the same directory for its snapshot-age check.
 #
 # Safety nets against filling a disk:
 #   1. Before creating a snapshot, any snapshot Qdrant still holds for the collection
@@ -81,6 +83,11 @@ file_size() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null || echo 0
 # Same GNU-then-BSD shape as file_size(): GNU stat takes -c, BSD stat (macOS) takes -f.
 file_mtime() { stat -c%Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null || echo 0; }
 
+# Free space of the filesystem holding a directory, in whole GiB, rounded up (the same figure GNU
+# df gives in GiB units). Only POSIX df flags: -P (one line per filesystem) and -k (1024-byte blocks), so the
+# same code runs on GNU (Linux) and BSD (macOS). The 4th column of the second line is "Available".
+free_gib() { df -Pk "$1" | awk 'NR==2 {print int(($4 + 1048575) / 1048576)}'; }
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --keep) KEEP="$2"; shift 2 ;;
@@ -106,7 +113,7 @@ find "${SNAPSHOTS_NFS_DIR}" -maxdepth 1 -type f -name "*.tmp" -print -delete \
     | sed "s|^|$(date -u +%Y-%m-%dT%H:%M:%SZ)  Deleted stale partial download: |"
 
 # --- Safety net 3: enough free space on the NAS? ------------------------------------
-FREE_GB=$(df --output=avail -BG "${SNAPSHOTS_NFS_DIR}" | tail -1 | tr -dc '0-9')
+FREE_GB=$(free_gib "${SNAPSHOTS_NFS_DIR}")
 if [[ "${FREE_GB}" -lt "${MIN_FREE_GB}" ]]; then
     log "ERROR: only ${FREE_GB} GB free on the NAS (need ${MIN_FREE_GB} GB) -- snapshot skipped" >&2
     exit 1
