@@ -21,6 +21,7 @@ registrar = [
     "docling==2.89.0",
     "fastapi==0.135.1",
     "fastembed==0.8.0",
+    "python-multipart==0.0.22",
     "python-pptx==1.0.2",
     "qdrant-client==1.17.1",
     "tiktoken==0.12.0",
