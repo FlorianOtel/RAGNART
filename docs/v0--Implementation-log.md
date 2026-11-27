@@ -2,8 +2,8 @@
 title: "RAGNART -- v0 implementation log"
 created_at: 2026-11-13--14-04
 created_by: Claude Code (/brain pipeline -- Claude Opus 5.5 orchestrating, Claude Haiku 5.5 implementing)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry)
-updated_at: 2026-11-27--17-35
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1b entry: macOS check of the S1 code)
+updated_at: 2026-11-27--18-32
 context: >
   Per-session log for RAGNART's v0 train (v0.1 spin-off through v0.5 tenancy),
   mirroring AYA's docs/v0--Implementation-log.md format. The plan is
@@ -37,6 +37,50 @@ log records what happened, including what diverged.
 ## v0.4 -- Project mode
 
 Plan: `docs/Implementation-plan.md` Section 6, v0.4. Status: **in progress** (see Plan Section 9), in two parts: v0.4a and v0.4b.
+
+### 2026-11-27--18-32 -- v0.4b session S1b: macOS check of the S1 code
+
+Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the
+session directory `.claude/orchestra/sessions/20261127T171437Z-8507`. The macOS follow-up of session S1, against
+Plan Section 6, v0.4b. The code checked is commit `c06c243` on branch `raws`. Nothing was deployed and no service
+was started. Test fixes are uncommitted in the clone's working tree at the time of this entry.
+
+**What was done.**
+
+- Environment: the macOS host's venv had the endpoint's non-editable `ragnart` wheel. Tests load the checkout
+  through the `sys.path` insert in `conftest`, so there is no editable-install trap. pytest and the `[registrar]`
+  pins were installed into that venv. `ragnart` itself was not installed.
+- Suite before fixes: 1460 passed, 7 failed, of 1467. Causes, all in the tests:
+  - a `/proc` test is Linux-only; it is now skipped where `/proc` is absent;
+  - `ragignore` git-oracle tests: `git init` on a case-insensitive filesystem sets `core.ignorecase=true`; the
+    oracle calls now pass `-c core.ignorecase=false`;
+  - a source-register case-only duplicate: on a case-insensitive filesystem the two names are one file; the test
+    now checks the directory listing and the first secret's content. The tool was checked: it refuses before
+    writing (`lexists` and `O_EXCL`) and never overwrites.
+- Suite after fixes: 1466 passed, 1 skipped (the `/proc` test).
+- Lock on APFS (S2 item 6, first check): two processes with `fcntl.lockf` in a local temp directory. The contender
+  exited 75 in about 0.1 s, naming the holder, and acquired the lock after the holder exited. `held_by_ancestor` is
+  True through a three-process chain via `RAGNART_LOCK_HOLDERS` and False in two negative controls. `_parent_pid`
+  through the `ps` fallback equals `os.getppid()`; macOS has no `/proc`. Passed.
+- Scripts: `bash -n` is clean on both. `readlink -f` works on macOS. `stat -c` fails; the `stat -f%z` fallback works.
+  The scripts were not run.
+- Test count: the S1 entry records 1462 passed. The collected total is 1467, which matches the count in project memory.
+
+**Deviations from the plan.** None in code. The S1 code is unchanged; the fixes are in four test files:
+`tests/test_lock.py`, `tests/test_ragignore.py`, `tests/test_ragignore_example.py` and
+`tests/test_source_register.py`.
+
+**Open items.**
+
+- The Linux suite is to be re-run on the Linux registrar host, since the test files changed.
+- The four test files are not committed; the operator commits them.
+- Recorded for S2 (not fixed):
+  - `find -printf` is GNU-only. In `scripts/ragnart-ingest-run.sh` (line 110, newest-snapshot age) BSD `find` fails
+    silently, the value is empty, and a snapshot is taken on every run. In `scripts/sqlite-qdrant-snapshot.sh`
+    (line 189) snapshot rotation fails. The system `find` on macOS is BSD `find`.
+  - `numfmt` in the snapshot script is GNU-only but guarded.
+  - Design question for S2: on a case-insensitive source filesystem, should `.ragignore` matching stay
+    case-sensitive (git's default) or follow the filesystem as git does there?
 
 ### 2026-11-27--17-35 -- v0.4b session S1: registrar configuration, identity, index alias and source catalogue (code complete)
 

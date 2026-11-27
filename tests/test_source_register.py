@@ -161,15 +161,20 @@ def test_existing_secret_out_is_refused_and_not_overwritten(tool, env):
 
 
 def test_case_only_duplicate_is_refused_and_leaves_no_file(tool, env):
-    """Registering 'MBP' after 'mbp' is refused, and no secret file is left for the refused id."""
-    first = env["tmp"] / "secrets" / "mbp"
+    """Registering 'MBP' after 'mbp' is refused, and the refused id writes no secret file."""
+    secrets_dir = env["tmp"] / "secrets"
+    first = secrets_dir / "mbp"
     assert tool.main(_apply_args(env, "mbp", first)) == 0
+    first_content = first.read_text(encoding="utf-8")
 
-    second = env["tmp"] / "secrets" / "MBP"
+    # On a case-insensitive filesystem 'MBP' and 'mbp' are one file, so check the
+    # directory listing and the first file's content rather than a path's existence.
+    second = secrets_dir / "MBP"
     rc = tool.main(_apply_args(env, "MBP", second))
 
     assert rc == 1
-    assert not second.exists()
+    assert sorted(p.name for p in secrets_dir.iterdir()) == ["mbp"]
+    assert first.read_text(encoding="utf-8") == first_content
     registry = _registry(env)
     try:
         assert [s["id"] for s in registry.list_sources() if s["id"].casefold() == "mbp"] == ["mbp"]

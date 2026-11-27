@@ -318,8 +318,13 @@ def _git_check_ignore(repo: os.PathLike, global_path: str, rels: list[str]) -> l
     no matching rule gives ("", 0, ""). Git reports the source as relative to the
     repo for in-tree files, and as the configured path for the global file.
     """
+    # core.ignorecase=false: `git init` on a case-insensitive filesystem (macOS) sets
+    # core.ignorecase=true, which would make git match case-insensitively. The matcher
+    # is case-sensitive, as git's default is, so the oracle must be too.
     cmd = [
         "git",
+        "-c",
+        "core.ignorecase=false",
         "-c",
         f"core.excludesFile={global_path}",
         "check-ignore",
@@ -381,8 +386,9 @@ def _git_ignored_names(repo: os.PathLike, names: list[str]) -> set[str]:
     including newline, which the `-v` line format cannot carry.
     """
     data = "".join(name + "\0" for name in names).encode("utf-8", "surrogateescape")
+    # core.ignorecase=false: see _git_check_ignore. Git must match case-sensitively.
     result = subprocess.run(
-        ["git", "check-ignore", "--no-index", "-z", "--stdin"],
+        ["git", "-c", "core.ignorecase=false", "check-ignore", "--no-index", "-z", "--stdin"],
         cwd=repo,
         input=data,
         capture_output=True,

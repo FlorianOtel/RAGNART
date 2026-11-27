@@ -171,9 +171,13 @@ def test_held_by_ancestor_false_when_recorded_pid_is_not_an_ancestor(tmp_path, m
 
 # ---------------------------------------------------------------------------
 # _parent_pid: /proc first, `ps` as the fallback for hosts without /proc (macOS).
-# Both are monkeypatched, so the fallback runs on this Linux host.
+# The fallback test monkeypatches /proc away, so it runs on any host.
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skipif(
+    not Path("/proc/self/stat").exists(),
+    reason="no /proc on this host (macOS): the ps fallback is tested separately",
+)
 def test_parent_pid_reads_proc_and_does_not_run_ps_when_proc_answers(monkeypatch):
     # /proc is tried first. When it answers, no ps child process is started.
     def ps_must_not_run(*args, **kwargs):

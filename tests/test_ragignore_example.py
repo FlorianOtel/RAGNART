@@ -288,6 +288,8 @@ def _git_verdicts(repo: Path, excludes_file: str) -> dict[str, tuple[str, int, s
     own global ignore rules cannot change the answer.
     """
     rels = list(PROBES)
+    # core.ignorecase=false: `git init` on a case-insensitive filesystem (macOS) sets
+    # core.ignorecase=true. The matcher is case-sensitive, as git's default is.
     # Directories go to git without their trailing slash, as the walk presents
     # them. With a slash, git would match `dir/*` against the literal "dir/" and
     # report a directory the walk never excludes. The probes exist on disk, so git
@@ -295,6 +297,8 @@ def _git_verdicts(repo: Path, excludes_file: str) -> dict[str, tuple[str, int, s
     git_args = [_split(rel)[0] for rel in rels]
     cmd = [
         "git",
+        "-c",
+        "core.ignorecase=false",
         "-c",
         f"core.excludesFile={excludes_file}",
         "check-ignore",
