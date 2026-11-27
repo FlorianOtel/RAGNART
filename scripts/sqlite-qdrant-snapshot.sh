@@ -77,6 +77,10 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ)  $*"; }
 # Trying both keeps the script portable between Linux and macOS.
 file_size() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null || echo 0; }
 
+# The modification time of a file in whole seconds since the epoch, or 0 when it cannot be read.
+# Same GNU-then-BSD shape as file_size(): GNU stat takes -c, BSD stat (macOS) takes -f.
+file_mtime() { stat -c%Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null || echo 0; }
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --keep) KEEP="$2"; shift 2 ;;
@@ -186,7 +190,10 @@ fi
 
 # --- Safety net 5: rotation. Keep the KEEP newest pairs, delete the rest. ------------
 log "Rotating snapshots (keeping ${KEEP} most recent)..."
-find "${SNAPSHOTS_NFS_DIR}" -maxdepth 1 -type f -name "*.snapshot" -printf '%T@ %p\n' \
+find "${SNAPSHOTS_NFS_DIR}" -maxdepth 1 -type f -name "*.snapshot" -print0 \
+    | while IFS= read -r -d '' snap_file; do
+        printf '%s %s\n' "$(file_mtime "${snap_file}")" "${snap_file}"
+    done \
     | sort -rn \
     | tail -n +"$((KEEP + 1))" \
     | cut -d' ' -f2- \

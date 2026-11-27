@@ -9,6 +9,7 @@ Covers:
   - processing_rows_with_request_id() returns only processing rows that name a request;
   - pending_rows() returns the pending rows in insertion order with the fields a submission needs;
   - set_launch_dir() stores a session's launch directory before its completion.
+  - count_rows_for_source() counts a source's queue rows, any status, compared case-insensitively (v0.4b S2).
 
 Everything runs on a tmp database. No live database is touched.
 """
@@ -182,3 +183,18 @@ def test_set_launch_dir_stores_the_directory_and_none_clears_it(db, db_path):
     ).fetchone()[0]
     conn.close()
     assert stored is None
+
+
+def test_count_rows_for_source_is_zero_for_an_unused_id(db):
+    assert db.count_rows_for_source("no-such-source") == 0
+
+
+def test_count_rows_for_source_counts_every_status_of_one_source(db):
+    db.discover_or_update("/data/a.txt", "owner", 1000.0, source_id="src-one")
+    db.discover_or_update("/data/b.txt", "owner", 1000.0, source_id="src-one")
+    db.discover_or_update("/data/c.txt", "owner", 1000.0, source_id="src-two")
+    db.mark_processing("/data/b.txt")
+
+    assert db.count_rows_for_source("src-one") == 2
+    assert db.count_rows_for_source("SRC-ONE") == 2
+    assert db.count_rows_for_source("src-two") == 1

@@ -672,6 +672,17 @@ class StateDB:
         )
         return [dict(row) for row in cur.fetchall()]
 
+    def count_rows_for_source(self, source_id: str) -> int:
+        """
+        Return how many ingestion_queue rows belong to source_id, compared case-insensitively, whatever their status.
+
+        The unused-seed prune reads it: a source with any queue row still owns items, so it is kept.
+        """
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM ingestion_queue WHERE source_id = ? COLLATE NOCASE", (source_id,)
+        ).fetchone()
+        return int(row[0])
+
     def pending_rows(self) -> list[dict]:
         """
         Return the pending rows the sync will submit, oldest first, with the fields a submission needs.

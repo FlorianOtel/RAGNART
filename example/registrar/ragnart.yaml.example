@@ -25,8 +25,8 @@ rag:
   # The embedding endpoint (Ollama). Give the host and port your model server listens on.
   ollama_url: "http://YOUR_HOST:11434/api/embeddings"
 
-  # The OpenCode server this registrar reads sessions from. Must match opencode.api_url below.
-  opencode_api_url: "http://YOUR_HOST:4096"
+  # optional; required only when a catalogue entry's connector is `opencode`. When it is needed, set it
+  # to the same address as opencode.api_url below.
 
   # Qdrant: where the vector index lives, and the physical collection name. The search alias
   # <registrar>--documents points at this collection and is created by the setup tool, not here.
@@ -61,10 +61,12 @@ rag:
 
 # -- Sources: the catalogue of what this registrar ingests -------------------------
 # One entry per source, keyed by the source id (letters, digits and hyphens; ids compare
-# case-insensitively). Each entry has exactly three keys:
+# case-insensitively). Each entry has three required keys:
 #   connector:      the connector type: filesystem, claude_code or opencode
 #   projects:       true when the source holds ragnart projects (only a filesystem source may say true)
 #   owner_binding:  free text saying where the source's roots and owner are configured
+#   deny_real_paths:        optional; absolute real paths this source never admits (e.g. a mounted-volumes folder)
+#   symlinks_outside_roots: optional; follow (default) or refuse a symbolic link that leads outside the roots
 # The roots and owners themselves stay in their own blocks (users and shared, claude_chats, opencode).
 sources:
   my-files:

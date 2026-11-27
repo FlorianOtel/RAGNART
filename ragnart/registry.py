@@ -371,7 +371,8 @@ class RegistryDB:
         connector: str,
         kind: str,
         owner: str | None,
-        secret_hash: str,
+        secret_hash: str | None,
+        owner_binding: str | None = None,
     ) -> None:
         """
         Register a new source. Only the SHA-256 hex digest of its secret is stored, never the secret.
@@ -381,11 +382,14 @@ class RegistryDB:
         sources(id COLLATE NOCASE) rejects it, and that rejection is raised here as ValueError.
 
         Args:
-            source_id:   The id to register, e.g. 'MBP'.
-            connector:   The connector type, e.g. 'filesystem' or 'claude_code'.
-            kind:        'registrar' (ingested by the registrar itself) or 'endpoint' (submitted to by a host).
-            owner:       The fixed owner of an endpoint source; None for a registrar source.
-            secret_hash: The SHA-256 hex digest of the source's secret.
+            source_id:     The id to register, e.g. 'MBP'.
+            connector:     The connector type, e.g. 'filesystem' or 'claude_code'.
+            kind:          'registrar' (ingested by the registrar itself) or 'endpoint' (submitted to by a host).
+            owner:         The fixed owner of an endpoint source; None for a registrar source.
+            secret_hash:   The SHA-256 hex digest of the source's secret; None for a source that holds no secret
+                           (a catalogue registrar source, which a host never submits to).
+            owner_binding: Free text saying where a registrar source's owner mapping is configured; None
+                           when the caller does not record one (endpoint sources, and earlier callers).
 
         Raises:
             ValueError: the id is invalid or reserved, the kind is unknown, or the id is already
@@ -396,14 +400,52 @@ class RegistryDB:
             raise ValueError(f"unknown source kind {kind!r}: use 'registrar' or 'endpoint'")
         try:
             self._conn.execute(
-                "INSERT INTO sources (id, connector, kind, owner, secret_hash) VALUES (?, ?, ?, ?, ?)",
-                (source_id, connector, kind, owner, secret_hash),
+                "INSERT INTO sources (id, connector, kind, owner, secret_hash, owner_binding) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (source_id, connector, kind, owner, secret_hash, owner_binding),
             )
         except sqlite3.IntegrityError as exc:
             raise ValueError(
                 f"source id {source_id!r} is already registered (ids are compared case-insensitively)"
             ) from exc
         self._conn.commit()
+
+    def sources_full(self) -> list[dict]:
+        """
+        Return every source with its bookkeeping columns, sorted by id, as dicts.
+
+        Each dict has id, connector, kind, owner, owner_binding and secret_hash. This is a superset of
+        list_sources(), which keeps its narrower contract for its existing callers. The secret_hash is
+        returned for the caller's own check (the prune of unused seed sources refuses a source that holds
+        one); the plaintext secret is never stored, so it cannot be returned.
+        """
+        cur = self._conn.execute(
+            "SELECT id, connector, kind, owner, owner_binding, secret_hash FROM sources ORDER BY id"
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+    def remove_registrar_source(self, source_id: str) -> bool:
+        """
+        Delete one registrar source row, compared case-insensitively, and return True if a row was deleted.
+
+        This is the database-layer guard, independent of any caller's own checks. It refuses, with
+        ValueError, a row whose kind is not 'registrar' (an endpoint source is removed only by its own
+        tool) and a row that holds a secret hash (a source a host may submit to). Returns False when no
+        source has that id. It does not check intake rows, projects or queue rows: the caller decides
+        whether a source is unused (see utils/rag_registrar_setup.py).
+        """
+        row = self.source_by_id(source_id)
+        if row is None:
+            return False
+        if row["kind"] != "registrar":
+            raise ValueError(f"refusing to remove source {row['id']!r}: kind is {row['kind']!r}, not 'registrar'")
+        if row["secret_hash"] is not None:
+            raise ValueError(f"refusing to remove source {row['id']!r}: it holds a secret hash")
+        cur = self._conn.execute(
+            "DELETE FROM sources WHERE id = ? COLLATE NOCASE", (row["id"],)
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
 
     def source_by_id(self, source_id: str) -> dict | None:
         """
@@ -601,6 +643,18 @@ class RegistryDB:
 
     # ------------------------------------------------------------------
     # Projects
+
+    def project_count_for_home_source(self, source_id: str) -> int:
+        """
+        Return how many projects name source_id as their home source, compared case-insensitively.
+
+        A project's home source is the source its marker was found in. A registrar source with a
+        project homed in it is still in use, so the unused-seed prune keeps it.
+        """
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM projects WHERE home_source_id = ? COLLATE NOCASE", (source_id,)
+        ).fetchone()
+        return int(row[0])
 
     def upsert_project(
         self,

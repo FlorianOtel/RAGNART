@@ -16,6 +16,14 @@ Behaviour, by what already exists in Qdrant:
 It then writes the registrar's name into the meta table of the queue database and of the registry
 (ragnart/identity.py). A store already carrying another name is refused, and nothing is overwritten.
 
+Then it reconciles the registry's source rows with the configured catalogue (the `sources` mapping):
+  - registers every catalogue source that is not yet in the registry, as a kind='registrar' row, and
+    prints one line per source registered;
+  - prunes each registrar seed row that the catalogue no longer names and that is unused, and prints
+    one line per source pruned. A seed row is pruned only when ALL of these hold: it is not in the
+    catalogue (compared case-insensitively); it holds no secret hash; it has no intake rows; no project
+    names it as home source; and no ingestion_queue row carries its id. Endpoint rows are never pruned.
+
 Running it again after success changes nothing, so it is safe to repeat.
 
 Usage (run from the repo root; the configuration comes from RAGNART_CONFIG or --config):
@@ -92,6 +100,90 @@ def setup_alias(client, alias: str, physical: str) -> str:
     return "created collection and alias" if created_collection else "created alias"
 
 
+def register_catalogue_sources(registry: RegistryDB, sources: dict) -> list[str]:
+    """
+    Register every catalogue source the registry does not hold yet, as a kind='registrar' row.
+
+    An id already present, in any kind and any letter case, is left untouched, so a second run registers
+    nothing. Prints one line per source registered and returns the ids registered, in catalogue order.
+    """
+    registered: list[str] = []
+    for source_id, entry in sources.items():
+        if registry.source_by_id(source_id) is not None:
+            continue
+        registry.register_source(
+            source_id,
+            entry["connector"],
+            kind="registrar",
+            owner=None,
+            secret_hash=None,
+            owner_binding=entry["owner_binding"],
+        )
+        print(f"registered catalogue source {source_id} as kind=registrar")
+        registered.append(source_id)
+    return registered
+
+
+def prune_unused_seed_sources(registry: RegistryDB, state: StateDB, sources: dict) -> list[str]:
+    """
+    Remove each registrar source row that the catalogue does not name and that no data refers to.
+
+    A row is removed only when every check below passes; otherwise it is kept, and nothing is printed for it:
+      - kind is 'registrar' (an endpoint row is never touched here);
+      - its id is not in the catalogue, compared case-insensitively (the ids just registered by
+        register_catalogue_sources() count as wanted);
+      - it holds no secret hash (defence in depth: the registry's own guard refuses that too);
+      - it has no intake rows (registry.intake_for_source), i.e. no endpoint-style request;
+      - no project names it as home source (registry.project_count_for_home_source);
+      - no ingestion_queue row carries its id (state.count_rows_for_source).
+
+    Qdrant points are not queried, and that is sound here. Every point this registrar writes to Qdrant
+    comes from a completed ingestion_queue row (ragnart/ingest.py's upsert path) or, for an endpoint
+    source, from a completed intake row. Both are checked above (zero queue rows, zero intake rows), so
+    zero of each proves zero points carrying this source_id. No other path writes such a point, so a
+    separate Qdrant query would add nothing.
+
+    Prints one line per source pruned and returns the ids pruned.
+    """
+    wanted = {source_id.casefold() for source_id in sources}
+    pruned: list[str] = []
+    for row in registry.sources_full():
+        source_id = row["id"]
+        if row["kind"] != "registrar":
+            continue
+        if source_id.casefold() in wanted:
+            continue
+        if row["secret_hash"] is not None:
+            continue
+        if len(registry.intake_for_source(source_id)) > 0:
+            continue
+        if registry.project_count_for_home_source(source_id) > 0:
+            continue
+        if state.count_rows_for_source(source_id) > 0:
+            continue
+        if registry.remove_registrar_source(source_id):
+            print(f"pruned unused seed source {source_id}")
+            pruned.append(source_id)
+    return pruned
+
+
+def reconcile_sources(config: dict) -> None:
+    """
+    Register the catalogue's sources and prune the unused seed rows, in the registry and the queue database.
+
+    Both stores are opened writable, as in stamp_identity(), which runs first and has already checked the
+    registrar's name. Registration runs before pruning, so a catalogue source is never pruned.
+    """
+    registry = RegistryDB(registry_db_path(config))
+    state = StateDB(state_db_path(config))
+    try:
+        register_catalogue_sources(registry, config["sources"])
+        prune_unused_seed_sources(registry, state, config["sources"])
+    finally:
+        state.close()
+        registry.close()
+
+
 def stamp_identity(config: dict) -> None:
     """
     Write the registrar's name into the meta table of both local stores, the queue and the registry.
@@ -128,7 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         client = get_client(config["rag"]["qdrant_url"])
         outcome = setup_alias(client, alias, physical)
         stamp_identity(config)
-    except (ConfigError, SetupError, RegistrarIdentityError) as exc:
+        reconcile_sources(config)
+    except (ConfigError, SetupError, RegistrarIdentityError, ValueError) as exc:
         print(f"rag_registrar_setup: {exc}", file=sys.stderr)
         return 1
     print(f"{alias} -> {physical}: {outcome}; identity stored in the queue and the registry")

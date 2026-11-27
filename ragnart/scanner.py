@@ -28,7 +28,12 @@ from .hashing import hash_file
 from .opencode_client import get_json, load_password
 from .projects import parse_project_toml
 from .ragignore import RagIgnoreMatcher
-from .catalogue import source_id_for_key
+from .catalogue import (
+    CONNECTOR_CLAUDE_CODE,
+    CONNECTOR_FILESYSTEM,
+    admission_for_connector,
+    source_id_for_key,
+)
 from .state import StateDB
 
 logger = logging.getLogger(__name__)
@@ -122,6 +127,120 @@ def nfs_roots_from_config(
             roots_to_scan.append((root, shared["owner"]))
 
     return roots_to_scan
+
+
+# ---------------------------------------------------------------------------
+# Admission (governance, design §2.4.2): shared by both walks
+# ---------------------------------------------------------------------------
+
+def _is_under(path: str, base: str) -> bool:
+    """True when path equals base or lies beneath it. Whole path components are compared, never text prefixes."""
+    base = base.rstrip(os.sep)  # '/' becomes '', so every absolute path lies under it
+    return path == base or path.startswith(base + os.sep)
+
+
+class _Target(NamedTuple):
+    """A real path of the admission policy: its text, and the identity of the object it names (None when absent)."""
+
+    real: str
+    stat: os.stat_result | None
+
+
+class _Admission:
+    """
+    The admission policy of one source, prepared once per walk (design §2.4.2).
+
+    The real roots and the denied real paths are resolved and stat'ed here, once, so that no walked path repeats
+    that work. Every stat is memoised by path string for the life of the walk.
+
+    A real path lies under a target when its text does (the fast first check), or, failing that, when the target
+    exists and the real path or one of its ancestors is the same filesystem object (os.path.samestat). The second
+    test catches a spelling that differs only in case on a case-insensitive filesystem (APFS by default): realpath
+    keeps the spelling a link was written with, so the text alone would miss it. A target that does not exist can
+    only match by text.
+
+    With the home defaults (no denied path, and 'follow') nothing is resolved or stat'ed: every path is admitted.
+
+    Args:
+        roots:                  The real roots of the source, as configured. Each is resolved here.
+        deny_real_paths:        The denied real paths of the source. Each is resolved here.
+        symlinks_outside_roots: 'follow' or 'refuse' (see catalogue.py).
+    """
+
+    def __init__(self, roots: list[str], deny_real_paths: list[str], symlinks_outside_roots: str) -> None:
+        self.home = not deny_real_paths and symlinks_outside_roots == "follow"
+        self.refuse_outside_roots = symlinks_outside_roots == "refuse"
+        self._stats: dict[str, os.stat_result | None] = {}
+        self.roots: list[_Target] = []
+        self.denied: list[_Target] = []
+        if not self.home:
+            self.roots = [self.target(root) for root in roots]
+            self.denied = [self.target(denied) for denied in deny_real_paths]
+
+    def target(self, path: str) -> _Target:
+        """Resolve a configured path once and record the identity of what it names."""
+        real = os.path.realpath(path)
+        return _Target(real, self.stat(real))
+
+    def stat(self, path: str) -> os.stat_result | None:
+        """os.stat of path, memoised by its text. None when path cannot be stat'ed."""
+        if path not in self._stats:
+            try:
+                self._stats[path] = os.stat(path)
+            except OSError:
+                self._stats[path] = None
+        return self._stats[path]
+
+    def is_within(self, real: str, target: _Target) -> bool:
+        """
+        True when the real path is the target, lies beneath it by text, or reaches the target's object through
+        itself or one of its ancestors. The ancestor walk stops at '/'.
+        """
+        if _is_under(real, target.real):
+            return True
+        if target.stat is None:
+            return False
+        candidate = real
+        while True:
+            found = self.stat(candidate)
+            if found is not None and os.path.samestat(found, target.stat):
+                return True
+            parent = os.path.dirname(candidate)
+            if parent == candidate:
+                return False
+            candidate = parent
+
+
+def _admission_verdict(path: str, admission: _Admission) -> tuple[bool, str | None]:
+    """
+    Decide whether a walked path is admitted under its source's policy. Returns (True, None) when it is
+    admitted, or (False, reason) when it is refused. The reason names the real path.
+
+    Refused when the real path (after every symbolic link resolves) lies under a denied real path, or when
+    the walked path is itself a symbolic link whose real path lies outside every real root and the policy is
+    'refuse'. A symlinked ancestor needs no separate test: the walks prune a refused directory before they
+    descend into it, so nothing beneath it is ever reached.
+
+    With the home defaults (no denied path, and 'follow') every path is admitted, and no path is resolved.
+    """
+    if admission.home:
+        return True, None
+    real = os.path.realpath(path)
+    for denied in admission.denied:
+        if admission.is_within(real, denied):
+            return False, f"real path {real} lies under the denied real path {denied.real}"
+    if admission.refuse_outside_roots and os.path.islink(path):
+        if not any(admission.is_within(real, root) for root in admission.roots):
+            return False, f"symbolic link resolves to real path {real}, outside the real roots"
+    return True, None
+
+
+def _admit(path: str, admission: _Admission) -> bool:
+    """True when the walked path is admitted. A refusal is logged with its path, real path and reason."""
+    admitted, reason = _admission_verdict(path, admission)
+    if not admitted:
+        logger.warning("Admission refused: %s (%s)", path, reason)
+    return admitted
 
 
 def _dirpath_is_excluded(matcher: RagIgnoreMatcher, root: str, dirpath: str) -> bool:
@@ -330,6 +449,16 @@ def scan_nfs_roots(
             "Fill in 'users' / 'shared' sections in ragnart.yaml."
         )
 
+    # The admission policy of the filesystem source (design §2.4.2). With no roots there is nothing to walk,
+    # so the catalogue is not consulted for the policy. The real roots are every root of the source, not the
+    # user-filtered subset: a link under one owner's root may lead into another owner's root, which is inside.
+    if roots_to_scan:
+        deny_real_paths, symlinks_outside_roots = admission_for_connector(config["sources"], CONNECTOR_FILESYSTEM)
+        all_roots = [root for root, _owner in nfs_roots_from_config(config, None)]
+    else:
+        deny_real_paths, symlinks_outside_roots, all_roots = [], "follow", []
+    admission = _Admission(all_roots, deny_real_paths, symlinks_outside_roots)
+
     scanned = 0
     existing_paths: set[str] = set()
     skipped_roots: list[str] = []
@@ -382,13 +511,19 @@ def scan_nfs_roots(
             # is never read, so nothing under it can be re-included.
             # The .ragnart marker directory is pruned unconditionally: it holds
             # configuration, not content.
+            # Admission (design §2.4.2) prunes first: a directory that is refused, for example a symbolic link
+            # into a denied real path, is never entered.
             dirnames[:] = [
                 d for d in dirnames
-                if d != RAGNART_DIRNAME and not matcher.is_dir_excluded(dirpath, d)
+                if d != RAGNART_DIRNAME
+                and _admit(os.path.join(dirpath, d), admission)
+                and not matcher.is_dir_excluded(dirpath, d)
             ]
 
             for filename in filenames:
                 filepath = os.path.join(dirpath, filename)
+                if not _admit(filepath, admission):
+                    continue
                 # Inclusion first (cheap whitelist), then the exclusion rules.
                 if not is_includable(filepath, include_exts):
                     continue
@@ -524,6 +659,7 @@ class ClaudeSessionWinners(NamedTuple):
 
 def collect_claude_session_winners(
     roots_cfg: list[dict],
+    catalogue: dict,
     user_filter: str | None = None,
 ) -> ClaudeSessionWinners:
     """
@@ -538,10 +674,14 @@ def collect_claude_session_winners(
       - a real file is counted once, even when followlinks reaches it through two paths;
       - a workflow journal has no key and is skipped before the dedup;
       - all copies of one key compete: the newest mtime wins, and an exact tie goes to the greatest
-        path (comparing (mtime, path) tuples makes the choice deterministic).
+        path (comparing (mtime, path) tuples makes the choice deterministic);
+      - admission (design §2.4.2) is applied to the claude_code source of the catalogue: a refused directory
+        is not entered, and a refused transcript is not a candidate, so it cannot win. The other copies of
+        its key still compete.
 
     Args:
         roots_cfg:   config["claude_chats"]["roots"], a list of {path, owner} dicts.
+        catalogue:   config["sources"], the validated source catalogue. Its one claude_code entry gives the policy.
         user_filter: If set, only roots whose owner matches are walked.
     """
     visited_real_files: set[str] = set()
@@ -549,6 +689,7 @@ def collect_claude_session_winners(
     walked_roots: list[tuple[str, int]] = []
     unreachable_roots: list[str] = []
 
+    walkable: list[tuple[str, str]] = []  # (root, owner) of every root that can be walked
     for entry in roots_cfg:
         root = entry.get("path", "")
         owner = entry.get("owner", "")
@@ -558,15 +699,34 @@ def collect_claude_session_winners(
             logger.warning("claude_chats root not accessible, skipping: %s", root)
             unreachable_roots.append(root)
             continue
+        walkable.append((root, owner))
 
+    # The policy is read only when there is something to walk, so a registrar without a claude_code source
+    # and without claude_chats roots is not refused here. The real roots are every configured root that is a
+    # directory, the user filter aside: a link under one owner's root may lead into another owner's root.
+    if walkable:
+        deny_real_paths, symlinks_outside_roots = admission_for_connector(catalogue, CONNECTOR_CLAUDE_CODE)
+        all_roots = [entry["path"] for entry in roots_cfg if entry.get("path") and os.path.isdir(entry["path"])]
+    else:
+        deny_real_paths, symlinks_outside_roots, all_roots = [], "follow", []
+    admission = _Admission(all_roots, deny_real_paths, symlinks_outside_roots)
+
+    for root, owner in walkable:
         root_count = 0
         logger.info("Scanning claude chats: %s  (owner=%s)", root, owner)
 
-        for dirpath, _dirnames, filenames in os.walk(root, topdown=True, followlinks=True):
+        for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=True):
+            # Admission prunes first, as in scan_nfs_roots: a refused directory is never entered.
+            dirnames[:] = [
+                d for d in dirnames
+                if _admit(os.path.join(dirpath, d), admission)
+            ]
             for filename in filenames:
                 if not filename.endswith(".jsonl"):
                     continue
                 filepath = os.path.join(dirpath, filename)
+                if not _admit(filepath, admission):
+                    continue
                 # The queue key is the session identity. None means the file is excluded
                 # (a workflow journal): skip it before the dedup, so it never reaches
                 # existing_paths and the next sync removes any row it had.
@@ -636,7 +796,7 @@ def scan_claude_chats(
     # Pass 1: walk every root and keep the best copy of each key. Nothing is written
     # yet, because two copies of one key may sit under different roots. The walk is
     # shared with the NAS rebuild (collect_claude_session_winners).
-    winners = collect_claude_session_winners(roots_cfg, user_filter)
+    winners = collect_claude_session_winners(roots_cfg, config["sources"], user_filter)
     skipped_roots: list[str] = list(winners.unreachable_roots)
 
     # Pass 2: one write per key, from its winning copy.

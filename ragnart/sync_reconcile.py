@@ -375,7 +375,7 @@ def claude_session_paths(config: dict, user_filter: str | None = None) -> dict[s
         RuntimeError: a configured root is not a directory. The rebuild must not treat its sessions as gone.
     """
     roots_cfg = config.get("claude_chats", {}).get("roots", [])
-    winners = collect_claude_session_winners(roots_cfg, user_filter)
+    winners = collect_claude_session_winners(roots_cfg, config["sources"], user_filter)
     if winners.unreachable_roots:
         raise RuntimeError(f"claude_chats root not accessible, rebuild refused: {winners.unreachable_roots!r}")
     return {key: (mtime, path) for key, (mtime, path, _owner) in winners.best.items()}

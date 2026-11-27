@@ -9,6 +9,11 @@ id, and each value says three things about that source:
                   filesystem connector only, so only a filesystem source may say true)
   owner_binding:  free text saying where the source's owner mapping is configured, for people
 
+Two optional keys carry the admission policy of a source (design §2.4.2): deny_real_paths, a list of real
+paths the source never admits, and symlinks_outside_roots, "follow" or "refuse" for a symbolic link that leads
+outside the real roots. Both are absent by default, which means the home behaviour: no denied path, and links are
+followed. The enforcement itself is in ragnart/scanner.py.
+
 The roots and owners themselves stay in their existing blocks (users and shared, claude_chats.roots,
 opencode.owner). The catalogue names the sources; it does not repeat their roots.
 
@@ -22,6 +27,8 @@ sources, for example, cannot yet route a plain path to either of them, and sourc
 
 from __future__ import annotations
 
+import os
+
 from .schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX, validate_source_id
 
 # The connector types a catalogue entry may name. A connector is a type of store, not an instance.
@@ -30,8 +37,13 @@ CONNECTOR_CLAUDE_CODE = "claude_code"
 CONNECTOR_OPENCODE = "opencode"
 CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE})
 
-# The three keys every catalogue entry must have, and no others.
-ENTRY_KEYS = frozenset({"connector", "projects", "owner_binding"})
+# The three keys every catalogue entry must have.
+REQUIRED_ENTRY_KEYS = frozenset({"connector", "projects", "owner_binding"})
+# The two keys an entry may add. An absent optional key is never a problem.
+OPTIONAL_ENTRY_KEYS = frozenset({"deny_real_paths", "symlinks_outside_roots"})
+
+# The values symlinks_outside_roots may take. "follow" is the default, and it is the home behaviour.
+ADMISSION_SYMLINK_POLICIES = frozenset({"follow", "refuse"})
 
 
 class CatalogueError(ValueError):
@@ -43,9 +55,11 @@ def validate_catalogue(catalogue: object) -> None:
     Refuse a `sources` catalogue that is not a valid mapping. Every bad entry is named, not just the first.
 
     Checked: the catalogue is a non-empty mapping; each id is a string that passes schema.validate_source_id
-    and is not a case-variant of another id; each entry is a mapping with exactly the keys in ENTRY_KEYS;
-    connector is one of CONNECTOR_TYPES; projects is a bool, and true only for a filesystem connector;
-    owner_binding is a non-empty string.
+    and is not a case-variant of another id; each entry is a mapping with the keys in REQUIRED_ENTRY_KEYS and
+    optionally the keys in OPTIONAL_ENTRY_KEYS, and no others; connector is one of CONNECTOR_TYPES; projects is
+    a bool, and true only for a filesystem connector; owner_binding is a non-empty string; deny_real_paths, when
+    present, is a list of absolute path strings; symlinks_outside_roots, when present, is one of
+    ADMISSION_SYMLINK_POLICIES.
 
     Raises:
         CatalogueError: one message naming every problem found.
@@ -77,10 +91,10 @@ def validate_catalogue(catalogue: object) -> None:
             problems.append(f"{label}: the entry must be a mapping with connector, projects and owner_binding")
             continue
 
-        unknown = set(entry) - ENTRY_KEYS
+        unknown = set(entry) - REQUIRED_ENTRY_KEYS - OPTIONAL_ENTRY_KEYS
         if unknown:
             problems.append(f"{label}: unknown key(s) {sorted(str(k) for k in unknown)}")
-        missing = ENTRY_KEYS - set(entry)
+        missing = REQUIRED_ENTRY_KEYS - set(entry)
         if missing:
             problems.append(f"{label}: missing key(s) {sorted(missing)}")
 
@@ -100,6 +114,27 @@ def validate_catalogue(catalogue: object) -> None:
         owner_binding = entry.get("owner_binding")
         if not isinstance(owner_binding, str) or not owner_binding.strip():
             problems.append(f"{label}: owner_binding must be a non-empty text saying where the owner mapping is")
+
+        if "deny_real_paths" in entry:
+            deny = entry["deny_real_paths"]
+            if not isinstance(deny, list) or not all(isinstance(p, str) and p.strip() for p in deny):
+                problems.append(
+                    f"{label}: deny_real_paths must be a list of non-empty path strings, not {deny!r}"
+                )
+            else:
+                # A denied path is compared with real paths, so it must say where it is from the root of the disk.
+                relative = [p for p in deny if not os.path.isabs(p)]
+                if relative:
+                    problems.append(
+                        f"{label}: deny_real_paths must hold absolute paths, not the relative {relative!r}"
+                    )
+
+        if "symlinks_outside_roots" in entry:
+            policy = entry["symlinks_outside_roots"]
+            if not isinstance(policy, str) or policy not in ADMISSION_SYMLINK_POLICIES:
+                problems.append(
+                    f"{label}: symlinks_outside_roots {policy!r} must be one of {sorted(ADMISSION_SYMLINK_POLICIES)}"
+                )
 
     if problems:
         raise CatalogueError("invalid 'sources' catalogue:\n  - " + "\n  - ".join(problems))
@@ -139,6 +174,19 @@ def project_capable_ids(catalogue: dict) -> list[str]:
 def ids_for_connector(catalogue: dict, connector: str) -> list[str]:
     """Return the ids of every source built on the given connector type, in the order the file lists them."""
     return [source_id for source_id, entry in catalogue.items() if entry["connector"] == connector]
+
+
+def admission_for_connector(catalogue: dict, connector: str) -> tuple[list[str], str]:
+    """
+    Return (deny_real_paths, symlinks_outside_roots) of the one source built on connector.
+
+    An entry that lacks the optional keys gets the home defaults: no denied path, and links are followed.
+
+    Raises:
+        CatalogueError: zero sources, or several, use this connector type (see single_source_id).
+    """
+    entry = catalogue[single_source_id(catalogue, connector)]
+    return list(entry.get("deny_real_paths") or []), entry.get("symlinks_outside_roots") or "follow"
 
 
 def single_source_id(catalogue: dict, connector: str) -> str:

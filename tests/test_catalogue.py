@@ -17,6 +17,7 @@ from ragnart.catalogue import (
     CONNECTOR_FILESYSTEM,
     CONNECTOR_OPENCODE,
     CatalogueError,
+    admission_for_connector,
     connector_of,
     has_projects,
     ids_for_connector,
@@ -157,3 +158,76 @@ def test_single_source_id_refuses_zero_or_several_sources():
     doubled["other-files"] = _entry(connector=CONNECTOR_FILESYSTEM)
     with pytest.raises(CatalogueError, match="found 2"):
         single_source_id(doubled, CONNECTOR_FILESYSTEM)
+
+
+# ---------------------------------------------------------------------------
+# Admission keys (design §2.4.2): optional, validated when present, defaults when absent
+# ---------------------------------------------------------------------------
+
+def test_an_entry_with_both_admission_keys_is_accepted():
+    entry = {**_entry(connector=CONNECTOR_FILESYSTEM), "deny_real_paths": ["/denied-root"],
+             "symlinks_outside_roots": "refuse"}
+    validate_catalogue({"my-files": entry})
+    assert admission_for_connector({"my-files": entry}, CONNECTOR_FILESYSTEM) == (["/denied-root"], "refuse")
+
+
+def test_an_entry_without_admission_keys_gets_the_home_defaults():
+    catalogue = {"my-files": _entry(connector=CONNECTOR_FILESYSTEM)}
+    validate_catalogue(catalogue)
+    assert admission_for_connector(catalogue, CONNECTOR_FILESYSTEM) == ([], "follow")
+
+
+def test_the_admission_keys_are_never_required():
+    validate_catalogue({"my-files": {"connector": "filesystem", "projects": False, "owner_binding": "x",
+                                     "symlinks_outside_roots": "follow"}})
+
+
+def test_deny_real_paths_must_be_a_list_of_non_empty_strings():
+    for bad in ("denied-root", ["denied-root", ""], ["  "], ["ok", 7], None):
+        catalogue = {"my-files": {**_entry(), "deny_real_paths": bad}}
+        with pytest.raises(CatalogueError) as caught:
+            validate_catalogue(catalogue)
+        assert "source 'my-files'" in str(caught.value)
+        assert "deny_real_paths must be a list of non-empty path strings" in str(caught.value)
+
+
+def test_deny_real_paths_must_be_absolute_and_the_error_names_source_and_key():
+    catalogue = {"my-files": {**_entry(), "deny_real_paths": ["relative/dir", "/abs/dir"]}}
+    with pytest.raises(CatalogueError) as caught:
+        validate_catalogue(catalogue)
+    message = str(caught.value)
+    assert "source 'my-files'" in message
+    assert "deny_real_paths" in message
+    assert "relative/dir" in message
+    assert "/abs/dir" not in message.split("not the relative", 1)[1]
+
+    validate_catalogue({"my-files": {**_entry(), "deny_real_paths": ["/abs/dir", "/Volumes/Other"]}})
+
+
+def test_symlinks_outside_roots_must_be_follow_or_refuse():
+    for bad in ("ignore", "", True, None):
+        catalogue = {"my-files": {**_entry(), "symlinks_outside_roots": bad}}
+        with pytest.raises(CatalogueError) as caught:
+            validate_catalogue(catalogue)
+        assert "source 'my-files'" in str(caught.value)
+        assert "symlinks_outside_roots" in str(caught.value)
+        assert "must be one of ['follow', 'refuse']" in str(caught.value)
+
+
+def test_a_misspelt_admission_key_is_still_an_unknown_key():
+    with pytest.raises(CatalogueError, match=r"unknown key\(s\) \['deny_paths'\]"):
+        validate_catalogue({"my-files": {**_entry(), "deny_paths": ["denied-root"]}})
+
+
+def test_a_missing_required_key_is_reported_even_with_admission_keys_present():
+    entry = {"connector": "filesystem", "projects": False, "deny_real_paths": []}
+    with pytest.raises(CatalogueError, match=r"missing key\(s\) \['owner_binding'\]"):
+        validate_catalogue({"my-files": entry})
+
+
+def test_admission_for_connector_refuses_zero_or_several_sources():
+    with pytest.raises(CatalogueError, match="found 0"):
+        admission_for_connector({"my-files": _entry()}, CONNECTOR_CLAUDE_CODE)
+    doubled = {"a-chats": _entry(connector=CONNECTOR_CLAUDE_CODE), "b-chats": _entry(connector=CONNECTOR_CLAUDE_CODE)}
+    with pytest.raises(CatalogueError, match="found 2"):
+        admission_for_connector(doubled, CONNECTOR_CLAUDE_CODE)

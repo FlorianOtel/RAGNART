@@ -10,6 +10,14 @@ With neither set, resolve_config_path() refuses. Nothing falls back to a built-i
 
 Run as `python -m ragnart.config get <dotted.key> [--config PATH]` to print one value, for the
 generic shell scripts under scripts/, which read every deployment value through this command.
+
+Required-key audit (v0.4b S2). Every key in _REQUIRED_KEYS is registrar-level infrastructure that a
+registrar needs whichever connectors its catalogue uses: registrar.name, db_base_path, the rag.qdrant_*
+and rag.embedding_model and rag.ollama_url keys, rag.rerank.server_url, rag.ingest_lock,
+rag.nas_ingest.lock and rag.nas_ingest.registrar_url, and sources. rag.opencode_api_url is the one
+connector-specific key, so load_config() requires it only when the catalogue has an opencode source.
+claude_chats.roots and the users/shared blocks are not in _REQUIRED_KEYS: scan_claude_chats degrades
+gracefully when they are absent. That asymmetry predates v0.4b and is left as it is.
 """
 
 from __future__ import annotations
@@ -22,7 +30,7 @@ from typing import Any
 
 import yaml
 
-from .catalogue import CatalogueError, validate_catalogue
+from .catalogue import CONNECTOR_OPENCODE, CatalogueError, ids_for_connector, validate_catalogue
 
 # The environment variable that names the configuration file when --config is not given.
 RAGNART_CONFIG_ENV = "RAGNART_CONFIG"
@@ -31,6 +39,8 @@ RAGNART_CONFIG_ENV = "RAGNART_CONFIG"
 # only: a tuning knob (top_k, a rerank weight, a threshold) keeps its default in the code and is
 # never listed here. rag.nas_ingest.registrar_url is the URL of the registrar's ingestion API, which
 # the NAS-side scripts and the notebook commands call; it replaces the former rag.nas_ingest.hub_url key.
+# A connector-specific key is NOT listed here: rag.opencode_api_url is required only when the catalogue
+# holds an opencode source (see load_config). The audit of the other keys is in the module docstring.
 _REQUIRED_KEYS: tuple[str, ...] = (
     "registrar.name",
     "db_base_path",
@@ -39,7 +49,6 @@ _REQUIRED_KEYS: tuple[str, ...] = (
     "rag.embedding_model",
     "rag.ollama_url",
     "rag.rerank.server_url",
-    "rag.opencode_api_url",
     "rag.ingest_lock",
     "rag.nas_ingest.lock",
     "rag.nas_ingest.registrar_url",
@@ -119,6 +128,16 @@ def load_config(path: str | None = None) -> dict:
         validate_catalogue(data["sources"])
     except CatalogueError as exc:
         raise ConfigError(f"configuration {config_path}: {exc}") from exc
+    # rag.opencode_api_url is needed only when a catalogue source is read through the opencode connector.
+    # A registrar without one (the aws registrar, for example) may omit the key. When an opencode source
+    # is present, the key must be set: a missing or empty value is refused, and the message names the key
+    # and the source ids. data["rag"] is a mapping here, because the required-key loop above read rag.*.
+    opencode_ids = ids_for_connector(data["sources"], CONNECTOR_OPENCODE)
+    if opencode_ids and data["rag"].get("opencode_api_url") in (None, "", [], {}):
+        raise ConfigError(
+            "configuration key 'rag.opencode_api_url' must be set and not empty: the catalogue has an "
+            f"opencode source ({', '.join(opencode_ids)})"
+        )
     return data
 
 

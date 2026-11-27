@@ -388,3 +388,90 @@ def test_set_secret_hash_replaces_the_hash_of_a_registrar_source_in_any_case(reg
 def test_set_secret_hash_for_an_unknown_id_changes_nothing(registry) -> None:
     assert registry.set_secret_hash("no-such-source", "c" * 64) is False
     assert registry.sources_with_secret() == []
+
+
+# ---------------------------------------------------------------------------
+# Registrar bookkeeping (v0.4b S2): owner_binding, sources_full, the home-source count, and removal
+# ---------------------------------------------------------------------------
+
+def test_register_source_without_owner_binding_stores_none(registry) -> None:
+    """An earlier caller passes no owner_binding: the column is NULL, as before the new keyword."""
+    registry.register_source("MBP", "filesystem", "endpoint", "florian", "hash-mbp")
+
+    rows = {row["id"]: row for row in registry.sources_full()}
+    assert rows["MBP"]["owner_binding"] is None
+
+
+def test_register_source_stores_owner_binding_and_no_secret(registry) -> None:
+    """A catalogue registrar source: kind registrar, no owner, no secret hash, the binding text kept."""
+    registry.register_source(
+        "example-reg", "filesystem", kind="registrar", owner=None, secret_hash=None,
+        owner_binding="crawl roots mapping in ragnart.yaml",
+    )
+
+    row = registry.source_by_id("example-reg")
+    assert row == {
+        "id": "example-reg",
+        "connector": "filesystem",
+        "kind": "registrar",
+        "owner": None,
+        "secret_hash": None,
+    }
+    assert {r["id"]: r for r in registry.sources_full()}["example-reg"]["owner_binding"] == (
+        "crawl roots mapping in ragnart.yaml"
+    )
+
+
+def test_sources_full_returns_every_column_sorted_by_id(registry) -> None:
+    registry.register_source("MBP", "filesystem", "endpoint", "florian", "hash-mbp", owner_binding=None)
+
+    rows = registry.sources_full()
+
+    assert [row["id"] for row in rows] == sorted(row["id"] for row in rows)
+    assert set(rows[0]) == {"id", "connector", "kind", "owner", "owner_binding", "secret_hash"}
+    assert {row["id"] for row in rows} >= {SOURCE_ID_NAS, "MBP"}
+
+
+def test_project_count_for_home_source_counts_homed_projects(registry) -> None:
+    assert registry.project_count_for_home_source(SOURCE_ID_NAS) == 0
+
+    _project(registry, "pid-a")
+    _project(registry, "pid-b")
+
+    assert registry.project_count_for_home_source(SOURCE_ID_NAS) == 2
+    # The id is compared case-insensitively.
+    assert registry.project_count_for_home_source(SOURCE_ID_NAS.upper()) == 2
+    assert registry.project_count_for_home_source("no-such-source") == 0
+
+
+def test_remove_registrar_source_deletes_an_unused_registrar_row(registry) -> None:
+    registry.register_source("example-reg", "filesystem", "registrar", None, None)
+
+    assert registry.remove_registrar_source("EXAMPLE-REG") is True
+    assert registry.source_by_id("example-reg") is None
+
+
+def test_remove_registrar_source_removes_a_seeded_registrar_row(registry) -> None:
+    # The seeded 'nas' row is a registrar source with no secret: the guard lets it go.
+    assert registry.remove_registrar_source(SOURCE_ID_NAS) is True
+    assert registry.source_by_id(SOURCE_ID_NAS) is None
+
+
+def test_remove_registrar_source_returns_false_for_an_unknown_id(registry) -> None:
+    assert registry.remove_registrar_source("no-such-source") is False
+
+
+def test_remove_registrar_source_refuses_an_endpoint_row(registry) -> None:
+    _register_mbp(registry)
+
+    with pytest.raises(ValueError, match="kind"):
+        registry.remove_registrar_source("MBP")
+    assert registry.source_by_id("MBP") is not None
+
+
+def test_remove_registrar_source_refuses_a_registrar_row_holding_a_secret_hash(registry) -> None:
+    registry.register_source("hashed-reg", "filesystem", "registrar", None, "h" * 64)
+
+    with pytest.raises(ValueError, match="secret"):
+        registry.remove_registrar_source("hashed-reg")
+    assert registry.source_by_id("hashed-reg")["secret_hash"] == "h" * 64

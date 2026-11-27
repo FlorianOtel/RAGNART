@@ -50,6 +50,10 @@ LOGFILE="${RAG_LOGFILE:-${DATA_ROOT}/logs/rag-ingest.log}"
 mkdir -p "$(dirname "$LOGFILE")"
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ)  $*" | tee -a "$LOGFILE"; }
 
+# The modification time of a file in whole seconds since the epoch, or 0 when it cannot be read.
+# GNU stat takes -c, BSD stat (macOS) takes -f; trying both keeps the script portable between Linux and macOS.
+file_mtime() { stat -c%Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null || echo 0; }
+
 # --- Single-writer guard: hold the NAS-ingestion lock for the whole run -------------
 # Why: the sync and the rag_state.db checkpoint write the NAS side's state database and submit to the registrar.
 # Two NAS runs must not overlap, so the whole run is one lock-holding unit.
@@ -107,7 +111,13 @@ fi
 # will not re-ingest. Snapshot when the newest pair on the NAS is older than
 # SNAPSHOT_MIN_AGE_H hours (or none exists), or when RAG_FORCE_SNAPSHOT=1.
 SNAP_DIR="${DATA_ROOT}/qdrant-snapshots/documents"
-NEWEST_SNAP=$(find "$SNAP_DIR" -maxdepth 1 -type f -name "*.snapshot" -printf '%T@\n' 2>/dev/null | sort -rn | head -1)
+NEWEST_SNAP=""
+while IFS= read -r -d '' snap_file; do
+    snap_mtime="$(file_mtime "$snap_file")"
+    if [[ -z "$NEWEST_SNAP" ]] || (( snap_mtime > NEWEST_SNAP )); then
+        NEWEST_SNAP="$snap_mtime"
+    fi
+done < <(find "$SNAP_DIR" -maxdepth 1 -type f -name "*.snapshot" -print0 2>/dev/null)
 NOW=$(date +%s)
 if [[ "${RAG_FORCE_SNAPSHOT:-0}" == "1" ]] || [[ -z "$NEWEST_SNAP" ]] \
    || (( NOW - ${NEWEST_SNAP%.*} > SNAPSHOT_MIN_AGE_H * 3600 )); then

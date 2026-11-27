@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  TEMPLATE. A placeholder launchd agent for the search service (GET /v1/search, GET /health), the macOS
+  counterpart of ragnart-example.service. Replace every YOUR_* and /path/to/... value before use.
+  Install as a user agent: copy the filled-in file to ~/Library/LaunchAgents/, then
+    launchctl bootstrap gui/$UID ~/Library/LaunchAgents/<label>.plist
+  A real instance's filled-in plists live in its own private repository, RAGNART-<role>-<name> (see README.md).
+  The bind address is loopback: the service listens on this host only. Change it only on purpose.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.YOUR_DOMAIN.ragnart-search</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/path/to/your/venv/bin/uvicorn</string>
+        <string>ragnart.service:app</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>YOUR_PORT</string>
+    </array>
+
+    <!-- The checkout of the public RAGNART code. -->
+    <key>WorkingDirectory</key>
+    <string>/path/to/your/RAGNART</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- The registrar's configuration file. The service reads it from here and from nowhere else. -->
+        <key>RAGNART_CONFIG</key>
+        <string>/path/to/your/instance/ragnart.yaml</string>
+        <!-- The python of the venv the code runs in. -->
+        <key>RAGNART_PYTHON</key>
+        <string>/path/to/your/venv/bin/python</string>
+        <key>HOME</key>
+        <string>/path/to/your/home</string>
+    </dict>
+
+    <!-- Start at login and restart whenever the process exits (launchd's counterpart of Restart=on-failure). -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- launchd has no journal: the service's output and errors go to these files. -->
+    <key>StandardOutPath</key>
+    <string>/path/to/your/logs/ragnart-search.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/path/to/your/logs/ragnart-search.err.log</string>
+</dict>
+</plist>

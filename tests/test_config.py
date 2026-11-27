@@ -206,3 +206,55 @@ def test_get_refuses_a_mapping_value(tmp_path, capsys):
 def test_get_refuses_with_neither_config_source(capsys):
     assert config_module.main(["get", "db_base_path"]) == 1
     assert "RAGNART_CONFIG" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# rag.opencode_api_url: required only when the catalogue has an opencode source (v0.4b S2)
+# ---------------------------------------------------------------------------
+
+def _opencode_catalogue() -> dict:
+    """A catalogue with one opencode source, as the home registrar holds."""
+    return {"opencode-k11": {"connector": "opencode", "projects": False, "owner_binding": "opencode.owner text"}}
+
+
+def test_configuration_without_an_opencode_source_loads_without_the_opencode_url(tmp_path):
+    # The shape the aws registrar uses: filesystem and claude_code sources only, and no opencode_api_url key.
+    data = _complete_config()
+    del data["rag"]["opencode_api_url"]
+    data["sources"] = {
+        "aws": {"connector": "filesystem", "projects": True, "owner_binding": "crawl roots in ragnart.yaml"},
+        "claude-aws-mba": {"connector": "claude_code", "projects": False, "owner_binding": "claude_chats roots"},
+    }
+
+    loaded = load_config(_write(tmp_path / "ragnart.yaml", data))
+
+    assert "opencode_api_url" not in loaded["rag"]
+
+
+def test_opencode_source_without_the_url_is_refused_naming_the_key(tmp_path):
+    data = _complete_config()
+    del data["rag"]["opencode_api_url"]
+    data["sources"] = _opencode_catalogue()
+
+    with pytest.raises(ConfigError, match="rag.opencode_api_url") as excinfo:
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+    assert "opencode-k11" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_opencode_source_with_an_empty_url_is_refused(tmp_path, empty):
+    data = _complete_config()
+    data["rag"]["opencode_api_url"] = empty
+    data["sources"] = _opencode_catalogue()
+
+    with pytest.raises(ConfigError, match="'rag.opencode_api_url' must be set and not empty"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_opencode_source_with_a_valid_url_still_loads(tmp_path):
+    data = _complete_config()
+    data["sources"] = _opencode_catalogue()
+
+    loaded = load_config(_write(tmp_path / "ragnart.yaml", data))
+
+    assert loaded["rag"]["opencode_api_url"] == "http://opencode.example.invalid:4096"

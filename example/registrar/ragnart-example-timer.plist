@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  TEMPLATE. A placeholder launchd job for the scheduled NAS ingestion run (scripts/ragnart-ingest-run.sh).
+  Under launchd one plist replaces a systemd .service plus .timer pair: the schedule lives in this file, next
+  to the command it starts, so there is no separate timer unit. Replace every YOUR_* and /path/to/... value.
+  Install as a user agent: copy the filled-in file to ~/Library/LaunchAgents/, then
+    launchctl bootstrap gui/$UID ~/Library/LaunchAgents/<label>.plist
+  A real instance's filled-in plists live in its own private repository, RAGNART-<role>-<name> (see README.md).
+
+  Schedule: StartCalendarInterval runs the job at the given local time (one dictionary per run; repeat the
+  dictionary for each daily slot). For a fixed period instead, replace StartCalendarInterval with
+  StartInterval (seconds), e.g. 21600 for every six hours.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.YOUR_DOMAIN.ragnart-ingest</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/path/to/your/RAGNART/scripts/ragnart-ingest-run.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/path/to/your/RAGNART</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- The registrar's configuration file, read by the run script through ragnart.config. -->
+        <key>RAGNART_CONFIG</key>
+        <string>/path/to/your/instance/ragnart.yaml</string>
+        <!-- The python of the venv the run script uses. -->
+        <key>RAGNART_PYTHON</key>
+        <string>/path/to/your/venv/bin/python</string>
+        <key>HOME</key>
+        <string>/path/to/your/home</string>
+    </dict>
+
+    <!-- Do not start at login; only at the scheduled times below. -->
+    <key>RunAtLoad</key>
+    <false/>
+
+    <!-- Schedule: one dictionary per daily run, in local time. Example slot: 01:00. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key>
+            <integer>1</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+    </array>
+
+    <!-- launchd has no journal: the run's output and errors go to these files. -->
+    <key>StandardOutPath</key>
+    <string>/path/to/your/logs/ragnart-ingest.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/path/to/your/logs/ragnart-ingest.err.log</string>
+</dict>
+</plist>
