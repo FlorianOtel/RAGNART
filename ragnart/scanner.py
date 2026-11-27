@@ -2,7 +2,7 @@
 NFS filesystem scanner — discovers files and populates the ingestion queue.
 
 Used by:
-  - utils/rag_sync_nfs.py  (CLI invocation; run on Server 2 by scripts/rag-ingest-run.sh)
+  - utils/rag_sync_nfs.py  (CLI invocation; run by the instance's ingestion wrapper, see example/registrar/)
   (The orchestrator's POST /v1/rag/ingest/sync was removed 2026-11-04: the RAG
   state DB must only be opened from one host. See main.py's RAG SEARCH ENDPOINT note.)
 
@@ -28,7 +28,7 @@ from .hashing import hash_file
 from .opencode_client import get_json, load_password
 from .projects import parse_project_toml
 from .ragignore import RagIgnoreMatcher
-from .schema import source_id_for_key
+from .catalogue import source_id_for_key
 from .state import StateDB
 
 logger = logging.getLogger(__name__)
@@ -276,10 +276,10 @@ def scan_nfs_roots(
         config:               Full config dict (reads 'users' + 'shared' sections).
         user_filter:          If set (e.g. "florian"), only scan that owner's NFS roots.
         registered_projects:  {project id: (registered path, owner)} for the projects homed on the
-                              nas source, read from the hub registry by the caller (utils/rag_sync_nfs.py).
+                              nas source, read from the registry by the caller (utils/rag_sync_nfs.py).
                               The registered path is non-empty. None means no project is registered.
                               The owner is the registry's owner: a marker found by the direct check
-                              below is published with it, and the hub overwrites the owner with it.
+                              below is published with it, and the registrar overwrites the owner with it.
 
     Project markers:
         A directory holding `.ragnart/project.toml` is a ragnart project. The marker is
@@ -421,7 +421,7 @@ def scan_nfs_roots(
                     size_bytes=size_bytes,
                     content_hash=content_hash,
                     hashed_at=hashed_at,
-                    source_id=source_id_for_key(filepath),
+                    source_id=source_id_for_key(filepath, config["sources"]),
                 )
                 existing_paths.add(filepath)
                 scanned += 1
@@ -649,7 +649,7 @@ def scan_claude_chats(
             origin_path=filepath,
             source_type="claude_session",
             file_type="claude_chat",
-            source_id=source_id_for_key(key),
+            source_id=source_id_for_key(key, config["sources"]),
         )
         existing_paths.add(key)
 
@@ -781,7 +781,7 @@ def scan_opencode_sessions(
                 mtime,
                 source_type="opencode_session",
                 file_type="opencode",
-                source_id=source_id_for_key(path),
+                source_id=source_id_for_key(path, config["sources"]),
             )
             existing_paths.add(path)
             scanned += 1

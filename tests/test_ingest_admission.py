@@ -16,6 +16,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL
 from docling.datamodel.accelerator_options import AcceleratorDevice
 from docling.datamodel.base_models import InputFormat
 from docling.document_converter import DocumentConverter
@@ -36,7 +38,7 @@ from ragnart.schema import (
     SOURCE_ID_NAS,
 )
 
-RAG_CFG = {"embedding_model": "bge-m3", "admission": {}}
+RAG_CFG = {"embedding_model": "bge-m3", "ollama_url": TEST_RAG_MODEL["ollama_url"], "admission": {}}
 MODIFIED_AT = "2023-11-14T22:13:20+00:00"  # 1_700_000_000 seconds, as the API stores it.
 
 
@@ -52,8 +54,7 @@ def _no_live_services(monkeypatch):
     The embedder returns one dummy vector per child text, so points are built when a test gets that far.
     The returned mock lets a test assert that embedding was never reached.
     """
-    monkeypatch.setattr(ingest, "ensure_collection", MagicMock())
-    monkeypatch.setattr(ingest, "_is_sparse_ready", lambda _client: False)
+    monkeypatch.setattr(ingest, "_is_sparse_ready", lambda _client, _name: False)
     embed = AsyncMock(side_effect=lambda texts, **_kwargs: [[0.0, 0.0] for _ in texts])
     monkeypatch.setattr(ingest, "embed_batch", embed)
     return embed
@@ -74,6 +75,7 @@ def _ingest(rag_cfg: dict | None = None, **kwargs) -> tuple[IngestResult, MagicM
     result = asyncio.run(
         ingest_content(
             qdrant_client=client,
+            collection_name=TEST_ALIAS,
             rag_cfg=rag_cfg if rag_cfg is not None else RAG_CFG,
             **kwargs,
         )
@@ -94,7 +96,7 @@ def _points(client: MagicMock) -> list:
 
 def _cfg(**admission) -> dict:
     """A rag config whose admission block holds the given overrides on top of the code defaults."""
-    return {"embedding_model": "bge-m3", "admission": dict(admission)}
+    return {"embedding_model": "bge-m3", "ollama_url": TEST_RAG_MODEL["ollama_url"], "admission": dict(admission)}
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 Sync plan computation for the NFS, Claude Code and OpenCode scans (RESEARCH C3, C4, C6, C10; design §4.5, §10.3).
 
 This module computes the plan and renders it; it writes nothing. It imports no qdrant_client, so the
-ingestion side (endpoint hosts included) can plan a sync without the hub Qdrant stack. Carrying the plan
+ingestion side (endpoint hosts included) can plan a sync without the registrar Qdrant stack. Carrying the plan
 out is ragnart/sync_submit.py submit_plan(), which sends each change through the ingestion API.
 
 build_sync_plan()   reads the scan result and the queue, and works out every change
@@ -31,10 +31,11 @@ import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from .catalogue import CONNECTOR_FILESYSTEM, single_source_id
 from .moves import detect_moves
 from .registry import RegistryDB
 from .scanner import include_extensions_from_config, is_includable
-from .schema import GLOBAL_PROJECT_ID, SOURCE_ID_NAS
+from .schema import GLOBAL_PROJECT_ID
 from .state import StateDB
 
 logger = logging.getLogger(__name__)
@@ -107,11 +108,12 @@ def _plan_projects(
     markers: list[dict],
     owners: list[str] | None,
     skipped: bool,
+    filesystem_id: str,
 ) -> tuple[list[dict], list[str]]:
     """
     Work out project upserts and removals.
 
-    Projects live in the hub registry, so the existing ones are read from registry_db.
+    Projects live in the registry, so the existing ones are read from registry_db.
 
     Returns (upserts, removals). upserts are the markers kept after the duplicate and
     reserved-id checks. removals are the ids of projects whose marker is gone.
@@ -156,10 +158,10 @@ def _plan_projects(
         for project in existing:
             if project["id"] in claimed_ids:
                 continue
-            # Only a project homed on the NAS source is this crawl's to remove. home_source_id is
-            # compared case-insensitively, as the registry compares source ids (ragnart/scope.py).
+            # Only a project homed on the filesystem source of the catalogue is this crawl's to remove. home_source_id
+            # is compared case-insensitively, as the registry compares source ids (ragnart/scope.py).
             # A NULL home (no source recorded) does not match, so it is never removed.
-            if (project["home_source_id"] or "").casefold() != SOURCE_ID_NAS.casefold():
+            if (project["home_source_id"] or "").casefold() != filesystem_id.casefold():
                 continue
             if owners is not None and project["owner"] not in owners:
                 continue
@@ -318,8 +320,10 @@ def build_sync_plan(
 
     # Projects. Markers are upserted even when a root was skipped: they only describe
     # what is present, and a skipped root only ever hides markers (so no removal).
+    # Projects are homed on the filesystem source, the only source whose catalogue entry can hold them.
     plan.project_upserts, plan.project_removals = _plan_projects(
         registry_db, nfs["project_markers"], owners, plan.skipped,
+        single_source_id(config["sources"], CONNECTOR_FILESYSTEM),
     )
 
     # Reappearance. Only the rows the scan actually saw can be found again.

@@ -4,7 +4,7 @@ Tests for GET /v1/projects (ragnart/service.py).
 No live Qdrant or NAS database is used:
   - get_client() and ensure_collection() are replaced, as in test_service_health.py.
     The Qdrant client is a MagicMock whose facet() answers from a stub (see _facet_answers).
-  - The hub registry is a real RegistryDB in tmp_path (service_registry_db fixture in
+  - The registry is a real RegistryDB in tmp_path (service_registry_db fixture in
     tests/conftest.py). The projects and tags come from it.
   - The queue database is a real StateDB in tmp_path (service_state_db fixture). It gives
     the global item count only. Notebook counts come from the Qdrant facet stub, never from
@@ -24,7 +24,7 @@ from qdrant_client.models import FacetResponse, FacetValueHit
 
 import ragnart.service as service
 from ragnart.cli import FatalError
-from ragnart.collection import DOCUMENTS_COLLECTION
+from conftest import TEST_ALIAS, answer_alias
 from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_PATH, GLOBAL_PROJECT_ID, SOURCE_ID_NAS
 
 FLORIAN_RAGNART = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART"
@@ -67,10 +67,9 @@ def _facet_answers(hits_by_project):
 @pytest.fixture
 def served(monkeypatch):
     """Stub the Qdrant client and the collection check; the facet answers from NOTEBOOK_HITS."""
-    client = MagicMock(name="qdrant_client")
+    client = answer_alias(MagicMock(name="qdrant_client"))
     client.facet.side_effect = _facet_answers(NOTEBOOK_HITS)
     monkeypatch.setattr(service, "get_client", lambda url, timeout=60: client)
-    monkeypatch.setattr(service, "ensure_collection", lambda c: None)
     return client
 
 
@@ -193,7 +192,7 @@ def test_notebook_facet_is_scoped_to_project_and_source_path(seeded, served):
 
     for call in calls:
         # The collection the search uses, the item key field, and a project_id filter.
-        assert call.kwargs["collection_name"] == DOCUMENTS_COLLECTION
+        assert call.kwargs["collection_name"] == TEST_ALIAS
         assert call.kwargs["key"] == FIELD_SOURCE_PATH
         assert call.kwargs["facet_filter"].must[0].key == FIELD_PROJECT_ID
         assert call.kwargs["exact"] is True
@@ -253,20 +252,20 @@ def test_projects_endpoint_filters_by_user_with_counts(seeded, served):
 
 
 def test_projects_endpoint_returns_503_when_registry_is_missing(seeded, served, monkeypatch):
-    def unavailable(config):
-        raise FatalError("cannot open hub registry read-only")
+    def unavailable(config, registrar_name):
+        raise FatalError("cannot open registry read-only")
 
     monkeypatch.setattr(service, "open_registry_read_only", unavailable)
     with TestClient(service.app) as client:
         response = client.get("/v1/projects")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Hub registry unavailable"}
+    assert response.json() == {"detail": "Registry unavailable"}
 
 
 def test_projects_endpoint_returns_503_when_queue_is_missing(seeded, served, monkeypatch):
     # The global count comes from the queue, so a missing queue still answers 503.
-    def unavailable(config):
+    def unavailable(config, registrar_name):
         raise FatalError("cannot open queue database read-only")
 
     monkeypatch.setattr(service, "open_queue_read_only", unavailable)

@@ -1,31 +1,31 @@
 """
 Submit half of the NAS ingestion side (v0.3 session B2): carries a SyncPlan out as ingestion API requests.
 
-The hub is the only writer of the index. The NAS side (sources nas, claude-linux-shared-nfs and
-opencode-k11) therefore submits every change through the ingestion API, with one HubClient per source id,
+The registrar is the only writer of the index. The NAS side (sources nas, claude-linux-shared-nfs and
+opencode-k11) therefore submits every change through the ingestion API, with one RegistrarClient per source id,
 and keeps its own state database (rag_state.db) as the record of what it has submitted.
 
 submit_plan() sends every change instead. It keeps the same order and the same crash-safety reasoning,
 rewritten for requests. Each step is safe to repeat after a crash, and the state changes only once the
-hub has accepted the request the change depends on:
+registrar has accepted the request the change depends on:
 
-1. Projects. Each marker is published, then each removal is sent. The hub writes its registry row
-   synchronously, so the project exists when its answer comes back. A project the hub refuses or cannot
+1. Projects. Each marker is published, then each removal is sent. The registrar writes its registry row
+   synchronously, so the project exists when its answer comes back. A project the registrar refuses or cannot
    be reached for is logged and skipped. Its items are unaffected: every item is 'global'.
    A removal first deletes the project's managed items (its ragnart:// keys, found with
    GET /v1/items?project_id=...), and removes the project row only once every one of those deletes is
    accepted. A failed managed delete therefore keeps the project registered, so the next run's plan lists
    the same removal again and retries both. Plain NAS files are never deleted here: the planner re-attaches
    them (design §10.6 R15, docs/RAGNART-design.md §4.5).
-2. Moves. change_key is sent first. Only after the hub accepts it is the scan's pending row at the new
+2. Moves. change_key is sent first. Only after the registrar accepts it is the scan's pending row at the new
    key deleted and the completed row renamed. A crash between the two leaves the move to be detected
    again on the next run: the old file is still gone, the new one is still pending, and change_key is
    sent again. Nothing is re-embedded in either case.
 3. Reappeared rows: local only. missing_since is cleared.
 4. Newly missing rows: local only. missing_since is set (the first time only). Their points are kept.
-5. Purge. delete is sent for each row whose grace period is over. The row is removed only after the hub
-   accepts the delete. A delete the hub accepts but later loses is repaired by reconciliation, which
-   deletes a hub item with no local row.
+5. Purge. delete is sent for each row whose grace period is over. The row is removed only after the registrar
+   accepts the delete. A delete the registrar accepts but later loses is repaired by reconciliation, which
+   deletes a registrar item with no local row.
 6. Stale rows: local only (they have no points).
 7. Attachment. change_metadata(project_id) is sent. The row's project_id is set after acceptance.
 8. Upserts. Every pending row is submitted last, so each project it names exists (step 1) and each
@@ -35,32 +35,32 @@ hub has accepted the request the change depends on:
    size, MD5 and hash time are recorded on the row at the same acceptance (see _send_item).
 
 Outcomes of one upsert:
-  - accepted by the hub: the row is 'processing', with its request id. Its launch_dir (sessions) and
-    project_id are stored now, because attachment reads them from the row before the hub has finished.
+  - accepted by the registrar: the row is 'processing', with its request id. Its launch_dir (sessions) and
+    project_id are stored now, because attachment reads them from the row before the registrar has finished.
     An uploaded file's size, MD5 and hash time are stored too.
   - refused at the door as too large (413): an admission refusal, so the item will never be accepted as
-    it is. The item's old points are deleted first, as the hub would do itself for an item it ignores.
-    Then the row is 'ignored', with the hub's reason. If that delete fails, the row stays pending and the
+    it is. The item's old points are deleted first, as the registrar would do itself for an item it ignores.
+    Then the row is 'ignored', with the registrar's reason. If that delete fails, the row stays pending and the
     next run tries again. This mirrors ragnart/endpoint.py for the same status.
   - refused as a bad request (422): a request error, such as an owner sent to a fixed-owner source. It is
     not an admission decision, so nothing is deleted and the row is NOT ignored. The row stays pending,
-    an ERROR is logged with the hub's detail, and the run goes on. An operator must fix the cause.
-  - any other hub failure, including a transport error: the row stays pending. The next run retries it.
-    No attempt is counted, because the hub never saw the request.
+    an ERROR is logged with the registrar's detail, and the run goes on. An operator must fix the cause.
+  - any other registrar failure, including a transport error: the row stays pending. The next run retries it.
+    No attempt is counted, because the registrar never saw the request.
   - the item itself could not be read or rendered (a file that vanished, a claude session that does not
     parse): the row is 'failed' with the reason, so the retry rule of ragnart/state.py applies.
   - an OpenCode session that cannot be read now (the OpenCode server is down, or its password is
     missing): the row stays pending, because the server's state is not the item's fault.
 
 Outcomes of one project removal (step 1):
-  - every managed item of the project is accepted for deletion, and the removal is accepted (or the hub
+  - every managed item of the project is accepted for deletion, and the removal is accepted (or the registrar
     already has no such project, 404): counted as project_removed, with managed_items_deleted per item.
   - a managed item is refused or cannot be sent, or the item listing fails: counted as
     managed_item_delete_failed, logged at ERROR, and the project row is kept for the next run.
-  - the removal is refused by the hub (409) or cannot be sent: counted as project_refused or
+  - the removal is refused by the registrar (409) or cannot be sent: counted as project_refused or
     project_failed, as before. The managed items already deleted stay deleted.
 
-Source of each request: the source the row's key belongs to (ragnart/schema.py source_id_for_key). The
+Source of each request: the source the row's key belongs to (ragnart/catalogue.py source_id_for_key). The
 owner is the row's owner, which the scanner set from the configured root. It is always sent, because the three NAS-side sources must have no fixed owner in the registry.
 check_nas_sources_have_no_fixed_owner() refuses to run when one has, before anything is sent.
 
@@ -78,39 +78,37 @@ from pathlib import Path
 
 import httpx
 
+from .catalogue import CONNECTOR_FILESYSTEM, single_source_id, source_id_for_key, source_ids
 from .chat_render import _parse_claude_chat, _parse_opencode_session
-from .endpoint_client import HubClient, HubError
+from .endpoint_client import RegistrarClient, RegistrarError
 from .hashing import hash_file
 from .registry import RegistryDB
 from .schema import (
     GLOBAL_PROJECT_ID,
     OPENCODE_KEY_PREFIX,
     RAGNART_KEY_PREFIX,
-    SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
-    SOURCE_ID_NAS,
-    SOURCE_ID_OPENCODE_K11,
-    source_id_for_key,
 )
 from .state import StateDB
 from .sync_plan_core import REASON_GRACE_EXPIRED, SyncPlan
 
 logger = logging.getLogger(__name__)
 
-# The three sources the NAS side submits for. submit_plan() needs a client for each of them.
-REQUIRED_SOURCES = (SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11)
+# The sources the NAS side submits for are every source of the registrar's catalogue (config["sources"]).
+# submit_plan() needs a client for each of them. The filesystem source's id is single_source_id(catalogue,
+# CONNECTOR_FILESYSTEM), which is also where projects are submitted.
 
-# 413: the hub refused the item as too large for its cap. This is an admission decision: the item will
+# 413: the registrar refused the item as too large for its cap. This is an admission decision: the item will
 # never be accepted as it is. The same status ragnart/endpoint.py treats as a refused upsert.
 ADMISSION_REFUSED = 413
 
-# 422: the hub refused the request itself, because it is malformed or does not match the source's
+# 422: the registrar refused the request itself, because it is malformed or does not match the source's
 # configuration (for example, an owner sent to a source with a fixed owner). The item is not judged,
 # so nothing is deleted and the row is not ignored. The request is simply not accepted, and it is
 # sent again on the next run until the cause is fixed.
 REQUEST_REFUSED = 422
 
-# A hub failure of any kind: the hub's own HubError (a status answer), or a transport error (no answer).
-HUB_ERRORS = (httpx.HTTPError, HubError)
+# A registrar failure of any kind: the registrar's own RegistrarError (a status answer), or a transport error (no answer).
+REGISTRAR_ERRORS = (httpx.HTTPError, RegistrarError)
 
 CLAUDE_KEY_PREFIX = "claude-session://"
 
@@ -123,30 +121,30 @@ def _iso_utc(last_modified: float) -> str:
     return datetime.fromtimestamp(last_modified, tz=timezone.utc).isoformat()
 
 
-def check_nas_sources_have_no_fixed_owner(registry_db: RegistryDB) -> None:
+def check_nas_sources_have_no_fixed_owner(registry_db: RegistryDB, catalogue: dict) -> None:
     """
     Refuse to submit when a NAS-side source has a fixed owner in the registry.
 
-    submit_plan() sends each item with its own owner. The hub accepts an owner only for a source with
+    submit_plan() sends each item with its own owner. The registrar accepts an owner only for a source with
     no fixed owner (ragnart/ingest_api.py _checked_owner) and answers 422 otherwise. With a fixed owner
     set, every upload would be refused, so the run is stopped here instead, before any request is sent.
 
-    A source that is not in the registry is not checked here. The registry seeds all three sources, and
-    the hub refuses a request from an unknown source on its own.
+    The sources checked are those of the catalogue. A source that is not in the registry is not checked here,
+    because the registrar refuses a request from an unknown source on its own.
 
     Raises:
         RuntimeError: at least one NAS-side source has a non-NULL owner. The message names each one.
     """
     fixed = []
-    for source_id in REQUIRED_SOURCES:
+    for source_id in source_ids(catalogue):
         source = registry_db.source_by_id(source_id)
         if source is not None and source["owner"] is not None:
             fixed.append(f"{source['id']} (fixed owner {source['owner']!r})")
     if fixed:
         raise RuntimeError(
-            "refusing to submit: the NAS-side source(s) have a fixed owner in the registry, so the hub "
+            "refusing to submit: the NAS-side source(s) have a fixed owner in the registry, so the registrar "
             "would refuse every per-item owner: " + ", ".join(fixed)
-            + ". Correct the hub registry so that these sources have no fixed owner, then run again."
+            + ". Correct the registry so that these sources have no fixed owner, then run again."
         )
 
 
@@ -154,7 +152,7 @@ def check_nas_sources_have_no_fixed_owner(registry_db: RegistryDB) -> None:
 # Steps 1 to 7
 # ---------------------------------------------------------------------------
 
-def _delete_managed_items(project_id: str, nas: HubClient, counts: Counter) -> bool:
+def _delete_managed_items(project_id: str, nas: RegistrarClient, counts: Counter) -> bool:
     """
     Delete the ragnart:// items of a project that is being removed. Returns True when none is left undeleted.
 
@@ -167,7 +165,7 @@ def _delete_managed_items(project_id: str, nas: HubClient, counts: Counter) -> b
     """
     try:
         listing = nas.items(project_id=project_id)
-    except HUB_ERRORS as exc:
+    except REGISTRAR_ERRORS as exc:
         counts["managed_item_delete_failed"] += 1
         logger.error(
             "project %s: its items could not be listed; the project is kept and its removal retried next run: %s",
@@ -182,7 +180,7 @@ def _delete_managed_items(project_id: str, nas: HubClient, counts: Counter) -> b
             continue
         try:
             nas.delete(key)
-        except HUB_ERRORS as exc:
+        except REGISTRAR_ERRORS as exc:
             counts["managed_item_delete_failed"] += 1
             all_deleted = False
             logger.error(
@@ -195,7 +193,7 @@ def _delete_managed_items(project_id: str, nas: HubClient, counts: Counter) -> b
     return all_deleted
 
 
-def _submit_projects(plan: SyncPlan, nas: HubClient, counts: Counter) -> None:
+def _submit_projects(plan: SyncPlan, nas: RegistrarClient, counts: Counter) -> None:
     """
     Step 1. Publish each marker, then remove each project whose marker is gone. Failures are logged and skipped.
 
@@ -209,13 +207,13 @@ def _submit_projects(plan: SyncPlan, nas: HubClient, counts: Counter) -> None:
                 marker["id"], marker["name"], path=marker["path"],
                 owner=marker["owner"], tags=marker["tags"],
             )
-        except HUB_ERRORS as exc:
+        except REGISTRAR_ERRORS as exc:
             counts["project_failed"] += 1
-            logger.error("project %s not published (the hub failed; retried next run): %s", marker["id"], exc)
+            logger.error("project %s not published (the registrar failed; retried next run): %s", marker["id"], exc)
             continue
         if answer.get("refused"):
             counts["project_refused"] += 1
-            logger.warning("project %s refused by the hub: %s", marker["id"], answer.get("reason"))
+            logger.warning("project %s refused by the registrar: %s", marker["id"], answer.get("reason"))
         else:
             counts["project_published"] += 1
             logger.info("project %s published from %s", marker["id"], marker["path"])
@@ -226,38 +224,42 @@ def _submit_projects(plan: SyncPlan, nas: HubClient, counts: Counter) -> None:
             continue
         try:
             nas.remove_project(project_id)
-        except HubError as exc:
+        except RegistrarError as exc:
             if exc.status_code == 404:
-                # Already gone on the hub: the removal is done.
+                # Already gone on the registrar: the removal is done.
                 counts["project_removed"] += 1
-                logger.info("project %s was already absent from the hub", project_id)
+                logger.info("project %s was already absent from the registrar", project_id)
             else:
                 counts["project_refused"] += 1
-                logger.warning("project %s removal refused by the hub: %s", project_id, exc.detail)
+                logger.warning("project %s removal refused by the registrar: %s", project_id, exc.detail)
         except httpx.HTTPError as exc:
             counts["project_failed"] += 1
-            logger.error("project %s not removed (the hub failed; retried next run): %s", project_id, exc)
+            logger.error("project %s not removed (the registrar failed; retried next run): %s", project_id, exc)
         else:
             counts["project_removed"] += 1
             logger.info("Project removed (marker no longer found): %s", project_id)
 
 
-def _submit_moves(plan: SyncPlan, state_db: StateDB, clients: dict[str, HubClient], counts: Counter) -> None:
+def _submit_moves(
+    plan: SyncPlan, state_db: StateDB, clients: dict[str, RegistrarClient], catalogue: dict, counts: Counter,
+) -> None:
     """
-    Step 2. change_key first. The local rename follows only once the hub accepts the request.
+    Step 2. change_key first. The local rename follows only once the registrar accepts the request.
 
     The move target must already have its pending row. That is checked before
     anything is sent, so no request is made for a move the local state cannot record.
     """
     pending_paths = {row["file_path"] for row in state_db.pending_rows()}
+    # A move is always a filesystem move, so it goes to the one filesystem source of the catalogue.
+    filesystem_client = clients[single_source_id(catalogue, CONNECTOR_FILESYSTEM)]
     for old_path, new_path in plan.moves.items():
         if new_path not in pending_paths:
             # The scan queued new_path as pending just before this step. Without that row the move
             # cannot be recorded, so stop rather than guess.
             raise RuntimeError(f"move target has no pending row, refusing to move: {new_path}")
         try:
-            clients[SOURCE_ID_NAS].change_key(old_path, new_path)
-        except HUB_ERRORS as exc:
+            filesystem_client.change_key(old_path, new_path)
+        except REGISTRAR_ERRORS as exc:
             counts["move_failed"] += 1
             logger.warning("move %s -> %s not sent (retried next run): %s", old_path, new_path, exc)
             continue
@@ -290,16 +292,18 @@ def _submit_local_tombstones(plan: SyncPlan, state_db: StateDB, now_iso: str, co
         counts["stale_removed"] += len(plan.stale_rows)
 
 
-def _submit_purges(plan: SyncPlan, state_db: StateDB, clients: dict[str, HubClient], counts: Counter) -> None:
-    """Step 5. delete is sent first. The row is removed only once the hub accepts it."""
+def _submit_purges(
+    plan: SyncPlan, state_db: StateDB, clients: dict[str, RegistrarClient], catalogue: dict, counts: Counter,
+) -> None:
+    """Step 5. delete is sent first. The row is removed only once the registrar accepts it."""
     if not plan.purge_ready:
         return
     tombstones = state_db.tombstoned_rows()
     for path in plan.purge_ready:
         details = tombstones[path]
         try:
-            clients[source_id_for_key(path)].delete(path)
-        except HUB_ERRORS as exc:
+            clients[source_id_for_key(path, catalogue)].delete(path)
+        except REGISTRAR_ERRORS as exc:
             counts["purge_failed"] += 1
             logger.warning("purge of %s not sent (retried next run): %s", path, exc)
             continue
@@ -311,12 +315,14 @@ def _submit_purges(plan: SyncPlan, state_db: StateDB, clients: dict[str, HubClie
         )
 
 
-def _submit_attachments(plan: SyncPlan, state_db: StateDB, clients: dict[str, HubClient], counts: Counter) -> None:
-    """Step 7. change_metadata(project_id) first. The local project_id is set once the hub accepts it."""
+def _submit_attachments(
+    plan: SyncPlan, state_db: StateDB, clients: dict[str, RegistrarClient], catalogue: dict, counts: Counter,
+) -> None:
+    """Step 7. change_metadata(project_id) first. The local project_id is set once the registrar accepts it."""
     for path, project_id in plan.attachment_changes.items():
         try:
-            clients[source_id_for_key(path)].change_metadata(path, project_id=project_id)
-        except HUB_ERRORS as exc:
+            clients[source_id_for_key(path, catalogue)].change_metadata(path, project_id=project_id)
+        except REGISTRAR_ERRORS as exc:
             counts["attach_failed"] += 1
             logger.warning("re-attach of %s to %s not sent (retried next run): %s", path, project_id, exc)
             continue
@@ -332,18 +338,18 @@ def _submit_attachments(plan: SyncPlan, state_db: StateDB, clients: dict[str, Hu
 
 def _send_item(
     row: dict,
-    client: HubClient,
+    client: RegistrarClient,
     oc_api_url: str,
     oc_password_env_file: str | None,
 ) -> tuple[dict, str | None, tuple[int, str, str] | None]:
     """
     Render (for a session) and send one pending row. Every item is sent with project_id 'global'.
 
-    Returns (the hub's answer, launch_dir, fingerprint):
+    Returns (the registrar's answer, launch_dir, fingerprint):
       - launch_dir is the session's launch directory, or None for a file. It is recorded on the row, but
         no longer decides the item's project.
       - fingerprint is (size_bytes, content_hash, hashed_at) for an uploaded file, and None for a session.
-        The caller stores it when the hub accepts the request.
+        The caller stores it when the registrar accepts the request.
 
     A file is uploaded as its bytes, read from origin_path (the file the scan found) or from the key.
     Its file type is the suffix of the key. A session is rendered with the chat parser of
@@ -390,9 +396,9 @@ def _send_item(
     return answer, None, (size_bytes, content_hash, hashed_at)
 
 
-def _refuse_at_door(key: str, client: HubClient, state_db: StateDB, exc: HubError, counts: Counter) -> None:
+def _refuse_at_door(key: str, client: RegistrarClient, state_db: StateDB, exc: RegistrarError, counts: Counter) -> None:
     """
-    The hub refused the upsert at the door as too large (413). Delete the item's old points, then mark the row ignored.
+    The registrar refused the upsert at the door as too large (413). Delete the item's old points, then mark the row ignored.
 
     Only ADMISSION_REFUSED reaches here. A 422 is a request error and is handled in _submit_upserts,
     without a delete. The delete goes first, so a file that became too large does not keep its old text
@@ -400,43 +406,44 @@ def _refuse_at_door(key: str, client: HubClient, state_db: StateDB, exc: HubErro
     """
     try:
         client.delete(key)
-    except HUB_ERRORS as delete_exc:
+    except REGISTRAR_ERRORS as delete_exc:
         counts["refused_delete_failed"] += 1
         logger.warning("%s refused, but its old points could not be deleted (retried next run): %s", key, delete_exc)
         return
     state_db.mark_ignored(key, str(exc.detail))
     counts["refused"] += 1
-    logger.info("refused by the hub %s: %s", key, exc.detail)
+    logger.info("refused by the registrar %s: %s", key, exc.detail)
 
 
-def _submit_upserts(state_db: StateDB, clients: dict[str, HubClient], config: dict, counts: Counter) -> None:
+def _submit_upserts(state_db: StateDB, clients: dict[str, RegistrarClient], config: dict, counts: Counter) -> None:
     """Step 8. Send every pending row, oldest first. Outcomes are as described in the module docstring."""
     rag_cfg = config.get("rag", {})
     oc_api_url = rag_cfg.get("opencode_api_url", DEFAULT_OPENCODE_API_URL)
     oc_password_env_file = config.get("opencode", {}).get("password_env_file")
+    catalogue = config["sources"]
 
     for row in state_db.pending_rows():
         key = row["file_path"]
-        client = clients[source_id_for_key(key)]
+        client = clients[source_id_for_key(key, catalogue)]
         try:
             answer, launch_dir, fingerprint = _send_item(
                 row, client, oc_api_url, oc_password_env_file,
             )
-        except HubError as exc:
+        except RegistrarError as exc:
             if exc.status_code == ADMISSION_REFUSED:
                 _refuse_at_door(key, client, state_db, exc, counts)
             elif exc.status_code == REQUEST_REFUSED:
                 # A request error, not a decision on the item: nothing is deleted and the row is not
                 # ignored. The row stays pending, and the ERROR line names the cause for the operator.
                 counts["request_error"] += 1
-                logger.error("%s refused by the hub as a bad request (422), left pending: %s", key, exc.detail)
+                logger.error("%s refused by the registrar as a bad request (422), left pending: %s", key, exc.detail)
             else:
-                counts["hub_error"] += 1
-                logger.warning("%s not accepted by the hub (retried next run): %s", key, exc)
+                counts["registrar_error"] += 1
+                logger.warning("%s not accepted by the registrar (retried next run): %s", key, exc)
             continue
         except httpx.HTTPError as exc:
             counts["transport"] += 1
-            logger.warning("%s not sent, the hub was unreachable (retried next run): %s", key, exc)
+            logger.warning("%s not sent, the registrar was unreachable (retried next run): %s", key, exc)
             continue
         except (OSError, RuntimeError, ValueError) as exc:
             if key.startswith(OPENCODE_KEY_PREFIX):
@@ -453,7 +460,7 @@ def _submit_upserts(state_db: StateDB, clients: dict[str, HubClient], config: di
             state_db.set_launch_dir(key, launch_dir)
         state_db.set_project_id(key, GLOBAL_PROJECT_ID)
         if fingerprint is not None:
-            # An uploaded file: the size and MD5 of the bytes the hub accepted, for the row's fingerprint columns.
+            # An uploaded file: the size and MD5 of the bytes the registrar accepted, for the row's fingerprint columns.
             state_db.set_fingerprint(key, *fingerprint)
         state_db.mark_processing(key, request_id=answer["request_id"])
         counts["submitted"] += 1
@@ -468,7 +475,7 @@ def submit_plan(
     plan: SyncPlan,
     state_db: StateDB,
     registry_db: RegistryDB,
-    clients: dict[str, HubClient],
+    clients: dict[str, RegistrarClient],
     config: dict,
     now_iso: str,
 ) -> Counter:
@@ -478,10 +485,11 @@ def submit_plan(
     Args:
         plan:        The SyncPlan from build_sync_plan(). Read only.
         state_db:    The NAS side's rag_state.db. Written after each accepted request.
-        registry_db: The hub registry, opened for reading. It is read only by check_nas_sources_have_no_fixed_owner.
+        registry_db: The registry, opened for reading. It is read only by check_nas_sources_have_no_fixed_owner.
                      Nothing is written to it here.
-        clients:     One HubClient per source id, keyed by SOURCE_ID_* (see REQUIRED_SOURCES).
-        config:      The full ragnart.yaml dict. Reads rag.opencode_api_url and opencode.password_env_file.
+        clients:     One RegistrarClient per source id of config["sources"] (the catalogue).
+        config:      The full ragnart.yaml dict. Reads sources (the catalogue), rag.opencode_api_url and
+                     opencode.password_env_file.
         now_iso:     The run's time, ISO-8601 UTC. Written to missing_since.
 
     Raises:
@@ -491,17 +499,20 @@ def submit_plan(
         RuntimeError: a move's target has no pending row. Nothing is sent for that move, and the steps
                       before it have already run.
     """
-    missing = [source for source in REQUIRED_SOURCES if source not in clients]
+    catalogue = config["sources"]
+    missing = [source for source in source_ids(catalogue) if source not in clients]
     if missing:
-        raise ValueError(f"no HubClient for source(s): {', '.join(missing)}")
+        raise ValueError(f"no RegistrarClient for source(s): {', '.join(missing)}")
     # Checked before any request, because every upload carries an owner that a fixed-owner source refuses.
-    check_nas_sources_have_no_fixed_owner(registry_db)
+    check_nas_sources_have_no_fixed_owner(registry_db, catalogue)
 
+    # Projects are submitted through the filesystem source, the only one whose catalogue entry can hold them.
+    filesystem_id = single_source_id(catalogue, CONNECTOR_FILESYSTEM)
     counts: Counter = Counter()
-    _submit_projects(plan, clients[SOURCE_ID_NAS], counts)
-    _submit_moves(plan, state_db, clients, counts)
+    _submit_projects(plan, clients[filesystem_id], counts)
+    _submit_moves(plan, state_db, clients, catalogue, counts)
     _submit_local_tombstones(plan, state_db, now_iso, counts)
-    _submit_purges(plan, state_db, clients, counts)
-    _submit_attachments(plan, state_db, clients, counts)
+    _submit_purges(plan, state_db, clients, catalogue, counts)
+    _submit_attachments(plan, state_db, clients, catalogue, counts)
     _submit_upserts(state_db, clients, config, counts)
     return counts

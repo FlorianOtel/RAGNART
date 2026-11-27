@@ -22,10 +22,11 @@ import yaml
 # tests/test_cli.py -> parent is tests/, parent.parent is the repo root.
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+from conftest import TEST_REGISTRAR_NAME, copy_test_catalogue, write_test_config
 from ragnart import cli
 from ragnart import notebook as notebook_module
 from ragnart import status as status_module
-from ragnart.endpoint_client import HubError
+from ragnart.endpoint_client import RegistrarError
 from ragnart.notebook import NotebookError
 from ragnart.state import StateDB
 
@@ -35,7 +36,7 @@ from ragnart.state import StateDB
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, ragnart_config):
     """
     A NAS root with a .ragignore, some files, a temp queue database and a temp config.
 
@@ -52,27 +53,23 @@ def env(tmp_path, monkeypatch):
     for name in ("notes.txt", "doc.md", "secret.log", "keep.log", "build/out.txt"):
         (nas / name).write_text("x")
 
-    db_base = tmp_path / "db"
-    config = {
-        "db_base_path": str(db_base),
-        "rag": {
-            "qdrant_url": "http://127.0.0.1:9",
-            "scanner": {"include_extensions": [".txt", ".md", ".log"]},
-        },
-        "users": {"someone@example.com": {"owner": "florian", "nfs_roots": [str(nas)]}},
+    db_base = tmp_path / "databases"
+    # The fixture configuration (tests/conftest.py) already names db_base under tmp_path; these are this test's values.
+    write_test_config(ragnart_config, {
+        "rag": {"scanner": {"include_extensions": [".txt", ".md", ".log"]}},
+        "users": {"example-user": {"owner": "florian", "nfs_roots": [str(nas)]}},
         "shared": {"owner": "la-familia", "nfs_roots": []},
-    }
-    config_path = tmp_path / "ragnart.yaml"
-    config_path.write_text(yaml.safe_dump(config))
-    monkeypatch.setattr(cli, "CONFIG_PATH", config_path)
+    })
 
     db_path = db_base / "sqlite" / "rag_state.db"
     return SimpleNamespace(nas=nas, db_path=db_path, tmp=tmp_path)
 
 
 def _seed_queue(db_path, rows: dict[str, str]) -> None:
-    """Create the queue database with one row per (file_path -> status) entry."""
+    """Create the queue database with one row per (file_path -> status) entry, stamped with the test registrar."""
     db = StateDB(str(db_path))
+    # A writer stores the registrar identity on first use; the read-only commands refuse a store without it.
+    db.check_or_set_identity(TEST_REGISTRAR_NAME)
     for file_path, status in rows.items():
         db.discover_or_update(file_path, "florian", 1.0)
         if status == "completed":
@@ -280,6 +277,22 @@ def test_ls_files_missing_database_is_fatal_and_is_not_created(env, capsys):
     # The read-only open must not create the file or its directory.
     assert not env.db_path.exists()
     assert not env.db_path.parent.exists()
+
+
+def test_ls_files_refuses_a_queue_database_of_another_registrar(env, capsys):
+    # A queue stamped with another registrar's name is refused: nothing is listed from it.
+    env.db_path.parent.mkdir(parents=True, exist_ok=True)
+    other = StateDB(str(env.db_path))
+    other.check_or_set_identity("some-other-registrar")
+    other.discover_or_update(str(env.nas / "notes.txt"), "florian", 1.0)
+    other.mark_completed(str(env.nas / "notes.txt"))
+    other.close()
+
+    rc, out, err = _run(capsys, "ls-files")
+
+    assert rc == 128
+    assert out == ""
+    assert "identity" in err and "some-other-registrar" in err
 
 
 def test_ls_files_modes_are_mutually_exclusive(env, capsys):
@@ -720,6 +733,32 @@ def test_status_missing_database_is_fatal(env, capsys, fake_qdrant):
     assert "cannot open queue database read-only" in err
 
 
+def test_status_refuses_a_queue_database_of_another_registrar(env, capsys, fake_qdrant):
+    # `ragnart status` must not print another registrar's queue counts: the store is refused, with nothing printed.
+    env.db_path.parent.mkdir(parents=True, exist_ok=True)
+    other = StateDB(str(env.db_path))
+    other.check_or_set_identity("some-other-registrar")
+    other.close()
+
+    rc, out, err = _run(capsys, "status")
+
+    assert rc == 128
+    assert "Ingestion queue" not in out
+    assert "identity" in err and "some-other-registrar" in err
+
+
+def test_status_refuses_a_queue_database_with_no_identity_yet(env, capsys, fake_qdrant):
+    # A read-only reader cannot verify a store that has no name stored yet: it is refused, not read.
+    env.db_path.parent.mkdir(parents=True, exist_ok=True)
+    StateDB(str(env.db_path)).close()
+
+    rc, out, err = _run(capsys, "status")
+
+    assert rc == 128
+    assert "Ingestion queue" not in out
+    assert "no registrar identity yet" in err
+
+
 # ---------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------
@@ -749,7 +788,7 @@ def test_python_dash_m_runs_the_cli_from_the_checkout():
 # Notebook commands (C.9): init, add, commit, where, and the project view of status and ls-files
 #
 # The notebook logic in ragnart/notebook.py is replaced by fakes here, except where a test reads a real notebook
-# folder. No hub is contacted: build_hub_client is replaced, and every hub call happens inside a fake.
+# folder. No registrar is contacted: build_registrar_client is replaced, and every registrar call happens inside a fake.
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
@@ -779,12 +818,12 @@ def outside_notebooks(tmp_path, monkeypatch):
     plain = tmp_path / "plain"
     plain.mkdir()
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(plain))
-    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
     return plain
 
 
-class _NoHub:
-    """Stands in for a HubClient in tests where the notebook logic is faked and never calls the hub."""
+class _NoRegistrar:
+    """Stands in for a RegistrarClient in tests where the notebook logic is faked and never calls the registrar."""
 
 
 def _commit_result(files=(), deletion_skipped=None, delete_failed=()) -> dict:
@@ -900,29 +939,29 @@ def test_where_outside_a_notebook_exits_one(outside_notebooks, capsys):
 def test_init_prints_the_notebook_logic_message(tmp_path, capsys, monkeypatch):
     calls = {}
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path))
-    monkeypatch.setattr(cli, "load_config", lambda: {"config": True})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {"config": True})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
 
-    def fake_init(name, cwd, hub, config):
+    def fake_init(name, cwd, registrar, config):
         calls.update(name=name, cwd=cwd, config=config)
-        return {"message": "notebook ACME-Q2 created at somewhere and published to the hub"}
+        return {"message": "notebook ACME-Q2 created at somewhere and published to the registrar"}
 
     monkeypatch.setattr(notebook_module, "init", fake_init)
 
     rc, out, _ = _run(capsys, "init", "ACME-Q2")
 
     assert rc == 0
-    assert out == "notebook ACME-Q2 created at somewhere and published to the hub\n"
+    assert out == "notebook ACME-Q2 created at somewhere and published to the registrar\n"
     assert calls == {"name": "ACME-Q2", "cwd": tmp_path, "config": {"config": True}}
 
 
 def test_init_refused_by_the_notebook_logic_exits_one(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path))
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
 
-    def refuse(name, cwd, hub, config):
-        raise NotebookError("the hub refused the notebook name 'ACME-Q2': taken")
+    def refuse(name, cwd, registrar, config):
+        raise NotebookError("the registrar refused the notebook name 'ACME-Q2': taken")
 
     monkeypatch.setattr(notebook_module, "init", refuse)
 
@@ -930,15 +969,15 @@ def test_init_refused_by_the_notebook_logic_exits_one(tmp_path, capsys, monkeypa
 
     assert rc == 1
     assert out == ""
-    assert "ragnart: refused: the hub refused the notebook name 'ACME-Q2': taken" in err
+    assert "ragnart: refused: the registrar refused the notebook name 'ACME-Q2': taken" in err
 
 
 def test_add_prints_each_copy_and_commit_row_and_exits_zero_when_indexed(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
     commit_result = _commit_result(files=[_row("Resource-1", "indexed", "resources/notes.md")])
 
-    def fake_add(paths, root, hub, config, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registrar, config, no_commit, page_url, fetched_at):
         return {"copies": [_row("Resource-1", "pending", "resources/notes.md")], "commit": commit_result}
 
     monkeypatch.setattr(notebook_module, "add", fake_add)
@@ -952,11 +991,11 @@ def test_add_prints_each_copy_and_commit_row_and_exits_zero_when_indexed(noteboo
 
 
 def test_add_with_a_refused_copy_exits_one_even_without_a_commit(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: pytest.fail("no hub client for --no-commit"))
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: pytest.fail("no registrar client for --no-commit"))
 
-    def fake_add(paths, root, hub, config, no_commit, page_url, fetched_at):
-        assert hub is None and no_commit is True
+    def fake_add(paths, root, registrar, config, no_commit, page_url, fetched_at):
+        assert registrar is None and no_commit is True
         return {
             "copies": [_row("Resource-1", "refused", "resources/notes.md", "already holds different content")],
             "commit": None,
@@ -971,11 +1010,11 @@ def test_add_with_a_refused_copy_exits_one_even_without_a_commit(notebook_here, 
 
 
 def test_add_passes_the_paths_relative_to_the_working_directory(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
     seen = {}
 
-    def fake_add(paths, root, hub, config, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registrar, config, no_commit, page_url, fetched_at):
         seen["paths"] = paths
         seen["page"] = (page_url, fetched_at)
         return {"copies": [], "commit": _commit_result()}
@@ -1001,13 +1040,13 @@ def test_add_outside_a_notebook_exits_one(outside_notebooks, capsys, monkeypatch
 
 
 def test_commit_exits_one_when_a_file_was_refused_or_failed(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
     result = _commit_result(files=[
         _row("Resource-1", "indexed", "resources/a.md"),
         _row("Resource-2", "refused", "resources/b.pdf", "file is too large"),
     ])
-    monkeypatch.setattr(notebook_module, "commit", lambda root, hub, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registrar, config: result)
 
     rc, out, _ = _run(capsys, "commit")
 
@@ -1018,10 +1057,10 @@ def test_commit_exits_one_when_a_file_was_refused_or_failed(notebook_here, capsy
 
 
 def test_commit_exits_zero_when_every_file_is_indexed(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
     result = _commit_result(files=[_row("Resource-1", "indexed", "resources/a.md")])
-    monkeypatch.setattr(notebook_module, "commit", lambda root, hub, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registrar, config: result)
 
     rc, _out, _ = _run(capsys, "commit")
 
@@ -1029,10 +1068,10 @@ def test_commit_exits_zero_when_every_file_is_indexed(notebook_here, capsys, mon
 
 
 def test_commit_exits_one_when_the_deletion_phase_was_skipped(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
     result = _commit_result(deletion_skipped="the marker now names id other")
-    monkeypatch.setattr(notebook_module, "commit", lambda root, hub, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registrar, config: result)
 
     rc, out, _ = _run(capsys, "commit")
 
@@ -1042,10 +1081,10 @@ def test_commit_exits_one_when_the_deletion_phase_was_skipped(notebook_here, cap
 
 def test_commit_lock_held_exits_75_through_the_notebook_logic(notebook_here, capsys, monkeypatch):
     # acquire_or_exit raises SystemExit(75) inside notebook.commit; the CLI does not catch it, so it reaches the caller.
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
 
-    def held(root, hub, config):
+    def held(root, registrar, config):
         raise SystemExit(75)
 
     monkeypatch.setattr(notebook_module, "commit", held)
@@ -1056,11 +1095,11 @@ def test_commit_lock_held_exits_75_through_the_notebook_logic(notebook_here, cap
     assert caught.value.code == 75
 
 
-def test_commit_with_the_hub_unreachable_exits_one(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+def test_commit_with_the_registrar_unreachable_exits_one(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
 
-    def unreachable(root, hub, config):
+    def unreachable(root, registrar, config):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr(notebook_module, "commit", unreachable)
@@ -1068,26 +1107,26 @@ def test_commit_with_the_hub_unreachable_exits_one(notebook_here, capsys, monkey
     rc, _out, err = _run(capsys, "commit")
 
     assert rc == 1
-    assert "ragnart: refused: the hub could not be reached" in err
+    assert "ragnart: refused: the registrar could not be reached" in err
 
 
-def test_commit_answered_by_the_hub_with_an_error_exits_one(notebook_here, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda: {})
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: _NoHub())
+def test_commit_answered_by_the_registrar_with_an_error_exits_one(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
 
-    def rejected(root, hub, config):
-        raise HubError(422, "bad key")
+    def rejected(root, registrar, config):
+        raise RegistrarError(422, "bad key")
 
     monkeypatch.setattr(notebook_module, "commit", rejected)
 
     rc, _out, err = _run(capsys, "commit")
 
     assert rc == 1
-    assert "ragnart: refused: the hub answered: hub answered HTTP 422: bad key" in err
+    assert "ragnart: refused: the registrar answered: registrar answered HTTP 422: bad key" in err
 
 
-def test_commit_outside_a_notebook_exits_one_without_a_hub(outside_notebooks, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "build_hub_client", lambda config: pytest.fail("no hub outside a notebook"))
+def test_commit_outside_a_notebook_exits_one_without_a_registrar(outside_notebooks, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "build_registrar_client", lambda config: pytest.fail("no registrar outside a notebook"))
 
     rc, _out, err = _run(capsys, "commit")
 
@@ -1095,20 +1134,26 @@ def test_commit_outside_a_notebook_exits_one_without_a_hub(outside_notebooks, ca
     assert "not inside a ragnart project" in err
 
 
-def test_build_hub_client_uses_the_nas_secret_and_the_hub_url(tmp_path):
+def test_build_registrar_client_uses_the_nas_secret_and_the_registrar_url(tmp_path):
     secret = tmp_path / "nas.secret"
     secret.write_text("a-secret-value\n", encoding="utf-8")
-    config = {"rag": {"nas_ingest": {"hub_url": "http://hub.example.test:8101", "secrets": {"nas": str(secret)}}}}
+    config = {
+        "sources": copy_test_catalogue(),
+        "rag": {"nas_ingest": {"registrar_url": "http://registrar.example.test:8101", "secrets": {"nas": str(secret)}}},
+    }
 
-    client = cli.build_hub_client(config)
+    client = cli.build_registrar_client(config)
 
-    # The repr names the hub only; the secret never appears in it.
-    assert "hub.example.test" in repr(client)
+    # The repr names the registrar only; the secret never appears in it.
+    assert "registrar.example.test" in repr(client)
     assert "a-secret-value" not in repr(client)
 
 
-def test_build_hub_client_refuses_a_config_without_the_nas_settings():
+def test_build_registrar_client_refuses_a_config_without_the_nas_settings():
     with pytest.raises(cli.FatalError, match="rag.nas_ingest"):
-        cli.build_hub_client({})
+        cli.build_registrar_client({})
     with pytest.raises(cli.FatalError, match="no path for source 'nas'"):
-        cli.build_hub_client({"rag": {"nas_ingest": {"hub_url": "http://hub.example.test:8101", "secrets": {}}}})
+        cli.build_registrar_client({
+            "sources": copy_test_catalogue(),
+            "rag": {"nas_ingest": {"registrar_url": "http://registrar.example.test:8101", "secrets": {}}},
+        })

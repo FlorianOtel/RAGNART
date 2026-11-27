@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from conftest import copy_test_catalogue
 from ragnart.scanner import claude_dot_claude_dir, claude_jsonl_key, scan_claude_chats
 from ragnart.state import StateDB
 
@@ -84,7 +85,7 @@ def test_scan_claude_chats_excludes_journal_and_rekeys(tmp_path) -> None:
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [{"path": str(root), "owner": OWNER}]}}
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [{"path": str(root), "owner": OWNER}]}}
         result = scan_claude_chats(state_db, config)
 
         assert result["existing_paths"] == {
@@ -119,7 +120,7 @@ def test_scan_claude_chats_reports_skipped_root(tmp_path) -> None:
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [{"path": str(missing), "owner": OWNER}]}}
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [{"path": str(missing), "owner": OWNER}]}}
         result = scan_claude_chats(state_db, config)
 
         assert result["skipped_roots"] == [str(missing)]
@@ -141,7 +142,7 @@ def test_empty_claude_root_with_prior_rows_is_skipped(tmp_path) -> None:
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [{"path": str(root), "owner": OWNER}]}}
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [{"path": str(root), "owner": OWNER}]}}
         first = scan_claude_chats(state_db, config)
         assert first["skipped_roots"] == []
         assert state_db.count_origin_with_prefix(str(root) + "/") == 1
@@ -163,7 +164,7 @@ def test_empty_claude_root_with_no_rows_is_not_skipped(tmp_path) -> None:
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [{"path": str(root), "owner": OWNER}]}}
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [{"path": str(root), "owner": OWNER}]}}
         result = scan_claude_chats(state_db, config)
 
         assert result["skipped_roots"] == []
@@ -190,7 +191,7 @@ def test_scan_claude_chats_newest_copy_wins_and_origin_follows(tmp_path) -> None
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [{"path": str(root), "owner": OWNER}]}}
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [{"path": str(root), "owner": OWNER}]}}
         result = scan_claude_chats(state_db, config)
 
         # One key, one admitted row, from the newer copy.
@@ -216,7 +217,7 @@ def test_scan_claude_chats_newest_copy_wins_across_two_roots(tmp_path) -> None:
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [
             {"path": str(root_a), "owner": OWNER},
             {"path": str(root_b), "owner": OWNER},
         ]}}
@@ -242,7 +243,7 @@ def test_scan_claude_chats_equal_mtime_goes_to_greatest_path(tmp_path) -> None:
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [{"path": str(root), "owner": OWNER}]}}
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [{"path": str(root), "owner": OWNER}]}}
         scan_claude_chats(state_db, config)
 
         row = state_db._conn.execute(
@@ -262,7 +263,7 @@ def test_rescan_after_newer_copy_appears_requeues_and_follows_it(tmp_path) -> No
 
     state_db = StateDB(str(tmp_path / "state" / "rag_state.db"))
     try:
-        config = {"claude_chats": {"roots": [{"path": str(root), "owner": OWNER}]}}
+        config = {"sources": copy_test_catalogue(), "claude_chats":{"roots": [{"path": str(root), "owner": OWNER}]}}
         scan_claude_chats(state_db, config)
         state_db.mark_completed(key, chunk_count=1, completed_at="2026-01-01T00:00:00+00:00")
 

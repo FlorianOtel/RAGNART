@@ -14,3 +14,8 @@ uv.lock
 
 # NOTE: .claude/ is deliberately NOT ignored — orchestra session artefacts
 # under .claude/orchestra/ are tracked in this repo.
+# Per-machine Claude Code settings (autoMemoryDirectory, see cc-share-project-memory.sh)
+.claude/settings.local.json
+
+# macOS AppleDouble metadata files, written beside files on non-Apple shares
+._*

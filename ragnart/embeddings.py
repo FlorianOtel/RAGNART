@@ -19,18 +19,21 @@ logger = logging.getLogger(__name__)
 # Lazy-loaded sparse embedding model (BM25).
 _sparse_model = None
 
-_DEFAULT_OLLAMA_URL = "http://192.168.1.95:11434/api/embeddings"
-_DEFAULT_MODEL = "bge-m3"
 _BATCH_CONCURRENCY = 5      # max parallel Ollama requests (no native batch endpoint)
 _PROGRESS_INTERVAL = 50     # call progress_cb every this many completed embeddings
 
 
 async def embed_text(
     text: str,
-    model: str = _DEFAULT_MODEL,
-    ollama_url: str = _DEFAULT_OLLAMA_URL,
+    model: str,
+    ollama_url: str,
 ) -> list[float]:
-    """Generate an embedding for a single text string via Ollama."""
+    """
+    Generate an embedding for a single text string via Ollama.
+
+    model and ollama_url have no defaults: a caller must pass the configured values (rag.embedding_model,
+    rag.ollama_url), so no host or model name is ever assumed here.
+    """
     async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.post(
             ollama_url,
@@ -42,8 +45,8 @@ async def embed_text(
 
 async def embed_batch(
     texts: list[str],
-    model: str = _DEFAULT_MODEL,
-    ollama_url: str = _DEFAULT_OLLAMA_URL,
+    model: str,
+    ollama_url: str,
     progress_cb: Callable[[int, int], None] | None = None,
     concurrency: int = _BATCH_CONCURRENCY,
 ) -> list[list[float]]:

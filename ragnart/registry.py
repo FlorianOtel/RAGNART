@@ -1,10 +1,10 @@
 """
-Hub registry: the ragnart project tables, kept apart from the ingestion queue (v0.3, session A).
+Registry: the ragnart project tables, kept apart from the ingestion queue (v0.3, session A).
 
-The registry is one SQLite file, sqlite/hub_registry.db, beside rag_state.db. It holds:
-  - sources:            the stores RAGNART ingests from: hub sources (ingested by the hub) and
+The registry is one SQLite file, sqlite/registry.db, beside rag_state.db. It holds:
+  - sources:            the stores RAGNART ingests from: registrar sources (ingested by the registrar) and
                         endpoint sources (submitted to by a host through the ingestion API);
-  - intake:             requests received from endpoint sources, waiting for the hub's intake
+  - intake:             requests received from endpoint sources, waiting for the registrar's intake
                         worker, and their results;
   - projects:           the ragnart projects, with their home source;
   - project_tags:       the tags of each project;
@@ -13,8 +13,10 @@ The registry is one SQLite file, sqlite/hub_registry.db, beside rag_state.db. It
 
 The ingestion queue (ingestion_queue) stays in rag_state.db (ragnart/state.py). The two
 files are separate, so each has its own schema version (PRAGMA user_version). The
-registry's schema version is 4; its migrations are in _MIGRATIONS below. Migration 3 added the
+registry's schema version is 6; its migrations are in _MIGRATIONS below. Migration 3 added the
 intake owner, tag and project_id columns, and migration 4 (v0.4a) the unique index on project names.
+Migration 5 adds the meta table (the registrar's name), and migration 6 renames sources.kind 'hub'
+to 'registrar' by rebuilding the sources table.
 
 Source ids are case-preserving for storage and display, and every comparison of them is
 case-insensitive. A unique index on sources(id COLLATE NOCASE) makes 'MBP' and 'mbp' the
@@ -35,6 +37,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import identity
+from .identity import META_TABLE_SQL
 from .schema import (
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
@@ -116,21 +120,21 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         # secret is renamed, not replaced: migration 1 left it empty, so nothing is lost. The
         # column now holds only the SHA-256 hex digest of a source's secret, never the secret.
         "ALTER TABLE sources RENAME COLUMN secret TO secret_hash",
-        # kind is 'hub' for a source the hub ingests itself, 'endpoint' for a source that a host
-        # submits to through the ingestion API. The default makes every existing row a hub source.
+        # kind is 'hub' for a source the registrar ingests itself, 'endpoint' for a source that a host
+        # submits to through the ingestion API. The default makes every existing row a registrar source.
         # The CHECK refuses any other value, so a bad kind cannot be written even by direct SQL.
         "ALTER TABLE sources ADD COLUMN kind TEXT NOT NULL DEFAULT 'hub' "
         "CHECK (kind IN ('hub', 'endpoint'))",
-        # owner is the fixed owner of an endpoint source. Hub sources keep owner_binding instead.
+        # owner is the fixed owner of an endpoint source. Registrar sources keep owner_binding instead.
         "ALTER TABLE sources ADD COLUMN owner TEXT",
         # Source ids are unique case-insensitively, so 'MBP' and 'mbp' cannot both be registered.
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_id_nocase ON sources(id COLLATE NOCASE)",
-        # The three sources built in v0.3 are hub sources. Set explicitly, although the default
+        # The three sources built in v0.3 are registrar sources. Set explicitly, although the default
         # already gives them 'hub'. The values are the SOURCE_ID_* constants, not input.
         "UPDATE sources SET kind = 'hub' "
         f"WHERE id IN ('{SOURCE_ID_NAS}', '{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}', '{SOURCE_ID_OPENCODE_K11}')",
         # One row per request from an endpoint source. kind says what to do, status says how far
-        # the hub's intake worker has got. Payload columns are filled as the kind needs them:
+        # the registrar's intake worker has got. Payload columns are filled as the kind needs them:
         # text for an upsert sent as text, spool_path for an upsert sent as bytes, new_key for a
         # change_key. metadata holds a JSON object. modified_at is the item's modification time as
         # an ISO-8601 UTC string, when the endpoint sent one. The result columns are set by the worker.
@@ -179,9 +183,17 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         # RegistryDB() raises, and the registry stays at version 3 until the duplicate name is resolved.
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_name_nocase ON projects(name COLLATE NOCASE)",
     ]),
+    # Migration 5 (v0.4b, session S1): the meta table, which holds the registrar's name (ragnart/identity.py).
+    (5, [
+        META_TABLE_SQL,
+    ]),
+    # Migration 6 (v0.4b, session S1): sources.kind 'hub' becomes 'registrar'. SQLite cannot change a
+    # CHECK constraint in place, so the table is rebuilt. This entry carries no statements: the rebuild
+    # runs in _migrate_v6_sources_kind_rename(), as one transaction, not through the per-statement loop.
+    (6, []),
 ]
 
-# The result columns of an intake row that the hub's intake worker may set. The request's own
+# The result columns of an intake row that the registrar's intake worker may set. The request's own
 # fields (source, kind, key, text, metadata, ...) are fixed at insert time and never listed here.
 _UPDATABLE_INTAKE_FIELDS = frozenset({
     "status",
@@ -212,7 +224,7 @@ def _intake_row_to_dict(row: sqlite3.Row) -> dict:
 
 
 class RegistryDB:
-    """The hub registry: sources, ragnart projects, their tags, references and grants."""
+    """The registry: sources, ragnart projects, their tags, references and grants."""
 
     def __init__(self, db_path: str, read_only: bool = False) -> None:
         """
@@ -247,15 +259,96 @@ class RegistryDB:
         for version, statements in _MIGRATIONS:
             if version <= current:
                 continue
-            for statement in statements:
-                try:
-                    self._conn.execute(statement)
-                except sqlite3.OperationalError:
-                    pass  # The work is already in the database (e.g. a table that exists).
+            if version == 6:
+                # The table rebuild must be all-or-nothing, so it is not run through the loop below:
+                # that loop swallows sqlite3.OperationalError, which would hide a half-done rebuild.
+                self._migrate_v6_sources_kind_rename()
+            else:
+                for statement in statements:
+                    try:
+                        self._conn.execute(statement)
+                    except sqlite3.OperationalError:
+                        pass  # The work is already in the database (e.g. a table that exists).
             # user_version is set last, so a crash before this line re-runs the whole version.
             self._conn.execute(f"PRAGMA user_version = {int(version)}")
             self._conn.commit()
-            logger.info("Applied hub-registry schema migration %d", version)
+            logger.info("Applied registry schema migration %d", version)
+
+    def _migrate_v6_sources_kind_rename(self) -> None:
+        """
+        Migration 6: rename the sources kind 'hub' to 'registrar', by rebuilding the sources table.
+
+        The new table is named sources_new and has the same columns, in the same order, with the
+        same types and NOT NULL rules as the table migrations 1 to 5 leave behind. The only changes
+        are the kind default ('registrar') and the kind CHECK, which now allows ('registrar', 'endpoint').
+        Every row is copied, and a kind of 'hub' is translated to 'registrar'. Any other kind is kept.
+        The unique NOCASE index on id is recreated, because dropping the table drops its indexes.
+
+        The whole rebuild runs in ONE transaction: BEGIN, the rebuild statements, COMMIT. Any failure
+        rolls the transaction back, so the original sources table is left exactly as it was, and the
+        error is raised. A crash before COMMIT loses the whole rebuild, and the migration runs again
+        from the start on the next open. Running it again on a finished rebuild is harmless: no row is 'hub'.
+
+        The explicit BEGIN is used on purpose. Python's sqlite3 module opens a transaction on its own
+        only before DML (INSERT, UPDATE, DELETE), and never before DDL. The explicit BEGIN therefore
+        covers the DROP and the RENAME too, so a failure after the DROP still rolls back.
+        """
+        # No transaction is open at this point: every earlier migration ends with a commit.
+        self._conn.execute("BEGIN")
+        try:
+            # The new table. Its columns match migrations 1 to 5 exactly, including the column order.
+            self._conn.execute(
+                """
+                CREATE TABLE sources_new (
+                    id             TEXT PRIMARY KEY,
+                    connector      TEXT NOT NULL,
+                    owner_binding  TEXT,
+                    secret_hash    TEXT,
+                    kind           TEXT NOT NULL DEFAULT 'registrar'
+                                   CHECK (kind IN ('registrar', 'endpoint')),
+                    owner          TEXT
+                )
+                """
+            )
+            # Copy every row. The column list is explicit, so the copy does not depend on column order.
+            # The CASE translates the old kind 'hub' to 'registrar'; any other value is copied unchanged.
+            self._conn.execute(
+                "INSERT INTO sources_new (id, connector, owner_binding, secret_hash, kind, owner) "
+                "SELECT id, connector, owner_binding, secret_hash, "
+                "CASE kind WHEN 'hub' THEN 'registrar' ELSE kind END, owner "
+                "FROM sources"
+            )
+            # Replace the old table with the new one, and restore the case-insensitive id index.
+            self._conn.execute("DROP TABLE sources")
+            self._conn.execute("ALTER TABLE sources_new RENAME TO sources")
+            self._conn.execute(
+                "CREATE UNIQUE INDEX idx_sources_id_nocase ON sources(id COLLATE NOCASE)"
+            )
+            self._conn.commit()
+        except BaseException:
+            # Undo everything since BEGIN, including the DROP, so the original table survives.
+            self._conn.rollback()
+            raise
+
+    # ------------------------------------------------------------------
+    # Registrar identity (ragnart/identity.py)
+
+    def check_or_set_identity(self, registrar_name: str) -> None:
+        """
+        Writer check: store the registrar name on first use, refuse a registry that belongs to another name.
+
+        Called by every writable entry point after its configuration is loaded. Raises
+        RegistrarIdentityError on a mismatch.
+        """
+        identity.check_or_set_identity(self._conn, registrar_name)
+
+    def check_identity_read_only(self, registrar_name: str) -> None:
+        """
+        Reader check: refuse a registry whose stored registrar name differs, or that has no name yet.
+
+        Never writes. Raises RegistrarIdentityError on a mismatch or when no name is stored.
+        """
+        identity.check_identity_read_only(self._conn, registrar_name)
 
     # ------------------------------------------------------------------
     # Sources
@@ -290,8 +383,8 @@ class RegistryDB:
         Args:
             source_id:   The id to register, e.g. 'MBP'.
             connector:   The connector type, e.g. 'filesystem' or 'claude_code'.
-            kind:        'hub' (ingested by the hub itself) or 'endpoint' (submitted to by a host).
-            owner:       The fixed owner of an endpoint source; None for a hub source.
+            kind:        'registrar' (ingested by the registrar itself) or 'endpoint' (submitted to by a host).
+            owner:       The fixed owner of an endpoint source; None for a registrar source.
             secret_hash: The SHA-256 hex digest of the source's secret.
 
         Raises:
@@ -299,8 +392,8 @@ class RegistryDB:
                         registered in any letter case.
         """
         validate_source_id(source_id)
-        if kind not in ("hub", "endpoint"):
-            raise ValueError(f"unknown source kind {kind!r}: use 'hub' or 'endpoint'")
+        if kind not in ("registrar", "endpoint"):
+            raise ValueError(f"unknown source kind {kind!r}: use 'registrar' or 'endpoint'")
         try:
             self._conn.execute(
                 "INSERT INTO sources (id, connector, kind, owner, secret_hash) VALUES (?, ?, ?, ?, ?)",

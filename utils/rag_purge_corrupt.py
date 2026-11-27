@@ -34,11 +34,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import yaml  # noqa: E402
-
 from qdrant_client.models import FieldCondition, Filter, MatchValue  # noqa: E402
 
-from ragnart.collection import DOCUMENTS_COLLECTION, get_client  # noqa: E402
+from ragnart.collection import AliasError, alias_name, check_alias, get_client  # noqa: E402
+from ragnart.config import load_config, state_db_path  # noqa: E402
 from ragnart.schema import (  # noqa: E402
     FIELD_OWNER,
     FIELD_PARENT_TEXT,
@@ -58,9 +57,13 @@ def scan_qdrant_for_corrupt(
     user_filter: str | None = None,
     source_filter: str | None = None,
     batch_size: int = 500,
+    *,
+    collection_name: str,
 ) -> dict:
     """
     Scroll Qdrant points, identify corrupt ones, and return metadata. Reads only.
+
+    collection_name is the registrar's alias the points are read through (from the configuration).
 
     The scroll filter holds the conditions that were given: the source (when source_filter is set) and the
     owner (when user_filter is set), ANDed together. With neither, every point is scrolled.
@@ -95,7 +98,7 @@ def scan_qdrant_for_corrupt(
         for attempt in range(5):
             try:
                 points, next_offset = client.scroll(
-                    collection_name=DOCUMENTS_COLLECTION,
+                    collection_name=collection_name,
                     limit=batch_size,
                     offset=offset,
                     with_payload=True,
@@ -180,21 +183,24 @@ def main() -> None:
         metavar="FILE",
         help="Write corrupt source_path list (one per line) to FILE",
     )
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args()
 
-    # Load config
-    config_path = Path(__file__).resolve().parent.parent / "ragnart.yaml"
-    with open(config_path) as f:
-        config = yaml.safe_load(f)
-
-    db_base = config.get("db_base_path", "/mnt/nfs/__Backups/RAGNART--databases")
-    db_path = f"{db_base}/sqlite/rag_state.db"
-    qdrant_url = config.get("rag", {}).get("qdrant_url", "http://192.168.1.93:6333")
+    config = load_config(args.config)
+    db_path = state_db_path(config)
+    qdrant_url = config["rag"]["qdrant_url"]
+    # The alias the points are read through. Read-only: a missing alias is refused, never created.
+    collection_name = alias_name(config["registrar"]["name"])
 
     # Open Qdrant client and a read-only SQLite connection.
     # Use read-only URI to avoid any WAL writes on NFS — this utility never
     # modifies SQLite, only reads it for cross-reference reporting.
     qdrant_client = get_client(qdrant_url, timeout=120)
+    try:
+        check_alias(qdrant_client, collection_name, config["rag"]["qdrant_collection"])
+    except AliasError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
     state_conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     state_conn.row_factory = sqlite3.Row
 
@@ -212,6 +218,7 @@ def main() -> None:
         user_filter=args.user,
         source_filter=args.source,
         batch_size=500,
+        collection_name=collection_name,
     )
 
     corrupt_paths = result["corrupt_paths"]

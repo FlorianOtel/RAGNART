@@ -16,7 +16,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ragnart.collection import DOCUMENTS_COLLECTION, collection_exists, collection_is_alias
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, answer_alias, write_test_config
+from ragnart.collection import collection_exists, collection_is_alias
 from ragnart.state import StateDB
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -43,34 +44,34 @@ def _fake_qdrant(real: tuple[str, ...] = (), aliases: tuple[str, ...] = (), poin
 # ---------------------------------------------------------------------------
 
 def test_collection_exists_true_for_real_collection():
-    client = _fake_qdrant(real=(DOCUMENTS_COLLECTION,))
-    assert collection_exists(client, DOCUMENTS_COLLECTION) is True
+    client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,))
+    assert collection_exists(client, TEST_PHYSICAL_COLLECTION) is True
 
 
 def test_collection_exists_true_for_alias_only():
     # The bug this guards against: an alias is absent from get_collections().
-    client = _fake_qdrant(real=(), aliases=(DOCUMENTS_COLLECTION,))
-    assert collection_exists(client, DOCUMENTS_COLLECTION) is True
+    client = _fake_qdrant(real=(), aliases=(TEST_PHYSICAL_COLLECTION,))
+    assert collection_exists(client, TEST_PHYSICAL_COLLECTION) is True
 
 
 def test_collection_exists_false_when_neither():
     client = _fake_qdrant(real=("other",), aliases=("another",))
-    assert collection_exists(client, DOCUMENTS_COLLECTION) is False
+    assert collection_exists(client, TEST_PHYSICAL_COLLECTION) is False
 
 
 def test_collection_is_alias_true_for_alias_only():
-    client = _fake_qdrant(real=(), aliases=(DOCUMENTS_COLLECTION,))
-    assert collection_is_alias(client, DOCUMENTS_COLLECTION) is True
+    client = _fake_qdrant(real=(), aliases=(TEST_PHYSICAL_COLLECTION,))
+    assert collection_is_alias(client, TEST_PHYSICAL_COLLECTION) is True
 
 
 def test_collection_is_alias_false_for_real_collection():
-    client = _fake_qdrant(real=(DOCUMENTS_COLLECTION,))
-    assert collection_is_alias(client, DOCUMENTS_COLLECTION) is False
+    client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,))
+    assert collection_is_alias(client, TEST_PHYSICAL_COLLECTION) is False
 
 
 def test_collection_is_alias_false_when_absent():
     client = _fake_qdrant()
-    assert collection_is_alias(client, DOCUMENTS_COLLECTION) is False
+    assert collection_is_alias(client, TEST_PHYSICAL_COLLECTION) is False
 
 
 # ---------------------------------------------------------------------------
@@ -123,10 +124,10 @@ def _read_only(db_path: str) -> sqlite3.Connection:
 # --- partial reset ---------------------------------------------------------
 
 def test_partial_dry_run_counts_only(rag_reset, queue_db):
-    client = _fake_qdrant(real=(DOCUMENTS_COLLECTION,), points=7)
+    client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,), aliases=(TEST_ALIAS,), points=7)
     conn = _read_only(queue_db)
     try:
-        rag_reset.partial_reset(client, conn, "florian", dry_run=True)
+        rag_reset.partial_reset(client, conn, "florian", dry_run=True, alias=TEST_ALIAS)
     finally:
         conn.close()
 
@@ -138,10 +139,10 @@ def test_partial_dry_run_counts_only(rag_reset, queue_db):
 
 
 def test_partial_live_deletes_and_resets_only_owner(rag_reset, queue_db):
-    client = _fake_qdrant(real=(DOCUMENTS_COLLECTION,), points=7)
+    client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,), aliases=(TEST_ALIAS,), points=7)
     conn = sqlite3.connect(queue_db)
     try:
-        rag_reset.partial_reset(client, conn, "florian", dry_run=False)
+        rag_reset.partial_reset(client, conn, "florian", dry_run=False, alias=TEST_ALIAS)
     finally:
         conn.close()
 
@@ -158,11 +159,11 @@ def test_partial_live_deletes_and_resets_only_owner(rag_reset, queue_db):
 # --- full reset ------------------------------------------------------------
 
 def test_full_refuses_when_documents_is_alias(rag_reset, queue_db):
-    client = _fake_qdrant(real=(), aliases=(DOCUMENTS_COLLECTION,), points=7)
+    client = _fake_qdrant(real=(), aliases=(TEST_PHYSICAL_COLLECTION,), points=7)
     conn = sqlite3.connect(queue_db)
     try:
         with pytest.raises(rag_reset.AliasResetRefused, match="docs/RAG-strategy.md §9.3"):
-            rag_reset.full_reset(client, conn, dry_run=False)
+            rag_reset.full_reset(client, conn, dry_run=False, physical=TEST_PHYSICAL_COLLECTION)
     finally:
         conn.close()
 
@@ -173,21 +174,21 @@ def test_full_refuses_when_documents_is_alias(rag_reset, queue_db):
 
 
 def test_full_refuses_on_alias_even_in_dry_run(rag_reset, queue_db):
-    client = _fake_qdrant(real=(), aliases=(DOCUMENTS_COLLECTION,))
+    client = _fake_qdrant(real=(), aliases=(TEST_PHYSICAL_COLLECTION,))
     conn = _read_only(queue_db)
     try:
         with pytest.raises(rag_reset.AliasResetRefused):
-            rag_reset.full_reset(client, conn, dry_run=True)
+            rag_reset.full_reset(client, conn, dry_run=True, physical=TEST_PHYSICAL_COLLECTION)
     finally:
         conn.close()
     client.delete_collection.assert_not_called()
 
 
 def test_full_dry_run_counts_only(rag_reset, queue_db):
-    client = _fake_qdrant(real=(DOCUMENTS_COLLECTION,), points=42)
+    client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,), aliases=(TEST_ALIAS,), points=42)
     conn = _read_only(queue_db)
     try:
-        rag_reset.full_reset(client, conn, dry_run=True)
+        rag_reset.full_reset(client, conn, dry_run=True, physical=TEST_PHYSICAL_COLLECTION)
     finally:
         conn.close()
 
@@ -198,45 +199,38 @@ def test_full_dry_run_counts_only(rag_reset, queue_db):
 
 
 def test_full_live_drops_real_collection_and_resets_all(rag_reset, queue_db, monkeypatch):
-    client = _fake_qdrant(real=(DOCUMENTS_COLLECTION,), points=42)
+    client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,), aliases=(TEST_ALIAS,), points=42)
     # ensure_collection() would talk to Qdrant for the re-create. Stub it out here.
-    monkeypatch.setattr(rag_reset, "ensure_collection", lambda c: None)
     conn = sqlite3.connect(queue_db)
     try:
-        rag_reset.full_reset(client, conn, dry_run=False)
+        rag_reset.full_reset(client, conn, dry_run=False, physical=TEST_PHYSICAL_COLLECTION)
     finally:
         conn.close()
 
-    client.delete_collection.assert_called_once_with(DOCUMENTS_COLLECTION)
+    client.delete_collection.assert_called_once_with(TEST_PHYSICAL_COLLECTION)
     assert _statuses(queue_db) == ["pending", "pending", "pending"]
 
 
 # --- main() wiring ----------------------------------------------------------
 
 @pytest.fixture
-def main_env(rag_reset, queue_db, monkeypatch, tmp_path):
+def main_env(rag_reset, queue_db, monkeypatch, tmp_path, ragnart_config):
     """Point main() at the temporary queue database and at a mock Qdrant client.
 
-    main() reads ragnart.yaml for db_base_path. We swap that for tmp_path so the
-    live database is never opened. The base directory is tmp_path, so the
-    'sqlite/rag_state.db' suffix that main() appends matches queue_db.
+    main() reads the configuration named by RAGNART_CONFIG. The fixture configuration is pointed at
+    tmp_path, so the live database is never opened. The 'sqlite/rag_state.db' suffix that main() appends
+    matches queue_db.
     """
-    client = _fake_qdrant(real=(DOCUMENTS_COLLECTION,), points=5)
+    client = answer_alias(_fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,), points=5))
     monkeypatch.setattr(rag_reset, "get_client", lambda url, timeout=60: client)
-    monkeypatch.setattr(rag_reset, "ensure_collection", lambda c: None)
-    monkeypatch.setattr(
-        rag_reset.yaml,
-        "safe_load",
-        # rag.ingest_lock and rag.nas_ingest.lock are both required by main() before any write.
-        lambda f: {
-            "rag": {
-                "qdrant_url": "http://unused:6333",
-                "ingest_lock": str(tmp_path / "rag-ingest.lock"),
-                "nas_ingest": {"lock": str(tmp_path / "rag-nas-ingest.lock")},
-            },
-            "db_base_path": str(tmp_path),
+    write_test_config(ragnart_config, {
+        "db_base_path": str(tmp_path),
+        "rag": {
+            "qdrant_url": "http://unused:6333",
+            "ingest_lock": str(tmp_path / "rag-ingest.lock"),
+            "nas_ingest": {"lock": str(tmp_path / "rag-nas-ingest.lock")},
         },
-    )
+    })
     # Fail the test if a prompt is shown. Dry runs and --yes must never prompt.
     monkeypatch.setattr("builtins.input", lambda *a, **k: pytest.fail("unexpected prompt"))
     return client
@@ -262,8 +256,8 @@ def test_main_dry_run_partial_makes_no_changes(rag_reset, queue_db, main_env, mo
 def test_main_full_on_alias_exits_nonzero_without_delete(rag_reset, queue_db, main_env, monkeypatch, capsys):
     # Make 'documents' an alias, not a real collection.
     main_env.get_collections.return_value = SimpleNamespace(collections=[])
-    main_env.get_aliases.return_value = SimpleNamespace(
-        aliases=[SimpleNamespace(alias_name=DOCUMENTS_COLLECTION)]
+    main_env.get_aliases = lambda *a, **k: SimpleNamespace(
+        aliases=[SimpleNamespace(alias_name=TEST_PHYSICAL_COLLECTION, collection_name=TEST_PHYSICAL_COLLECTION)]
     )
     monkeypatch.setattr("sys.argv", ["rag_reset.py", "--yes"])
 

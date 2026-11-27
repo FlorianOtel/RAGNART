@@ -1,10 +1,11 @@
 """
-Tests for the hub-registry schema in ragnart/registry.py: migration 1, the seeds and the open modes.
+Tests for the registry schema in ragnart/registry.py: migration 1, the seeds and the open modes.
 
 Covers:
-  - a fresh registry reaching user_version 4 with the six tables;
-  - the three seeded sources (secret_hash NULL, kind 'hub') and the reserved 'global' project row;
-  - migration 2 on a registry at version 1: the rename, the new columns, the hub kinds, the
+  - a fresh registry reaching the latest user_version with the seven tables;
+  - the three seeded sources (secret_hash NULL, kind 'registrar' once migration 6 has run) and the
+    reserved 'global' project row;
+  - migration 2 on a registry at version 1: the rename, the new columns, the registrar kinds, the
     case-insensitive unique index, and the same schema as a fresh registry;
   - migration 4: a unique index on projects.name, case-insensitive, and its refusal on existing duplicates;
   - the project_references kind CHECK;
@@ -24,14 +25,14 @@ from ragnart import registry as registry_module
 from ragnart.registry import RegistryDB
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
-# The schema version that the newest registry migration produces.
-LATEST_VERSION = 4
+# The schema version that the newest registry migration produces (migration 6: the registrar kind rename).
+LATEST_VERSION = 6
 
-# The six tables: five from migration 1, plus intake from migration 2.
-TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake"}
+# The seven tables: five from migration 1, intake from migration 2, and meta from migration 5.
+TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake", "meta"}
 
-# The three hub sources that migration 1 seeds.
-HUB_SOURCE_IDS = {SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11}
+# The three registrar sources that migration 1 seeds.
+REGISTRAR_SOURCE_IDS = {SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11}
 
 
 def _user_tables(db: RegistryDB) -> set[str]:
@@ -56,8 +57,8 @@ def _index_names(db: RegistryDB, table: str) -> set[str]:
     return {row["name"] for row in db._conn.execute(f"PRAGMA index_list({table})").fetchall()}
 
 
-def test_fresh_registry_reaches_latest_version_with_six_tables(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "sqlite" / "hub_registry.db"))
+def test_fresh_registry_reaches_latest_version_with_all_tables(tmp_path) -> None:
+    db = RegistryDB(str(tmp_path / "sqlite" / "registry.db"))
     try:
         assert _user_version(db) == LATEST_VERSION
         assert _user_tables(db) == TABLES
@@ -66,17 +67,17 @@ def test_fresh_registry_reaches_latest_version_with_six_tables(tmp_path) -> None
 
 
 def test_fresh_open_creates_the_parent_directory(tmp_path) -> None:
-    path = tmp_path / "nested" / "sqlite" / "hub_registry.db"
+    path = tmp_path / "nested" / "sqlite" / "registry.db"
     db = RegistryDB(str(path))
     db.close()
     assert path.exists()
 
 
 def test_three_sources_are_seeded_with_no_secret_hash(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         sources = {row["id"]: row for row in db.list_sources()}
-        assert set(sources) == HUB_SOURCE_IDS
+        assert set(sources) == REGISTRAR_SOURCE_IDS
         assert sources[SOURCE_ID_NAS]["connector"] == "filesystem"
         assert sources[SOURCE_ID_CLAUDE_LINUX_SHARED_NFS]["connector"] == "claude_code"
         assert sources[SOURCE_ID_OPENCODE_K11]["connector"] == "opencode"
@@ -90,7 +91,7 @@ def test_three_sources_are_seeded_with_no_secret_hash(tmp_path) -> None:
 
 
 def test_secret_column_is_renamed_to_secret_hash(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         names = {column[1] for column in _table_columns(db, "sources")}
         assert "secret_hash" in names
@@ -99,11 +100,12 @@ def test_secret_column_is_renamed_to_secret_hash(tmp_path) -> None:
         db.close()
 
 
-def test_seeded_sources_are_hub_kind(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+def test_seeded_sources_are_registrar_kind(tmp_path) -> None:
+    # Migration 1 seeds them as 'hub'; migration 6 renames that kind to 'registrar'.
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         kinds = {row["id"]: row["kind"] for row in db._conn.execute("SELECT id, kind FROM sources")}
-        assert kinds == {source_id: "hub" for source_id in HUB_SOURCE_IDS}
+        assert kinds == {source_id: "registrar" for source_id in REGISTRAR_SOURCE_IDS}
     finally:
         db.close()
 
@@ -121,7 +123,7 @@ def _open_at_version_one(path: str, monkeypatch) -> None:
 
 
 def test_version_one_registry_upgrades_to_the_same_schema_as_a_fresh_one(tmp_path, monkeypatch) -> None:
-    old_path = str(tmp_path / "old" / "hub_registry.db")
+    old_path = str(tmp_path / "old" / "registry.db")
     _open_at_version_one(old_path, monkeypatch)
 
     # Confirm the starting point really is version 1 with the old secret column.
@@ -133,7 +135,7 @@ def test_version_one_registry_upgrades_to_the_same_schema_as_a_fresh_one(tmp_pat
         raw.close()
 
     upgraded = RegistryDB(old_path)
-    fresh = RegistryDB(str(tmp_path / "fresh" / "hub_registry.db"))
+    fresh = RegistryDB(str(tmp_path / "fresh" / "registry.db"))
     try:
         assert _user_version(upgraded) == LATEST_VERSION
         assert _user_tables(upgraded) == TABLES
@@ -147,7 +149,7 @@ def test_version_one_registry_upgrades_to_the_same_schema_as_a_fresh_one(tmp_pat
 
 
 def test_migration_two_adds_owner_and_kind_and_the_case_insensitive_index(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         names = {column[1] for column in _table_columns(db, "sources")}
         assert {"kind", "owner", "secret_hash"} <= names
@@ -156,9 +158,9 @@ def test_migration_two_adds_owner_and_kind_and_the_case_insensitive_index(tmp_pa
         db.close()
 
 
-def test_sources_kind_is_checked_to_hub_or_endpoint(tmp_path) -> None:
-    """A kind other than 'hub' or 'endpoint' is refused by the table itself, not only by register_source."""
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+def test_sources_kind_is_checked_to_registrar_or_endpoint(tmp_path) -> None:
+    """A kind other than 'registrar' or 'endpoint' is refused by the table itself, not only by register_source."""
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         # 'endpoint' is an allowed value, so the CHECK must accept it.
         db._conn.execute(
@@ -173,7 +175,7 @@ def test_sources_kind_is_checked_to_hub_or_endpoint(tmp_path) -> None:
 
 
 def test_global_project_row_is_seeded_as_the_state_db_seeds_it(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         assert db.list_projects() == [
             {"id": "global", "path": None, "name": "Global", "owner": None, "home_source_id": None},
@@ -195,7 +197,7 @@ def _open_at_version_three(path: str, monkeypatch) -> None:
 
 def test_migration_four_makes_project_names_unique_case_insensitively(tmp_path) -> None:
     """Migration 4 adds a unique index on projects(name COLLATE NOCASE): a case-only duplicate name is refused."""
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         index_rows = db._conn.execute("PRAGMA index_list(projects)").fetchall()
         unique = {row["name"]: row["unique"] for row in index_rows}
@@ -210,7 +212,7 @@ def test_migration_four_makes_project_names_unique_case_insensitively(tmp_path) 
 
 def test_migration_four_does_not_compare_null_names(tmp_path) -> None:
     """Two projects with no name do not clash: SQLite treats NULLs as distinct in a unique index."""
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         db.upsert_project("pid-a", "/nas/a", None, "tester", SOURCE_ID_NAS)
         db.upsert_project("pid-b", "/nas/b", None, "tester", SOURCE_ID_NAS)
@@ -227,7 +229,7 @@ def test_migration_four_on_duplicate_names_refuses_to_open_and_stays_at_version_
     the registry raises. user_version stays at 3 and no index is made. Nothing is changed silently: the operator
     must rename one of the two projects before the registry opens again. This is the documented behaviour.
     """
-    path = str(tmp_path / "old" / "hub_registry.db")
+    path = str(tmp_path / "old" / "registry.db")
     _open_at_version_three(path, monkeypatch)
     raw = sqlite3.connect(path)
     try:
@@ -250,7 +252,7 @@ def test_migration_four_on_duplicate_names_refuses_to_open_and_stays_at_version_
 
 
 def test_project_references_kind_is_checked(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         db._conn.execute(
             "INSERT INTO project_references (project_id, kind, target_id) VALUES ('p', 'session', 's')"
@@ -264,7 +266,7 @@ def test_project_references_kind_is_checked(tmp_path) -> None:
 
 
 def test_reopening_a_migrated_registry_changes_nothing(tmp_path) -> None:
-    path = str(tmp_path / "hub_registry.db")
+    path = str(tmp_path / "registry.db")
     first = RegistryDB(path)
     first.upsert_project("pid-a", "/nas/a", "A", "tester", SOURCE_ID_NAS)
     first.close()
@@ -280,7 +282,7 @@ def test_reopening_a_migrated_registry_changes_nothing(tmp_path) -> None:
 
 
 def test_read_only_open_of_a_missing_file_raises_and_creates_nothing(tmp_path) -> None:
-    path = tmp_path / "missing" / "hub_registry.db"
+    path = tmp_path / "missing" / "registry.db"
     with pytest.raises(sqlite3.OperationalError):
         RegistryDB(str(path), read_only=True)
     assert not path.exists()
@@ -288,7 +290,7 @@ def test_read_only_open_of_a_missing_file_raises_and_creates_nothing(tmp_path) -
 
 
 def test_read_only_open_reads_and_refuses_writes(tmp_path) -> None:
-    path = str(tmp_path / "hub_registry.db")
+    path = str(tmp_path / "registry.db")
     RegistryDB(path).close()
 
     reader = RegistryDB(path, read_only=True)
@@ -310,7 +312,7 @@ INTAKE_B2_COLUMNS = ("owner", "tag", "project_id")
 
 
 def test_fresh_intake_has_the_three_nullable_b2_columns(tmp_path) -> None:
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     try:
         columns = {column[1]: column for column in _table_columns(db, "intake")}
         for name in INTAKE_B2_COLUMNS:
@@ -323,7 +325,7 @@ def test_fresh_intake_has_the_three_nullable_b2_columns(tmp_path) -> None:
 
 def test_migration_three_adds_the_columns_and_keeps_existing_rows(tmp_path, monkeypatch) -> None:
     """A version-2 registry with an intake row upgrades in place: the row survives and the new columns are NULL."""
-    old_path = str(tmp_path / "old" / "hub_registry.db")
+    old_path = str(tmp_path / "old" / "registry.db")
     with monkeypatch.context() as patch:
         # Open with migrations 1 and 2 only, so the registry is at version 2.
         patch.setattr(registry_module, "_MIGRATIONS", registry_module._MIGRATIONS[:2])

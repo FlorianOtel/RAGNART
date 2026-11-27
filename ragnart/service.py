@@ -1,11 +1,12 @@
 """
-RAGNART — search service (Server 2, 192.168.1.95:8100)
+RAGNART — search service (one registrar's search endpoint)
 
 Stateless FastAPI service exposing RAG retrieval over Qdrant.
 Moved out of SoHoAI's main.py (`/v1/rag/search`) on 2026-11-13 — see
 docs/v0--Implementation-log.md, v0.1 -- Spin-off.
 
-Run (systemd — see scripts/ragnart-search.service):
+Run (systemd: a registrar's units live in its own private instance repository, named RAGNART-<role>-<name>;
+see example/registrar/ for the unit template):
     uvicorn ragnart.service:app --host 0.0.0.0 --port 8100
 """
 
@@ -14,16 +15,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import httpx
-import yaml
 from fastapi import FastAPI, HTTPException, Query
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
 from ragnart.cli import FatalError, open_queue_read_only, open_registry_read_only
-from ragnart.collection import DOCUMENTS_COLLECTION, ensure_collection, get_client
+from ragnart.collection import alias_name, check_alias, get_client
+from ragnart.config import load_config
 from ragnart.registry import RegistryDB
 from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_PATH, GLOBAL_PROJECT_ID
 from ragnart.scope import ScopeError, resolve_scope
@@ -36,13 +36,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("ragnart")
 
-# Config path is relative to the repo root (this file's parent's parent),
-# never to the process's current working directory — so the systemd
-# unit's WorkingDirectory is not load-bearing for config discovery.
-_CONFIG_PATH = Path(__file__).resolve().parent.parent / "ragnart.yaml"
-
-# Used only when config omits rag.qdrant_url.
-_DEFAULT_QDRANT_URL = "http://192.168.1.93:6333"
+# The configuration is NOT read at import time. The lifespan reads it when the service starts, from
+# RAGNART_CONFIG (the unit's Environment=). Importing this module (for example in a test) therefore
+# never needs a configuration file. _config holds the loaded dict once the lifespan has run.
+_config: dict | None = None
 
 # /health probes Qdrant's plain /healthz endpoint with this short timeout, so a
 # dead Qdrant makes /health answer quickly instead of hanging for the 60 s
@@ -61,10 +58,6 @@ _ITEM_COUNT_FACET_LIMIT = 100_000
 # (ragnart/collection.py), so the count waits as long as a search does.
 _ITEM_COUNT_TIMEOUT_S = 60
 
-with open(_CONFIG_PATH) as f:
-    _config = yaml.safe_load(f)
-
-
 def _open_state_db() -> StateDB | None:
     """
     Open the queue database read-only for scope resolution and /v1/projects.
@@ -72,12 +65,17 @@ def _open_state_db() -> StateDB | None:
     A missing or unreadable database is logged loudly and returns None, so the
     service still starts (the same tolerance as Qdrant). The scope-dependent
     endpoints then answer 503 instead of guessing a scope.
+
+    A database that belongs to another registrar is NOT tolerated: open_queue_read_only runs the identity
+    check (ragnart/identity.py) and lets RegistrarIdentityError through, which is not caught here, so the
+    start is refused.
     """
     try:
-        return open_queue_read_only(_config)
+        state_db = open_queue_read_only(_config, _config["registrar"]["name"])
     except FatalError as exc:
         logger.warning("Queue database unavailable at startup — scope endpoints will answer 503: %s", exc)
         return None
+    return state_db
 
 
 def _require_state_db() -> StateDB:
@@ -90,46 +88,55 @@ def _require_state_db() -> StateDB:
 
 def _open_registry_db() -> RegistryDB | None:
     """
-    Open the hub registry read-only for scope resolution and /v1/projects.
+    Open the registry read-only for scope resolution and /v1/projects.
 
     A missing or unreadable registry is logged loudly and returns None, the same
-    tolerance as the queue database. The endpoints that need it then answer 503.
+    tolerance as the queue database. The endpoints that need it then answer 503. An identity
+    mismatch is refused inside open_registry_read_only, as for the queue database.
     """
     try:
-        return open_registry_read_only(_config)
+        registry_db = open_registry_read_only(_config, _config["registrar"]["name"])
     except FatalError as exc:
-        logger.warning("Hub registry unavailable at startup — scope endpoints will answer 503: %s", exc)
+        logger.warning("Registry unavailable at startup — scope endpoints will answer 503: %s", exc)
         return None
+    return registry_db
 
 
 def _require_registry_db() -> RegistryDB:
     """Return the startup-opened RegistryDB, or answer 503 when it could not be opened."""
     registry_db = app.state.registry_db
     if registry_db is None:
-        raise HTTPException(status_code=503, detail="Hub registry unavailable")
+        raise HTTPException(status_code=503, detail="Registry unavailable")
     return registry_db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _config
     logger.info("Starting RAGNART search service...")
 
-    app.state.rag_cfg = _config.get("rag", {})
+    # Read the configuration here, at start, from RAGNART_CONFIG. A missing or invalid file refuses the start.
+    _config = load_config()
+    registrar_name = _config["registrar"]["name"]
+
+    # The source catalogue, used to resolve scope path terms (which sources exist, and which hold projects).
+    app.state.catalogue = _config["sources"]
+    app.state.rag_cfg = _config["rag"]
     _oc_cfg = _config.get("opencode", {})
     app.state.rag_cfg["opencode_api_url"] = _oc_cfg.get("api_url", "http://localhost:4096")
     app.state.rag_cfg["opencode_password_env_file"] = _oc_cfg.get("password_env_file")
 
+    # The registrar's alias: every search reads through it, so it is the only collection name used here.
+    app.state.collection_name = alias_name(registrar_name)
+
     # Client construction does not contact Qdrant, so the client is always
     # created. Search and /health can then use it even if Qdrant is down now.
-    qdrant_url = app.state.rag_cfg.get("qdrant_url", _DEFAULT_QDRANT_URL)
-    app.state.qdrant_client = get_client(qdrant_url)
+    app.state.qdrant_client = get_client(app.state.rag_cfg["qdrant_url"])
 
-    # Startup must tolerate Qdrant being down, so a failure here is only a warning.
-    try:
-        ensure_collection(app.state.qdrant_client)
-        logger.info("Qdrant collection ready ✓")
-    except Exception as exc:
-        logger.warning("Qdrant unavailable at startup — collection not verified: %s", exc)
+    # Refuse a Qdrant that answers without this registrar's alias, or with the alias aimed at another
+    # collection (AliasError propagates, so the start is refused). An unreachable Qdrant is tolerated
+    # inside check_alias: it logs a warning and the service starts, answering 503 until Qdrant is back.
+    check_alias(app.state.qdrant_client, app.state.collection_name, app.state.rag_cfg["qdrant_collection"])
 
     # One read-only StateDB for the whole process, opened here with the same
     # lifecycle as qdrant_client. Reads are cheap local SQLite queries, so no
@@ -139,7 +146,7 @@ async def lifespan(app: FastAPI):
     # the latest committed data, so changes the sync process commits show up
     # on the next request.
     app.state.state_db = _open_state_db()
-    # The hub registry (projects, tags, sources) is opened with the same lifecycle.
+    # The registry (projects, tags, sources) is opened with the same lifecycle.
     app.state.registry_db = _open_registry_db()
 
     yield
@@ -193,7 +200,7 @@ async def search(
     # `user` is passed as the principal (design D46, P5): resolve_scope accepts it but
     # does not enforce anything with it yet.
     try:
-        project_filter, scope_echo = resolve_scope(scope, _require_registry_db(), user)
+        project_filter, scope_echo = resolve_scope(scope, _require_registry_db(), app.state.catalogue, user)
     except ScopeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -206,6 +213,7 @@ async def search(
             limit=top_k,
             qdrant_client=app.state.qdrant_client,
             rag_cfg=app.state.rag_cfg,
+            collection_name=app.state.collection_name,
             file_types=file_types,
             score_threshold=score_threshold,
             rerank=rerank,
@@ -242,7 +250,7 @@ async def search(
     }
 
 
-def _count_notebook_items(qdrant_client, project_id: str) -> int | None:
+def _count_notebook_items(qdrant_client, collection_name: str, project_id: str) -> int | None:
     """
     Return the number of items of one project, counted in Qdrant.
 
@@ -256,7 +264,7 @@ def _count_notebook_items(qdrant_client, project_id: str) -> int | None:
     """
     try:
         response = qdrant_client.facet(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=collection_name,
             key=FIELD_SOURCE_PATH,
             facet_filter=Filter(
                 must=[FieldCondition(key=FIELD_PROJECT_ID, match=MatchValue(value=project_id))]
@@ -279,7 +287,7 @@ async def projects(user: str | None = Query(None)):
     List the RAGNART projects plus the reserved `global` row.
 
     Each entry has id, path, name, owner, source_id (the project's home source), tags
-    and item_count. The projects and tags come from the hub registry. Both the hub
+    and item_count. The projects and tags come from the registry. Both the registrar
     registry and the queue database must be open, or the endpoint answers 503.
 
     item_count of `global` is the number of completed items in the queue database
@@ -314,7 +322,7 @@ async def projects(user: str | None = Query(None)):
             item_count = global_item_count
         else:
             item_count = await asyncio.to_thread(
-                _count_notebook_items, app.state.qdrant_client, p["id"]
+                _count_notebook_items, app.state.qdrant_client, app.state.collection_name, p["id"]
             )
         entries.append({
             "id": p["id"],
@@ -345,8 +353,7 @@ def _qdrant_healthy(qdrant_url: str) -> bool:
 @app.get("/health")
 def health():
     """Liveness probe; reports whether Qdrant's /healthz answers within 2 s."""
-    qdrant_url = app.state.rag_cfg.get("qdrant_url", _DEFAULT_QDRANT_URL)
-    qdrant_ok = _qdrant_healthy(qdrant_url)
+    qdrant_ok = _qdrant_healthy(app.state.rag_cfg["qdrant_url"])
     return {"status": "ok" if qdrant_ok else "degraded", "qdrant": qdrant_ok}
 
 

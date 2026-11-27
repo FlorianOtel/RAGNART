@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import pytest
 
+from conftest import TEST_CATALOGUE
 from ragnart.registry import RegistryDB
 from ragnart.schema import (
     FIELD_PROJECT_ID,
@@ -25,7 +26,13 @@ from ragnart.schema import (
     SOURCE_ID_NAS,
     SOURCE_ID_OPENCODE_K11,
 )
-from ragnart.scope import ScopeError, resolve_scope
+from ragnart.scope import ScopeError
+from ragnart.scope import resolve_scope as _resolve_scope
+
+
+def resolve_scope(scope_terms, registry_db, principal=None):
+    """Resolve with the test catalogue: resolve_scope takes the catalogue to name the sources a path term may use."""
+    return _resolve_scope(scope_terms, registry_db, TEST_CATALOGUE, principal)
 
 OWNER = "tester"
 ROOT_PATH = "/mnt/nfs/x/proj"
@@ -35,7 +42,7 @@ OTHER_PATH = "/mnt/nfs/y/other"
 
 def _new_db(tmp_path) -> RegistryDB:
     """Return a fresh RegistryDB with the three test projects and their tags seeded."""
-    registry_db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    registry_db = RegistryDB(str(tmp_path / "registry.db"))
     seed = [
         ("p-root", ROOT_PATH, "Root", {"kind": "customer"}),
         ("p-child", CHILD_PATH, "Child", {"kind": "internal"}),

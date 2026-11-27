@@ -1,5 +1,5 @@
 """
-Tests for ragnart/intake_worker.py, the hub's intake worker (v0.3 B1).
+Tests for ragnart/intake_worker.py, the registrar's intake worker (v0.3 B1).
 
 The registry is a real RegistryDB in a temporary directory, so the intake rows, the spool files and
 the status transitions are the real ones. Qdrant is a MagicMock, and the embedder is an AsyncMock:
@@ -16,14 +16,30 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL, answer_alias
+
 from ragnart import ingest, intake_worker, registry as registry_module
 from ragnart.ingest import IngestResult
 from ragnart.lock import EXIT_LOCK_HELD
 from ragnart.registry import RegistryDB
 from ragnart.schema import FIELD_FILE_NAME, FIELD_SOURCE_PATH
 
+# A complete configuration for main(): the registrar name, the lock and the Qdrant the writer checks.
+_INTAKE_TEST_CONFIG = {
+    "registrar": {"name": "testregistrar"},
+    "db_base_path": "/unused",
+    "rag": {
+        "ingest_lock": "/unused",
+        "qdrant_url": "u",
+        "qdrant_collection": "testregistrar-physical",
+        "embedding_model": "bge-m3",
+        "ollama_url": TEST_RAG_MODEL["ollama_url"],
+    },
+}
+
 RAG_CFG = {
     "embedding_model": "bge-m3",
+    "ollama_url": TEST_RAG_MODEL["ollama_url"],
     "admission": {
         "max_text_file_size_bytes": 5_000_000,
         "fffd_ratio_threshold": 0.005,
@@ -35,8 +51,7 @@ RAG_CFG = {
 @pytest.fixture(autouse=True)
 def _no_live_services(monkeypatch):
     """Replace the collection check, the embedder and sparse readiness. Returns the embedder mock."""
-    monkeypatch.setattr(ingest, "ensure_collection", MagicMock())
-    monkeypatch.setattr(ingest, "_is_sparse_ready", lambda _client: False)
+    monkeypatch.setattr(ingest, "_is_sparse_ready", lambda _client, _name: False)
     embed = AsyncMock(side_effect=lambda texts, **_kwargs: [[0.1, 0.2, 0.3, 0.4] for _ in texts])
     monkeypatch.setattr(ingest, "embed_batch", embed)
     return embed
@@ -44,8 +59,8 @@ def _no_live_services(monkeypatch):
 
 @pytest.fixture
 def registry(tmp_path):
-    """A writable hub registry with two endpoint sources, MBP (filesystem) and claude-MBP (claude_code)."""
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    """A writable registry with two endpoint sources, MBP (filesystem) and claude-MBP (claude_code)."""
+    db = RegistryDB(str(tmp_path / "registry.db"))
     db.register_source("MBP", "filesystem", "endpoint", "florian", hashlib.sha256(b"s1").hexdigest())
     db.register_source("claude-MBP", "claude_code", "endpoint", "florian", hashlib.sha256(b"s2").hexdigest())
     yield db
@@ -71,7 +86,7 @@ def _spool(tmp_path: Path, request_id: str, data: bytes) -> str:
 
 def _drain(registry, qdrant, rag_cfg=None) -> int:
     """Run the worker over the queue, once. Returns how many requests it processed."""
-    return asyncio.run(intake_worker.drain_intake(registry, rag_cfg or RAG_CFG, qdrant))
+    return asyncio.run(intake_worker.drain_intake(registry, rag_cfg or RAG_CFG, qdrant, TEST_ALIAS))
 
 
 def _delete_filter_values(qdrant: MagicMock) -> dict:
@@ -357,7 +372,7 @@ class TestOrderAndLock:
 
         request_id = "req-untouched"
         registry.insert_intake("MBP", "delete", "/a.md", request_id=request_id)
-        monkeypatch.setattr(intake_worker, "load_config", lambda: {"rag": {"ingest_lock": "/unused", "qdrant_url": "u"}})
+        monkeypatch.setattr(intake_worker, "load_config", lambda *args: _INTAKE_TEST_CONFIG)
         monkeypatch.setattr(intake_worker, "acquire_or_exit", refuse_lock)
         opened = MagicMock(return_value=registry)
         monkeypatch.setattr(intake_worker, "open_registry", opened)
@@ -374,11 +389,10 @@ class TestOrderAndLock:
         request_id = "req-orphan-1"
         registry.insert_intake("MBP", "delete", "/Users/fotel/MBP/orphan.md", request_id=request_id)
         registry.update_intake(request_id, status="processing")
-        monkeypatch.setattr(intake_worker, "load_config", lambda: {"rag": {"ingest_lock": "/unused", "qdrant_url": "u"}})
+        monkeypatch.setattr(intake_worker, "load_config", lambda *args: _INTAKE_TEST_CONFIG)
         monkeypatch.setattr(intake_worker, "acquire_or_exit", lambda _path: None)
         monkeypatch.setattr(intake_worker, "open_registry", lambda _config: registry)
-        monkeypatch.setattr(intake_worker, "get_client", lambda _url: qdrant)
-        monkeypatch.setattr(intake_worker, "ensure_collection", lambda _client: None)
+        monkeypatch.setattr(intake_worker, "get_client", lambda _url: answer_alias(qdrant))
         # main() closes the registry when it ends; keep it open so the test can read the row.
         monkeypatch.setattr(registry, "close", lambda: None)
 
@@ -404,11 +418,10 @@ class TestOrderAndLock:
         assert registry.reset_processing_intake() == 0
 
     def test_empty_queue_exits_zero(self, registry, monkeypatch):
-        monkeypatch.setattr(intake_worker, "load_config", lambda: {"rag": {"ingest_lock": "/unused", "qdrant_url": "u"}})
+        monkeypatch.setattr(intake_worker, "load_config", lambda *args: _INTAKE_TEST_CONFIG)
         monkeypatch.setattr(intake_worker, "acquire_or_exit", lambda _path: None)
         monkeypatch.setattr(intake_worker, "open_registry", lambda _config: registry)
-        monkeypatch.setattr(intake_worker, "get_client", lambda _url: MagicMock())
-        monkeypatch.setattr(intake_worker, "ensure_collection", lambda _client: None)
+        monkeypatch.setattr(intake_worker, "get_client", lambda _url: answer_alias(MagicMock()))
 
         assert intake_worker.main() == 0
 
@@ -523,7 +536,7 @@ class TestWorkerPool:
             )
 
         # The timeout keeps a regression from hanging the suite.
-        asyncio.run(asyncio.wait_for(intake_worker.drain_intake(registry, RAG_CFG, qdrant, workers=3), timeout=20))
+        asyncio.run(asyncio.wait_for(intake_worker.drain_intake(registry, RAG_CFG, qdrant, TEST_ALIAS, workers=3), timeout=20))
 
         assert events == [
             ("start", "first"), ("end", "first"),
@@ -545,7 +558,7 @@ class TestWorkerPool:
             first = registry.insert_intake("claude-MBP", "upsert", "claude-session://item-a", text="a " * 30)
             second = registry.insert_intake("claude-MBP", "upsert", "claude-session://item-b", text="b " * 30)
             processed = await asyncio.wait_for(
-                intake_worker.drain_intake(registry, RAG_CFG, qdrant, workers=2), timeout=20,
+                intake_worker.drain_intake(registry, RAG_CFG, qdrant, TEST_ALIAS, workers=2), timeout=20,
             )
             assert processed == 2
             assert registry.intake_by_id(first)["status"] == "completed"
@@ -569,7 +582,7 @@ class TestWorkerPool:
             registry.insert_intake("claude-MBP", "upsert", key, text="a " * 30)
 
         processed = asyncio.run(
-            asyncio.wait_for(intake_worker.drain_intake(registry, RAG_CFG, qdrant, workers=4), timeout=20),
+            asyncio.wait_for(intake_worker.drain_intake(registry, RAG_CFG, qdrant, TEST_ALIAS, workers=4), timeout=20),
         )
 
         assert processed == 20
@@ -597,7 +610,7 @@ class TestWorkerPool:
 
     def test_a_worker_pool_must_have_at_least_one_worker(self, registry, qdrant):
         with pytest.raises(ValueError, match="at least one worker"):
-            asyncio.run(intake_worker.drain_intake(registry, RAG_CFG, qdrant, workers=0))
+            asyncio.run(intake_worker.drain_intake(registry, RAG_CFG, qdrant, TEST_ALIAS, workers=0))
 
     def test_workers_flag_defaults_to_three_and_can_be_set(self):
         assert intake_worker._parse_args([]).workers == 3

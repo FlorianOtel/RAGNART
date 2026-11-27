@@ -18,6 +18,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
+from conftest import TEST_ALIAS, TEST_REGISTRAR_NAME, write_test_config
+from ragnart.config import load_config
 from qdrant_client.models import FilterSelector
 
 from ragnart.state import StateDB
@@ -64,6 +67,7 @@ def claude_root(tmp_path):
 @pytest.fixture
 def config(claude_root):
     return {
+        "registrar": {"name": TEST_REGISTRAR_NAME},
         "claude_chats": {"roots": [{"path": str(claude_root), "owner": OWNER}]},
         "opencode": {"api_url": "http://oc.invalid:4096", "owner": OWNER},
     }
@@ -351,7 +355,7 @@ def test_crash_between_qdrant_write_and_sqlite_rename_is_recoverable(
     monkeypatch.setattr(backfill, "_commit_row", flaky_commit)
 
     with pytest.raises(RuntimeError):
-        backfill.process_one(row, "claude", qdrant, state_db, NOW_ISO)
+        backfill.process_one(row, "claude", qdrant, TEST_ALIAS, state_db, NOW_ISO)
 
     # Qdrant was written, but SQLite still has the row under the old key.
     assert qdrant.set_payload.call_count == 1
@@ -359,7 +363,7 @@ def test_crash_between_qdrant_write_and_sqlite_rename_is_recoverable(
     assert row_of(state_db, new_key) is None
 
     # Re-running the same row completes the migration.
-    backfill.process_one(row, "claude", qdrant, state_db, NOW_ISO)
+    backfill.process_one(row, "claude", qdrant, TEST_ALIAS, state_db, NOW_ISO)
 
     assert qdrant.set_payload.call_count == 2
     assert row_of(state_db, old_key) is None
@@ -583,9 +587,9 @@ def test_collision_repeated_from_the_old_row_repeats_harmlessly(backfill, state_
     add_new_key_row(state_db, write_copy(claude_root, "-mnt-y", 1000.0), 1000.0)
     old_row = row_of(state_db, str(old))
 
-    assert backfill.process_one(old_row, "claude", qdrant, state_db, NOW_ISO) is True
+    assert backfill.process_one(old_row, "claude", qdrant, TEST_ALIAS, state_db, NOW_ISO) is True
     after_first = row_of(state_db, NEW_KEY)
-    assert backfill.process_one(old_row, "claude", qdrant, state_db, NOW_ISO) is True
+    assert backfill.process_one(old_row, "claude", qdrant, TEST_ALIAS, state_db, NOW_ISO) is True
 
     assert row_of(state_db, NEW_KEY) == after_first
     assert row_of(state_db, str(old)) is None
@@ -596,22 +600,22 @@ def test_collision_repeated_from_the_old_row_repeats_harmlessly(backfill, state_
 # database. The dry-run takes neither. The lock stubs below stand in for acquire_or_exit.
 
 @pytest.fixture
-def apply_env(backfill, tmp_path, monkeypatch, qdrant):
-    """Point main() at a temporary db_base_path with both lock keys, and at a mock Qdrant."""
-    config = {
+def apply_env(backfill, tmp_path, monkeypatch, qdrant, ragnart_config):
+    """Point main() at a temporary db_base_path with both lock keys, through the fixture config, and at a mock Qdrant."""
+    write_test_config(ragnart_config, {
+        "db_base_path": str(tmp_path),
         "rag": {
             "qdrant_url": "http://unused:6333",
             "ingest_lock": str(tmp_path / "rag.lock"),
             "nas_ingest": {"lock": str(tmp_path / "rag-nas.lock")},
         },
-        "db_base_path": str(tmp_path),
-    }
-    monkeypatch.setattr(backfill.yaml, "safe_load", lambda handle: config)
+    })
+
     monkeypatch.setattr(backfill, "get_client", lambda url, timeout=60: qdrant)
     # The password file is read only on the apply path. Stub it so no real file is needed.
     monkeypatch.setattr(backfill, "load_password", lambda path: "unused")
     monkeypatch.setattr(backfill, "get_json", lambda *a, **k: pytest.fail("OpenCode API must not be called"))
-    return config
+    return load_config()
 
 
 def test_main_apply_takes_the_index_lock_then_the_nas_lock(backfill, apply_env, tmp_path, monkeypatch):

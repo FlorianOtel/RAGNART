@@ -2,10 +2,10 @@
 Tests for ragnart/service.py start-up tolerance and the /health endpoint.
 
 No live Qdrant or model is used:
-  - get_client() and ensure_collection() are replaced in the service module,
+  - get_client() is replaced in the service module by a fake client that answers the alias check,
     so the lifespan does not contact Qdrant and does not load any model.
   - httpx.get() is replaced, so /health never makes a real HTTP call.
-  - The lifespan opens the queue database and the hub registry read-only; empty tmp
+  - The lifespan opens the queue database and the registry read-only; empty tmp
     ones are used instead of the NAS databases (see `service_state_db` and
     `service_registry_db` in tests/conftest.py).
 """
@@ -21,15 +21,16 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
+from conftest import TEST_ALIAS, answer_alias
 import ragnart.service as service
 
-EXPECTED_HEALTHZ_URL = "http://192.168.1.93:6333/healthz"
+EXPECTED_HEALTHZ_URL = "http://127.0.0.1:9/healthz"  # the fixture configuration's rag.qdrant_url
 
 
 @pytest.fixture
 def qdrant_client(monkeypatch):
     """Replace get_client() so the lifespan gets a mock client, and return that mock."""
-    client = MagicMock(name="qdrant_client")
+    client = answer_alias(MagicMock(name="qdrant_client"))
     monkeypatch.setattr(service, "get_client", lambda url, timeout=60: client)
     return client
 
@@ -41,9 +42,14 @@ def _queue_db(service_state_db, service_registry_db):
 
 
 @pytest.fixture
-def ensure_ok(monkeypatch):
-    """Replace ensure_collection() with a no-op success."""
-    monkeypatch.setattr(service, "ensure_collection", lambda c: None)
+def ensure_ok(qdrant_client):
+    """
+    The alias check passes: qdrant_client already answers with the test alias (see the qdrant_client fixture).
+
+    The service no longer creates the collection; it checks the alias. Kept as a fixture so the tests that
+    name it still read the same.
+    """
+    return qdrant_client
 
 
 @pytest.fixture
@@ -69,29 +75,25 @@ def healthz(monkeypatch):
 # Start-up: client always created, ensure_collection failure is only a warning
 # ---------------------------------------------------------------------------
 
-def test_client_created_even_when_ensure_collection_fails(qdrant_client, monkeypatch, caplog, healthz):
-    def failing_ensure(client):
-        raise ConnectionError("qdrant down")
+def test_client_created_even_when_qdrant_is_unreachable_at_startup(qdrant_client, monkeypatch, caplog, healthz):
+    # An unreachable Qdrant is tolerated: the alias check logs a warning and the service still starts.
+    qdrant_client.get_aliases = MagicMock(side_effect=ConnectionError("qdrant down"))
 
-    monkeypatch.setattr(service, "ensure_collection", failing_ensure)
-
-    with caplog.at_level(logging.WARNING, logger="ragnart"):
+    with caplog.at_level(logging.WARNING, logger="ragnart.collection"):
         with TestClient(service.app) as client:
             # The client exists despite the failure, so it is not None.
             assert service.app.state.qdrant_client is qdrant_client
             assert client.get("/health").status_code == 200
 
-    assert any("Qdrant unavailable at startup" in r.getMessage() for r in caplog.records)
+    assert any("Qdrant not reachable" in r.getMessage() for r in caplog.records)
 
 
-def test_startup_calls_ensure_collection_on_success(qdrant_client, monkeypatch, healthz):
-    seen = []
-    monkeypatch.setattr(service, "ensure_collection", lambda c: seen.append(c))
-
+def test_startup_checks_the_registrar_alias_on_success(qdrant_client, monkeypatch, healthz):
+    # The service reads through the registrar's alias, and the start checks that the alias exists.
     with TestClient(service.app):
-        pass
+        assert service.app.state.collection_name == TEST_ALIAS
 
-    assert seen == [qdrant_client]
+    assert service.app.state.qdrant_client is qdrant_client
 
 
 # ---------------------------------------------------------------------------
@@ -143,11 +145,8 @@ def test_health_does_not_use_qdrant_client(qdrant_client, ensure_ok, healthz):
     qdrant_client.get_collections.assert_not_called()
 
 
-def test_health_degraded_when_ensure_failed_and_healthz_down(qdrant_client, monkeypatch, healthz):
-    def failing_ensure(client):
-        raise RuntimeError("collection check failed")
-
-    monkeypatch.setattr(service, "ensure_collection", failing_ensure)
+def test_health_degraded_when_qdrant_is_unreachable_at_startup_and_healthz_down(qdrant_client, monkeypatch, healthz):
+    qdrant_client.get_aliases = MagicMock(side_effect=RuntimeError("qdrant down"))
     healthz.response = httpx.ConnectError("down")
     with TestClient(service.app) as client:
         body = client.get("/health").json()

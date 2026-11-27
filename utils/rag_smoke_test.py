@@ -12,7 +12,7 @@ import sys
 import urllib.parse
 import urllib.request
 
-DEFAULT_SERVER = "http://192.168.1.95:8100"
+
 DEFAULT_TOP_K = 5
 DEFAULT_TIMEOUT = 30
 
@@ -69,7 +69,7 @@ def main() -> int:
     parser.add_argument("--no-filter", action="store_true", help="Skip user ownership filter")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="Max retrieval results")
     parser.add_argument("--file-type", action="append", metavar="TYPE", help="Filter by file type (repeatable)")
-    parser.add_argument("--server", default=DEFAULT_SERVER, help="Search service base URL (RAGNART, default :8100)")
+    parser.add_argument("--server", required=True, help="Search service base URL, e.g. http://HOST:PORT (no default)")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="HTTP timeout seconds")
     parser.add_argument("--expect", default=None, help="Assert this substring appears in the retrieval results")
     parser.add_argument("--skip-retrieval", action="store_true", help="Skip Phase 1 (retrieval)")

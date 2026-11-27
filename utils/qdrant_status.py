@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import yaml  # noqa: E402
+from ragnart.config import load_config  # noqa: E402
 
 from ragnart.collection import get_client  # noqa: E402
 
@@ -88,16 +88,15 @@ def main() -> None:
     )
     parser.add_argument(
         "--collection", default=None,
-        help="Collection name (default: from ragnart.yaml rag.qdrant_collection)",
+        help="Collection name (default: rag.qdrant_collection from the configuration)",
     )
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args()
 
-    config_path = Path(__file__).resolve().parent.parent / "ragnart.yaml"
-    with open(config_path) as f:
-        config = yaml.safe_load(f)
+    config = load_config(args.config)
 
-    qdrant_url = config.get("rag", {}).get("qdrant_url", "http://192.168.1.93:6333")
-    collection = args.collection or config.get("rag", {}).get("qdrant_collection", "documents")
+    qdrant_url = config["rag"]["qdrant_url"]
+    collection = args.collection or config["rag"]["qdrant_collection"]
 
     client = get_client(qdrant_url, timeout=15)
 

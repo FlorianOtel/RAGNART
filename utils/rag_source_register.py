@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Register an endpoint source on the hub: one id, one connector, one owner, one secret.
+Register an endpoint source on the registrar: one id, one connector, one owner, one secret.
 
 An endpoint source is a store that a host (for example the operator's Mac) submits to through
 the ingestion API (ragnart/ingest_api.py). Its requests carry a Bearer secret. This tool creates
-the source in the hub registry (sqlite/hub_registry.db, ragnart/registry.py) and writes the
+the source in the registry (sqlite/registry.db, ragnart/registry.py) and writes the
 secret once, to a file the operator then copies to the host.
 
-The hub keeps only the SHA-256 hex digest of the secret. The plaintext goes to --secret-out and
+The registrar keeps only the SHA-256 hex digest of the secret. The plaintext goes to --secret-out and
 nowhere else. It is never printed, logged or returned: stdout and stderr carry the id, the kind,
 the connector, the owner and the path of the secret file, and nothing else.
 
@@ -39,7 +39,7 @@ given with it. The same rules apply:
                                                       new secret. If step 2 fails, the new secret
                                                       file is removed; the old secret stays valid.
                                                    The old secret stops working as soon as the hash
-                                                   is replaced (the hub reads the hash on every
+                                                   is replaced (the registrar reads the hash on every
                                                    request), so the new file must reach the host
                                                    in the same operation.
 
@@ -67,21 +67,20 @@ import secrets
 import sys
 from pathlib import Path
 
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.cli import registry_db_path  # noqa: E402
+from ragnart.config import load_config, registry_db_path  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
 from ragnart.registry import RegistryDB  # noqa: E402
 from ragnart.schema import validate_source_id  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = REPO_ROOT / "ragnart.yaml"
 
-# The kind every source registered by this tool gets. Hub sources are created by the migrations.
+
+
+# The kind every source registered by this tool gets. Registrar sources are created by the migrations.
 ENDPOINT_KIND = "endpoint"
 
 # The connectors an endpoint source may use in B1. Matches the connector names in ragnart/connectors.py.
@@ -108,17 +107,11 @@ def write_secret_file(path: str, secret: str) -> None:
         handle.write(secret)
 
 
-def _load_config() -> dict:
-    """Read ragnart.yaml. Read at call time, so tests can point CONFIG_PATH elsewhere."""
-    with open(CONFIG_PATH, encoding="utf-8") as handle:
-        return yaml.safe_load(handle)
-
-
 def existing_source(registry_path: str, source_id: str) -> dict | None:
     """
     Return the registered source whose id matches source_id in any letter case, or None.
 
-    The registry file may be absent (a fresh hub): then nothing is registered yet.
+    The registry file may be absent (a fresh registrar): then nothing is registered yet.
     """
     if not Path(registry_path).exists():
         return None
@@ -138,7 +131,7 @@ def run_dry_run(registry_path: str, source_id: str, connector: str, owner: str |
         print(f"REFUSED: {exc}")
         return 1
     if not Path(registry_path).exists():
-        print("registry (hub_registry.db): absent; --apply would create it")
+        print("registry (registry.db): absent; --apply would create it")
     existing = existing_source(registry_path, source_id)
     if existing is not None:
         print(f"REFUSED (would refuse on --apply): {source_id!r} is already registered as "
@@ -150,7 +143,7 @@ def run_dry_run(registry_path: str, source_id: str, connector: str, owner: str |
 
 
 def run_apply(
-    registry_path: str, source_id: str, connector: str, owner: str, secret_out: str
+    registry_path: str, source_id: str, connector: str, owner: str, secret_out: str, registrar_name: str
 ) -> int:
     """
     Register the source and write its secret. The caller already holds the ingestion lock.
@@ -179,6 +172,8 @@ def run_apply(
         return 1
 
     registry = RegistryDB(registry_path)
+    # Refuse a registry that belongs to another registrar, before the source is written.
+    registry.check_or_set_identity(registrar_name)
     try:
         registry.register_source(source_id, connector, ENDPOINT_KIND, owner, secret_hash(secret))
     except ValueError as exc:
@@ -208,7 +203,7 @@ def run_rotate_dry_run(registry_path: str, source_id: str) -> int:
     return 0
 
 
-def run_rotate_apply(registry_path: str, source_id: str, secret_out: str) -> int:
+def run_rotate_apply(registry_path: str, source_id: str, secret_out: str, registrar_name: str) -> int:
     """
     Replace the stored secret hash of a registered source and write the new secret.
 
@@ -232,12 +227,14 @@ def run_rotate_apply(registry_path: str, source_id: str, secret_out: str) -> int
         return 1
 
     registry = RegistryDB(registry_path)
+    # Refuse a registry that belongs to another registrar, before the source is written.
+    registry.check_or_set_identity(registrar_name)
     try:
         updated = registry.set_secret_hash(existing["id"], secret_hash(secret))
     finally:
         registry.close()
     if not updated:
-        # The hash was not replaced, so the new file would be a secret the hub does not accept. Remove it.
+        # The hash was not replaced, so the new file would be a secret the registrar does not accept. Remove it.
         os.remove(secret_out)
         print(f"REFUSED: the hash of {existing['id']!r} was not replaced. The secret file was removed.")
         return 1
@@ -251,7 +248,7 @@ def run_rotate_apply(registry_path: str, source_id: str, secret_out: str) -> int
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point. Returns the process exit code (see the module docstring)."""
     parser = argparse.ArgumentParser(
-        description="Register an endpoint source on the hub and write its secret to a file, "
+        description="Register an endpoint source on the registrar and write its secret to a file, "
                     "or rotate the secret of an existing source."
     )
     parser.add_argument("--id", required=True, help="The source id, e.g. MBP. Case is kept; comparisons ignore it.")
@@ -271,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Report only (the default).")
     mode.add_argument("--apply", action="store_true", help="Register the source (or rotate its secret) and write the secret file.")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args(argv)
     if args.apply and not args.secret_out:
         parser.error("--apply needs --secret-out: the secret is written only to that file")
@@ -285,14 +283,15 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    config = _load_config()
+    config = load_config(args.config)
+    registrar_name = config["registrar"]["name"]
     registry_path = registry_db_path(config)
     if args.rotate_secret:
         if not args.apply:
             # The dry-run takes no lock and writes nothing.
             return run_rotate_dry_run(registry_path, args.id)
         acquire_or_exit(lock_path_from_config(config))
-        return run_rotate_apply(registry_path, args.id, args.secret_out)
+        return run_rotate_apply(registry_path, args.id, args.secret_out, registrar_name)
 
     if not args.apply:
         # The dry-run takes no lock and writes nothing.
@@ -300,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Apply: take the single-writer ingestion lock before the registry is opened for writing.
     acquire_or_exit(lock_path_from_config(config))
-    return run_apply(registry_path, args.id, args.connector, args.owner, args.secret_out)
+    return run_apply(registry_path, args.id, args.connector, args.owner, args.secret_out, registrar_name)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
+from conftest import TEST_ALIAS, TEST_CATALOGUE, write_test_config
 from qdrant_client.models import FieldCondition, Filter, IsEmptyCondition, MatchAny, MatchValue
 
 from ragnart.schema import (
@@ -136,7 +138,7 @@ def test_dry_run_writes_nothing_and_reports_the_survey(backfill, state_db):
     qdrant = FakeQdrant(_points())
     before_points = [dict(p) for p in qdrant.points]
 
-    summary = backfill.run_backfill(state_db, qdrant, dry_run=True)
+    summary = backfill.run_backfill(state_db, qdrant, dry_run=True, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
 
     assert qdrant.set_payload_calls == []
     assert qdrant.points == before_points
@@ -168,7 +170,7 @@ def test_dry_run_on_a_database_without_the_source_id_column(backfill, tmp_path):
 
     db = StateDB(str(path), read_only=True)
     try:
-        survey = backfill.survey_queue(db)
+        survey = backfill.survey_queue(db, TEST_CATALOGUE)
     finally:
         db.close()
 
@@ -178,7 +180,7 @@ def test_dry_run_on_a_database_without_the_source_id_column(backfill, tmp_path):
     }
 
 
-def test_main_dry_run_never_takes_the_lock_and_never_writes(backfill, tmp_path, monkeypatch):
+def test_main_dry_run_never_takes_the_lock_and_never_writes(backfill, tmp_path, monkeypatch, ragnart_config):
     StateDB(str(tmp_path / "sqlite" / "rag_state.db")).close()
     qdrant = FakeQdrant(_points())
     lock_mock = MagicMock(name="acquire_or_exit")
@@ -186,7 +188,7 @@ def test_main_dry_run_never_takes_the_lock_and_never_writes(backfill, tmp_path, 
         "rag": {"qdrant_url": "http://unused:6333", "ingest_lock": str(tmp_path / "rag.lock")},
         "db_base_path": str(tmp_path),
     }
-    monkeypatch.setattr(backfill.yaml, "safe_load", lambda handle: config)
+    write_test_config(ragnart_config, config)
     monkeypatch.setattr(backfill, "get_client", lambda url, timeout=60: qdrant)
     monkeypatch.setattr(backfill, "acquire_or_exit", lock_mock)
 
@@ -203,7 +205,7 @@ def test_main_dry_run_never_takes_the_lock_and_never_writes(backfill, tmp_path, 
 def test_apply_makes_exactly_three_set_payload_calls_with_source_type_filters(backfill, state_db):
     qdrant = FakeQdrant(_points())
 
-    backfill.run_backfill(state_db, qdrant, dry_run=False)
+    backfill.run_backfill(state_db, qdrant, dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
 
     calls = qdrant.set_payload_calls
     assert len(calls) == 3
@@ -225,7 +227,7 @@ def test_apply_makes_exactly_three_set_payload_calls_with_source_type_filters(ba
 
 
 def test_apply_sets_source_id_on_every_null_queue_row_and_leaves_the_preset_row(backfill, state_db):
-    backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=False)
+    backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
 
     assert _source_id_by_key(state_db) == {
         NAS_PATH: SOURCE_ID_NAS,
@@ -236,7 +238,7 @@ def test_apply_sets_source_id_on_every_null_queue_row_and_leaves_the_preset_row(
 
 
 def test_apply_verification_sums_to_the_total_and_has_no_missing_fields(backfill, state_db):
-    summary = backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=False)
+    summary = backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
 
     after = summary["after"]
     assert after["points_per_source_id"] == {
@@ -256,11 +258,11 @@ def test_apply_verification_sums_to_the_total_and_has_no_missing_fields(backfill
 
 def test_apply_is_idempotent(backfill, state_db):
     qdrant = FakeQdrant(_points())
-    first = backfill.run_backfill(state_db, qdrant, dry_run=False)
+    first = backfill.run_backfill(state_db, qdrant, dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
     points_after_first = [dict(p) for p in qdrant.points]
     keys_after_first = _source_id_by_key(state_db)
 
-    second = backfill.run_backfill(state_db, qdrant, dry_run=False)
+    second = backfill.run_backfill(state_db, qdrant, dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
 
     assert qdrant.points == points_after_first
     assert _source_id_by_key(state_db) == keys_after_first
@@ -279,7 +281,7 @@ def test_points_without_a_known_source_type_refuse_the_apply(backfill, state_db,
     # A point with no source_type, or an unexpected one, has no source to be assigned to.
     qdrant = FakeQdrant(_points() + [stray])
 
-    summary = backfill.run_backfill(state_db, qdrant, dry_run=False)
+    summary = backfill.run_backfill(state_db, qdrant, dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
 
     assert summary["refused"] is True
     assert summary["before"]["qdrant"]["no_source_type"] == 1
@@ -291,7 +293,7 @@ def test_points_without_a_known_source_type_refuse_the_apply(backfill, state_db,
 def test_refusal_is_reported_by_the_dry_run_too(backfill, state_db):
     qdrant = FakeQdrant(_points() + [{}])
 
-    summary = backfill.run_backfill(state_db, qdrant, dry_run=True)
+    summary = backfill.run_backfill(state_db, qdrant, dry_run=True, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE)
 
     assert summary["refused"] is True
     assert qdrant.set_payload_calls == []
@@ -310,12 +312,12 @@ def _apply_config(tmp_path):
     }
 
 
-def test_main_apply_takes_the_index_lock_then_the_nas_lock_before_writing(backfill, tmp_path, monkeypatch):
+def test_main_apply_takes_the_index_lock_then_the_nas_lock_before_writing(backfill, tmp_path, monkeypatch, ragnart_config):
     StateDB(str(tmp_path / "sqlite" / "rag_state.db")).close()
     qdrant = FakeQdrant(_points())
     # Each stub returns None, which is what acquire_or_exit returns under an ancestor's lock.
     taken = []
-    monkeypatch.setattr(backfill.yaml, "safe_load", lambda handle: _apply_config(tmp_path))
+    write_test_config(ragnart_config, _apply_config(tmp_path))
     monkeypatch.setattr(backfill, "get_client", lambda url, timeout=60: qdrant)
     monkeypatch.setattr(backfill, "acquire_or_exit", lambda path: taken.append(path))
 
@@ -325,7 +327,7 @@ def test_main_apply_takes_the_index_lock_then_the_nas_lock_before_writing(backfi
     assert len(qdrant.set_payload_calls) == 3
 
 
-def test_main_apply_with_nas_lock_held_exits_75_and_writes_nothing(backfill, tmp_path, monkeypatch):
+def test_main_apply_with_nas_lock_held_exits_75_and_writes_nothing(backfill, tmp_path, monkeypatch, ragnart_config):
     from ragnart.lock import EXIT_LOCK_HELD
 
     StateDB(str(tmp_path / "sqlite" / "rag_state.db")).close()
@@ -337,7 +339,7 @@ def test_main_apply_with_nas_lock_held_exits_75_and_writes_nothing(backfill, tmp
         if lock_path == nas_lock:
             sys.exit(EXIT_LOCK_HELD)
 
-    monkeypatch.setattr(backfill.yaml, "safe_load", lambda handle: _apply_config(tmp_path))
+    write_test_config(ragnart_config, _apply_config(tmp_path))
     monkeypatch.setattr(backfill, "get_client", lambda url, timeout=60: qdrant)
     monkeypatch.setattr(backfill, "acquire_or_exit", _nas_held)
 
@@ -349,13 +351,13 @@ def test_main_apply_with_nas_lock_held_exits_75_and_writes_nothing(backfill, tmp
 
 
 def test_print_report_covers_dry_run_refusal_and_apply(backfill, state_db, capsys):
-    backfill.print_report(backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=True))
+    backfill.print_report(backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=True, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE))
     assert "DRY-RUN" in capsys.readouterr().out
 
-    backfill.print_report(backfill.run_backfill(state_db, FakeQdrant(_points() + [{}]), dry_run=False))
+    backfill.print_report(backfill.run_backfill(state_db, FakeQdrant(_points() + [{}]), dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE))
     assert "REFUSED" in capsys.readouterr().out
 
-    backfill.print_report(backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=False))
+    backfill.print_report(backfill.run_backfill(state_db, FakeQdrant(_points()), dry_run=False, collection_name=TEST_ALIAS, catalogue=TEST_CATALOGUE))
     out = capsys.readouterr().out
     assert "points sum 4 vs total 4: match" in out
     assert "missing source_id or pipeline_version: 0" in out

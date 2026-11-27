@@ -69,8 +69,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_OLD_URL = "http://192.168.1.93:8000/v1/rag/search"  # SoHoAI (legacy)
-DEFAULT_NEW_URL = "http://192.168.1.95:8100/v1/search"      # RAGNART (new)
+
+
 DEFAULT_USER = "florian"
 DEFAULT_TOP_K = 5
 
@@ -318,9 +318,9 @@ def print_summary(rows: list[QueryRow], top_k: int) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Old-vs-new RAG endpoint comparison (tie-aware)")
-    parser.add_argument("--old-url", default=DEFAULT_OLD_URL,
+    parser.add_argument("--old-url", required=True,
                         help="legacy endpoint base URL (SoHoAI)")
-    parser.add_argument("--new-url", default=DEFAULT_NEW_URL,
+    parser.add_argument("--new-url", required=True,
                         help="new endpoint base URL (RAGNART)")
     parser.add_argument("--user", default=DEFAULT_USER, help="user filter sent to both endpoints")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K,

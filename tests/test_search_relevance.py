@@ -18,6 +18,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL
+
 import ragnart.search as search
 from ragnart.schema import FIELD_CONTENT_HASH, FIELD_PARENT_TEXT, FIELD_SOURCE_PATH, FIELD_TEXT
 
@@ -43,7 +45,6 @@ def stub_search(monkeypatch):
         return [0.0]
 
     monkeypatch.setattr(search, "embed_text", fake_embed_text)
-    monkeypatch.setattr(search, "ensure_collection", lambda client: None)
 
 
 def _run(points: list, rag_cfg: dict, **kwargs) -> tuple[list[dict], bool, int, MagicMock]:
@@ -56,7 +57,8 @@ def _run(points: list, rag_cfg: dict, **kwargs) -> tuple[list[dict], bool, int, 
             user_id=None,
             limit=10,
             qdrant_client=qdrant_client,
-            rag_cfg=rag_cfg,
+            collection_name=TEST_ALIAS,
+            rag_cfg={**TEST_RAG_MODEL, **rag_cfg},
             **kwargs,
         )
     )

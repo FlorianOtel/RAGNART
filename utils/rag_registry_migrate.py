@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-One-off v0.3 move of the ragnart project tables from rag_state.db to the hub registry.
+One-off v0.3 move of the ragnart project tables from rag_state.db to the registry.
 
 Design point 4 of the v0.3 plan. Until v0.3, the ragnart project tables live in rag_state.db
 (the legacy tables): projects, project_tags, project_links, source_links and grants. v0.3 keeps
-them in sqlite/hub_registry.db (ragnart/registry.py). This script moves the data, checks the copy
+them in sqlite/registry.db (ragnart/registry.py). This script moves the data, checks the copy
 row for row, and only then drops the legacy tables. It is not an automatic migration: StateDB
 never drops a table on open.
 
@@ -61,24 +61,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.cli import registry_db_path, state_db_path  # noqa: E402
+from ragnart.config import load_config, registry_db_path, state_db_path  # noqa: E402
 from ragnart.lock import (  # noqa: E402
     acquire_or_exit,
     lock_path_from_config,
     nas_ingest_lock_path_from_config,
 )
 from ragnart.registry import RegistryDB  # noqa: E402
-from ragnart.schema import SOURCE_ID_NAS  # noqa: E402
+from ragnart.catalogue import CONNECTOR_FILESYSTEM, single_source_id  # noqa: E402
 from ragnart.state import StateDB  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = REPO_ROOT / "ragnart.yaml"
 
 # The five legacy tables, in the order they are dropped.
 LEGACY_TABLES = ("projects", "project_tags", "project_links", "source_links", "grants")
@@ -153,11 +149,12 @@ def refusal_for(counts: dict) -> str | None:
 # Copy and verification
 # ---------------------------------------------------------------------------
 
-def copy_legacy_to_registry(legacy: dict, registry: RegistryDB) -> dict:
+def copy_legacy_to_registry(legacy: dict, registry: RegistryDB, filesystem_id: str) -> dict:
     """
     Copy projects, tags and grants into the registry. Safe to run twice.
 
-    Each project is upserted with home_source_id = nas when it has a path. The reserved 'global'
+    Each project is upserted with home_source_id = filesystem_id (the filesystem source of the catalogue) when it has
+    a path. The reserved 'global'
     row has no path, so its home source is NULL. Each project's tag set is replaced wholesale, so
     the copy matches the legacy rows exactly. Grants are copied verbatim.
 
@@ -168,7 +165,7 @@ def copy_legacy_to_registry(legacy: dict, registry: RegistryDB) -> dict:
         tags_by_project.setdefault(project_id, {})[key] = value
 
     for project_id, path, name, owner in legacy["projects"]:
-        home_source_id = SOURCE_ID_NAS if path is not None else None
+        home_source_id = filesystem_id if path is not None else None
         registry.upsert_project(project_id, path, name, owner, home_source_id)
         registry.replace_project_tags(project_id, tags_by_project.get(project_id, {}))
 
@@ -288,7 +285,7 @@ def dry_run_report(conn: Any, registry: RegistryDB | None) -> dict:
     }
 
 
-def run_apply(state_db: StateDB, registry: RegistryDB, drop_legacy: bool) -> dict:
+def run_apply(state_db: StateDB, registry: RegistryDB, drop_legacy: bool, *, filesystem_id: str) -> dict:
     """
     Copy and verify; drop only when asked, and only when the verification passed.
 
@@ -316,7 +313,7 @@ def run_apply(state_db: StateDB, registry: RegistryDB, drop_legacy: bool) -> dic
             report["mismatches"].append("legacy tables are absent and the registry has no projects")
         return report
 
-    report["copied"] = copy_legacy_to_registry(legacy, registry)
+    report["copied"] = copy_legacy_to_registry(legacy, registry, filesystem_id)
     report["mismatches"] = verify_copy(legacy, registry)
     if drop_legacy and not report["mismatches"]:
         drop_legacy_tables(state_db)
@@ -360,9 +357,9 @@ def print_report(report: dict) -> None:
         print(f"would copy: projects {would['projects']}, tags {would['tags']}, grants {would['grants']}")
         registry = report["registry"]
         if registry is None:
-            print("registry (hub_registry.db): absent")
+            print("registry (registry.db): absent")
         else:
-            print(f"registry (hub_registry.db): user_version {registry['user_version']}, "
+            print(f"registry (registry.db): user_version {registry['user_version']}, "
                   f"projects {registry['projects']}, tags {registry['tags']}, grants {registry['grants']}")
         if report["refused"]:
             print(f"REFUSED (would refuse on --apply): {report['refused']}")
@@ -395,7 +392,7 @@ def print_report(report: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point. Returns the process exit code (see exit_code())."""
     parser = argparse.ArgumentParser(
-        description="One-off v0.3 move of the ragnart project tables from rag_state.db to the hub registry."
+        description="One-off v0.3 move of the ragnart project tables from rag_state.db to the registry."
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Report only (the default).")
@@ -405,14 +402,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="After a passed verification, drop the legacy tables and set user_version 4. Needs --apply.",
     )
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args(argv)
     if args.drop_legacy_tables and not args.apply:
         parser.error("--drop-legacy-tables needs --apply: the dry-run never drops anything")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    with open(CONFIG_PATH, encoding="utf-8") as handle:
-        config = yaml.safe_load(handle)
+    config = load_config(args.config)
     state_path = state_db_path(config)
     registry_path = registry_db_path(config)
 
@@ -438,7 +435,13 @@ def main(argv: list[str] | None = None) -> int:
     state_db = StateDB(state_path)
     registry = RegistryDB(registry_path)
     try:
-        report = run_apply(state_db, registry, args.drop_legacy_tables)
+        # Refuse stores that belong to another registrar before any migration row is written.
+        state_db.check_or_set_identity(config["registrar"]["name"])
+        registry.check_or_set_identity(config["registrar"]["name"])
+        report = run_apply(
+            state_db, registry, args.drop_legacy_tables,
+            filesystem_id=single_source_id(config["sources"], CONNECTOR_FILESYSTEM),
+        )
     finally:
         state_db.close()
         registry.close()

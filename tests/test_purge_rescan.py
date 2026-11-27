@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
+from conftest import TEST_ALIAS, TEST_CATALOGUE, copy_test_catalogue, write_test_config
 
 from ragnart import ingest
 from ragnart.schema import FIELD_PARENT_TEXT, FIELD_SOURCE_ID, FIELD_SOURCE_PATH
@@ -79,6 +79,7 @@ def _config(root: Path, max_text_bytes: int = 1000, max_chunks: int = 5000) -> d
     """A ragnart.yaml-shaped dict with one NFS root and explicit admission caps."""
     return {
         "db_base_path": str(root.parent / "db"),
+        "sources": copy_test_catalogue(),
         "rag": {
             "qdrant_url": "http://qdrant.invalid:6333",
             # .csv is deliberately absent, as in ragnart.yaml (commented out there).
@@ -145,7 +146,7 @@ def test_pdf_below_gate_is_listed_as_a_reparse_candidate_and_nothing_is_written(
     _add_completed(db, pdf)
     qdrant = FakeQdrant({pdf: [GARBAGE, GARBAGE]})
 
-    counts, candidates = rescan.scan_completed(db._db_path, qdrant, _admission(rescan, nfs_root))
+    counts, candidates = rescan.scan_completed(db._db_path, qdrant, TEST_ALIAS, _admission(rescan, nfs_root), TEST_CATALOGUE)
 
     assert counts[rescan.REPARSE_GATE] == 1
     assert [c.action for c in candidates] == [rescan.ACTION_REPARSE]
@@ -158,7 +159,7 @@ def test_ragignore_excluded_row_is_left_alone(rescan, db, nfs_root):
     _add_completed(db, secret)
     qdrant = FakeQdrant({secret: [CLEAN]})
 
-    counts, candidates = rescan.scan_completed(db._db_path, qdrant, _admission(rescan, nfs_root))
+    counts, candidates = rescan.scan_completed(db._db_path, qdrant, TEST_ALIAS, _admission(rescan, nfs_root), TEST_CATALOGUE)
 
     assert counts[rescan.SKIP_RAGIGNORE] == 1
     assert candidates == []
@@ -170,7 +171,7 @@ def test_csv_row_is_skipped_as_not_included_even_though_file_exists(rescan, db, 
     _add_completed(db, csv_path)
     qdrant = FakeQdrant({csv_path: [CLEAN]})
 
-    counts, candidates = rescan.scan_completed(db._db_path, qdrant, _admission(rescan, nfs_root))
+    counts, candidates = rescan.scan_completed(db._db_path, qdrant, TEST_ALIAS, _admission(rescan, nfs_root), TEST_CATALOGUE)
 
     # The file is on disk, so the category must come from the extension check, not "missing".
     assert (nfs_root / "data.csv").exists()
@@ -184,7 +185,7 @@ def test_text_over_size_cap_is_listed_as_an_ignore_candidate(rescan, db, nfs_roo
     _add_completed(db, notes)
     qdrant = FakeQdrant({notes: ["stored chunk"]})
 
-    counts, candidates = rescan.scan_completed(db._db_path, qdrant, _admission(rescan, nfs_root))
+    counts, candidates = rescan.scan_completed(db._db_path, qdrant, TEST_ALIAS, _admission(rescan, nfs_root), TEST_CATALOGUE)
 
     assert counts[rescan.IGNORE_TOO_LARGE_BYTES] == 1
     assert [c.action for c in candidates] == [rescan.ACTION_IGNORE]
@@ -199,7 +200,7 @@ def test_row_over_chunk_cap_is_listed_as_an_ignore_candidate(rescan, db, nfs_roo
     qdrant = FakeQdrant({clean: [CLEAN, CLEAN, CLEAN]})
 
     counts, candidates = rescan.scan_completed(
-        db._db_path, qdrant, _admission(rescan, nfs_root, max_chunks=2)
+        db._db_path, qdrant, TEST_ALIAS, _admission(rescan, nfs_root, max_chunks=2), TEST_CATALOGUE,
     )
 
     assert counts[rescan.IGNORE_TOO_MANY_CHUNKS] == 1
@@ -211,7 +212,7 @@ def test_clean_text_row_is_kept(rescan, db, nfs_root):
     _add_completed(db, clean)
     qdrant = FakeQdrant({clean: [CLEAN]})
 
-    counts, candidates = rescan.scan_completed(db._db_path, qdrant, _admission(rescan, nfs_root))
+    counts, candidates = rescan.scan_completed(db._db_path, qdrant, TEST_ALIAS, _admission(rescan, nfs_root), TEST_CATALOGUE)
 
     assert counts[rescan.KEEP] == 1
     assert candidates == []
@@ -226,7 +227,7 @@ def test_transient_rows_are_listed_and_not_reset(rescan, db, nfs_root):
     _add_ignored(db, binary, "binary content: 10% printable chars")
 
     # The two transient rows are listed, the binary row is not. Nothing is reset.
-    counts, candidates = rescan.scan_transient(db._db_path, FakeQdrant())
+    counts, candidates = rescan.scan_transient(db._db_path, FakeQdrant(), TEST_ALIAS, TEST_CATALOGUE)
     assert counts[rescan.REQUEUE_TRANSIENT] == 2
     assert sorted(c.file_path for c in candidates) == sorted([slow, server])
     assert all(c.action == rescan.ACTION_REQUEUE for c in candidates)
@@ -235,19 +236,16 @@ def test_transient_rows_are_listed_and_not_reset(rescan, db, nfs_root):
     assert _row(db, binary)["status"] == "ignored"
 
 
-def test_main_report_writes_nothing_and_never_opens_statedb(rescan, db, nfs_root, tmp_path, monkeypatch):
+def test_main_report_writes_nothing_and_never_opens_statedb(rescan, db, nfs_root, tmp_path, monkeypatch, ragnart_config):
     pdf = str(nfs_root / "paper.pdf")
     _add_completed(db, pdf)
     qdrant = FakeQdrant({pdf: [GARBAGE]})
 
     # Point the config at the same database directory the db fixture created.
     config = _config(nfs_root)
-    config["db_base_path"] = str(tmp_path / "db")
-    config_path = tmp_path / "ragnart.yaml"
-    config_path.write_text(yaml.safe_dump(config))
+    write_test_config(ragnart_config, {**config, "db_base_path": str(tmp_path / "db")})
     tsv_path = tmp_path / "rescan.tsv"
 
-    monkeypatch.setattr(rescan, "CONFIG_PATH", config_path)
     monkeypatch.setattr(rescan, "get_client", lambda url, timeout=60: qdrant)
 
     # The report imports no StateDB at all, so the queue cannot be opened for writing from here.
@@ -261,10 +259,7 @@ def test_main_report_writes_nothing_and_never_opens_statedb(rescan, db, nfs_root
     assert lines[1].startswith(f"{rescan.ACTION_REPARSE}\t{rescan.REPARSE_GATE}\t1\t{pdf}\t")
 
 
-def test_the_apply_flag_is_refused_as_a_usage_error(rescan, db, nfs_root, tmp_path, monkeypatch):
-    config_path = tmp_path / "ragnart.yaml"
-    config_path.write_text(yaml.safe_dump(_config(nfs_root)))
-    monkeypatch.setattr(rescan, "CONFIG_PATH", config_path)
+def test_the_apply_flag_is_refused_as_a_usage_error(rescan, db, nfs_root, tmp_path, monkeypatch, ragnart_config):
 
     with pytest.raises(SystemExit) as exc_info:
         rescan.main(["--apply"])
@@ -297,7 +292,7 @@ def test_reads_filter_names_source_id_and_source_path(rescan, db, nfs_root):
     _add_completed(db, pdf)
     qdrant = FakeQdrant({pdf: [GARBAGE]})
 
-    rescan.scan_completed(db._db_path, qdrant, _admission(rescan, nfs_root))
+    rescan.scan_completed(db._db_path, qdrant, TEST_ALIAS, _admission(rescan, nfs_root), TEST_CATALOGUE)
 
     assert qdrant.filters
     for flt in qdrant.filters:

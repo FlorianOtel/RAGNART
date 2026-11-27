@@ -2,7 +2,7 @@
 Cross-encoder reranking — semantic relevance refinement over retrieved candidates.
 
 Wire format (confirmed via probe 2026-05-14, re-confirmed 2026-08-27):
-  POST http://192.168.1.95:8000/v1/rerank
+  POST http://HOST:8000/v1/rerank
   Request:  {"model": "bge-reranker-v2-m3", "query": <str>, "documents": [<str>, ...]}
   Response: {"model": ..., "object": "list", "usage": {...}, "results": [
               {"index": <int>, "relevance_score": <float>}, ...

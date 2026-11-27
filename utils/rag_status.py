@@ -24,10 +24,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import yaml  # noqa: E402
-
-from ragnart.state import StateDB
-from ragnart.status import print_status
+from ragnart.collection import alias_name  # noqa: E402
+from ragnart.config import load_config, state_db_path  # noqa: E402
+from ragnart.state import StateDB  # noqa: E402
+from ragnart.status import print_status  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -348,15 +348,15 @@ def main() -> None:
         nargs="?", type=int, const=-1, default=None, metavar="LIMIT",
         help="Print pending file paths (one per line). Optional LIMIT caps output. Honors --user.",
     )
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args()
 
-    with open(Path(__file__).resolve().parent.parent / "ragnart.yaml") as f:
-        config = yaml.safe_load(f)
-
-    rag_cfg = config.get("rag", {})
-    db_base = config.get("db_base_path", "/mnt/nfs/__Backups/RAGNART--databases")
-    db_path = f"{db_base}/sqlite/rag_state.db"
+    config = load_config(args.config)
+    rag_cfg = config["rag"]
+    db_path = state_db_path(config)
     state_db = StateDB(db_path)
+    # A display tool never writes: refuse a queue database that does not carry this registrar's identity.
+    state_db.check_identity_read_only(config["registrar"]["name"])
 
     # --watch mode: live monitor from a log file
     if args.watch is not None:
@@ -375,7 +375,8 @@ def main() -> None:
     # --- One-shot display: queue counts, Qdrant points, optional ignored listing ---
     print_status(
         state_db,
-        qdrant_url=rag_cfg.get("qdrant_url", "http://192.168.1.93:6333"),
+        qdrant_url=rag_cfg["qdrant_url"],
+        collection_name=alias_name(config["registrar"]["name"]),
         user=args.user,
         show_ignored=args.ignored,
     )

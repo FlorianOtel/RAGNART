@@ -1,0 +1,181 @@
+"""
+The per-registrar source catalogue (v0.4b, S1, Group D).
+
+A registrar's ragnart.yaml names its sources in one top-level mapping, `sources`. Each key is a source
+id, and each value says three things about that source:
+
+  connector:      which connector type reads it: filesystem | claude_code | opencode
+  projects:       true when the source can hold ragnart projects (project support is built for the
+                  filesystem connector only, so only a filesystem source may say true)
+  owner_binding:  free text saying where the source's owner mapping is configured, for people
+
+The roots and owners themselves stay in their existing blocks (users and shared, claude_chats.roots,
+opencode.owner). The catalogue names the sources; it does not repeat their roots.
+
+Nothing in the code names a source id. Every id is read from the catalogue of the loaded configuration,
+so two registrars can use different ids, and the public code holds none of them.
+
+Limitation (stated on purpose): a key carries no source id, so the key-prefix rule in
+source_id_for_key() needs exactly one source per connector type. A registrar with two filesystem
+sources, for example, cannot yet route a plain path to either of them, and source_id_for_key() refuses.
+"""
+
+from __future__ import annotations
+
+from .schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX, validate_source_id
+
+# The connector types a catalogue entry may name. A connector is a type of store, not an instance.
+CONNECTOR_FILESYSTEM = "filesystem"
+CONNECTOR_CLAUDE_CODE = "claude_code"
+CONNECTOR_OPENCODE = "opencode"
+CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE})
+
+# The three keys every catalogue entry must have, and no others.
+ENTRY_KEYS = frozenset({"connector", "projects", "owner_binding"})
+
+
+class CatalogueError(ValueError):
+    """The sources catalogue is invalid, or a key cannot be mapped to exactly one source. The message names the cause."""
+
+
+def validate_catalogue(catalogue: object) -> None:
+    """
+    Refuse a `sources` catalogue that is not a valid mapping. Every bad entry is named, not just the first.
+
+    Checked: the catalogue is a non-empty mapping; each id is a string that passes schema.validate_source_id
+    and is not a case-variant of another id; each entry is a mapping with exactly the keys in ENTRY_KEYS;
+    connector is one of CONNECTOR_TYPES; projects is a bool, and true only for a filesystem connector;
+    owner_binding is a non-empty string.
+
+    Raises:
+        CatalogueError: one message naming every problem found.
+    """
+    if not isinstance(catalogue, dict) or not catalogue:
+        raise CatalogueError("the 'sources' catalogue must be a non-empty mapping of source id to entry")
+
+    problems: list[str] = []
+    # Casefolded ids seen so far, so that 'MBP' and 'mbp' are refused as one duplicate.
+    seen_folded: set[str] = set()
+
+    for source_id, entry in catalogue.items():
+        # The label names the entry the way the operator wrote it, so the message points at the right line.
+        label = f"source {source_id!r}"
+
+        if not isinstance(source_id, str):
+            problems.append(f"{label}: the id must be a string such as my-files, not a number")
+            continue
+        try:
+            validate_source_id(source_id)
+        except ValueError as exc:
+            problems.append(f"{label}: {exc}")
+        else:
+            if source_id.casefold() in seen_folded:
+                problems.append(f"{label}: duplicates another source id, ignoring case")
+            seen_folded.add(source_id.casefold())
+
+        if not isinstance(entry, dict):
+            problems.append(f"{label}: the entry must be a mapping with connector, projects and owner_binding")
+            continue
+
+        unknown = set(entry) - ENTRY_KEYS
+        if unknown:
+            problems.append(f"{label}: unknown key(s) {sorted(str(k) for k in unknown)}")
+        missing = ENTRY_KEYS - set(entry)
+        if missing:
+            problems.append(f"{label}: missing key(s) {sorted(missing)}")
+
+        connector = entry.get("connector")
+        if connector not in CONNECTOR_TYPES:
+            problems.append(
+                f"{label}: connector {connector!r} must be one of {sorted(CONNECTOR_TYPES)}"
+            )
+
+        projects = entry.get("projects")
+        if not isinstance(projects, bool):
+            problems.append(f"{label}: projects must be true or false, not {projects!r}")
+        elif projects and connector != CONNECTOR_FILESYSTEM:
+            # Project support is built for the filesystem connector only (design §4.5).
+            problems.append(f"{label}: projects: true needs connector {CONNECTOR_FILESYSTEM!r}")
+
+        owner_binding = entry.get("owner_binding")
+        if not isinstance(owner_binding, str) or not owner_binding.strip():
+            problems.append(f"{label}: owner_binding must be a non-empty text saying where the owner mapping is")
+
+    if problems:
+        raise CatalogueError("invalid 'sources' catalogue:\n  - " + "\n  - ".join(problems))
+
+
+def source_ids(catalogue: dict) -> list[str]:
+    """Return every source id in the catalogue, in the order the file lists them."""
+    return list(catalogue)
+
+
+def _entry_of(catalogue: dict, source_id: str) -> dict | None:
+    """Return the entry of source_id, compared case-insensitively, or None when the catalogue has no such source."""
+    folded = source_id.casefold()
+    for stored_id, entry in catalogue.items():
+        if stored_id.casefold() == folded:
+            return entry
+    return None
+
+
+def connector_of(catalogue: dict, source_id: str) -> str | None:
+    """Return the connector type of source_id, or None when the catalogue has no such source."""
+    entry = _entry_of(catalogue, source_id)
+    return None if entry is None else entry["connector"]
+
+
+def has_projects(catalogue: dict, source_id: str) -> bool:
+    """True when the catalogue says source_id can hold ragnart projects. An unknown source has none."""
+    entry = _entry_of(catalogue, source_id)
+    return entry is not None and entry["projects"]
+
+
+def project_capable_ids(catalogue: dict) -> list[str]:
+    """Return the ids of every source whose entry says projects: true, in the order the file lists them."""
+    return [source_id for source_id, entry in catalogue.items() if entry["projects"]]
+
+
+def ids_for_connector(catalogue: dict, connector: str) -> list[str]:
+    """Return the ids of every source built on the given connector type, in the order the file lists them."""
+    return [source_id for source_id, entry in catalogue.items() if entry["connector"] == connector]
+
+
+def single_source_id(catalogue: dict, connector: str) -> str:
+    """
+    Return the id of the one source built on connector, and refuse when there is not exactly one.
+
+    Raises:
+        CatalogueError: zero sources, or several, use this connector type. The message names them.
+    """
+    ids = ids_for_connector(catalogue, connector)
+    if len(ids) != 1:
+        raise CatalogueError(
+            f"expected exactly one source with connector {connector!r}, found {len(ids)}: {ids}"
+        )
+    return ids[0]
+
+
+def source_id_for_key(key: str, catalogue: dict) -> str:
+    """
+    Return the source id of a queue key, using the catalogue to name the source.
+
+    The one rule that maps a key to its source is written here. A key starting with 'claude-session://'
+    belongs to the claude_code source, one starting with 'opencode://' to the opencode source, and any
+    other key is a filesystem path (or a ragnart:// managed file) that belongs to the filesystem source.
+
+    It is for queue keys only (the NAS side's rag_state.db and the registrar's rows). An endpoint item's source id
+    comes from the authenticated request, never from its key.
+
+    Args:
+        key:       The queue key (file_path column).
+        catalogue: The validated `sources` mapping of the loaded configuration.
+
+    Raises:
+        CatalogueError: the catalogue has zero or several sources of the connector the key needs.
+    """
+    if key.startswith(CLAUDE_KEY_PREFIX):
+        return single_source_id(catalogue, CONNECTOR_CLAUDE_CODE)
+    if key.startswith(OPENCODE_KEY_PREFIX):
+        return single_source_id(catalogue, CONNECTOR_OPENCODE)
+    return single_source_id(catalogue, CONNECTOR_FILESYSTEM)

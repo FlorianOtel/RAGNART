@@ -7,7 +7,7 @@ sync must exit with EXIT_LOCK_HELD and must not touch the queue database at all.
 Nothing here takes the real lock file. acquire_or_exit is replaced by a stub, and
 StateDB and RegistryDB are replaced by Mocks, so the production queue, the production
 registry and the lock are never touched.
-main() still reads the real ragnart.yaml, but only for reading.
+main() reads the fixture configuration named by RAGNART_CONFIG (tests/conftest.py), and only for reading.
 """
 
 from __future__ import annotations

@@ -11,9 +11,16 @@ from __future__ import annotations
 
 import pytest
 
+from conftest import TEST_CATALOGUE
 from ragnart.registry import RegistryDB
 from ragnart.schema import SOURCE_ID_NAS, validate_source_id
-from ragnart.scope import ScopeError, resolve_scope
+from ragnart.scope import ScopeError
+from ragnart.scope import resolve_scope as _resolve_scope
+
+
+def resolve_scope(scope_terms, registry_db, principal=None):
+    """Resolve with the test catalogue: resolve_scope takes the catalogue to name the sources a path term may use."""
+    return _resolve_scope(scope_terms, registry_db, TEST_CATALOGUE, principal)
 
 ROOT_PATH = "/mnt/nfs/x/proj"
 CHILD_PATH = "/mnt/nfs/x/proj/sub"
@@ -21,7 +28,7 @@ CHILD_PATH = "/mnt/nfs/x/proj/sub"
 
 @pytest.fixture
 def registry(tmp_path):
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     db.upsert_project("p-root", ROOT_PATH, "Root", "tester", SOURCE_ID_NAS)
     db.upsert_project("p-child", CHILD_PATH, "Child", "tester", SOURCE_ID_NAS)
     yield db

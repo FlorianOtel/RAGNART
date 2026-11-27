@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry)
-updated_at: 2026-11-27--10-51
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming)
+updated_at: 2026-11-27--17-35
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -30,7 +30,7 @@ document states what runs today.
 ## 1. The lifecycle at a glance
 
 ```
-ragnart init <name>         create the folder, publish the record to the hub
+ragnart init <name>         create the folder, publish the record to the registrar
       │
       ├── ragnart add <file>…          copy into resources/, label, record provenance, index
       ├── a file put in resources/ or collateral/ by hand ── ragnart commit
@@ -59,6 +59,10 @@ Where things live:
 `.ragnart/` belongs to RAGNART (`docs/RAGNART-design.md` §10.6 R11).
 
 ## 2. Creating a notebook
+
+Every `ragnart` command except `ragnart where` needs the instance's configuration: set `RAGNART_CONFIG`
+to the path of its `ragnart.yaml`, or pass `--config <path>`. There is no default path. The examples below
+assume that one of them is set.
 
 ```bash
 cd /mnt/nfs/Florian/Notebooks          # any folder under a nas crawl root of ragnart.yaml
@@ -329,7 +333,7 @@ that cannot be opened.
 
 ```
 $ ragnart init ACME-Q2
-notebook ACME-Q2 created at /mnt/nfs/Florian/Notebooks/ACME-Q2 and published to the hub
+notebook ACME-Q2 created at /mnt/nfs/Florian/Notebooks/ACME-Q2 and published to the registrar
 ```
 
 Refused: a name with `/` or `:`; an existing folder; a place outside the `nas` crawl roots; a

@@ -2,8 +2,8 @@
 title: "RAGNART — RAG strategy"
 created_at: 2026-03-30--00-00
 created_by: Florian Otel
-updated_by: Claude Code (Claude Opus 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion, scan-failure deletion bug, venv exclusions, orchestrator ingest endpoints removed, state DB single-host rule); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state reference); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore inclusion and exclusion, admission, sync guards, rescan tool); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048 and rejection of over-length input); Claude Code (Claude Haiku 5.5, 2026-11-14 -- global and per-directory exclusion files paragraph); Claude Code (Claude Haiku 5.5, 2026-11-14 -- ls-files accepts <path> arguments in §8.3); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: continuous worker pool, max_hits_per_source, OpenCode database backup §9.6); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: schema version and v2 columns §5.1, payload fields §4.3, Claude Code session keys §2.4, metadata backfill runbook §5.7; one item per session uuid §2.4 and §5.3; collision handling and snapshot step §5.7); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: ragnart project markers and attachment §5.1, plan-then-apply sync, moves and tombstones §5.3, scope and GET /v1/projects §6.4, collapse by content_hash §6.1, reconciliation §5.8, La-Familia in every scheduled run §2.1 and §8.2); Claude Code (Claude Fable 5.2, 2026-11-16 -- §-table of state tables: grants version renumbered to v0.6); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved v0.3 session A proposal: §1.3 and §9 restore triples with hub_registry.db, copies inspected with immutable=1); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B1 proposal revised after B2: endpoint host, spool, units, §8.8 sources and secrets, §9.4 restore order); Claude Code (Claude Opus 5.5, 2026-11-19 -- §5.6: reset and the backfill/migrate tools take both locks); Claude Code (Claude Opus 5.5, 2026-11-20 -- §8.8 removal guard: a source that homes a project); Claude Code (Claude Opus 5.5, 2026-11-20 -- Mac runner through RAGNART Ingest.app); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §6.3 and §6.4 response fields `id`, `good_hits`, `reranked`; stale attachment and verdict wording elsewhere); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: `name:` scope term, the `label` response and payload field, `source_type` `collateral`, the managed-file `project_id` and keys, registration in the hub registry, the NAS run's removal and R15 skip, `GET /v1/projects` fields as built, intake cadence every minute); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry)
-updated_at: 2026-11-27--10-51
+updated_by: Claude Code (Claude Opus 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion, scan-failure deletion bug, venv exclusions, orchestrator ingest endpoints removed, state DB single-host rule); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state reference); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore inclusion and exclusion, admission, sync guards, rescan tool); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048 and rejection of over-length input); Claude Code (Claude Haiku 5.5, 2026-11-14 -- global and per-directory exclusion files paragraph); Claude Code (Claude Haiku 5.5, 2026-11-14 -- ls-files accepts <path> arguments in §8.3); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: continuous worker pool, max_hits_per_source, OpenCode database backup §9.6); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: schema version and v2 columns §5.1, payload fields §4.3, Claude Code session keys §2.4, metadata backfill runbook §5.7; one item per session uuid §2.4 and §5.3; collision handling and snapshot step §5.7); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: ragnart project markers and attachment §5.1, plan-then-apply sync, moves and tombstones §5.3, scope and GET /v1/projects §6.4, collapse by content_hash §6.1, reconciliation §5.8, La-Familia in every scheduled run §2.1 and §8.2); Claude Code (Claude Fable 5.2, 2026-11-16 -- §-table of state tables: grants version renumbered to v0.6); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved v0.3 session A proposal: §1.3 and §9 restore triples with hub_registry.db, copies inspected with immutable=1); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B1 proposal revised after B2: endpoint host, spool, units, §8.8 sources and secrets, §9.4 restore order); Claude Code (Claude Opus 5.5, 2026-11-19 -- §5.6: reset and the backfill/migrate tools take both locks); Claude Code (Claude Opus 5.5, 2026-11-20 -- §8.8 removal guard: a source that homes a project); Claude Code (Claude Opus 5.5, 2026-11-20 -- Mac runner through RAGNART Ingest.app); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §6.3 and §6.4 response fields `id`, `good_hits`, `reranked`; stale attachment and verdict wording elsewhere); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: `name:` scope term, the `label` response and payload field, `source_type` `collateral`, the managed-file `project_id` and keys, registration in the hub registry, the NAS run's removal and R15 skip, `GET /v1/projects` fields as built, intake cadence every minute); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note, registry file and registrar naming, private instance repository for the units, installers and Qdrant config, retired migration tool removed)
+updated_at: 2026-11-27--17-35
 context: >
   Current-state reference for RAGNART, the self-hosted RAG retrieval service
   (repository /mnt/nfs/Florian/Gin-AI/projects/RAGNART). It describes how the
@@ -37,7 +37,7 @@ transcripts and OpenCode sessions into one Qdrant collection, and answers
 | Host | Component | Address / path |
 |---|---|---|
 | **Server 1** — um690, 192.168.1.93 | Qdrant 1.17.1 (`qdrant.service`, binary `/usr/local/bin/qdrant`) | `http://192.168.1.93:6333` (gRPC 6334) |
-| | Qdrant config (local copy, installed from `scripts/qdrant/qdrant-config.yaml`) | `/etc/qdrant/config.yaml` |
+| | Qdrant config (local copy, installed from the registrar's private instance repository) | `/etc/qdrant/config.yaml` |
 | | Qdrant storage (local NVMe) | `/var/lib/qdrant/storage` |
 | | Qdrant snapshot working space (transient, normally empty) | `/var/lib/qdrant/snapshots` |
 | **Server 2** — NucBoxK11, 192.168.1.95 | Search service `ragnart-search.service` (uvicorn, `ragnart.service:app`) | `http://192.168.1.95:8100` — `GET /v1/search`, `GET /health` |
@@ -49,7 +49,7 @@ transcripts and OpenCode sessions into one Qdrant collection, and answers
 | | OpenCode 2.x server (`opencode-v2-server.service`) — a corpus source | `http://192.168.1.95:4096` |
 | | The only host that opens `rag_state.db` (§5.6 below) | — |
 | **NAS** — 192.168.1.96 | NFSv4.1 export `/volume1/Disks`, mounted at `/mnt/nfs` on both servers with `local_lock=none` | — |
-| **Endpoint host** — the operator's Mac, 192.168.1.3 (M3Max.local) | Endpoint runner, started by the LaunchAgent `com.ragnart.ingest` (`scripts/macos/com.ragnart.ingest.plist`) through the launcher app `RAGNART Ingest.app` (built with `scripts/macos/ragnart-ingest-app/build.sh`; runs `python -m ragnart.endpoint run --config ~/.ragnart/endpoint.yaml`); sources `MBP` and `claude-MBP` | every 6 hours (`StartInterval` 21600); state `~/.ragnart/state.db`, secrets `~/.ragnart/secrets/`, logs `~/.ragnart/logs/` |
+| **Endpoint host** — the operator's Mac, 192.168.1.3 (M3Max.local) | Endpoint runner, started by the LaunchAgent `com.ragnart.ingest` (`example/source/com.ragnart.ingest.plist`) through the launcher app `RAGNART Ingest.app` (built with `example/source/ragnart-ingest-app/build.sh`; runs `python -m ragnart.endpoint run --config ~/.ragnart/endpoint.yaml`); sources `MBP` and `claude-MBP` | every 6 hours (`StartInterval` 21600); state `~/.ragnart/state.db`, secrets `~/.ragnart/secrets/`, logs `~/.ragnart/logs/` |
 
 The repository itself lives on NFS (`/mnt/nfs/Florian/Gin-AI/projects/RAGNART`), so both
 servers run the same code. The Python environment is the shared venv
@@ -88,7 +88,7 @@ default) both point to `/mnt/nfs/__Backups/RAGNART--databases/`:
 ├── spool/                              ← uploaded bytes of submitted requests, removed once the request is completed or ignored (owner-only; not in the restore triple)
 ├── sqlite/
 │   ├── rag_state.db                    ← ingestion queue (SQLite, WAL mode)
-│   └── hub_registry.db                 ← registry: sources, ragnart project tables and the intake table of submitted requests (SQLite, WAL mode)
+│   └── registry.db                     ← registry: sources, ragnart project tables and the intake table of submitted requests (SQLite, WAL mode)
 ├── logs/
 │   ├── rag-ingest.log                  ← ingestion + snapshot log (rotated daily, 7 kept)
 │   └── rag-ingest.log.N.gz
@@ -96,7 +96,7 @@ default) both point to `/mnt/nfs/__Backups/RAGNART--databases/`:
     └── documents/
         ├── documents_new-<id>-<YYYY-MM-DD-HH-MM-SS>.snapshot   ← Qdrant archive (~21 GB)
         ├── rag_state-<YYYY-MM-DD-HH-MM-SS>.db                  ← matching state DB (~250 MB)
-        └── hub_registry-<YYYY-MM-DD-HH-MM-SS>.db               ← matching registry (~50 KB)
+        └── registry-<YYYY-MM-DD-HH-MM-SS>.db                   ← matching registry (~50 KB)
 ```
 
 ---
@@ -145,7 +145,7 @@ OpenCode scanners have their own rules.
 
 **Global and per-directory exclusion files.** Two files hold exclusion rules. `config/ragignore`
 is the live global list. It applies to every NAS root on every scan, has the lowest precedence,
-and lives in the repository, so it is reviewed and versioned with the code, as `ragnart.yaml` is.
+and lives in the repository, so it is reviewed and versioned with the code. An instance's `ragnart.yaml` is kept in that instance's own private repository (D60).
 It holds system-wide rules (`.git/`, `node_modules/`, `.venv/`, and similar). A `.ragignore` in a
 directory holds that directory's own rules and belongs to its owner. Precedence, lowest first:
 `config/ragignore`, then the `.ragignore` files from the root downward, where a deeper file wins.
@@ -348,8 +348,8 @@ Qdrant runs on Server 1 as `qdrant.service` (`User=florian`,
   (inconsistent file locking corrupts its segment store). `storage_path` and
   `snapshots_path` are both on Server 1's NVMe.
 - The config is a local copy so a slow NFS mount at boot cannot make Qdrant start with
-  built-in defaults. After editing `scripts/qdrant/qdrant-config.yaml`, re-install it on
-  Server 1: `sudo bash /mnt/nfs/Florian/Gin-AI/projects/RAGNART/scripts/qdrant/install-qdrant.sh`
+  built-in defaults. After editing the Qdrant config in the registrar's private instance repository,
+  re-install it on Server 1 with that repository's Qdrant installer, run with `sudo`
   (copies config and unit, creates `/var/lib/qdrant/snapshots`, restarts Qdrant, waits for
   `/healthz`; search answers 503 for those seconds).
 - Python code talks to Qdrant over HTTP with `qdrant-client` (`get_client()`, default
@@ -375,15 +375,6 @@ and ingest call. If neither a collection nor an alias named `documents` exists, 
 real `documents` collection with the dense and sparse spaces above. It also creates the
 payload indexes listed above that are missing. Every per-file delete filters on `source_path`,
 and without that index such deletes scan the whole collection and time out.
-
-Qdrant 1.17 cannot add a sparse space to an existing collection. `utils/rag_sparse_migrate.py`
-handles that case: `migrate` copies all points into `documents_new` with computed sparse
-vectors (safe while live), `swap --confirm` deletes `documents` and creates the alias
-(stop search and ingestion first), `status` is read-only.
-
-```bash
-python utils/rag_sparse_migrate.py status      # alias target, point count, sparse space present
-```
 
 ### 4.3 Payload schema
 
@@ -587,8 +578,8 @@ attachment changes.
 | `Reappeared, tombstone cleared: <path>` | Tombstone cleared |
 | `purged <path> chunks=<n> reason=tombstone grace period expired missing_since=<time>` | Delete request sent and the row removed; this is the purge record |
 | `submitted <key> (request <id>)` | An upload accepted by the registrar |
-| `refused by the hub <key>: <detail>` | 413: the old points were deleted and the row is `ignored` |
-| `<key> refused by the hub as a bad request (422), left pending: <detail>` (ERROR) | Nothing deleted; the row stays pending |
+| `refused by the registrar <key>: <detail>` | 413: the old points were deleted and the row is `ignored` |
+| `<key> refused by the registrar as a bad request (422), left pending: <detail>` (ERROR) | Nothing deleted; the row stays pending |
 | `Queue row removed (<reason>): <path>` | Stale row removed |
 
 **Exit codes.** `0`: the sync applied its plan, or a dry run finished. `1`: the deletion phase was
@@ -666,7 +657,7 @@ Index lock:
 
 NAS-ingestion lock:
 
-- `utils/rag_sync_nfs.py` (every run except `--dry-run`, including `--rebuild-from-hub`)
+- `utils/rag_sync_nfs.py` (every run except `--dry-run`, including `--rebuild-from-registrar`)
 - `scripts/ragnart-ingest-run.sh` (the whole run: sync, WAL checkpoints, snapshot)
 
 Both locks, index lock first:
@@ -677,7 +668,6 @@ Both locks, index lock first:
 
 A step started by a lock holder finds the lock held by its ancestor and does not take it again. The snapshot script,
 started by the run script, therefore finds the NAS lock held and takes only the index lock.
-`utils/rag_sparse_migrate.py` is the one exception: a one-off migration, run with both timers stopped.
 `utils/rag_purge_corrupt.py`, `utils/rag_purge_rescan.py`, `utils/rag_status.py`, the dry runs and the read-only
 `ragnart` CLI write nothing and take no lock.
 
@@ -698,7 +688,7 @@ claim (`registry.next_intake()`) is a single SQL statement, and a request is not
 the same item is still waiting or in progress. The NAS-ingestion lock keeps two NAS runs from submitting the same rows
 twice. The snapshot takes both locks, so neither the index nor `rag_state.db` changes under it.
 
-The ingestion API writes `hub_registry.db` (the intake table and published project records) without either lock;
+The ingestion API writes `registry.db` (the intake table and published project records) without either lock;
 SQLite arbitrates those writes. The registry copy in a restore triple therefore carries a weaker guarantee than the
 `rag_state.db` copy and the Qdrant snapshot: a request may arrive while it is taken.
 
@@ -825,7 +815,7 @@ Qdrant. A source whose listing cannot be read is skipped for that run. The listi
 | (c) older version | A completed present row whose registrar `pipeline_version` is older than `GET /v1/info`'s | Set `pending`; at most `rag.nas_ingest.resubmit_batch_size` (200) per run |
 | (d) drift | A completed row whose registrar `owner` or `project_id` differs from the local value | A `change_metadata` request with the local value |
 
-Keys under `ragnart://` are skipped by all four rules, and by `--rebuild-from-hub`: only a notebook's `commit`
+Keys under `ragnart://` are skipped by all four rules, and by `--rebuild-from-registrar`: only a notebook's `commit`
 plans, deletes or re-attaches them (`docs/RAGNART-design.md` §10.6, R15).
 
 - **Dry run.** `python utils/rag_sync_nfs.py --dry-run` reads the live registrar (listing, info, statuses), counts
@@ -833,7 +823,7 @@ plans, deletes or re-attaches them (`docs/RAGNART-design.md` §10.6, R15).
   `missing_would_resubmit`, `version_would_resubmit`, `version_deferred`, `drift_would_fix`,
   `inconsistent_items`) and the listing time per source, sends nothing, writes nothing and takes no lock. A
   dry run on a settled corpus shows zero for each.
-- **Rebuild.** `python utils/rag_sync_nfs.py --rebuild-from-hub [--state-db <path>]` repopulates an empty
+- **Rebuild.** `python utils/rag_sync_nfs.py --rebuild-from-registrar [--state-db <path>]` repopulates an empty
   `rag_state.db` from the listings: a NAS file whose md5 equals the registrar's hash is restored as completed; other
   files are queued by the next scan; a Claude Code session is restored when its registrar hash equals the md5 of the
   rendered text or of the `.jsonl` bytes; OpenCode sessions are not restored and are submitted again (about
@@ -963,6 +953,9 @@ answers 200. `global` is always listed first; the other entries follow in `path`
 **`GET /health`** → `{"status": "ok" | "degraded", "qdrant": true | false}`. It probes Qdrant's
 `/healthz` with a 2 s timeout, so it answers within about 2 s, with `degraded` when Qdrant is down.
 
+Every command and service in this guide reads the instance's configuration from `RAGNART_CONFIG` (or
+`--config`), with no default path, except `ragnart where`. The examples below assume that one of them is set.
+
 ```bash
 curl 'http://192.168.1.95:8100/v1/search?q=AWS+certifications&user=florian&top_k=5&scope=all'
 curl 'http://192.168.1.95:8100/v1/search?q=AWS+certifications&user=florian&rerank=false&scope=all'
@@ -989,8 +982,9 @@ score multisets and, within each group of equal scores, the set of `source_path`
 
 ## 7. Configuration reference — `ragnart.yaml`
 
-`ragnart.yaml` sits at the repository root; every tool and the service locate it relative to
-their own file, not the working directory. The service and the intake worker read it once at start
+`ragnart.yaml` is the configuration of one instance. Every command and service reads it from `RAGNART_CONFIG`
+or from `--config`, with no default path, and the file is kept in the registrar's private instance repository
+(D60, `docs/RAGNART-design.md` §14). The service and the intake worker read it once at start
 — restart `ragnart-search.service` after a change that affects search.
 
 | Key | Value | Read by | Notes |
@@ -1003,7 +997,7 @@ their own file, not the working directory. The service and the intake worker rea
 | `rag.qdrant_collection` | `documents` | `qdrant_status.py` only | all other code uses the constant `documents` |
 | `rag.qdrant_url` | `http://192.168.1.93:6333` | all | |
 | `rag.ingest_lock` | `/mnt/nfs/__Backups/RAGNART--databases/rag-ingest.lock` | the intake worker and the registrar maintenance tools | required, no default; §5.6 |
-| `rag.nas_ingest.hub_url` | `http://127.0.0.1:8101` | NAS run | the ingestion API |
+| `rag.nas_ingest.registrar_url` | `http://127.0.0.1:8101` | NAS run | the ingestion API |
 | `rag.nas_ingest.lock` | `/mnt/nfs/__Backups/RAGNART--databases/rag-nas-ingest.lock` | NAS run, snapshot | required; §5.6 |
 | `rag.nas_ingest.resubmit_batch_size` | `200` | NAS run | most re-submissions of older-version items per run |
 | `rag.nas_ingest.secrets.<source-id>` | `/home/florian/.ragnart/secrets/<source-id>` | NAS run | one file per source; mode 0600, never printed |
@@ -1051,7 +1045,7 @@ Anything that touches `rag_state.db` runs on **Server 2** (§5.6).
 | `ragnart-search.service` (Server 2) | simple, `Restart=on-failure` | `uvicorn ragnart.service:app --host 0.0.0.0 --port 8100`, `User=florian` |
 | `ragnart-ingest.timer` (Server 2) | timer | `OnCalendar=*-*-* 01,07,13,19:00:00`, `AccuracySec=10min`, `Persistent=true` (a slot missed while down runs at next boot) |
 | `ragnart-ingest.service` (Server 2) | oneshot | runs `scripts/ragnart-ingest-run.sh` as `florian`; `TimeoutStartSec=7200` kills a stuck run (rows it left `processing` keep their request id, and the next run's poll closes them); `SuccessExitStatus=75` |
-| `ragnart-opencode-backup.service` (Server 2) | oneshot | runs `scripts/opencode-db-backup.sh` as `florian`; backs up `opencode.db` (§9.6) |
+| `ragnart-opencode-backup.service` (Server 2) | oneshot | runs the OpenCode backup script of the registrar's private instance repository as `florian`; backs up `opencode.db` (§9.6) |
 | `ragnart-opencode-backup.timer` (Server 2) | timer | `OnCalendar=*-*-* 03:30:00`, `AccuracySec=10min`, `Persistent=true` (a slot missed while down runs at next boot) |
 | `ragnart-ingest-api.service` (Server 2) | simple, `Restart=on-failure` | `uvicorn ragnart.ingest_api:app --host 0.0.0.0 --port 8101`, `User=florian`; separate from search; enabled by hand |
 | `ragnart-intake.timer` (Server 2) | timer | `OnCalendar=*:0/1` (every minute), `Persistent=false` (the next slot drains the queue) |
@@ -1063,14 +1057,14 @@ Install or refresh on Server 2 (idempotent; refuses while an ingestion run is ac
 enables the timer and the search service):
 
 ```bash
-sudo bash /mnt/nfs/Florian/Gin-AI/projects/RAGNART/scripts/install-units.sh
+sudo bash <the installer of the registrar's private instance repository>
 ```
 
-`scripts/install-units.sh` copies the units of the registrar (`ragnart-ingest-api.service`, `ragnart-intake.service`,
+That installer copies the units of the registrar (`ragnart-ingest-api.service`, `ragnart-intake.service`,
 `ragnart-intake.timer`) and enables none of them; `ragnart-ingest.service` is installed with
 `SuccessExitStatus=75`.
 
-Qdrant on Server 1 has its own installer, `scripts/qdrant/install-qdrant.sh` (§4.1).
+Qdrant on Server 1 has its own installer, in the same private instance repository (§4.1).
 
 ### 8.2 What one NAS ingestion run does — `scripts/ragnart-ingest-run.sh`
 
@@ -1079,7 +1073,7 @@ Qdrant on Server 1 has its own installer, `scripts/qdrant/install-qdrant.sh` (§
    against the registrar's listings (§5.8), and submit to the ingestion API (`http://127.0.0.1:8101`, one secret per
    source).
 2. `PRAGMA wal_checkpoint(TRUNCATE)` on `rag_state.db` (non-fatal on failure).
-3. The same on `hub_registry.db` when it exists.
+3. The same on `registry.db` when it exists.
 4. Snapshot (§9) if the newest `.snapshot` on the NAS is older than `RAG_SNAPSHOT_MIN_AGE_H` hours, if none
    exists, or if `RAG_FORCE_SNAPSHOT=1`. The snapshot step takes the index lock as well as the NAS lock; if
    the intake worker holds the index lock, the snapshot is skipped (exit 75) and logged.
@@ -1240,7 +1234,7 @@ Qdrant and the reranker reachable); `rag_smoke_test.py` calls the HTTP service
 - `logs/rag-ingest.log` on the NAS receives the wrapper's lines (UTC timestamps) and the sync's and the
   snapshot's output. The intake worker logs to the journal of `ragnart-intake.service`; the API to
   `ragnart-ingest-api.service`.
-- `/etc/logrotate.d/ragnart-ingest` on Server 2 (from `scripts/ragnart-ingest-logrotate`):
+- `/etc/logrotate.d/ragnart-ingest` on Server 2 (from the logrotate template of the registrar's private instance repository):
   daily, 7 rotations, compressed, `copytruncate`, `missingok`, `notifempty`, and
   `su florian florian` — required because the NAS log directory is group-writable and
   logrotate refuses it otherwise.
@@ -1250,14 +1244,14 @@ Qdrant and the reranker reachable); `rag_smoke_test.py` calls the HTTP service
 
 The NAS ingestion (timer, sync, snapshot) and the registrar (ingestion API, intake worker) run on one host; the
 scripts are on NFS, so only the systemd units are host-local. The ingestion API's URL is
-`rag.nas_ingest.hub_url`; the secrets are in `/home/florian/.ragnart/secrets/`. Because `rag_state.db` must have a single
+`rag.nas_ingest.registrar_url`; the secrets are in `/home/florian/.ragnart/secrets/`. Because `rag_state.db` must have a single
 host (§5.6), move all of it together:
 
 ```bash
 # old host
 sudo systemctl disable --now ragnart-ingest.timer ragnart-intake.timer ragnart-ingest-api.service
 # new host: install the units, then disable the search service there if it should stay on Server 2
-sudo bash /mnt/nfs/Florian/Gin-AI/projects/RAGNART/scripts/install-units.sh
+sudo bash <the installer of the registrar's private instance repository>
 ```
 
 The new host needs the NFS mount (NFSv4.1, `local_lock=none`), the shared venv under
@@ -1284,7 +1278,7 @@ secret. The registry keeps only the secret's SHA-256.
   display or paste a secret.
 - **Endpoint runner.** On the endpoint host:
   `python -m ragnart.endpoint run --config ~/.ragnart/endpoint.yaml [--dry-run] [--grace-hours N] [--source ID]
-  [--resubmit-batch-size N] [--rebuild-from-hub]`. The LaunchAgent `com.ragnart.ingest` runs it through `RAGNART Ingest.app` every 6 hours;
+  [--resubmit-batch-size N] [--rebuild-from-registrar]`. The LaunchAgent `com.ragnart.ingest` runs it through `RAGNART Ingest.app` every 6 hours;
   loading the agent submits nothing until the first interval. The package is installed with
   `pip install --no-deps` into `~/.python-3.12` and does not run from the NFS checkout.
 - **Removal.** `python utils/rag_source_remove.py --source <id>` lists one source's items (dry run). With
@@ -1298,14 +1292,14 @@ secret. The registry keeps only the secret's SHA-256.
 
 ### 9.1 Policy
 
-`rag_state.db`, `hub_registry.db` and the Qdrant collection must be restored as a **triple** taken at the
+`rag_state.db`, `registry.db` and the Qdrant collection must be restored as a **triple** taken at the
 same logical point: the set of `completed` rows must match the points in Qdrant, and the registry
 must be the copy taken at that point.
 
 | Item | Value |
 |---|---|
 | When | at the end of an ingestion run, if the newest `.snapshot` on the NAS is older than 20 h — normally the 01:00 run; `RAG_FORCE_SNAPSHOT=1` forces one. No cron job. |
-| What | one Qdrant snapshot of `documents` (stored as `documents_new-<id>-<ts>.snapshot`, ~21 GB) + `rag_state-<ts>.db` (~250 MB) + `hub_registry-<ts>.db` (~50 KB), same `<ts>` |
+| What | one Qdrant snapshot of `documents` (stored as `documents_new-<id>-<ts>.snapshot`, ~21 GB) + `rag_state-<ts>.db` (~250 MB) + `registry-<ts>.db` (~50 KB), same `<ts>` |
 | Where | `/mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/` |
 | Retention | 7 triples (about one week, ~150 GB) |
 | Server 1 NVMe | `/var/lib/qdrant/snapshots` holds one snapshot only while it is being downloaded; normally empty |
@@ -1318,7 +1312,7 @@ must be the copy taken at that point.
 1. Safety net 1 — delete any snapshot Qdrant still holds for the collection (API).
 2. Safety net 2 — delete stale `*.tmp` partial downloads on the NAS.
 3. Safety net 3 — abort before creating anything if the NAS has less than 60 GB free.
-4. `PRAGMA wal_checkpoint(TRUNCATE)` on `rag_state.db` and on `hub_registry.db`.
+4. `PRAGMA wal_checkpoint(TRUNCATE)` on `rag_state.db` and on `registry.db`.
 5. `POST /collections/documents/snapshots` — Qdrant writes the archive to its local
    `snapshots_path`.
 6. Safety net 4 — an EXIT trap deletes the Qdrant-local snapshot and the partial download on
@@ -1326,13 +1320,13 @@ must be the copy taken at that point.
 7. Download to `<name>.tmp` on the NAS (`curl --max-time 7200`), check it is non-empty,
    rename to `<name>`.
 8. `DELETE` the snapshot from Qdrant.
-9. Copy `rag_state.db` to `rag_state-<ts>.db`, and `hub_registry.db` to `hub_registry-<ts>.db`, next to it.
+9. Copy `rag_state.db` to `rag_state-<ts>.db`, and `registry.db` to `registry-<ts>.db`, next to it.
 10. Safety net 5 — keep the newest N `.snapshot` files and delete `rag_state-*.db` and
-    `hub_registry-*.db` copies whose snapshot is gone.
+    `registry-*.db` copies whose snapshot is gone.
 
 The triple is consistent for Qdrant and `rag_state.db` because the snapshot step holds both the index lock
 and the NAS-ingestion lock: neither the intake worker nor a NAS run writes while it runs, and the search
-service never writes. The ingestion API does not take either lock and can write `hub_registry.db` (the intake
+service never writes. The ingestion API does not take either lock and can write `registry.db` (the intake
 table, published project records) during the snapshot, so the registry copy carries no such guarantee.
 Nothing in the index changes between steps 5 and 9 because the API never writes Qdrant. Download time depends on Server 1's link (a few minutes on gigabit;
 slow downloads point at that link).
@@ -1344,12 +1338,12 @@ ls -lt /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/
 ```
 
 Pick the newest `<ts>` (UTC) at or before the point to restore to; use the `.snapshot`, the
-`rag_state-<ts>.db` and the `hub_registry-<ts>.db` with that same `<ts>`.
+`rag_state-<ts>.db` and the `registry-<ts>.db` with that same `<ts>`.
 
 Inspect a copy with `immutable=1`, for example `sqlite3 'file:<path>?immutable=1'`. Each copy is
 checkpointed before it is taken, so it has no WAL file, and `immutable=1` reads it exactly and creates
 no `-shm` or `-wal` file beside it (a `mode=ro` read does create them). Do not use `immutable=1` on the
-live `rag_state.db` or `hub_registry.db`: both run in WAL mode, so `immutable=1` ignores changes still in
+live `rag_state.db` or `registry.db`: both run in WAL mode, so `immutable=1` ignores changes still in
 the WAL and shows stale data.
 
 ### 9.3 Full restore (Qdrant storage lost or corrupt)
@@ -1403,9 +1397,9 @@ exists (something called `ensure_collection()` in between), delete it
 ```bash
 cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/rag_state-<ts>.db \
    /mnt/nfs/__Backups/RAGNART--databases/sqlite/rag_state.db
-cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/hub_registry-<ts>.db \
-   /mnt/nfs/__Backups/RAGNART--databases/sqlite/hub_registry.db
-rm -f /mnt/nfs/__Backups/RAGNART--databases/sqlite/{rag_state,hub_registry}.db-{wal,shm}
+cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/registry-<ts>.db \
+   /mnt/nfs/__Backups/RAGNART--databases/sqlite/registry.db
+rm -f /mnt/nfs/__Backups/RAGNART--databases/sqlite/{rag_state,registry}.db-{wal,shm}
 ```
 
 **5. Verify (Server 2).**
@@ -1413,7 +1407,6 @@ rm -f /mnt/nfs/__Backups/RAGNART--databases/sqlite/{rag_state,hub_registry}.db-{
 ```bash
 sudo systemctl start ragnart-search.service
 python utils/rag_status.py                      # completed count vs Qdrant point count
-python utils/rag_sparse_migrate.py status       # alias -> documents_new, sparse space present
 python utils/rag_smoke_test.py --query "AWS certifications" --user florian --expect "AWS"
 curl -s 'http://192.168.1.95:8100/v1/projects'   # the listing must match the restored registry
 ```
@@ -1433,16 +1426,16 @@ systemctl list-timers ragnart-ingest.timer
 
 ### 9.4 State-DB-only restore (Qdrant healthy)
 
-Use when `rag_state.db` or `hub_registry.db` is corrupt but Qdrant is intact. All steps on Server 2.
+Use when `rag_state.db` or `registry.db` is corrupt but Qdrant is intact. All steps on Server 2.
 
 ```bash
 sudo systemctl stop ragnart-ingest.timer ragnart-intake.timer ragnart-ingest.service ragnart-intake.service ragnart-ingest-api.service
 
 cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/rag_state-<ts>.db \
    /mnt/nfs/__Backups/RAGNART--databases/sqlite/rag_state.db
-cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/hub_registry-<ts>.db \
-   /mnt/nfs/__Backups/RAGNART--databases/sqlite/hub_registry.db
-rm -f /mnt/nfs/__Backups/RAGNART--databases/sqlite/{rag_state,hub_registry}.db-{wal,shm}
+cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/registry-<ts>.db \
+   /mnt/nfs/__Backups/RAGNART--databases/sqlite/registry.db
+rm -f /mnt/nfs/__Backups/RAGNART--databases/sqlite/{rag_state,registry}.db-{wal,shm}
 
 sudo systemctl start ragnart-ingest-api.service
 bash scripts/ragnart-ingest-run.sh          # sync, submit the gap
@@ -1458,7 +1451,7 @@ up with one set of points per source either way. Requests that the restored regi
 rows after `<ts>`) are lost with it; the ingestion side's poll marks their rows `failed` and sends them
 again. Endpoint sources (the Mac) send again the items the restored registry's listing lacks, at their next
 run. A lost `rag_state.db` with no copy can be rebuilt from the registrar's listings:
-`python utils/rag_sync_nfs.py --rebuild-from-hub` (§5.8).
+`python utils/rag_sync_nfs.py --rebuild-from-registrar` (§5.8).
 
 The spool (`RAGNART--databases/spool/`) is transient: it holds uploaded bytes until their request is completed or
 ignored, and it is not part of the restore triple. After a restore, a spool file that no intake row names is an
@@ -1475,10 +1468,10 @@ Each extra triple counts toward the 7 kept, so forcing snapshots shortens the hi
 
 ### 9.6 OpenCode database backup
 
-`scripts/opencode-db-backup.sh` takes a nightly backup of the local OpenCode database
-(`opencode.db`; default `/home/florian/.local/share/opencode/opencode.db`, overridable with
+The OpenCode backup script of the registrar's private instance repository takes a nightly backup of the local
+OpenCode database (`opencode.db`; default `/home/florian/.local/share/opencode/opencode.db`, overridable with
 `OPENCODE_DB_PATH`). `ragnart-opencode-backup.timer` starts `ragnart-opencode-backup.service`
-(§8.1). Both are installed on Server 2 by `scripts/install-units.sh`.
+(§8.1). Both are installed on Server 2 by that repository's installer.
 
 | Item | Value |
 |---|---|

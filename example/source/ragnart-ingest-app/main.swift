@@ -4,12 +4,12 @@
 // launched a process. Running the venv's Python directly makes those entries read "python3.12",
 // shared by every Python program on the Mac. This launcher gives the runner its own identity,
 // "RAGNART Ingest" (bundle id com.ragnart.ingest): it starts
-//     ~/.python-3.12/bin/python -m ragnart.endpoint <its own arguments>
+//     ~/YOUR_VENV/bin/python -m ragnart.endpoint <its own arguments>
 // as a child, waits for it, and exits with the child's exit status.
 import Foundation
 
 let home = FileManager.default.homeDirectoryForCurrentUser.path
-let python = home + "/.python-3.12/bin/python"
+let python = home + "/YOUR_VENV/bin/python"
 let child = Process()
 child.executableURL = URL(fileURLWithPath: python)
 child.arguments = ["-m", "ragnart.endpoint"] + Array(CommandLine.arguments.dropFirst())

@@ -1,9 +1,10 @@
 """
 Qdrant collection configuration — single source of truth.
 
-All code that creates, opens, or queries the documents collection imports
-constants and helpers from here. No collection names, vector dimensions,
-or distance metrics are hardcoded anywhere else.
+All code that opens or queries a registrar's points imports constants and helpers from here. No vector
+dimensions or distance metrics are hardcoded anywhere else. Collection names are never hardcoded: the
+registrar's alias (alias_name()) comes from the configuration and is passed in by the caller, and the
+physical collection name comes from rag.qdrant_collection.
 """
 
 from __future__ import annotations
@@ -33,8 +34,7 @@ logger = logging.getLogger(__name__)
 # Collection constants
 # ---------------------------------------------------------------------------
 
-DOCUMENTS_COLLECTION = "documents"
-VECTOR_SIZE = 1024          # bge-m3 output dimension (same as mxbai-embed-large)
+VECTOR_SIZE = 1024         # bge-m3 output dimension (same as mxbai-embed-large)
 DISTANCE = Distance.COSINE
 
 # Payload fields that get a KEYWORD index (exact-match filters).
@@ -56,11 +56,11 @@ _DATETIME_INDEX_FIELDS = (
     FIELD_INGESTED_AT,
 )
 
-# Per-process cache of payload fields already confirmed indexed. Tracked per
-# field (not one bool) so a collection that is only partly indexed still gets
-# the missing indexes created on the next call. Mirrors the _sparse_ready
-# cache pattern in ingest.py.
-_payload_indexes_ready: set[str] = set()
+# Per-process cache of payload indexes already confirmed, as (collection name, field) pairs. Tracked
+# per field (not one bool) so a collection that is only partly indexed still gets the missing indexes
+# created on the next call. Keyed by collection too, because ensure_payload_indexes() can be pointed at
+# any collection. Mirrors the _sparse_ready cache pattern in ingest.py.
+_payload_indexes_ready: set[tuple[str, str]] = set()
 
 
 # ---------------------------------------------------------------------------
@@ -87,8 +87,8 @@ def collection_exists(client: QdrantClient, name: str) -> bool:
     """Return True if `name` resolves to a real collection OR to a Qdrant alias.
 
     Qdrant aliases do not appear in get_collections(), so checking only that
-    list reports False for a working alias. rag_sparse_migrate.py --swap makes
-    the 'documents' name an alias, which is why this check looks at both.
+    list reports False for a working alias. The registrar's alias is created by
+    the one-time setup step (utils/rag_registrar_setup.py), which is why this check looks at both.
     """
     real_collections = {c.name for c in client.get_collections().collections}
     aliases = {a.alias_name for a in client.get_aliases().aliases}
@@ -106,40 +106,12 @@ def collection_is_alias(client: QdrantClient, name: str) -> bool:
     return name in aliases and name not in real_collections
 
 
-def ensure_collection(client: QdrantClient) -> None:
-    """
-    Create the documents collection if it does not already exist.
-
-    Safe to call on every startup — no-op when the collection is already present.
-    Handles both real collections and Qdrant aliases (the alias is created by
-    rag_sparse_migrate.py --swap after migration).
-
-    On fresh creation: configures both dense (unnamed, 1024-dim) and sparse
-    (SPARSE_VECTOR_NAME, BM25-style with Qdrant IDF modifier).
-
-    Qdrant 1.17 does NOT support adding a sparse vector space to an existing
-    collection that was created without one; use rag_sparse_migrate.py to
-    migrate the corpus to a new collection with the correct schema.
-
-    Also ensures the payload indexes exist (see ensure_payload_indexes()),
-    regardless of whether the collection was just created or already present.
-    """
-    real_collections = {c.name for c in client.get_collections().collections}
-    aliases = {a.alias_name for a in client.get_aliases().aliases}
-    if DOCUMENTS_COLLECTION not in real_collections and DOCUMENTS_COLLECTION not in aliases:
-        client.create_collection(
-            collection_name=DOCUMENTS_COLLECTION,
-            vectors_config=VectorParams(size=VECTOR_SIZE, distance=DISTANCE),
-            sparse_vectors_config={
-                SPARSE_VECTOR_NAME: SparseVectorParams(modifier=Modifier.IDF)
-            },
-        )
-    ensure_payload_indexes(client)
-
-
-def ensure_payload_indexes(client: QdrantClient) -> None:
+def ensure_payload_indexes(client: QdrantClient, collection_name: str) -> None:
     """
     Ensure every field in _KEYWORD_INDEX_FIELDS and _DATETIME_INDEX_FIELDS has a payload index.
+
+    `collection_name` is the physical collection to index: the setup tool passes the configured
+    rag.qdrant_collection. Only utils/rag_registrar_setup.py calls this; a normal start never creates indexes.
 
     Why: ingestion and sync delete points via
     `Filter(must=[FieldCondition(key="source_path", match=MatchValue(...))])`,
@@ -164,12 +136,15 @@ def ensure_payload_indexes(client: QdrantClient) -> None:
     # Work out which (field, schema) pairs are not yet confirmed in this process.
     wanted = [(field, PayloadSchemaType.KEYWORD) for field in _KEYWORD_INDEX_FIELDS]
     wanted += [(field, PayloadSchemaType.DATETIME) for field in _DATETIME_INDEX_FIELDS]
-    missing = [(field, schema) for field, schema in wanted if field not in _payload_indexes_ready]
+    missing = [
+        (field, schema) for field, schema in wanted
+        if (collection_name, field) not in _payload_indexes_ready
+    ]
     if not missing:
         return
 
     try:
-        info = client.get_collection(DOCUMENTS_COLLECTION)
+        info = client.get_collection(collection_name)
         existing = info.payload_schema or {}
     except Exception:
         return  # collection not created yet; nothing to index
@@ -177,28 +152,95 @@ def ensure_payload_indexes(client: QdrantClient) -> None:
     for field, field_schema in missing:
         if field in existing:
             # Already indexed on the server (possibly by an earlier process).
-            _payload_indexes_ready.add(field)
+            _payload_indexes_ready.add((collection_name, field))
             continue
         logger.info(
-            "Creating payload index on '%s' (one-time; Qdrant builds it in the background)",
+            "Creating payload index on '%s' in '%s' (one-time; Qdrant builds it in the background)",
             field,
+            collection_name,
         )
         client.create_payload_index(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=collection_name,
             field_name=field,
             field_schema=field_schema,
         )
-        _payload_indexes_ready.add(field)
+        _payload_indexes_ready.add((collection_name, field))
 
 
-def collection_has_sparse(client: QdrantClient) -> bool:
-    """Return True if the documents collection has the sparse_text vector space.
+# ---------------------------------------------------------------------------
+# Registrar alias (v0.4b, session S1)
+# ---------------------------------------------------------------------------
+# Every registrar reads and writes its points through an alias named after the registrar,
+# <registrar>--documents, which points at the registrar's physical collection. The alias guards a
+# writer against a qdrant_url that points at another registrar's Qdrant: the alias would not exist
+# there, so the check refuses. The alias is created only by utils/rag_registrar_setup.py, never by a
+# normal start.
 
-    Used by ingest.py to decide whether to compute and include sparse vectors.
-    False before rag_sparse_migrate.py runs; True after migration + swap.
+# The suffix that turns a registrar name into its alias name.
+_ALIAS_SUFFIX = "--documents"
+
+
+class AliasError(RuntimeError):
+    """The registrar's alias is missing, or it points at a collection other than the configured one."""
+
+
+def alias_name(registrar_name: str) -> str:
+    """Return the alias for a registrar: its name followed by '--documents', e.g. 'home--documents'."""
+    return f"{registrar_name}{_ALIAS_SUFFIX}"
+
+
+def check_alias(client: QdrantClient, alias: str, expected_physical: str) -> None:
+    """
+    Refuse a reachable Qdrant whose `alias` is missing or does not point at `expected_physical`.
+
+    An unreachable Qdrant is tolerated: the check returns quietly and logs a warning, so the caller
+    keeps its usual behaviour (the search service answers 503 until Qdrant is back). Only a Qdrant
+    that answers, with the alias absent or aimed elsewhere, raises AliasError. This never creates
+    the alias; creating it is the job of utils/rag_registrar_setup.py alone.
     """
     try:
-        info = client.get_collection(DOCUMENTS_COLLECTION)
+        aliases = client.get_aliases().aliases
+    except Exception as exc:
+        # Qdrant did not answer. Not a configuration fault, so the start is not refused here.
+        logger.warning("Qdrant not reachable; alias %s not checked: %s", alias, exc)
+        return
+    targets = {a.alias_name: a.collection_name for a in aliases}
+    if alias not in targets:
+        raise AliasError(
+            f"alias {alias!r} does not exist in Qdrant: create it once with utils/rag_registrar_setup.py"
+        )
+    if targets[alias] != expected_physical:
+        raise AliasError(
+            f"alias {alias!r} points at collection {targets[alias]!r}, "
+            f"but the configuration names {expected_physical!r} (rag.qdrant_collection)"
+        )
+
+
+def create_physical_collection(client: QdrantClient, collection_name: str) -> None:
+    """
+    Create an empty collection with the documents schema: dense 1024-dim plus the sparse vector space.
+
+    Used only by utils/rag_registrar_setup.py, for a registrar whose physical collection does not
+    exist yet.
+    """
+    client.create_collection(
+        collection_name=collection_name,
+        vectors_config=VectorParams(size=VECTOR_SIZE, distance=DISTANCE),
+        sparse_vectors_config={
+            SPARSE_VECTOR_NAME: SparseVectorParams(modifier=Modifier.IDF)
+        },
+    )
+
+
+def collection_has_sparse(client: QdrantClient, collection_name: str) -> bool:
+    """Return True if the named collection (or alias) has the sparse_text vector space.
+
+    Used by ingest.py and search.py to decide whether to compute and include sparse vectors.
+    False while the collection has no sparse_text vector space; True once it has one.
+    `collection_name` is the registrar's alias, passed in from the configuration.
+    """
+    try:
+        info = client.get_collection(collection_name)
         sparse = getattr(info.config.params, "sparse_vectors", None)  # qdrant-client uses "sparse_vectors", not "sparse_vectors_config"
         return sparse is not None and SPARSE_VECTOR_NAME in sparse
     except Exception:

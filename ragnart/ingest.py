@@ -59,7 +59,7 @@ from qdrant_client.models import (
     SparseVector,
 )
 
-from .collection import DOCUMENTS_COLLECTION, ensure_collection, collection_has_sparse
+from .collection import collection_has_sparse
 from .embeddings import embed_batch, embed_sparse
 from .hashing import hash_file, hash_text
 from .chat_render import _parse_claude_chat
@@ -100,23 +100,24 @@ logger = logging.getLogger(__name__)
 _sparse_ready: bool | None = None
 
 
-def _is_sparse_ready(qdrant_client: QdrantClient) -> bool:
+def _is_sparse_ready(qdrant_client: QdrantClient, collection_name: str) -> bool:
     """
     Check if the Qdrant collection has sparse vector support enabled.
 
     Lazy-initializes the _sparse_ready cache on first call. Returns True if the
     collection has the SPARSE_VECTOR_NAME (sparse_text) vector space configured;
-    False before migration via rag_sparse_migrate.py or if the collection is absent.
+    False when the collection has no sparse_text vector space yet, or if it is absent.
 
     Args:
         qdrant_client: Qdrant client instance.
+        collection_name: The alias the points are written through (the registrar's alias).
 
     Returns:
         True if sparse vectors are supported, False otherwise.
     """
     global _sparse_ready
     if _sparse_ready is None:
-        _sparse_ready = collection_has_sparse(qdrant_client)
+        _sparse_ready = collection_has_sparse(qdrant_client, collection_name)
         logger.debug("Sparse vector readiness: %s", _sparse_ready)
     return _sparse_ready
 
@@ -641,6 +642,7 @@ async def ingest_content(
     owner: str,
     rag_cfg: dict,
     qdrant_client: QdrantClient,
+    collection_name: str,
     connector: str = _CONNECTOR_FILESYSTEM,
     spool_path: str | None = None,
     file_type: str | None = None,
@@ -715,8 +717,10 @@ async def ingest_content(
     else:
         raise ValueError(f"unknown connector {connector!r}: use 'filesystem', 'claude_code' or 'opencode'")
 
-    model      = rag_cfg.get("embedding_model", "bge-m3")
-    ollama_url = rag_cfg.get("ollama_url", "http://192.168.1.95:11434/api/embeddings")
+    # The embedding model and the Ollama URL are required configuration keys (ragnart/config.py): read them
+    # directly, with no Server-2 default substituted when one is missing.
+    model      = rag_cfg["embedding_model"]
+    ollama_url = rag_cfg["ollama_url"]
     max_text_bytes, fffd_threshold, max_chunks = _admission_limits(rag_cfg)
     chat_fields = dict(chat_meta or {})
 
@@ -739,9 +743,9 @@ async def ingest_content(
     # Step 0: delete stale points of this item (delete-before-insert). It runs
     # before admission, so an item that is now ignored loses its old points too.
     # ------------------------------------------------------------------
-    ensure_collection(qdrant_client)
+    # The collection is not created here: its alias is checked at writer start (see ragnart/collection.py).
     qdrant_client.delete(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         points_selector=FilterSelector(filter=item_filter(source_id, key)),
     )
 
@@ -813,7 +817,7 @@ async def ingest_content(
     # Build the points. The payload carries the item's identity fields.
     # ------------------------------------------------------------------
     now_iso = datetime.now(timezone.utc).isoformat()
-    sparse_ready = _is_sparse_ready(qdrant_client)
+    sparse_ready = _is_sparse_ready(qdrant_client, collection_name)
     points = []
     for chunk_idx, ((child_text, parent_text), vector) in enumerate(zip(pairs, vectors)):
         if sparse_ready:
@@ -858,7 +862,7 @@ async def ingest_content(
     # ------------------------------------------------------------------
     for batch_start in range(0, len(points), _UPSERT_BATCH_SIZE):
         qdrant_client.upsert(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=collection_name,
             points=points[batch_start : batch_start + _UPSERT_BATCH_SIZE],
         )
 

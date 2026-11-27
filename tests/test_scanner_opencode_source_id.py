@@ -10,6 +10,7 @@ A real StateDB over tmp_path holds the queue. No OpenCode server, Qdrant or NFS 
 from __future__ import annotations
 
 import ragnart.scanner as scanner
+from conftest import copy_test_catalogue
 from ragnart.scanner import scan_opencode_sessions
 from ragnart.state import StateDB
 
@@ -19,7 +20,10 @@ API_URL = "http://oc.invalid:4096"
 
 def _config() -> dict:
     """An opencode section as ragnart.yaml lays it out, with the owner that matches the scan."""
-    return {"opencode": {"api_url": API_URL, "owner": OWNER, "password_env_file": "unused"}}
+    return {
+        "sources": copy_test_catalogue(),
+        "opencode": {"api_url": API_URL, "owner": OWNER, "password_env_file": "unused"},
+    }
 
 
 def _one_session_api(monkeypatch, session_id: str) -> None:

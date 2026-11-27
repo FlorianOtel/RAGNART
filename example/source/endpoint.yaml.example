@@ -1,0 +1,33 @@
+# =============================================================================
+# RAGNART endpoint (source-side) configuration: TEMPLATE
+# =============================================================================
+# This is a placeholder. Copy it to the endpoint host, replace every YOUR_* value and every <...>
+# placeholder with your own, and pass its path to `python -m ragnart.endpoint run --config PATH`.
+# A real instance's configuration lives in its own private repository, named RAGNART-<role>-<name>.
+
+# The registrar's ingestion API this endpoint submits to. Give the address your registrar listens on.
+registrar_url: "http://YOUR_HOST:8101"
+
+# The endpoint's own queue database. Keep it on a local disk of the endpoint host.
+state_db: "~/.ragnart/state/endpoint.db"
+
+# Optional: where the run writes its log. Omit it to log to the terminal only.
+log_file: "~/.ragnart/logs/endpoint.log"
+
+# Optional: how long an item may wait for a submission to succeed before it is given up on.
+grace_hours: 24
+
+# Optional: the most rule-(c) resubmissions per run.
+resubmit_batch_size: 200
+
+# One entry per local source this endpoint submits. Each id must be unique (ids compare case-insensitively).
+sources:
+  - id: "YOUR-SOURCE-ID"
+    # The connector: "filesystem" for a folder tree, or "claude_code" for Claude Code session files.
+    connector: "filesystem"
+    # The folder this source reads. The path is expanded (a leading ~ is the home folder).
+    root: "~/YOUR_ROOT"
+    # The file holding this source's Bearer secret. Keep the directory 0700 and the file 0600.
+    secret_file: "~/.ragnart/secrets/YOUR-SOURCE-ID"
+    # Optional: a .ragignore-style file of exclusion rules for this source.
+    ignore_file: "~/YOUR_ROOT/.ragignore"

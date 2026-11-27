@@ -14,6 +14,7 @@ import os
 
 import pytest
 
+from conftest import copy_test_catalogue
 from ragnart.scanner import is_includable, scan_nfs_roots
 from ragnart.state import StateDB
 
@@ -31,6 +32,7 @@ def _config(root, include=INCLUDE, **scanner_extra) -> dict:
     """A config with one user root, the way ragnart.yaml lays it out."""
     scanner = {"include_extensions": list(include), **scanner_extra}
     return {
+        "sources": copy_test_catalogue(),
         "rag": {"scanner": scanner},
         "users": {"tester@example.com": {"owner": "tester", "nfs_roots": [str(root)]}},
     }

@@ -13,6 +13,7 @@ import logging
 import os
 
 import ragnart.scanner as scanner
+from conftest import copy_test_catalogue
 from ragnart.scanner import scan_nfs_roots
 from ragnart.state import StateDB
 
@@ -30,6 +31,7 @@ def _write(path, text: str = "") -> None:
 def _config(root) -> dict:
     """A config with one user root, the way ragnart.yaml lays it out."""
     return {
+        "sources": copy_test_catalogue(),
         "rag": {"scanner": {"include_extensions": list(INCLUDE)}},
         "users": {"tester@example.com": {"owner": OWNER, "nfs_roots": [str(root)]}},
     }

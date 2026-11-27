@@ -3,7 +3,7 @@ Tests for utils/rag_source_register.py: the dry-run writes nothing, the apply st
 of a secret that sits in a 0600 file, an existing or case-only-duplicate id is refused with no
 file left behind, and the secret never reaches stdout or stderr.
 
-The hub registry and ragnart.yaml are tmp files. The ingestion lock is replaced by a recorder, so
+The registry and ragnart.yaml are tmp files. The ingestion lock is replaced by a recorder, so
 a test can assert that the lock is taken on --apply and never on the dry-run.
 """
 
@@ -16,6 +16,9 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from conftest import write_test_config
+from ragnart.config import load_config
 import yaml
 
 from ragnart.cli import registry_db_path
@@ -36,19 +39,17 @@ def tool(monkeypatch):
 
 
 @pytest.fixture
-def env(tmp_path, tool, monkeypatch):
+def env(tmp_path, tool, monkeypatch, ragnart_config):
     """
-    A tmp ragnart.yaml pointing at a tmp db_base_path, and a recorder in place of the lock.
+    The fixture configuration, pointed at a tmp db_base_path, and a recorder in place of the lock.
 
-    Returns a dict with the config and the list of lock calls.
+    Returns a dict with the loaded configuration and the list of lock calls.
     """
-    cfg = {
+    write_test_config(ragnart_config, {
         "db_base_path": str(tmp_path / "db"),
         "rag": {"ingest_lock": str(tmp_path / "rag-ingest.lock")},
-    }
-    config_path = tmp_path / "ragnart.yaml"
-    config_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    monkeypatch.setattr(tool, "CONFIG_PATH", config_path)
+    })
+    cfg = load_config()
 
     lock_calls: list[str] = []
     monkeypatch.setattr(tool, "acquire_or_exit", lambda path: lock_calls.append(path))
@@ -302,8 +303,8 @@ def test_rotate_writes_the_new_secret_with_mode_0600(tool, env):
     assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
 
 
-def test_rotate_keeps_the_kind_connector_and_owner_of_a_hub_source(tool, env, capsys):
-    """Rotating works on a hub source (here the seeded nas row) and changes nothing but its hash."""
+def test_rotate_keeps_the_kind_connector_and_owner_of_a_registrar_source(tool, env, capsys):
+    """Rotating works on a registrar source (here the seeded nas row) and changes nothing but its hash."""
     secret_file = env["tmp"] / "secrets" / "nas"
     registry = _registry(env)
     try:
@@ -321,7 +322,7 @@ def test_rotate_keeps_the_kind_connector_and_owner_of_a_hub_source(tool, env, ca
         registry.close()
     assert (after["kind"], after["connector"], after["owner"]) == (before["kind"], before["connector"], before["owner"])
     assert after["secret_hash"] is not None
-    assert "rotated: id=nas kind=hub connector=filesystem owner=None" in capsys.readouterr().out
+    assert "rotated: id=nas kind=registrar connector=filesystem owner=None" in capsys.readouterr().out
 
 
 def test_rotate_matches_the_id_in_any_letter_case(tool, env):

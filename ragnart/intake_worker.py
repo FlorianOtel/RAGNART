@@ -1,8 +1,8 @@
 """
-Hub intake worker (v0.3 session B1): applies the requests that endpoint sources sent to the ingestion API.
+Registrar intake worker (v0.3 session B1): applies the requests that endpoint sources sent to the ingestion API.
 
 The ingestion API (ragnart/ingest_api.py) only records a request: one row in the intake table of the
-hub registry, with status 'received', and for bytes a spool file. This worker does the work later.
+registry, with status 'received', and for bytes a spool file. This worker does the work later.
 
 Run:
     python -m ragnart.intake_worker
@@ -45,10 +45,12 @@ from pathlib import Path
 from qdrant_client import QdrantClient
 from qdrant_client.models import FilterSelector
 
-from ragnart.cli import load_config, open_registry
-from ragnart.collection import DOCUMENTS_COLLECTION, ensure_collection, get_client
+from ragnart.cli import open_registry
+from ragnart.collection import alias_name, check_alias, get_client
+from ragnart.config import load_config
 from ragnart.ingest import ingest_content, item_filter
 from ragnart.lock import acquire_or_exit, lock_path_from_config
+from ragnart.schema import check_pipeline_model
 from ragnart.registry import RegistryDB
 from ragnart.schema import (
     FIELD_FILE_NAME,
@@ -76,7 +78,9 @@ CHANGEABLE_FIELDS = frozenset({FIELD_OWNER, FIELD_PROJECT_ID})
 # One kind of request each
 # ---------------------------------------------------------------------------
 
-async def _apply_upsert(row: dict, source: dict, rag_cfg: dict, qdrant_client: QdrantClient) -> dict:
+async def _apply_upsert(
+    row: dict, source: dict, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+) -> dict:
     """
     Ingest one upsert request. Returns the intake fields to record.
 
@@ -96,6 +100,7 @@ async def _apply_upsert(row: dict, source: dict, rag_cfg: dict, qdrant_client: Q
         owner=row["owner"] or source["owner"],
         rag_cfg=rag_cfg,
         qdrant_client=qdrant_client,
+        collection_name=collection_name,
         connector=source["connector"],
         tag=row["tag"] or "",
         project_id=row["project_id"] or GLOBAL_PROJECT_ID,
@@ -122,17 +127,17 @@ async def _apply_upsert(row: dict, source: dict, rag_cfg: dict, qdrant_client: Q
     return fields
 
 
-def _apply_delete(row: dict, source: dict, qdrant_client: QdrantClient) -> dict:
+def _apply_delete(row: dict, source: dict, qdrant_client: QdrantClient, collection_name: str) -> dict:
     """Delete the points of one item of this source. Points of other sources with the same key are not touched."""
     qdrant_client.delete(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         points_selector=FilterSelector(filter=item_filter(source["id"], row["key"])),
         wait=True,
     )
     return {"status": "completed"}
 
 
-def _apply_change_key(row: dict, source: dict, qdrant_client: QdrantClient) -> dict:
+def _apply_change_key(row: dict, source: dict, qdrant_client: QdrantClient, collection_name: str) -> dict:
     """
     Move one item to its new key by rewriting its points' key fields. The vectors are kept, so nothing
     is re-embedded and the point ids do not change.
@@ -146,14 +151,14 @@ def _apply_change_key(row: dict, source: dict, qdrant_client: QdrantClient) -> d
     if not new_key:
         raise ValueError("change_key request has no new_key")
     existing = qdrant_client.count(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         count_filter=item_filter(source["id"], new_key),
         exact=True,
     ).count
     if existing > 0:
         raise ValueError("target key already has points")
     qdrant_client.set_payload(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         payload={
             FIELD_SOURCE_PATH: new_key,
             FIELD_FILE_NAME: new_key.rsplit("/", 1)[-1],
@@ -164,7 +169,7 @@ def _apply_change_key(row: dict, source: dict, qdrant_client: QdrantClient) -> d
     return {"status": "completed"}
 
 
-def _apply_change_metadata(row: dict, source: dict, qdrant_client: QdrantClient) -> dict:
+def _apply_change_metadata(row: dict, source: dict, qdrant_client: QdrantClient, collection_name: str) -> dict:
     """Set the given metadata fields (owner, project_id; see CHANGEABLE_FIELDS) on the points of one item of this source."""
     metadata = row["metadata"] or {}
     if not metadata:
@@ -175,7 +180,7 @@ def _apply_change_metadata(row: dict, source: dict, qdrant_client: QdrantClient)
     if FIELD_OWNER in metadata and not isinstance(metadata[FIELD_OWNER], str):
         raise ValueError("owner must be a string")
     qdrant_client.set_payload(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         payload=metadata,
         points=item_filter(source["id"], row["key"]),
         wait=True,
@@ -197,13 +202,15 @@ def _outcome_text(fields: dict) -> str:
     return status
 
 
-async def _process_row(row: dict, registry: RegistryDB, rag_cfg: dict, qdrant_client: QdrantClient) -> str:
+async def _process_row(
+    row: dict, registry: RegistryDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+) -> str:
     """
     Apply one claimed request and record its outcome. Returns the outcome text for the log.
 
     A request whose source is not registered fails at once. A failure keeps the spool file, so the
     bytes can be inspected. A completed or ignored upload has its spool file removed, because the
-    intake row is then the only record the hub needs.
+    intake row is then the only record the registrar needs.
     """
     request_id = row["id"]
     source = registry.source_by_id(row["source_id"])
@@ -215,13 +222,13 @@ async def _process_row(row: dict, registry: RegistryDB, rag_cfg: dict, qdrant_cl
     kind = row["kind"]
     try:
         if kind == "upsert":
-            fields = await _apply_upsert(row, source, rag_cfg, qdrant_client)
+            fields = await _apply_upsert(row, source, rag_cfg, qdrant_client, collection_name)
         elif kind == "delete":
-            fields = _apply_delete(row, source, qdrant_client)
+            fields = _apply_delete(row, source, qdrant_client, collection_name)
         elif kind == "change_key":
-            fields = _apply_change_key(row, source, qdrant_client)
+            fields = _apply_change_key(row, source, qdrant_client, collection_name)
         elif kind == "change_metadata":
-            fields = _apply_change_metadata(row, source, qdrant_client)
+            fields = _apply_change_metadata(row, source, qdrant_client, collection_name)
         else:
             raise ValueError(f"unknown request kind {kind!r}")
     except Exception as exc:
@@ -248,7 +255,9 @@ async def _process_row(row: dict, registry: RegistryDB, rag_cfg: dict, qdrant_cl
     return outcome
 
 
-async def _drain_worker(registry: RegistryDB, rag_cfg: dict, qdrant_client: QdrantClient) -> int:
+async def _drain_worker(
+    registry: RegistryDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+) -> int:
     """
     One worker of the pool: claim and apply requests until next_intake() finds none. Returns its count.
 
@@ -259,7 +268,7 @@ async def _drain_worker(registry: RegistryDB, rag_cfg: dict, qdrant_client: Qdra
     """
     processed = 0
     while (row := registry.next_intake()) is not None:
-        await _process_row(row, registry, rag_cfg, qdrant_client)
+        await _process_row(row, registry, rag_cfg, qdrant_client, collection_name)
         processed += 1
     return processed
 
@@ -268,6 +277,7 @@ async def drain_intake(
     registry: RegistryDB,
     rag_cfg: dict,
     qdrant_client: QdrantClient,
+    collection_name: str,
     workers: int = DEFAULT_WORKERS,
 ) -> int:
     """
@@ -285,7 +295,7 @@ async def drain_intake(
         raise ValueError(f"the worker pool needs at least one worker, not {workers}")
     async with asyncio.TaskGroup() as group:
         tasks = [
-            group.create_task(_drain_worker(registry, rag_cfg, qdrant_client))
+            group.create_task(_drain_worker(registry, rag_cfg, qdrant_client, collection_name))
             for _ in range(workers)
         ]
     return sum(task.result() for task in tasks)
@@ -298,6 +308,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--workers", type=int, default=DEFAULT_WORKERS,
         help=f"how many requests are applied at once (default {DEFAULT_WORKERS}); requests for one item stay in order",
     )
+    # The configuration file. Without it, the RAGNART_CONFIG environment variable names it (see ragnart/config.py).
+    parser.add_argument("--config", metavar="PATH", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     # An argument list of None means "no flags". The command-line entry point passes sys.argv[1:]
     # explicitly, so a caller that imports main() (a test, say) never parses its own process arguments.
     return parser.parse_args([] if argv is None else argv)
@@ -311,14 +323,22 @@ def main(argv: list[str] | None = None) -> int:
     contention acquire_or_exit exits the process with EXIT_LOCK_HELD (75) and names the holder.
     """
     args = _parse_args(argv)
-    config = load_config()
+    config = load_config(args.config)
+    # Refuse a configuration naming another embedding pipeline, before anything is locked or written.
+    check_pipeline_model(config)
 
     # The returned fd is kept in a named variable so the lock stays for the whole process lifetime.
     _lock_fd = acquire_or_exit(lock_path_from_config(config))  # noqa: F841
 
     rag_cfg = config["rag"]
+    registrar_name = config["registrar"]["name"]
+    # The alias every write goes through: <registrar>--documents, pointing at rag.qdrant_collection.
+    collection_name = alias_name(registrar_name)
     registry = open_registry(config)
     try:
+        # Refuse a registry that belongs to another registrar; the first writer stores this name.
+        registry.check_or_set_identity(registrar_name)
+
         # Crash recovery. A run that died mid-request left its row 'processing', and no later run would
         # claim it again. The lock is held, so no other worker is running and every such row is an orphan.
         reset_count = registry.reset_processing_intake()
@@ -327,8 +347,11 @@ def main(argv: list[str] | None = None) -> int:
                            reset_count)
 
         qdrant_client = get_client(rag_cfg["qdrant_url"])
-        ensure_collection(qdrant_client)
-        processed = asyncio.run(drain_intake(registry, rag_cfg, qdrant_client, workers=args.workers))
+        # Refuse a reachable Qdrant that lacks this registrar's alias. Nothing creates it here.
+        check_alias(qdrant_client, collection_name, rag_cfg["qdrant_collection"])
+        processed = asyncio.run(
+            drain_intake(registry, rag_cfg, qdrant_client, collection_name, workers=args.workers)
+        )
     finally:
         registry.close()
 

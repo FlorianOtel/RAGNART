@@ -2,8 +2,8 @@
 title: "RAGNART — Implementation plan"
 created_at: 2026-11-13--08-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: §3 intake cadence; §6 v0.4a items 2, 3, 4 and 12 as built; the "Reduced in v0.4a" rows for commit locking and the marker removal; the risks and the definition-of-done wording a live result contradicted; §9 row done, 2 of 2); Claude Code (Claude Opus 5.5, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant: §3 baseline); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: v0.4 in three parts; new §6 v0.4b Hubs, sessions S1 to S6; v0.4b renamed v0.4c; §1, §2, §8, §9 updated); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry)
-updated_at: 2026-11-27--10-51
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: §3 intake cadence; §6 v0.4a items 2, 3, 4 and 12 as built; the "Reduced in v0.4a" rows for commit locking and the marker removal; the risks and the definition-of-done wording a live result contradicted; §9 row done, 2 of 2); Claude Code (Claude Opus 5.5, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant: §3 baseline); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: v0.4 in three parts; new §6 v0.4b Hubs, sessions S1 to S6; v0.4b renamed v0.4c; §1, §2, §8, §9 updated); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: work items, migrations and rollback as built, the definition of done and risks, identifiers and files renamed, status row; alias points at documents_new, DoD alias bullet)
+updated_at: 2026-11-27--16-58
 context: >
   Versioned, staged implementation plan for RAGNART, a self-hosted RAG
   retrieval service, built out into a nested, three-tier (Archive / Runtime /
@@ -166,10 +166,10 @@ repository and the live services; operational detail is in
    `uid`/`gid`/`mode`; those values may be recorded as hints only and are never
    consulted by `authorize()`.
 7. **Data root and snapshots.** All persistent data lives under
-   `/mnt/nfs/__Backups/RAGNART--databases/` (`sqlite/rag_state.db`, `sqlite/hub_registry.db`, `logs/`,
+   `/mnt/nfs/__Backups/RAGNART--databases/` (`sqlite/rag_state.db`, `sqlite/registry.db`, `logs/`,
    `qdrant-snapshots/documents/`, `rag-ingest.lock` and `rag-nas-ingest.lock`) and `spool/` (uploaded bytes from endpoint sources, held until their items are ingested; not part of the restore triple). One restore triple
-   (`documents_new-*.snapshot`, plus `rag_state-*.db` and `hub_registry-*.db`; about 3.0 GiB on
-   2026-11-18: 2.8 GiB Qdrant snapshot, 246 MiB `rag_state.db` and 44 KiB `hub_registry.db`) is taken per
+   (`documents_new-*.snapshot`, plus `rag_state-*.db` and `registry-*.db`; about 3.0 GiB on
+   2026-11-18: 2.8 GiB Qdrant snapshot, 246 MiB `rag_state.db` and 44 KiB `registry.db`) is taken per
    day at the end of an ingestion run by `scripts/sqlite-qdrant-snapshot.sh`, which holds both locks;
    7 triples are kept (`docs/RAG-strategy.md` §9.1).
 8. **Services and hosts.** Qdrant on Server 1 (192.168.1.93:6333).
@@ -458,8 +458,7 @@ None of items 1–6 changes Qdrant data or the schema.
   `claude-session://<session-uuid>/agent-<id>`, with the parent session's `project_id` (design §4.2).
   Delivered by v0.2 session B, including workflow-depth subagent transcripts and exclusion of
   workflow orchestration journals.
-- Write a backfill script modelled on `utils/rag_sparse_migrate.py`, but
-  doing `set_payload` by `source_path` filter on the live
+- Write a backfill script that does `set_payload` by `source_path` filter on the live
   `documents` alias — no new collection, no alias swap. Dry-run first;
   resumable (checkpoint by last `source_path` processed); batched. It must
   derive `project_id` and the new metadata the same way the extended scanner
@@ -525,7 +524,7 @@ None of items 1–6 changes Qdrant data or the schema.
     Rationale: the same divergence, with a known cause.
 - Nightly online backup of `opencode.db` to
   `RAGNART--databases/opencode-backups/<hostname>-<ip>/`, installed by
-  `scripts/install-units.sh` (design §10.5). Delivered by v0.2 session A.
+  the units installer of the registrar's private instance repository (design §10.5). Delivered by v0.2 session A.
 
 **Data migration & rollback.**
 1. Snapshot pair first: Qdrant snapshot of `documents_new` plus a
@@ -722,9 +721,9 @@ v0.3 session B1 unless it is marked otherwise.
   `owner` and `project_id` corrected. The Mac runner reconciles the same way.
 - A source re-submits its items whose chunks carry an older pipeline version in the registrar's listing, at most 200 per NAS
   run (`rag.nas_ingest.resubmit_batch_size`), and the Mac runner does the same (design §4.1).
-- A source rebuilds a lost state database from the registrar's listing of its items: `utils/rag_sync_nfs.py --rebuild-from-hub`
+- A source rebuilds a lost state database from the registrar's listing of its items: `utils/rag_sync_nfs.py --rebuild-from-registrar`
   (refused unless `rag_state.db` has no rows; `--state-db <path>` redirects it to a scratch file) and the Mac runner's
-  `--rebuild-from-hub` (design §2.3, §10.3).
+  `--rebuild-from-registrar` (design §2.3, §10.3).
 - The purge tools `utils/rag_purge_corrupt.py` and `utils/rag_purge_rescan.py` are read-only reports; `utils/rag_source_remove.py`
   takes `--allow-projects-source`; the snapshot takes both locks.
 - Deferred: the source-side size pre-check (design §5.2). The door refuses an oversized text-like upload with 413, and
@@ -793,7 +792,7 @@ source is the only protection of the write path.
 
 **Decisions taken at kickoff.** The ids of the three existing sources are `nas`, `claude-linux-shared-nfs`
 and `opencode-k11` (§8 item 16). "One turn, one place" is built in v0.4, not here: it changes the chunks of
-forked sessions, so it changes bench results. The registry is `sqlite/hub_registry.db` in the data
+forked sessions, so it changes bench results. The registry is `sqlite/registry.db` in the data
 root, with its own schema version (§8 item 17). The registry's tables are reshaped as §8 item 19 states.
 
 **Estimated sessions.** 3 (A, B1, B2).
@@ -1102,19 +1101,22 @@ hygiene (§2.4.2, D52).
 
 **Work items, session S1: foundations, no change in search results on home.**
 Configuration, identity and the source catalogue.
-1. Configuration selected by an environment variable or by `--config`, with no
-   fallback to Server 2's values, and a missing required key stops the registrar
-   (D49, §2.4.1). The fallbacks to one host's values are removed: `cli.py:66-67`,
-   `service.py:45`, `embeddings.py:22`, `ingest.py:719`, `search.py:222`, the
-   copies in `utils/`, and the hard-coded `/mnt/nfs`, the Linux venv and `.93`
-   in the scripts (`sqlite-qdrant-snapshot.sh:56`).
-2. The configuration path is no longer fixed to `<repo>/ragnart.yaml`
-   (`cli.py:63`, `service.py:42`, `lock.py:61,65`, and the `utils/` tools).
-3. The Qdrant collection name is configured. `collection.py:36`
-   (`DOCUMENTS_COLLECTION = "documents"`) becomes the home value. The registrar reads
-   and writes its index through the alias `<registrar>--documents`;
-   `collection.py:124-129` already treats an alias as an existing collection
-   (§2.4.1, D49).
+1. Configuration selected by `RAGNART_CONFIG` or by `--config`, with no default path
+   and no fallback to Server 2's values. Every command and service requires one of
+   them, except `ragnart where`. A missing required key stops the registrar, and the
+   refusal names the key (D49, §2.4.1). The fallbacks to one host's values are removed
+   from the code, from the copies in `utils/` and from the scripts. The scripts take
+   every path, host and venv from the configuration (read through
+   `python -m ragnart.config get`) and from `RAGNART_PYTHON`.
+2. The configuration file is not in the public repository. It lives in the registrar's
+   own private instance repository (D60), and every entry point reads it from
+   `RAGNART_CONFIG` or `--config`.
+3. The Qdrant collection name is configured; the home registrar's value is `documents_new` (the legacy alias `documents` also points at it).
+   The registrar reads and writes its index through the alias `<registrar>--documents`.
+   The alias is created only by the explicit one-time setup tool
+   `utils/rag_registrar_setup.py`, which also writes the `meta` rows, and every start
+   refuses a missing or wrong alias (§2.4.1, D49). An unreachable Qdrant is tolerated
+   and answers 503.
 4. Registrar identity: `registrar.name` in the configuration is written once into a `meta`
    table of the state database (a numbered migration after version 5,
    `state.py`) and of the registry (after version 4, `registry.py`), and is
@@ -1138,33 +1140,22 @@ Configuration, identity and the source catalogue.
 8. The tests that read the live `ragnart.yaml` use fixtures instead:
    `test_sync_nfs_run.py:129,170,172`, `test_sync_lock.py` (through
    `utils/rag_sync_nfs.py:564`) and `test_ragignore_example.py:44,473` (D49).
-9. macOS portability of the code: the lock's ancestor check
-   (`lock.py:244-314`) finds the parent process without `/proc`; the comment at
-   `:294` calls that Linux-only; the shell scripts take their paths as
-   parameters, and the GNU `stat -c` is replaced (`sqlite-qdrant-snapshot.sh:56`).
-10. Rename the built code identifiers from hub to registrar (D48), and the docs'
-   literal identifiers in the same change:
-   - `HubClient` (`ragnart/endpoint_client.py`) → `RegistrarClient`, with `HubError`
-     and `HUB_ERRORS` beside it;
-   - `build_hub_client` (`ragnart/cli.py`) → `build_registrar_client`;
-   - the config key `hub_url` → `registrar_url`: `rag.nas_ingest.hub_url` in
-     `ragnart.yaml`, and the top-level key of the endpoint's `~/.ragnart/endpoint.yaml`
-     (`ragnart/endpoint.py`, `_TOP_LEVEL_KEYS`);
-   - the database file `hub_registry.db` → `registry.db` (`sqlite/` in the data root,
-     and its snapshot copies `hub_registry-<ts>.db` → `registry-<ts>.db` in
-     `sqlite-qdrant-snapshot.sh`), renamed inside S1's maintenance window on home;
-   - every other name that `grep -rn -i "hub" ragnart/ utils/ scripts/ tests/` finds:
-     among them `hub_startup_failures`, `hub_config`, `EXIT_HUB_UNAVAILABLE`,
-     `rebuild_from_hub` with the flag `--rebuild-from-hub` of `utils/rag_sync_nfs.py`,
-     the source kind value `'hub'` of the registry's `sources` table, renamed
-     `'registrar'` by a numbered registry migration that rebuilds the table (SQLite
-     cannot change the `CHECK (kind IN ('hub', 'endpoint'))` constraint in place;
-     `ragnart/registry.py:119-123`), the module docstrings, the log
-     and exit messages, the CLI help text, and the test names and fakes (`FakeHub`).
-   No alias is kept for an old name: an old key, flag or file name fails early and
-   loudly. The MBP endpoint's `endpoint.yaml` key is renamed in the same window as
-   the code it runs; until then the endpoint refuses its configuration with a
-   clear message.
+9. macOS portability of the code: the lock's ancestor check (`lock.py`) reads the
+   parent process from `/proc` where it exists (Linux) and asks `ps` where it does not
+   (macOS). The shell scripts take their paths from `RAGNART_CONFIG` and
+   `RAGNART_PYTHON`, and the GNU `stat -c` is replaced (`sqlite-qdrant-snapshot.sh`).
+10. Identifiers, config keys and file names use the registrar naming (D48):
+   `RegistrarClient` and `RegistrarError` in `ragnart/endpoint_client.py`;
+   `build_registrar_client` in `ragnart/cli.py`; the config key `registrar_url`
+   (`rag.nas_ingest.registrar_url` in the registrar's `ragnart.yaml`, and the top-level
+   key of the endpoint's `~/.ragnart/endpoint.yaml`, `ragnart/endpoint.py`); the
+   registry file `sqlite/registry.db` in the data root and its snapshot copies
+   `registry-<ts>.db`; `--rebuild-from-registrar` of `utils/rag_sync_nfs.py`; and the
+   source kind `'registrar'` in the registry's `sources` table, set by a numbered
+   registry migration that rebuilds the table (SQLite cannot change a `CHECK`
+   constraint in place; `ragnart/registry.py`). No alias is kept for an old name: an
+   old key, flag or file name fails early and loudly, and a start refuses when only
+   the old registry file exists.
 
 **Work items, session S2: the aws registrar brought up.** A fully local registrar on the
 AWS-MBA, with the admission policy in shared code (§2.4.1, §2.4.2, §2.4.5).
@@ -1175,7 +1166,8 @@ AWS-MBA, with the admission policy in shared code (§2.4.1, §2.4.2, §2.4.5).
    127.0.0.1; a dedicated venv with the registrar extra; fastembed's Qdrant/bm25
    models and docling's models, then `HF_HUB_OFFLINE=1`; launchd agents for the
    services. The aws registrar's model digest is checked against the home registrar's at
-   bring-up (D50).
+   bring-up (D50). The aws registrar's configuration likewise lives in its own private
+   instance repository (D60).
 2. Every listener is bound to 127.0.0.1 only. The llama-server, Qdrant and
    Ollama listeners are checked with `lsof` (§2.4.1).
 3. The sources `aws-redux` (filesystem, `/Users/fotel/_AWS-redux`) and
@@ -1246,7 +1238,7 @@ aws registrar reaches v0.4a parity here (§2.4.4, D59).
    `ragnart where` reports the notebook and its index registrar. A notebook outside
    every crawl root is not visited by any crawl, and is removed only by the
    explicit `ragnart rm` of v0.4c (§2.4.4).
-4. The HubClient is chosen by the index registrar, not by the `nas` secret
+4. The RegistrarClient is chosen by the index registrar, not by the `nas` secret
    (`cli.py:385-389`, with the lookup at `cli.py:368-390` and `606-663`; D51).
 5. `add` copies a file only when its real path is one that the notebook's index
    registrar may hold under its admission policy (D28, §2.4.2). Material of another registrar
@@ -1282,15 +1274,17 @@ Live-tested on `aws` first (§2.4.5, §13.3, D50).
 **Data migration & rollback.** Metadata only where the home registrar is concerned,
 and nothing is re-embedded.
 - S1: numbered migrations add a `meta` table to the state database and to the
-  registry, and the Qdrant alias `home--documents` points at the existing
-  collection `documents`. No `set_payload`, no point rewrite and no re-embedding
-  (A2). The identifier rename of work item 10 renames the file
-  `sqlite/hub_registry.db` to `sqlite/registry.db`, after a WAL checkpoint with the
-  services stopped, and the config key `hub_url` to `registrar_url` in the home
-  `ragnart.yaml` and in the MBP endpoint's `~/.ragnart/endpoint.yaml`. Rollback:
-  `git revert` of the S1 change and restart, with `registry.db` renamed back to
-  `hub_registry.db` and the keys back to `hub_url`; the home registrar also restores
-  the pre-migration snapshot triple (§4).
+  registry, and rename the registry's source kind. The Qdrant alias `home--documents`
+  is created by the setup tool, not by a start, and points at the existing
+  collection `documents_new` (the legacy alias `documents` also points at it and stays
+  for the pre-S1 code). No `set_payload`, no point rewrite and no re-embedding
+  (A2). The file rename and the config key rename of work item 10 are made in S1's
+  maintenance window: the registry file becomes `sqlite/registry.db` after a WAL
+  checkpoint with the services stopped, and the config key is `registrar_url` in the
+  home `ragnart.yaml`. The units come from the registrar's private instance
+  repository (D60). Rollback: `git revert` of the S1 change and restart, with the
+  registry file and the config key restored to the names the previous code reads;
+  the home registrar also restores the pre-migration snapshot triple (§4).
 - S2: none on home. The aws databases are created fresh by the migrations on
   first start, and nothing is copied from home. Rollback: stop the launchd
   agents and `git revert`; the aws registrar holds no earlier state to restore.
@@ -1314,11 +1308,10 @@ and nothing is re-embedded.
   - No test reads the live `ragnart.yaml`.
   - The 14 bench queries of §4, tie-aware, are unchanged on home.
   - The home registrar has its `meta` row and the alias `home--documents`.
-  - A registrar whose `registrar.name` or embedding model does not match its store refuses
-    to start.
+  - A registrar whose `registrar.name` or embedding model does not match its store, or whose
+    alias `<registrar>--documents` is missing or points elsewhere, refuses to start.
   - `grep -rn -i "\bhub" ragnart/ utils/ scripts/ tests/` returns only intended hits.
   - The home registrar starts with `sqlite/registry.db`.
-  - The MBP endpoint runs with `registrar_url` in its `endpoint.yaml`.
 - S2:
   - `lsof -iTCP -sTCP:LISTEN` shows only 127.0.0.1 for every aws listener.
   - The two-process lock test passes on APFS.
@@ -1357,8 +1350,9 @@ and nothing is re-embedded.
   switched in the window gets 401.
 - S4 is the parity checkpoint: `aws` reaches v0.4a parity there.
 - The live checkout is the production code, since its services run from it.
-  Work happens in a worktree, and reaches home only by a merge into the live
-  checkout inside a maintenance window.
+  Work happens in a separate clone, and reaches home only by a fast-forward of the
+  live checkout inside a maintenance window. The live checkout runs the `raws` branch
+  for v0.4b, fast-forwarded at each window, and is merged into `main` at parity (S6).
 
 **Decisions to confirm at kickoff.**
 - S4: the registry's `projects` row for a notebook outside every crawl root (today `home_source_id`, design §4.8 "Tables"): record the index registrar and the registering client instead, or keep `home_source_id` empty.
@@ -1664,7 +1658,7 @@ is scoped by source.
   `docs/RAG-strategy.md` §1.3).
 - Snapshots: `scripts/sqlite-qdrant-snapshot.sh`, run by the ingestion
   wrapper once per day, writes `documents_new-*.snapshot`, `rag_state-*.db` and
-  `hub_registry-*.db` files with the same timestamp to
+  `registry-*.db` files with the same timestamp to
   `qdrant-snapshots/documents/`; 7 triples are kept. Qdrant's own
   `snapshots_path` is Server 1's local NVMe and holds a snapshot only while it
   is being downloaded. Policy and triple consistency: `docs/RAG-strategy.md`
@@ -1673,30 +1667,31 @@ is scoped by source.
 - NAS ingestion side on Server 2: `ragnart-ingest.timer` (01:00, 07:00, 13:00, 19:00) starts `ragnart-ingest.service`, which runs
   `scripts/ragnart-ingest-run.sh` under the NAS-ingestion lock (`rag.nas_ingest.lock`, `rag-nas-ingest.lock` in the data root):
   `utils/rag_sync_nfs.py` (poll, scan, plan, reconcile, submit), the WAL checkpoints of `rag_state.db` and
-  `hub_registry.db`, and the daily snapshot. The sync submits to `http://127.0.0.1:8101` with the secret of each source
+  `registry.db`, and the daily snapshot. The sync submits to `http://127.0.0.1:8101` with the secret of each source
   from `rag.nas_ingest.secrets`; the plaintext secrets are in `/home/florian/.ragnart/secrets/<source-id>` (directory 0700,
   files 0600). The service exits 75 when the lock is held, and systemd counts that as success. The sync exits 1 when a
   guard refuses a deletion, which marks the unit failed. `--dry-run` reads the live registrar and sends nothing. The intake
   worker drains the requests, so a change appears in search after the next intake run (every minute).
-- Rebuild of a lost `rag_state.db`: `python utils/rag_sync_nfs.py --rebuild-from-hub` (add `--state-db <path>` to write a
+- Rebuild of a lost `rag_state.db`: `python utils/rag_sync_nfs.py --rebuild-from-registrar` (add `--state-db <path>` to write a
   scratch file). It reads the registrar's listings, hashes each NAS file and re-renders each Claude Code session.
 - Registrar services on Server 2: `ragnart-ingest-api.service` (`uvicorn ragnart.ingest_api:app`, port 8101) and
   `ragnart-intake.timer`, which starts `ragnart-intake.service` (`python -m ragnart.intake_worker`) every 10
   minutes, with three workers. The intake service exits 75 when the index lock is held, and systemd counts that as success.
-  `scripts/install-units.sh` copies the three registrar units and enables none of them.
+  The registrar's units are installed from its private instance repository (D60), whose installer copies the three
+  registrar units and enables none of them.
 - Endpoint host, the operator's Mac (192.168.1.3): the package is installed into `~/.python-3.12` with
   `pip install --no-deps` from a wheel, and does not run from the NFS checkout. Its files are
   `~/.ragnart/endpoint.yaml`, the state database `~/.ragnart/state.db` and the logs in `~/.ragnart/logs/`. A
   vanished item is deleted once it has been missing for `grace_hours` (24 by default). macOS charges Local
   Network access to the app that connects, so the runner is started through a small launcher app. On the Mac,
-  `scripts/macos/ragnart-ingest-app/build.sh` builds `~/Applications/RAGNART Ingest.app` (`--replace` rebuilds
+  `example/source/ragnart-ingest-app/build.sh` builds `~/Applications/RAGNART Ingest.app` (`--replace` rebuilds
   it); the first network use shows a "RAGNART Ingest" prompt, which the operator approves at the Mac, and a
   rebuild with a new signature may ask again. The LaunchAgent `com.ragnart.ingest`
-  (`scripts/macos/com.ragnart.ingest.plist`, copied to `~/Library/LaunchAgents/` and bootstrapped) runs the app's
+  (`example/source/com.ragnart.ingest.plist`, copied to `~/Library/LaunchAgents/` and bootstrapped) runs the app's
   `ragnart-ingest run --config ~/.ragnart/endpoint.yaml`, which runs `python -m ragnart.endpoint run`, every 6
   hours (`StartInterval` 21600), and does not run at load. Each request carries `User-Agent: <agent>/<version>
   (source <id>)`, with agent `ragnart-endpoint` (the Mac) or `ragnart-nas-ingest` (the NAS run); the ingestion API
-  logs one line per accepted write with it. A run that cannot reach the registrar logs one line ("hub unreachable"),
+  logs one line per accepted write with it. A run that cannot reach the registrar logs one line,
   without a traceback.
 - Journal identifiers of the units on Server 2 equal the unit names without `.service`
   (`SyslogIdentifier`): `ragnart-search`, `ragnart-ingest-api`, `ragnart-intake`, `ragnart-ingest`,
@@ -1792,7 +1787,7 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
   no completed row has a NULL `chunk_count`.
 - **Rebuilding `rag_state.db` from the registrar is slow and large.** On Server 2 it takes about 10 minutes and about 8 GB
   of memory, because it hashes every NAS file. It is a recovery path, not a routine one.
-- **The ingestion API writes `hub_registry.db` without a lock.** The restore triple is therefore weaker for the registry
+- **The ingestion API writes `registry.db` without a lock.** The restore triple is therefore weaker for the registry
   than for `rag_state.db` and Qdrant (design §10.3).
 - **Content hashes of NAS Claude Code sessions.** The registrar stores the md5 of what it received. Existing NAS
   Claude Code points keep the md5 of the `.jsonl` file as `content_hash` until their session is submitted again; a
@@ -1836,7 +1831,7 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
 | 14 | OpenCode backup copies kept | 7 | settled |
 | 15 | Scheduled sync scope | all configured roots in one run | settled |
 | 16 | Source ids: the three registrar sources (NAS files, Claude Code sessions, OpenCode sessions) and the endpoint sources of session B1 | `nas`, `claude-linux-shared-nfs`, `opencode-k11`; endpoint sources `MBP` (filesystem) and `claude-MBP` (Claude Code), both on the operator's Mac. A source id names a store. Pattern `[A-Za-z0-9][A-Za-z0-9-]*`: letters, digits and hyphens, no `_` and no `:`. Case is kept for storage and display; every comparison ignores case, so `MBP` and `mbp` are one source. Reserved, never source ids (compared without regard to case): `tag`, `name`, `all`, `project`, `web`, `none`, `global` | settled |
-| 17 | Registry: file name and place | `sqlite/hub_registry.db` in the data root, with its own schema version | settled |
+| 17 | Registry: file name and place | `sqlite/registry.db` in the data root, with its own schema version | settled |
 | 18 | Whether access is scoped by source | open; part of the tenancy design | v0.6 kickoff |
 | 19 | The ragnart project tables when they move to the registry: rename `project_links` for references to ragnart projects and sessions, drop `source_links` and the `parent` and `mode` columns of `projects` | settled: `project_links` becomes `project_references` (`project_id`, `kind` `session` or `project`, `target_id`, `working`); `source_links` dropped; `parent`, `mode` and `inherit_access` dropped; `home_source_id` added to `projects`; `project_tags` and `grants` unchanged; the name-uniqueness index deferred to v0.4 | settled |
 | 20 | Mechanism of an embedding model change: a second vector or a second collection, and the switch between them | open; needed only when a second embedding model is chosen | when needed |
@@ -1852,7 +1847,7 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
 | v0.2 Nested | done | 5 | `c41c08c` (items 0-4), `b88d4a4` (item 5), `c4e5616` (session A), `8a0f6b3` (session B), `64472db` (session C phase 1), `c7c4999` (session C phase 2), `49e03de` (session C phase 3) |
 | v0.3 Sources | done | 3 of 3 (A, B1, B2) | `969d741`, `ebfa3de` (session A); `d68634d` (session B1); `4e2d9df` (session B2) |
 | v0.4a Project mode: the notebook loop | done | 2 of 2 (session 1: items 1, 9; session 2: items 2–8, 10–12) | `27f4184` (session 1); `7520fee` (session 2) |
-| v0.4b Registrars | planned | — | — |
+| v0.4b Registrars | in progress, 1 of 6 | 1 of 6 (S1) | — |
 | v0.4c Project mode: the rest | planned; starts after the checkpoint of §6 v0.4, which sits between v0.4a and v0.4c | — | — |
 | v0.5 Kotaemon | planned | — | — |
 | v0.6 Tenancy & authentication | planned | — | — |

@@ -32,7 +32,7 @@ FIELD_INGESTED_AT = "ingested_at"   # time this point was ingested (datetime-ind
 FIELD_CONTENT_HASH = "content_hash" # MD5 of the source content; change/duplicate detection, not security
 SPARSE_VECTOR_NAME = "sparse_text"   # named sparse vector space in the Qdrant collection
 
-FIELD_SOURCE_ID = "source_id"               # the source (store) the point came from; see SOURCE_ID_* below
+FIELD_SOURCE_ID = "source_id"               # the source (store) the point came from; its id is named by the catalogue (ragnart/catalogue.py)
 FIELD_PIPELINE_VERSION = "pipeline_version" # version of the ingestion pipeline that produced the point
 FIELD_LABEL = "label"                       # a managed file's reference label, e.g. "Resource-3" (design §14 D47)
 
@@ -45,11 +45,18 @@ GLOBAL_PROJECT_ID = "global"
 # Source ids (v0.3). A source id names a store, not a connector type: one per
 # configured source. Reserved words (tag, name, all, project, web, none, global)
 # can never be source ids; that rule is enforced when a source is registered.
+#
+# Which sources a registrar has, and which connector and project support each one has, is read from
+# the `sources` catalogue of its ragnart.yaml (ragnart/catalogue.py). Production code takes source ids
+# from that catalogue and never from these constants.
+#
+# These SOURCE_ID_* constants are labels only. They are the home registrar's ids, used by the
+# historical registry migrations (ragnart/registry.py, which must not change) and by the tests.
 # ---------------------------------------------------------------------------
 
-SOURCE_ID_NAS = "nas"                                       # filesystem connector: the NAS crawl roots
-SOURCE_ID_CLAUDE_LINUX_SHARED_NFS = "claude-linux-shared-nfs"  # Claude Code transcripts under the NFS-shared ~/.claude/projects
-SOURCE_ID_OPENCODE_K11 = "opencode-k11"                     # OpenCode server on K11 (Server 2)
+SOURCE_ID_NAS = "nas"                                       # label: the home filesystem source
+SOURCE_ID_CLAUDE_LINUX_SHARED_NFS = "claude-linux-shared-nfs"  # label: the home claude_code source
+SOURCE_ID_OPENCODE_K11 = "opencode-k11"                     # label: the home opencode source
 
 # The shape of a source id: letters and digits, with hyphens allowed after the first
 # character. No ':' (it separates the source from the path in a scope term), no '_', no spaces.
@@ -101,7 +108,7 @@ def project_name_is_valid(name: str) -> bool:
     True when name may name a project: it contains neither '/' nor ':'.
 
     Only these two characters are refused. Case, spaces and other characters are kept as the
-    operator typed them. Uniqueness of the name is a separate check, made by the hub registry
+    operator typed them. Uniqueness of the name is a separate check, made by the registry
     (ragnart/registry.py), not here.
 
     Args:
@@ -112,17 +119,36 @@ def project_name_is_valid(name: str) -> bool:
     """
     return "/" not in name and ":" not in name
 
-# The sources whose ingestion side has ragnart-project support built: marker
-# discovery, publishing and attachment (design §4.5). It is not a property or a
-# rule of a source: endpoint project support is v0.4, and this set grows then.
-# Where a project may live is decided by D21 (one home), not by this set.
-# scope.py reads this set instead of importing ragnart.connectors, because that module pulls in the
-# ingestion code (docling), which the search service must never load.
-# tests/test_connectors.py keeps this set in step with the connector table.
-SOURCES_WITH_PROJECT_SUPPORT = frozenset({SOURCE_ID_NAS})
-
 # The pipeline version every point and queue row carries from v0.3 on.
 PIPELINE_VERSION_P1 = "p1"
+
+# The embedding model each pipeline version was built with. A pipeline is a functionality fact
+# (design D50), so the model it needs is declared here, in code, and not left to a configuration.
+# A configuration may name only this model for a pipeline; any other model is refused at start.
+# A model's location (which URL serves it) is a deployment fact and stays in the configuration.
+PIPELINE_MODELS: dict[str, str] = {
+    PIPELINE_VERSION_P1: "bge-m3",
+}
+
+
+class PipelineModelError(RuntimeError):
+    """The configuration names an embedding model that the pipeline it runs was not built with."""
+
+
+def check_pipeline_model(config: dict) -> None:
+    """
+    Refuse a configuration whose embedding model differs from the model of PIPELINE_VERSION_P1.
+
+    Reads rag.embedding_model from the loaded configuration. Raises PipelineModelError naming
+    both models, so the operator can see which setting to correct.
+    """
+    expected = PIPELINE_MODELS[PIPELINE_VERSION_P1]
+    configured = config["rag"]["embedding_model"]
+    if configured != expected:
+        raise PipelineModelError(
+            f"pipeline {PIPELINE_VERSION_P1} is built with embedding model {expected!r}, "
+            f"but the configuration names {configured!r} (rag.embedding_model)"
+        )
 
 # The most items one run sends again because their pipeline version is older (rule (c) of the NAS
 # reconcile, ragnart/sync_reconcile.py, and the same rule of the Mac runner, ragnart/endpoint.py). A version
@@ -144,45 +170,17 @@ def pipeline_version_is_older(version: str | None, current: str) -> bool:
     """
     if version is None:
         return True
-    hub_match = _PIPELINE_VERSION_PATTERN.fullmatch(version)
+    registrar_match = _PIPELINE_VERSION_PATTERN.fullmatch(version)
     current_match = _PIPELINE_VERSION_PATTERN.fullmatch(current)
-    if hub_match is None or current_match is None:
+    if registrar_match is None or current_match is None:
         return False
-    return int(hub_match.group(1)) < int(current_match.group(1))
+    return int(registrar_match.group(1)) < int(current_match.group(1))
 
-# Key prefixes that name a non-filesystem source. A key with neither prefix is a
-# filesystem path, and belongs to the NAS source. OPENCODE_KEY_PREFIX is public because the
-# ingestion API checks the keys that an opencode source submits (ragnart/ingest_api.py).
-_CLAUDE_KEY_PREFIX = "claude-session://"
+# Key prefixes of the non-filesystem sources. The key-to-source rule itself is in ragnart/catalogue.py
+# source_id_for_key(); a key with neither prefix is a filesystem path. OPENCODE_KEY_PREFIX is public because
+# the ingestion API checks the keys that an opencode source submits (ragnart/ingest_api.py).
+CLAUDE_KEY_PREFIX = "claude-session://"
 OPENCODE_KEY_PREFIX = "opencode://"
-
-
-def source_id_for_key(key: str) -> str:
-    """
-    Return the source id of a HUB item from its queue key.
-
-    This is the only place the key-prefix rule is written. A key starting with
-    'claude-session://' belongs to the Claude Code source, one starting with
-    'opencode://' to the OpenCode source, and any other key is a NAS path.
-
-    It is for hub items only: the hub's own sources, whose keys are full paths or session
-    prefixes and whose queue rows live in rag_state.db. An endpoint item's source_id comes
-    from the authenticated request (the source the presented secret belongs to), never from
-    its key. Endpoint keys, such as a path on a laptop, would map to 'nas' here and must not
-    be passed in.
-
-    Args:
-        key: The ingestion-queue key (file_path column): a NAS path, a
-             claude-session:// key or an opencode:// key.
-
-    Returns:
-        One of the SOURCE_ID_* constants.
-    """
-    if key.startswith(_CLAUDE_KEY_PREFIX):
-        return SOURCE_ID_CLAUDE_LINUX_SHARED_NFS
-    if key.startswith(OPENCODE_KEY_PREFIX):
-        return SOURCE_ID_OPENCODE_K11
-    return SOURCE_ID_NAS
 
 
 # ---------------------------------------------------------------------------

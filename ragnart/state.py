@@ -20,6 +20,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import identity
+from .identity import META_TABLE_SQL
 from .schema import GLOBAL_PROJECT_ID
 
 logger = logging.getLogger(__name__)
@@ -132,17 +134,22 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         "ALTER TABLE ingestion_queue ADD COLUMN source_id TEXT",
     ]),
     # Version 4 = the ragnart project tables (projects, project_tags, project_links,
-    # source_links, grants) were moved to the hub registry and dropped from rag_state.db.
+    # source_links, grants) were moved to the registry and dropped from rag_state.db.
     # The drop is NOT done here: a migration runs automatically on open, and the drop must
     # follow a verified copy. It is done by utils/rag_registry_migrate.py --apply
     # --drop-legacy-tables, which also sets user_version 4. This entry carries no statements;
     # it is the reserved slot for that drop.
     (4, []),
-    # Version 5 (session B2): the hub request a row is waiting on. A row in 'processing' has
+    # Version 5 (session B2): the registrar request a row is waiting on. A row in 'processing' has
     # been submitted to the ingestion API, and request_id names that request. The status poll
-    # (ragnart/sync_poll.py) asks the hub about it. NULL for every row that has no request.
+    # (ragnart/sync_poll.py) asks the registrar about it. NULL for every row that has no request.
     (5, [
         "ALTER TABLE ingestion_queue ADD COLUMN request_id TEXT",
+    ]),
+    # Version 6 (session S1): the meta table, which holds the registrar's name (ragnart/identity.py).
+    # The name is written by the first writable open and checked on every start after that.
+    (6, [
+        META_TABLE_SQL,
     ]),
 ]
 
@@ -199,6 +206,26 @@ class StateDB:
             self._conn.execute(f"PRAGMA user_version = {int(version)}")
             self._conn.commit()
             logger.info("Applied ingestion-queue schema migration %d", version)
+
+    # ------------------------------------------------------------------
+    # Registrar identity (ragnart/identity.py)
+
+    def check_or_set_identity(self, registrar_name: str) -> None:
+        """
+        Writer check: store the registrar name on first use, refuse a queue that belongs to another name.
+
+        Called by every writable entry point after its configuration is loaded. Raises
+        RegistrarIdentityError on a mismatch.
+        """
+        identity.check_or_set_identity(self._conn, registrar_name)
+
+    def check_identity_read_only(self, registrar_name: str) -> None:
+        """
+        Reader check: refuse a queue whose stored registrar name differs, or that has no name yet.
+
+        Never writes. Raises RegistrarIdentityError on a mismatch or when no name is stored.
+        """
+        identity.check_identity_read_only(self._conn, registrar_name)
 
     # ------------------------------------------------------------------
     # Discovery
@@ -636,8 +663,8 @@ class StateDB:
         """
         Return {file_path, request_id, source_id} for every processing row that names a request.
 
-        These are the rows whose outcome the hub has not yet reported. A processing row with
-        no request id is left out: it has nothing to ask the hub about.
+        These are the rows whose outcome the registrar has not yet reported. A processing row with
+        no request id is left out: it has nothing to ask the registrar about.
         """
         cur = self._conn.execute(
             "SELECT file_path, request_id, source_id FROM ingestion_queue "
@@ -660,7 +687,7 @@ class StateDB:
 
     def set_launch_dir(self, file_path: str, launch_dir: str | None) -> None:
         """
-        Record the launch directory of a session row before its hub outcome is known.
+        Record the launch directory of a session row before its registrar outcome is known.
 
         Attachment (rows_for_attachment) reads launch_dir from completed rows. A session is
         submitted while pending, so its launch_dir is stored at submission, not only at
@@ -676,10 +703,10 @@ class StateDB:
         """
         Record the size, MD5 and hash time of the bytes a submission sent (session B2).
 
-        ragnart/sync_submit.py calls this when the hub accepts an upload, with the values of the
+        ragnart/sync_submit.py calls this when the registrar accepts an upload, with the values of the
         exact file it hashed for that upload. The scanner does not use these columns to decide
         whether a file changed: discover_or_update() compares mtime only. They feed move detection
-        (ragnart/sync_plan_core.py) and must describe the content the hub holds for this row.
+        (ragnart/sync_plan_core.py) and must describe the content the registrar holds for this row.
         """
         self._conn.execute(
             "UPDATE ingestion_queue SET size_bytes = ?, content_hash = ?, hashed_at = ? WHERE file_path = ?",
@@ -752,7 +779,7 @@ class StateDB:
         """
         Insert every row as 'completed', in one transaction: all of them are written, or none is.
 
-        Used by the NAS rebuild (ragnart/sync_reconcile.py rebuild_from_hub), which must not leave a
+        Used by the NAS rebuild (ragnart/sync_reconcile.py rebuild_from_registrar), which must not leave a
         half-written state behind: a database that holds some rows would refuse the retried rebuild.
 
         Each dict holds the columns of ingestion_queue to set (file_path and owner are required). A
@@ -925,11 +952,11 @@ class StateDB:
 
     def rows_for_reconcile(self) -> list[dict]:
         """
-        Return the fields the NAS reconcile compares with the hub listing, for every queue row.
+        Return the fields the NAS reconcile compares with the registrar listing, for every queue row.
 
         Each dict has file_path, status, owner, project_id and chunk_count. Read by ragnart/sync_reconcile.py
         (session B2, step A.10); the reconcile filters the rows by source itself. chunk_count is needed to tell
-        a zero-chunk completion (no points, never listed by the hub) from a row whose count is unrecorded (NULL).
+        a zero-chunk completion (no points, never listed by the registrar) from a row whose count is unrecorded (NULL).
         """
         cur = self._conn.execute(
             "SELECT file_path, status, owner, project_id, chunk_count FROM ingestion_queue ORDER BY file_path"

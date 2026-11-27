@@ -2,8 +2,8 @@
 title: "RAGNART — RAG troubleshooting guide"
 created_at: 20260422-000000
 created_by: Claude Code (Claude Sonnet 4.6)
-updated_by: OpenCode (Claude Sonnet 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion loss, old-venv pollution, cross-host WAL "malformed"); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state troubleshooting guide); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore checks, sync guards, ignored-reason entries, Qdrant 503 and /health behaviour); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048, context-length 500 entry in §2.13); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: OpenCode database backup entry in §3); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: metadata backfill entry §2.14; automatic collision resolution §2.14; skipped-root message §2.6 and §2.12); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: sync plan, moves, tombstones and grace period §2.15; reconciliation anomalies and refused zombie deletes §2.16; GET /v1/search 422 §4.8 (smoke and compare tools send scope=all); sync message and La-Familia entries §1, §2.6, §2.12); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: intake cadence every minute); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry)
-updated_at: 2026-11-27--10-51
+updated_by: OpenCode (Claude Sonnet 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion loss, old-venv pollution, cross-host WAL "malformed"); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state troubleshooting guide); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore checks, sync guards, ignored-reason entries, Qdrant 503 and /health behaviour); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048, context-length 500 entry in §2.13); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: OpenCode database backup entry in §3); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: metadata backfill entry §2.14; automatic collision resolution §2.14; skipped-root message §2.6 and §2.12); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: sync plan, moves, tombstones and grace period §2.15; reconciliation anomalies and refused zombie deletes §2.16; GET /v1/search 422 §4.8 (smoke and compare tools send scope=all); sync message and La-Familia entries §1, §2.6, §2.12); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: intake cadence every minute); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Haiku 5.5, 2026-11-27 -- §5.3 registrar alias `<registrar>--documents` added beside the legacy alias); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note, registry file and registrar naming, private instance repository for the units and installers, retired migration tool removed)
+updated_at: 2026-11-27--16-58
 context: >
   Troubleshooting guide for RAGNART, the RAG retrieval and ingestion stack: Qdrant on
   Server 1 (um690, 192.168.1.93) and the search service, ingestion timer, Ollama bge-m3
@@ -24,7 +24,7 @@ context: >
 |---|---|---|
 | Server 1 (`um690`) | 192.168.1.93 | Qdrant `:6333` (systemd `qdrant`, storage on local NVMe `/var/lib/qdrant/storage`); SoHoAI gateway (tmux session `SoHoAI`, not a systemd unit) |
 | Server 2 (`NucBoxK11`) | 192.168.1.95 | `ragnart-search.service` `:8100`; `ragnart-ingest.timer` → `ragnart-ingest.service`; `ragnart-ingest-api.service` `:8101`; `ragnart-intake.timer` → `ragnart-intake.service`; Ollama `bge-m3` `:11434`; llama-swap `:8000` serving the reranker at `/v1/rerank` (tmux session `llama-swap`) |
-| NAS | `/mnt/nfs/__Backups/RAGNART--databases/` | `sqlite/rag_state.db`, `sqlite/hub_registry.db`, `logs/`, `qdrant-snapshots/documents/`, `rag-ingest.lock`, `rag-nas-ingest.lock`, `spool/` |
+| NAS | `/mnt/nfs/__Backups/RAGNART--databases/` | `sqlite/rag_state.db`, `sqlite/registry.db`, `logs/`, `qdrant-snapshots/documents/`, `rag-ingest.lock`, `rag-nas-ingest.lock`, `spool/` |
 
 - Repo: `/mnt/nfs/Florian/Gin-AI/projects/RAGNART`. Every `python utils/...` command below
   runs from the repo root after `source ~/Gin-AI/.Gin-AI-python-3.12/bin/activate`.
@@ -44,6 +44,11 @@ context: >
 
 Run on Server 2. Everything here is read-only.
 
+Every `ragnart` command and service needs the instance's configuration: set `RAGNART_CONFIG` to the path of its
+`ragnart.yaml`, or pass `--config <path>`. There is no default path. The examples below assume that one of them
+is set. The instance's `ragnart.yaml`, its units and its installers are kept in the registrar's private instance
+repository, not in the public repository.
+
 ```bash
 cd /mnt/nfs/Florian/Gin-AI/projects/RAGNART
 source ~/Gin-AI/.Gin-AI-python-3.12/bin/activate
@@ -52,7 +57,6 @@ source ~/Gin-AI/.Gin-AI-python-3.12/bin/activate
 curl -s -m 5 http://192.168.1.93:6333/healthz; echo            # "healthz check passed"
 curl -s -m 5 http://192.168.1.93:6333/aliases; echo             # documents -> documents_new
 python utils/qdrant_status.py                                   # exit 0 = green
-python utils/rag_sparse_migrate.py status                       # alias, point count, sparse vectors ✓
 
 # Search service (Server 2)
 systemctl show -p ActiveState --value ragnart-search.service    # active
@@ -85,7 +89,7 @@ One run of `ragnart-ingest.service` (`scripts/ragnart-ingest-run.sh`) does, in o
 | Step | What | Typical duration |
 |---|---|---|
 | 1 | `rag_sync_nfs.py`: poll the outcome of the previous run's requests, walk every configured root (`/mnt/nfs/Florian`, `/mnt/nfs/La-Familia`), `~/.claude/projects` and the OpenCode API, plan, reconcile against the registrar's listing of each source, and submit to the ingestion API: new/changed files as uploads, renamed files as key changes, gone files as tombstones, tombstones older than 24 h as delete requests | about 10 to 15 min (the three listings take about 15 s) |
-| 2 | `PRAGMA wal_checkpoint(TRUNCATE)` on `rag_state.db`, then on `hub_registry.db` | seconds |
+| 2 | `PRAGMA wal_checkpoint(TRUNCATE)` on `rag_state.db`, then on `registry.db` | seconds |
 | 3 | `sqlite-qdrant-snapshot.sh --keep 7` if the newest NAS snapshot is older than 20 h (§3) | ~4–5 min |
 
 The run submits requests; the registrar's intake worker (`ragnart-intake.timer`, every minute,
@@ -384,7 +388,7 @@ ssh 192.168.1.93 "pgrep -af 'rag_|ragnart'"
   file, delete `rag_state.db-wal` and `rag_state.db-shm`, then run
   `python utils/rag_sync_nfs.py --user florian`: the sync and its reconciliation compare the restored rows
   with the registrar's listing and submit the gap. With no usable copy, rebuild the file from the registrar:
-  `python utils/rag_sync_nfs.py --rebuild-from-hub` (about 10 minutes and 8 GB of memory; it refuses unless
+  `python utils/rag_sync_nfs.py --rebuild-from-registrar` (about 10 minutes and 8 GB of memory; it refuses unless
   the state database has no rows).
 - Prevention: every tool that opens the DB runs on Server 2 (§0). `rag_purge_corrupt.py`
   opens it read-only (`mode=ro`), but still belongs on Server 2.
@@ -610,17 +614,17 @@ and the run summary prints the same counts under `Reconcile:`.
 
 | Log line | Meaning | What to check |
 |---|---|---|
-| `<source>: N orphan(s) on the hub, but the local state holds no completed row for this source; no delete sent` (WARNING) | Empty-state guard: the state database has no completed row for the source, as after a lost or reset `rag_state.db`. | Do not delete by hand. Rebuild the rows (`python utils/rag_sync_nfs.py --rebuild-from-hub`), or restore `rag_state.db` from the snapshot triple. |
-| `<source>: N orphan(s) on the hub, more than the mass-delete limit L (P% of C completed rows of this source); no delete sent. …` (WARNING) | Mass-delete guard, per source: more orphans than `rag.sync.max_delete_fraction` of this source's completed rows. Nothing was deleted. | Find why the rows vanished (a reset, a lost or restored state DB, a key change). `--dry-run` shows `orphan_would_delete` and `orphan_guard_tripped`. |
+| `<source>: N orphan(s) on the registrar, but the local state holds no completed row for this source; no delete sent` (WARNING) | Empty-state guard: the state database has no completed row for the source, as after a lost or reset `rag_state.db`. | Do not delete by hand. Rebuild the rows (`python utils/rag_sync_nfs.py --rebuild-from-registrar`), or restore `rag_state.db` from the snapshot triple. |
+| `<source>: N orphan(s) on the registrar, more than the mass-delete limit L (P% of C completed rows of this source); no delete sent. …` (WARNING) | Mass-delete guard, per source: more orphans than `rag.sync.max_delete_fraction` of this source's completed rows. Nothing was deleted. | Find why the rows vanished (a reset, a lost or restored state DB, a key change). `--dry-run` shows `orphan_would_delete` and `orphan_guard_tripped`. |
 | `<source>: deleted orphan <key> (no local row)` | A registrar item with no row in the state DB was deleted. | Normally nothing. |
 | `<source>: orphan <key> not deleted (retried next run): <error>` (WARNING) | The delete request failed. | `systemctl status ragnart-ingest-api.service`. |
-| `<source>: <key> is not listed by the hub; submitting it again` | A completed row whose file is on disk has no points on the registrar, for example a registrar write that failed after the request was accepted. The row goes back to pending and is sent in the same run. | Normally nothing. If the same key returns every run, check the intake request's error (`/v1/status/<id>`). |
+| `<source>: <key> is not listed by the registrar; submitting it again` | A completed row whose file is on disk has no points on the registrar, for example a registrar write that failed after the request was accepted. The row goes back to pending and is sent in the same run. | Normally nothing. If the same key returns every run, check the intake request's error (`/v1/status/<id>`). |
 | `<source>: N item(s) on an older pipeline version; M resubmitted this run, K deferred` | Items ingested by an older pipeline version are sent again, at most `rag.nas_ingest.resubmit_batch_size` (200) per run; the rest wait for the next runs. | Expected after a pipeline-version change; the count falls run by run. |
-| `<source>: corrected <key> on the hub: ['owner', 'project_id']` | The registrar's `owner` or `project_id` differed from the state DB; a `change_metadata` request was sent. | Normally nothing. Many at once point to a wrong owner mapping or project markers. |
+| `<source>: corrected <key> on the registrar: ['owner', 'project_id']` | The registrar's `owner` or `project_id` differed from the state DB; a `change_metadata` request was sent. | Normally nothing. Many at once point to a wrong owner mapping or project markers. |
 | `<source>: metadata of <key> not corrected (retried next run): <error>` (WARNING) | That request failed. | The ingestion API. |
 | `<source>: <key> has points that disagree on [...]` (WARNING) | The item's points carry different values of a listed field. | Re-send the item (touch the file, or reset its row to pending), which rewrites all its points. |
-| `<source>: the hub listing could not be read; reconcile skipped this run: <error>` (ERROR) | `GET /v1/items` failed. The other sources still reconcile. | The API, and the source's secret (`/v1/info` returns 401 for a wrong one). |
-| `<source>: the hub did not answer the reconcile info call; reconcile skipped: <error>` (ERROR) | `GET /v1/info` failed. | As above. |
+| `<source>: the registrar listing could not be read; reconcile skipped this run: <error>` (ERROR) | `GET /v1/items` failed. The other sources still reconcile. | The API, and the source's secret (`/v1/info` returns 401 for a wrong one). |
+| `<source>: the registrar did not answer the reconcile info call; reconcile skipped: <error>` (ERROR) | `GET /v1/info` failed. | As above. |
 
 `missing_zero_chunks_skipped` in the counts is informational: completed rows with zero chunks (empty transcripts,
 empty notebooks) have no points, so the registrar cannot list them, and they are left alone.
@@ -685,8 +689,8 @@ holder (§2.3).
 
 ### Log rotation
 
-`/etc/logrotate.d/ragnart-ingest` (installed from `scripts/ragnart-ingest-logrotate` by
-`scripts/install-units.sh`) rotates `logs/rag-ingest.log` daily, keeps 7, compresses,
+`/etc/logrotate.d/ragnart-ingest` (installed from the logrotate template of the registrar's private
+instance repository by that repository's installer) rotates `logs/rag-ingest.log` daily, keeps 7, compresses,
 `copytruncate`. The log directory is group-writable on the NAS, so the config needs
 `su florian florian`; without it logrotate refuses with "parent directory has insecure
 permissions" and the log grows without bound.
@@ -699,7 +703,7 @@ ssh root@localhost 'logrotate -d /etc/logrotate.d/ragnart-ingest 2>&1 | grep -iE
 ### OpenCode database backup
 
 `ragnart-opencode-backup.timer` fires at 03:30 local time and runs
-`ragnart-opencode-backup.service`, which calls `scripts/opencode-db-backup.sh` as `florian`.
+`ragnart-opencode-backup.service`, which calls the OpenCode backup script of the registrar's private instance repository as `florian`.
 The script copies the live OpenCode database (`/home/florian/.local/share/opencode/opencode.db`)
 with `sqlite3 .backup`, which is safe while OpenCode writes to it. It does not take the
 ingestion lock (§2.3). Each copy is written to a temp file and renamed into place only when
@@ -733,8 +737,8 @@ writing to it.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Newest copy is older than yesterday | Timer missed its slot, or the last run failed | Read the journal lines above. Run the backup now as `florian`: `bash scripts/opencode-db-backup.sh`, or `ssh root@localhost 'systemctl start ragnart-opencode-backup.service'`. A missed slot runs at the next boot (`Persistent=true`). |
-| `systemctl list-timers` shows no `NEXT` for the timer, or the unit is missing | Units not installed or not enabled | `sudo bash scripts/install-units.sh` (installs and enables the timer). |
+| Newest copy is older than yesterday | Timer missed its slot, or the last run failed | Read the journal lines above. Run the backup now as `florian`: the OpenCode backup script of the registrar's private instance repository, or `ssh root@localhost 'systemctl start ragnart-opencode-backup.service'`. A missed slot runs at the next boot (`Persistent=true`). |
+| `systemctl list-timers` shows no `NEXT` for the timer, or the unit is missing | Units not installed or not enabled | the registrar's private instance repository's installer, run with `sudo` (installs and enables the timer). |
 | Journal shows an error from the backup step, or `ERROR: backup is empty` | The source database cannot be read. The unit does not set `OPENCODE_DB_PATH`, so the default path `/home/florian/.local/share/opencode/opencode.db` is used | Check that the file exists and is readable by `florian`. |
 | `integrity_check` prints anything other than `ok` | Corrupt copy | Do not restore from it. Use the next-newest copy. The next nightly run writes a new one. |
 | `Permission denied` reading a copy as another user | Copies are owner-only (0600) in a 0700 directory, by design (private session data) | Read as `florian`, or with `sudo`. Do not relax the mode. |
@@ -789,7 +793,7 @@ and §6. Searches recover by themselves when Qdrant comes back (§4.1).
 | `file_types=` given? | Matches payload `file_type` exactly: `pdf pptx docx md sh txt csv yaml yml ipynb html claude_chat opencode` | Drop it or correct it. |
 | `score_threshold=` > 0? | Applies only on the dense-only path (hybrid off or no sparse vectors); there it drops hits below that cosine score | Use `0` (default) to see everything. |
 | Is the file indexed at all? | — | §2.4. |
-| `python utils/rag_sparse_migrate.py status` shows sparse ✗ | Hybrid silently falls back to dense-only (`hybrid query requested but collection lacks sparse_text`) | Collection must be `documents` → `documents_new` with `sparse_text` (§5.3). |
+| The collection has no `sparse_text` vector (read over Qdrant's REST API, `GET /collections/documents`) | Hybrid silently falls back to dense-only (`hybrid query requested but collection lacks sparse_text`) | Collection must be `documents` → `documents_new` with `sparse_text` (§5.3). |
 
 ### 4.4 Results look like noise (binary garbage, scanner artefacts, CSV rows)
 
@@ -914,7 +918,7 @@ ssh root@192.168.1.93 'journalctl -u qdrant -n 50 --no-pager'
 
 Look for: disk full on `/var`; storage path not on local disk (Qdrant refuses NFS storage);
 permission errors (the unit runs as `florian`). Loading ~3 M points takes a while after a
-restart; `install-qdrant.sh` waits up to 120 s for `/healthz`. After Qdrant is back,
+restart; the Qdrant installer waits up to 120 s for `/healthz`. After Qdrant is back,
 restart `ragnart-search.service` if it reports 503 (§4.1).
 
 ### 5.2 Qdrant started on built-in defaults
@@ -929,8 +933,8 @@ defaults.
 ssh root@192.168.1.93 'ls -l /etc/qdrant/config.yaml; journalctl -u qdrant -b --no-pager | grep -c "Config file via --config-path is not found"'
 ```
 
-**Fix (Server 1):** `sudo bash /mnt/nfs/Florian/Gin-AI/projects/RAGNART/scripts/qdrant/install-qdrant.sh`.
-It installs a local copy of `scripts/qdrant/qdrant-config.yaml` and `qdrant.service`,
+**Fix (Server 1):** run the Qdrant installer of the registrar's private instance repository with `sudo`.
+It installs a local copy of the Qdrant config and `qdrant.service` from that repository,
 restarts Qdrant (search returns 503 for a few seconds), and fails if the error persists.
 The config must stay a local file: at boot the NFS mount may not be up yet.
 
@@ -939,19 +943,19 @@ The config must stay a local file: at boot the NFS mount may not be up yet.
 The data lives in collection `documents_new`; everything addresses it through the alias
 `documents`.
 
+The registrar also has its own alias, `<registrar>--documents` (home: `home--documents`), which points at the
+same collection. It is created by `utils/rag_registrar_setup.py`, and every start checks it: a missing or wrong
+alias refuses the start.
+
 ```bash
 curl -s http://192.168.1.93:6333/collections; echo     # {"name":"documents_new"}
 curl -s http://192.168.1.93:6333/aliases; echo         # documents -> documents_new
-python utils/rag_sparse_migrate.py status              # read-only summary
 ```
 
-- If the alias is really missing, `ensure_collection()` in any starting process will create
-  an **empty** `documents` collection. Do not start services or ingestion in that state;
-  recreate the alias first (`POST /collections/aliases` with
+- If the alias is missing or points at another collection, every start that uses the index refuses to run,
+  and the refusal names the alias. Do not work around the refusal; recreate the alias first (`POST /collections/aliases` with
   `{"actions":[{"create_alias":{"collection_name":"documents_new","alias_name":"documents"}}]}`)
   or restore from a snapshot (§8).
-- `rag_sparse_migrate.py migrate` and `swap` are migration tools, not repair tools; `swap`
-  deletes the `documents` collection.
 
 ### 5.4 Optimizer state and lag
 
@@ -998,7 +1002,7 @@ python utils/qdrant_status.py --watch 30   # poll until green and lag 0
 | Ollama embeddings | journal of `ollama` (Server 2) | `ssh root@localhost 'journalctl -u ollama --since -1h --no-pager'` |
 | Reranker / llama-swap | tmux `llama-swap:0` (Server 2) | `tmux attach -t llama-swap`; `curl -s :8000/running` |
 | Timer schedule | — | `systemctl list-timers ragnart-ingest.timer` |
-| Installed units vs repo | `/etc/systemd/system/ragnart-*.{service,timer}` vs `scripts/` | `systemctl cat ragnart-ingest.service ragnart-search.service ragnart-ingest.timer`; reinstall with `sudo bash scripts/install-units.sh` (refuses while a run is active) |
+| Installed units vs repo | `/etc/systemd/system/ragnart-*.{service,timer}` vs the units of the registrar's private instance repository | `systemctl cat ragnart-ingest.service ragnart-search.service ragnart-ingest.timer`; reinstall with that repository's installer, run with `sudo` (refuses while a run is active) |
 
 ---
 

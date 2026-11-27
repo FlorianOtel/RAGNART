@@ -2,9 +2,9 @@
 Tests for ragnart/ingest_api.py: the auth gate, the writes (intake rows and spool files), the
 key and connector rules, the status and items reads, info, and the refused project publish.
 
-Everything runs against tmp files and a mocked Qdrant client. The hub registry is a real
-RegistryDB in tmp_path; ragnart.yaml is a tmp file that the cli module reads through
-ragnart.cli.CONFIG_PATH. No live database, no Qdrant server and no service is touched.
+Everything runs against tmp files and a mocked Qdrant client. The registry is a real
+RegistryDB in tmp_path; the configuration is a tmp file that RAGNART_CONFIG names (see tests/conftest.py).
+No live database, no Qdrant server and no service is touched.
 """
 
 from __future__ import annotations
@@ -21,20 +21,20 @@ import yaml
 from fastapi.testclient import TestClient
 from qdrant_client.models import FieldCondition
 
-import ragnart.cli as cli
 import ragnart.ingest_api as ingest_api
-from ragnart.cli import registry_db_path
+from conftest import answer_alias, write_test_config
+from ragnart.config import load_config, registry_db_path
 from ragnart.registry import RegistryDB
 from ragnart.schema import SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
 # Secrets used by the seeded sources. The registry stores only their hashes.
 MBP_SECRET = "mbp-secret-for-tests"
 CLAUDE_SECRET = "claude-secret-for-tests"
-HUB_SECRET = "hub-secret-for-tests"
+REGISTRAR_SECRET = "registrar-secret-for-tests"
 NAS_SECRET = "nas-secret-for-tests"
 OPENCODE_SECRET = "opencode-secret-for-tests"
-# A secret the hub does not know. It must be refused with 401.
-WRONG = "not-a-secret-the-hub-knows"
+# A secret the registrar does not know. It must be refused with 401.
+WRONG = "not-a-secret-the-registrar-knows"
 
 # The owners configured in the tmp ragnart.yaml: one per-user owner and the shared owner.
 CONFIGURED_OWNER = "florian"
@@ -56,12 +56,10 @@ def _auth(secret: str) -> dict:
 
 
 @pytest.fixture
-def config(tmp_path, monkeypatch) -> dict:
-    """Write a tmp ragnart.yaml and point the cli module at it. Returns the config dict."""
+def config(ragnart_config) -> dict:
+    """Give the tmp fixture configuration the owners and admission caps the API reads. Returns those values."""
     cfg = {
-        "db_base_path": str(tmp_path / "db"),
         "rag": {
-            "qdrant_url": "http://qdrant.invalid:6333",
             "admission": {
                 "max_text_file_size_bytes": TEXT_CAP_BYTES,
                 "max_chunks_per_item": 5000,
@@ -69,33 +67,33 @@ def config(tmp_path, monkeypatch) -> dict:
             },
             "scanner": {"include_extensions": [".md", ".pdf"]},
         },
+        # A placeholder user key. The test config names no real account.
         "users": {
-            "florian.otel@gmail.com": {"owner": CONFIGURED_OWNER, "nfs_roots": ["/mnt/nfs/Florian"]},
+            "example-user": {"owner": CONFIGURED_OWNER, "nfs_roots": ["/mnt/nfs/Florian"]},
         },
         "shared": {"owner": SHARED_OWNER, "nfs_roots": ["/mnt/nfs/La-Familia"]},
     }
-    path = tmp_path / "ragnart.yaml"
-    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    monkeypatch.setattr(cli, "CONFIG_PATH", path)
-    return cfg
+    write_test_config(ragnart_config, cfg)
+    # Return the whole configuration as the API will load it, so db_base_path and the required keys are there too.
+    return load_config()
 
 
 @pytest.fixture
 def seeded(config):
     """
-    A hub registry with the sources and the project the tests submit against.
+    A registry with the sources and the project the tests submit against.
 
     MBP is a filesystem source with a fixed owner, claude-MBP a claude_code source with a fixed owner.
-    'hubby' is a hub-kind source that holds a secret hash: the kind no longer decides who may submit,
+    'legacy-src' is a registrar-kind source that holds a secret hash: the kind no longer decides who may submit,
     so it authenticates like any other source that holds a secret.
-    nas (filesystem, no fixed owner) and opencode-k11 (opencode, no fixed owner) are the seeded hub
+    nas (filesystem, no fixed owner) and opencode-k11 (opencode, no fixed owner) are the seeded registrar
     sources, given a secret hash the way a rotation would give it one.
     proj-1 is a project in the registry, so an upsert may attach to it.
     """
     registry = RegistryDB(registry_db_path(config))
     registry.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
     registry.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
-    registry.register_source("hubby", "filesystem", "hub", None, _sha256(HUB_SECRET))
+    registry.register_source("legacy-src", "filesystem", "registrar", None, _sha256(REGISTRAR_SECRET))
     registry.set_secret_hash(SOURCE_ID_NAS, _sha256(NAS_SECRET))
     registry.set_secret_hash(SOURCE_ID_OPENCODE_K11, _sha256(OPENCODE_SECRET))
     registry.upsert_project(PROJECT_ID, "/mnt/nfs/Florian/proj", "My Project", "florian", SOURCE_ID_NAS)
@@ -106,7 +104,7 @@ def seeded(config):
 @pytest.fixture
 def qdrant(monkeypatch) -> MagicMock:
     """A mocked Qdrant client. get_client() in the API returns it, so no server is reached."""
-    client = MagicMock(name="qdrant_client")
+    client = answer_alias(MagicMock(name="qdrant_client"))
     monkeypatch.setattr(ingest_api, "get_client", lambda url, timeout=60: client)
     return client
 
@@ -264,11 +262,11 @@ def test_401_names_the_bearer_scheme(api):
 
 
 def test_a_source_with_a_secret_authenticates_whatever_its_kind(api):
-    """A hub-kind source that holds a secret hash authenticates: the kind no longer gates the auth gate."""
-    assert api.get("/v1/info", headers=_auth(HUB_SECRET)).status_code == 200
+    """A registrar-kind source that holds a secret hash authenticates: the kind no longer gates the auth gate."""
+    assert api.get("/v1/info", headers=_auth(REGISTRAR_SECRET)).status_code == 200
 
 
-def test_the_seeded_hub_sources_authenticate_once_they_hold_a_secret(api):
+def test_the_seeded_registrar_sources_authenticate_once_they_hold_a_secret(api):
     """nas and opencode-k11 were given a secret hash, so their secrets authenticate; the wrong one does not."""
     assert api.get("/v1/info", headers=_auth(NAS_SECRET)).status_code == 200
     assert api.get("/v1/info", headers=_auth(OPENCODE_SECRET)).status_code == 200
@@ -340,7 +338,7 @@ def test_file_type_is_canonicalised_and_stored(api, config, file_type, stored):
 
 @pytest.mark.parametrize("file_type", ["exe", "txt", "", "md/../../x", "."])
 def test_file_type_outside_include_extensions_is_422_and_not_spooled(api, config, file_type):
-    """F2: a type the hub does not ingest is refused with 422 before anything is spooled."""
+    """F2: a type the registrar does not ingest is refused with 422 before anything is spooled."""
     response = api.post(
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
@@ -488,7 +486,7 @@ def test_change_metadata_with_non_owner_field_is_422(api):
 
 
 def test_upsert_metadata_outside_chat_fields_is_422(api):
-    """Upsert metadata cannot set a field the hub owns, such as source_id, because the worker spreads it into points."""
+    """Upsert metadata cannot set a field the registrar owns, such as source_id, because the worker spreads it into points."""
     response = api.post(
         "/v1/upsert/text",
         headers=_auth(CLAUDE_SECRET),

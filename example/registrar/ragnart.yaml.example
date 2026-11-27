@@ -1,0 +1,94 @@
+# =============================================================================
+# RAGNART registrar configuration: TEMPLATE
+# =============================================================================
+# This is a placeholder. Copy it into your own private instance repository (named
+# RAGNART-<role>-<name>), replace every YOUR_* value and every <...> placeholder with
+# your own, and point RAGNART_CONFIG at your copy. Nothing here is read by default.
+#
+# Every key the loader requires is listed in ragnart/config.py (_REQUIRED_KEYS). A key with no
+# comment saying "optional" is required. A tuning knob (top_k, a rerank weight, a threshold)
+# keeps its default in the code and is not listed here.
+
+# The registrar's identity. Written once into the state database and the registry (the `meta`
+# table) and checked on every start: a database that names another registrar is refused.
+registrar:
+  name: "YOUR_REGISTRAR_NAME"          # a short name for this registrar, e.g. the host's role
+
+# The folder that holds every database of this registrar: {db_base_path}/sqlite/rag_state.db.
+db_base_path: "/path/to/your/RAGNART--databases"
+
+#### -- RAG settings -----------------------------------------------------------------
+rag:
+  # The embedding model. The pipeline accepts only the model it was built for.
+  embedding_model: "bge-m3"            # 1024-dim, 8192-token context, served by Ollama
+
+  # The embedding endpoint (Ollama). Give the host and port your model server listens on.
+  ollama_url: "http://YOUR_HOST:11434/api/embeddings"
+
+  # The OpenCode server this registrar reads sessions from. Must match opencode.api_url below.
+  opencode_api_url: "http://YOUR_HOST:4096"
+
+  # Qdrant: where the vector index lives, and the physical collection name. The search alias
+  # <registrar>--documents points at this collection and is created by the setup tool, not here.
+  qdrant_url: "http://YOUR_HOST:6333"
+  qdrant_collection: "documents"
+
+  # -- Locks (shared between processes on the same host or over NFS) ----------------
+  # The single-writer lock taken by ragnart/lock.py for every writer of the index. Give a path
+  # that every writer can reach.
+  ingest_lock: "/path/to/your/RAGNART--databases/rag-ingest.lock"
+
+  # -- Ingestion from the NAS side ---------------------------------------------------
+  # This block holds only paths. The secrets themselves live in the files named below (directory
+  # 0700, files 0600), and are never written into this file.
+  nas_ingest:
+    # Lock of the NAS ingestion run. Separate from rag.ingest_lock.
+    lock: "/path/to/your/RAGNART--databases/rag-nas-ingest.lock"
+    # The URL of this registrar's ingestion API, as the NAS-side scripts and the notebook commands reach it.
+    registrar_url: "http://YOUR_HOST:8101"
+    # The most rule-(c) resubmissions per run, so a pipeline version change does not spool everything at once.
+    resubmit_batch_size: 200            # optional; must be at least 1
+    # One secret file per source id: the source's Bearer secret, read once when the run starts.
+    secrets:
+      YOUR-SOURCE-ID: "~/.ragnart/secrets/YOUR-SOURCE-ID"
+
+  # -- Cross-encoder reranking ---------------------------------------------------------
+  rerank:
+    enabled: true                       # optional; on by default
+    # The reranker endpoint. Its "model" must match the model key the server routes by.
+    server_url: "http://YOUR_HOST:8000/v1/rerank"
+    model: "bge-reranker-v2-m3"         # optional; the reranker's model key on that server
+
+# -- Sources: the catalogue of what this registrar ingests -------------------------
+# One entry per source, keyed by the source id (letters, digits and hyphens; ids compare
+# case-insensitively). Each entry has exactly three keys:
+#   connector:      the connector type: filesystem, claude_code or opencode
+#   projects:       true when the source holds ragnart projects (only a filesystem source may say true)
+#   owner_binding:  free text saying where the source's roots and owner are configured
+# The roots and owners themselves stay in their own blocks (users and shared, claude_chats, opencode).
+sources:
+  my-files:
+    connector: "filesystem"
+    projects: false
+    owner_binding: "crawl roots mapping in this file (users and shared)"
+
+# -- Multi-user NFS roots (maps a user's identity to an owner and NFS paths) -------
+users:
+  # One entry per person whose files are crawled. The key is the person's login identity.
+  YOUR_GOOGLE_ACCOUNT:
+    owner: "YOUR_USERNAME"
+    nfs_roots: ["/path/to/your/nfs/root"]
+
+# -- Claude Code session ingestion ----------------------------------------------------
+claude_chats:
+  roots:
+    - path: "~/.claude/projects"
+      owner: YOUR_USERNAME
+
+# -- OpenCode session ingestion --------------------------------------------------------
+# The scanner walks the OpenCode session list. session.directory is metadata only, not a filter.
+opencode:
+  api_url: "http://YOUR_HOST:4096"
+  owner: YOUR_USERNAME
+  # OpenCode 2.x requires HTTP Basic auth. The password is read from the server's own env file.
+  password_env_file: "~/.config/opencode/opencode-server.env"

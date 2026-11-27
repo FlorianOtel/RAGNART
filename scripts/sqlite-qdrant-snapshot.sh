@@ -3,14 +3,14 @@
 # rag_state.db, and keep them on the NAS as a restore pair.
 #
 # Where things live (retention policy: docs/RAG-strategy.md §9.1):
-#   - Qdrant writes the snapshot to its LOCAL snapshots_path on Server 1
-#     (/var/lib/qdrant/snapshots, see scripts/qdrant/qdrant-config.yaml). That copy is
+#   - Qdrant writes the snapshot to its LOCAL snapshots_path on the Qdrant host
+#     (the snapshots_path of that host's Qdrant config, kept with the instance). That copy is
 #     transient: it is downloaded to the NAS and then deleted, so Server 1's NVMe holds
 #     at most one snapshot (~21 GB), and only while this script runs.
 #   - The NAS keeps the newest KEEP restore pairs (default 7 = one week of daily pairs):
 #       ${DATA_ROOT}/qdrant-snapshots/documents/<name>.snapshot
 #       ${DATA_ROOT}/qdrant-snapshots/documents/rag_state-<timestamp>.db
-#       ${DATA_ROOT}/qdrant-snapshots/documents/hub_registry-<timestamp>.db  (when the registry exists, v0.3)
+#       ${DATA_ROOT}/qdrant-snapshots/documents/registry-<timestamp>.db  (when the registry exists, v0.3)
 #
 # Safety nets against filling a disk:
 #   1. Before creating a snapshot, any snapshot Qdrant still holds for the collection
@@ -20,15 +20,21 @@
 #   4. On any failure after creation, an EXIT trap deletes the Qdrant-local snapshot and
 #      the partial download.
 #   5. Rotation keeps exactly KEEP pairs and removes orphan rag_state-*.db and
-#      hub_registry-*.db copies.
+#      registry-*.db copies.
 #
 # Usage: bash scripts/sqlite-qdrant-snapshot.sh [--keep N]   (default: keep 7)
-# Env:   RAGNART_DATA_ROOT  (default /mnt/nfs/__Backups/RAGNART--databases)
+# Required environment (set by the invoking unit; there are no defaults for deployment values):
+#   RAGNART_PYTHON  the venv's python. Used to run `python -m ragnart.config get` and the lock guard.
+#   RAGNART_CONFIG  the registrar's ragnart.yaml. The Qdrant URL, the collection name and the data root
+#                   (db_base_path) are read from it.
 set -euo pipefail
 
+# The venv's python must be named by the invoking unit. There is no default: a missing value stops the run here.
+: "${RAGNART_PYTHON:?RAGNART_PYTHON must be set by the invoking unit}"
+
 # --- Single-writer guard: this script must run under BOTH locks -----------------------
-# Why: the SQLite WAL checkpoints, the Qdrant snapshot and the copies of rag_state.db and hub_registry.db
-# are one logical point-in-time pair. The index writers (the intake worker and hub maintenance) hold the
+# Why: the SQLite WAL checkpoints, the Qdrant snapshot and the copies of rag_state.db and registry.db
+# are one logical point-in-time pair. The index writers (the intake worker and registrar maintenance) hold the
 # index lock (rag.ingest_lock in ragnart.yaml), and the NAS ingestion run holds the NAS lock
 # (rag.nas_ingest.lock). The whole body runs with both held, so neither writer can change the state between
 # these steps.
@@ -42,29 +48,34 @@ set -euo pipefail
 # `run --which nas` finds that lock held by its ancestor, so it takes nothing new and the body runs under it.
 #
 # The project directory is resolved from this file's own location, so the guard works both when called by the
-# run script and when an operator runs it directly. The venv python is named explicitly so that a bare python3
-# without pyyaml cannot be used.
+# run script and when an operator runs it directly. The python named by RAGNART_PYTHON is used explicitly, so that
+# a bare python3 without pyyaml cannot be used.
 SELF="$(readlink -f "$0")"
 PROJECT_DIR="$(dirname "$SELF")/.."
-VENV_PY="$HOME/Gin-AI/.Gin-AI-python-3.12/bin/python"
 # `ragnart` is importable only from the project root, so run the guard from there.
 cd "$PROJECT_DIR"
-if ! { "$VENV_PY" -m ragnart.lock held --which index && "$VENV_PY" -m ragnart.lock held --which nas; }; then
-    exec "$VENV_PY" -m ragnart.lock run --which index -- "$VENV_PY" -m ragnart.lock run --which nas -- bash "$SELF" "$@"
+if ! { "$RAGNART_PYTHON" -m ragnart.lock held --which index && "$RAGNART_PYTHON" -m ragnart.lock held --which nas; }; then
+    exec "$RAGNART_PYTHON" -m ragnart.lock run --which index -- "$RAGNART_PYTHON" -m ragnart.lock run --which nas -- bash "$SELF" "$@"
 fi
 
-QDRANT_URL="http://192.168.1.93:6333"
-COLLECTION="documents"   # Qdrant alias -> documents_new
-DATA_ROOT="${RAGNART_DATA_ROOT:-/mnt/nfs/__Backups/RAGNART--databases}"
+# Every deployment value is read through the same loader the services use (`python -m ragnart.config get`).
+QDRANT_URL="$("$RAGNART_PYTHON" -m ragnart.config get rag.qdrant_url)"
+# The physical collection name, not an alias: Qdrant's snapshot API is addressed by the name the collection really has.
+COLLECTION="$("$RAGNART_PYTHON" -m ragnart.config get rag.qdrant_collection)"
+DATA_ROOT="$("$RAGNART_PYTHON" -m ragnart.config get db_base_path)"
 SNAPSHOTS_NFS_DIR="${DATA_ROOT}/qdrant-snapshots/${COLLECTION}"
 SQLITE_DB="${DATA_ROOT}/sqlite/rag_state.db"
-# The hub registry (v0.3). It is copied with the pair when the file exists; before the v0.3
+# The registry (v0.3). It is copied with the pair when the file exists; before the v0.3
 # registry migration it does not, and the copy is skipped.
-REGISTRY_DB="${DATA_ROOT}/sqlite/hub_registry.db"
+REGISTRY_DB="${DATA_ROOT}/sqlite/registry.db"
 KEEP=7
 MIN_FREE_GB=60           # ~3x one snapshot (~21 GB); abort below this
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ)  $*"; }
+
+# The size of a file in bytes, or 0 when it cannot be read. GNU stat takes -c; BSD stat (macOS) takes -f.
+# Trying both keeps the script portable between Linux and macOS.
+file_size() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null || echo 0; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -136,7 +147,7 @@ curl -sf --max-time 7200 \
     -o "${TEMP_FILE}"
 
 # Verify download is non-empty
-FILE_SIZE=$(stat -c%s "${TEMP_FILE}" 2>/dev/null || echo "0")
+FILE_SIZE=$(file_size "${TEMP_FILE}")
 if [[ "${FILE_SIZE}" -le 0 ]]; then
     log "ERROR: Downloaded snapshot is empty (${FILE_SIZE} bytes)" >&2
     exit 1
@@ -157,20 +168,20 @@ SNAP_TS="${SNAP_TS%.snapshot}"  # -> 2026-11-13-12-10-48
 SQLITE_DST="${SNAPSHOTS_NFS_DIR}/rag_state-${SNAP_TS}.db"
 log "Copying rag_state.db -> $(basename "${SQLITE_DST}")..."
 cp "${SQLITE_DB}" "${SQLITE_DST}"
-log "SQLite copy complete ($(numfmt --to=iec-i --suffix=B "$(stat -c%s "${SQLITE_DST}")" 2>/dev/null || echo "?"))"
+log "SQLite copy complete ($(numfmt --to=iec-i --suffix=B "$(file_size "${SQLITE_DST}")" 2>/dev/null || echo "?"))"
 
-# The hub registry travels with the same pair, under the same timestamp. Its WAL is folded
+# The registry travels with the same pair, under the same timestamp. Its WAL is folded
 # into the main file first, so the copy alone holds every committed change (the -wal file is
 # not copied). This script holds both locks, so nothing writes to it during the copy.
 if [[ -e "${REGISTRY_DB}" ]]; then
-    log "Checkpointing hub_registry WAL..."
+    log "Checkpointing registry WAL..."
     sqlite3 "${REGISTRY_DB}" "PRAGMA wal_checkpoint(TRUNCATE);"
-    REGISTRY_DST="${SNAPSHOTS_NFS_DIR}/hub_registry-${SNAP_TS}.db"
-    log "Copying hub_registry.db -> $(basename "${REGISTRY_DST}")..."
+    REGISTRY_DST="${SNAPSHOTS_NFS_DIR}/registry-${SNAP_TS}.db"
+    log "Copying registry.db -> $(basename "${REGISTRY_DST}")..."
     cp "${REGISTRY_DB}" "${REGISTRY_DST}"
-    log "Registry copy complete ($(numfmt --to=iec-i --suffix=B "$(stat -c%s "${REGISTRY_DST}")" 2>/dev/null || echo "?"))"
+    log "Registry copy complete ($(numfmt --to=iec-i --suffix=B "$(file_size "${REGISTRY_DST}")" 2>/dev/null || echo "?"))"
 else
-    log "No hub_registry.db at ${REGISTRY_DB}: registry not copied"
+    log "No registry.db at ${REGISTRY_DB}: registry not copied"
 fi
 
 # --- Safety net 5: rotation. Keep the KEEP newest pairs, delete the rest. ------------
@@ -200,7 +211,7 @@ remove_unpaired_copies() {
     done
 }
 remove_unpaired_copies rag_state
-remove_unpaired_copies hub_registry
+remove_unpaired_copies registry
 
 log "Snapshot pairs in NFS: $(find "${SNAPSHOTS_NFS_DIR}" -maxdepth 1 -type f -name "*.snapshot" | wc -l)/${KEEP}"
 log "Snapshot complete"

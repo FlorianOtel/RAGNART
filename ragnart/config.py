@@ -1,0 +1,180 @@
+"""
+The configuration loader: the one place that finds and validates a registrar's ragnart.yaml (v0.4b, S1).
+
+A deployment has no default configuration path. Every entry point names its configuration in one of
+two ways:
+  - the `--config PATH` option, where the command offers one; or
+  - the `RAGNART_CONFIG` environment variable (a per-host shell variable, or a unit's Environment=).
+
+With neither set, resolve_config_path() refuses. Nothing falls back to a built-in host or address.
+
+Run as `python -m ragnart.config get <dotted.key> [--config PATH]` to print one value, for the
+generic shell scripts under scripts/, which read every deployment value through this command.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .catalogue import CatalogueError, validate_catalogue
+
+# The environment variable that names the configuration file when --config is not given.
+RAGNART_CONFIG_ENV = "RAGNART_CONFIG"
+
+# The keys every configuration must contain, as dotted paths. These are host and identity values
+# only: a tuning knob (top_k, a rerank weight, a threshold) keeps its default in the code and is
+# never listed here. rag.nas_ingest.registrar_url is the URL of the registrar's ingestion API, which
+# the NAS-side scripts and the notebook commands call; it replaces the former rag.nas_ingest.hub_url key.
+_REQUIRED_KEYS: tuple[str, ...] = (
+    "registrar.name",
+    "db_base_path",
+    "rag.qdrant_url",
+    "rag.qdrant_collection",
+    "rag.embedding_model",
+    "rag.ollama_url",
+    "rag.rerank.server_url",
+    "rag.opencode_api_url",
+    "rag.ingest_lock",
+    "rag.nas_ingest.lock",
+    "rag.nas_ingest.registrar_url",
+    "sources",
+)
+
+
+class ConfigError(Exception):
+    """A configuration is missing, unreadable, or lacks a required key. The message names the cause."""
+
+
+def resolve_config_path(explicit: str | None = None) -> Path:
+    """
+    Return the configuration path: the explicit `--config` value if given, else RAGNART_CONFIG.
+
+    There is no default path. With neither set, ConfigError says how to name one.
+    The file is not opened here; load_config() does that.
+    """
+    # An explicit value wins over the environment, so one command can point elsewhere.
+    if explicit:
+        return Path(explicit)
+    from_env = os.environ.get(RAGNART_CONFIG_ENV)
+    if from_env:
+        return Path(from_env)
+    raise ConfigError(
+        f"no configuration given: pass --config PATH or set {RAGNART_CONFIG_ENV}"
+    )
+
+
+def _lookup(data: dict, dotted: str) -> Any:
+    """
+    Return the value at a dotted key such as 'rag.nas_ingest.lock'.
+
+    Raises ConfigError naming the full key when any level is missing or is not a mapping.
+    """
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            raise ConfigError(f"configuration is missing the required key '{dotted}'")
+        node = node[part]
+    return node
+
+
+def load_config(path: str | None = None) -> dict:
+    """
+    Load and validate a configuration file, and return it as a dict.
+
+    The path comes from resolve_config_path(path). Every key in _REQUIRED_KEYS must be present and
+    not empty. The `sources` catalogue, for example, must not be an empty list or mapping.
+    """
+    config_path = resolve_config_path(path)
+    try:
+        with open(config_path) as f:
+            data = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"cannot read configuration {config_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"configuration {config_path} is not a YAML mapping")
+    # The key was called rag.nas_ingest.hub_url before the v0.4b rename. Refuse it by name, so the
+    # operator is told exactly what to rename, rather than getting a generic missing-key message.
+    rag_block = data.get("rag")
+    nas_ingest = rag_block.get("nas_ingest") if isinstance(rag_block, dict) else None
+    if isinstance(nas_ingest, dict) and "hub_url" in nas_ingest:
+        raise ConfigError(
+            f"configuration {config_path}: the key 'rag.nas_ingest.hub_url' was renamed to "
+            "'rag.nas_ingest.registrar_url'; rename it in this file"
+        )
+    for dotted in _REQUIRED_KEYS:
+        value = _lookup(data, dotted)
+        # None, an empty string, an empty list or an empty mapping all count as not set.
+        if value in (None, "", [], {}):
+            raise ConfigError(f"configuration key '{dotted}' must not be empty")
+    # The source catalogue has its own rules (connector, projects, owner_binding, ids). A bad catalogue
+    # refuses the start, and the message names every bad entry. CatalogueError is re-raised as ConfigError
+    # so that every caller handles one exception type for a bad configuration.
+    try:
+        validate_catalogue(data["sources"])
+    except CatalogueError as exc:
+        raise ConfigError(f"configuration {config_path}: {exc}") from exc
+    return data
+
+
+def state_db_path(config: dict) -> str:
+    """Return the ingestion-queue database path: {db_base_path}/sqlite/rag_state.db."""
+    return f"{config['db_base_path']}/sqlite/rag_state.db"
+
+
+def registry_db_path(config: dict) -> str:
+    """
+    Return the registry database path: {db_base_path}/sqlite/registry.db.
+
+    Every caller goes through this function, so the check against the old file name lives here too.
+    A deployment that still holds sqlite/hub_registry.db (the name before the v0.4b rename) must be
+    renamed by hand first. Refusing here stops any caller from creating an empty registry.db beside
+    the old file, which would silently start a registry with no sources.
+    """
+    base = config["db_base_path"]
+    path = f"{base}/sqlite/registry.db"
+    old_path = f"{base}/sqlite/hub_registry.db"
+    if not os.path.exists(path) and os.path.exists(old_path):
+        raise ConfigError(
+            f"found {old_path} but no {path}: the registry was renamed in v0.4b. "
+            "Rename sqlite/hub_registry.db to sqlite/registry.db (and remove its -wal and -shm files), then start again."
+        )
+    return path
+
+
+def _print_value(value: Any) -> None:
+    """Print a scalar config value on its own line. A mapping or list is refused: scripts need scalars."""
+    if isinstance(value, (dict, list)):
+        raise ConfigError("the key names a mapping or list, not a single value")
+    print(value)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """
+    Command-line entry point: `get <dotted.key> [--config PATH]` prints one configuration value.
+
+    Returns the process exit code: 0 on success, 1 when the configuration or the key is refused.
+    """
+    parser = argparse.ArgumentParser(prog="python -m ragnart.config")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    get_parser = subparsers.add_parser("get", help="print one configuration value")
+    get_parser.add_argument("key", help="dotted key, e.g. rag.qdrant_url")
+    get_parser.add_argument("--config", default=None, help=f"configuration file (default: ${RAGNART_CONFIG_ENV})")
+    args = parser.parse_args(argv)
+
+    try:
+        config = load_config(args.config)
+        _print_value(_lookup(config, args.key))
+    except ConfigError as exc:
+        print(f"ragnart.config: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

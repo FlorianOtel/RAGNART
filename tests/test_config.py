@@ -1,0 +1,208 @@
+"""
+Tests for ragnart/config.py: config path resolution, load_config() validation, the path helpers and
+the `get` command.
+
+Every test writes its own configuration under tmp_path, with placeholder values that name no host,
+address or path of any real deployment. No test reads the repository's ragnart.yaml.
+"""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+import yaml
+
+from ragnart import config as config_module
+from ragnart.config import (
+    ConfigError,
+    _REQUIRED_KEYS,
+    load_config,
+    registry_db_path,
+    resolve_config_path,
+    state_db_path,
+)
+
+
+def _complete_config() -> dict:
+    """A configuration with every required key set to a placeholder value."""
+    return {
+        "registrar": {"name": "example"},
+        "db_base_path": "/data/example-databases",
+        "rag": {
+            "qdrant_url": "http://qdrant.example.invalid:6333",
+            "qdrant_collection": "documents",
+            "embedding_model": "bge-m3",
+            "ollama_url": "http://models.example.invalid:11434/api/embeddings",
+            "opencode_api_url": "http://opencode.example.invalid:4096",
+            "ingest_lock": "/data/example-databases/rag-ingest.lock",
+            "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
+            "nas_ingest": {
+                "lock": "/data/example-databases/rag-nas-ingest.lock",
+                "registrar_url": "http://registrar.example.invalid:8101",
+            },
+        },
+        "sources": {
+            "example-source": {"connector": "filesystem", "projects": False, "owner_binding": "example owner text"},
+        },
+    }
+
+
+def _write(path, data) -> str:
+    """Write a configuration mapping as YAML and return its path as a string."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data))
+    return str(path)
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_config(monkeypatch):
+    """Start every test with RAGNART_CONFIG unset, so only the test's own setting applies."""
+    monkeypatch.delenv("RAGNART_CONFIG", raising=False)
+
+
+# ---------------------------------------------------------------------------
+# resolve_config_path
+# ---------------------------------------------------------------------------
+
+def test_explicit_path_wins_over_the_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAGNART_CONFIG", str(tmp_path / "from-env.yaml"))
+    assert resolve_config_path(str(tmp_path / "explicit.yaml")) == tmp_path / "explicit.yaml"
+
+
+def test_environment_is_used_without_an_explicit_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAGNART_CONFIG", str(tmp_path / "from-env.yaml"))
+    assert resolve_config_path() == tmp_path / "from-env.yaml"
+
+
+def test_neither_explicit_nor_environment_refuses(tmp_path):
+    # No default path exists: with nothing named, the loader refuses rather than guessing.
+    with pytest.raises(ConfigError, match="RAGNART_CONFIG"):
+        resolve_config_path()
+
+
+# ---------------------------------------------------------------------------
+# load_config
+# ---------------------------------------------------------------------------
+
+def test_complete_configuration_loads(tmp_path):
+    data = load_config(_write(tmp_path / "ragnart.yaml", _complete_config()))
+    assert data["registrar"]["name"] == "example"
+
+
+def test_load_config_reads_the_environment_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAGNART_CONFIG", _write(tmp_path / "ragnart.yaml", _complete_config()))
+    assert load_config()["db_base_path"] == "/data/example-databases"
+
+
+def test_missing_file_is_a_config_error(tmp_path):
+    with pytest.raises(ConfigError, match="cannot read configuration"):
+        load_config(str(tmp_path / "absent.yaml"))
+
+
+@pytest.mark.parametrize("dotted", _REQUIRED_KEYS)
+def test_each_required_key_is_refused_when_absent(dotted, tmp_path):
+    # Remove the key from a complete configuration, one key at a time, and expect a refusal naming it.
+    data = copy.deepcopy(_complete_config())
+    parts = dotted.split(".")
+    parent = data
+    for part in parts[:-1]:
+        parent = parent[part]
+    del parent[parts[-1]]
+
+    with pytest.raises(ConfigError, match=dotted.replace(".", r"\.")):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_empty_sources_catalogue_is_refused(tmp_path):
+    data = _complete_config()
+    data["sources"] = {}
+    with pytest.raises(ConfigError, match="'sources' must not be empty"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_empty_registrar_name_is_refused(tmp_path):
+    data = _complete_config()
+    data["registrar"]["name"] = ""
+    with pytest.raises(ConfigError, match="'registrar.name' must not be empty"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_a_tuning_key_is_not_required(tmp_path):
+    # top_k keeps its code default, so a configuration without it is still valid.
+    data = _complete_config()
+    assert "top_k" not in data["rag"]
+    load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+# ---------------------------------------------------------------------------
+# Database path helpers
+# ---------------------------------------------------------------------------
+
+def test_state_db_path_is_under_db_base_path():
+    assert state_db_path(_complete_config()) == "/data/example-databases/sqlite/rag_state.db"
+
+
+def test_registry_db_path_is_under_db_base_path():
+    assert registry_db_path(_complete_config()) == "/data/example-databases/sqlite/registry.db"
+
+
+def test_old_hub_url_key_is_refused_naming_registrar_url(tmp_path):
+    # A configuration still holding the pre-rename key is refused by name, not as a generic missing key.
+    data = copy.deepcopy(_complete_config())
+    data["rag"]["nas_ingest"]["hub_url"] = data["rag"]["nas_ingest"].pop("registrar_url")
+    with pytest.raises(ConfigError, match="'rag.nas_ingest.hub_url' was renamed to 'rag.nas_ingest.registrar_url'"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_registry_db_path_refuses_when_only_the_old_file_exists(tmp_path):
+    # Only sqlite/hub_registry.db on disk: the start is refused, naming both files, and no registry.db is created.
+    sqlite_dir = tmp_path / "sqlite"
+    sqlite_dir.mkdir()
+    (sqlite_dir / "hub_registry.db").write_bytes(b"")
+    data = _complete_config()
+    data["db_base_path"] = str(tmp_path)
+
+    with pytest.raises(ConfigError, match="hub_registry.db") as excinfo:
+        registry_db_path(data)
+    assert "registry.db" in str(excinfo.value)
+    assert not (sqlite_dir / "registry.db").exists()
+
+
+def test_registry_db_path_uses_registry_db_once_it_exists(tmp_path):
+    # With the renamed file in place, the old file beside it no longer blocks the start.
+    sqlite_dir = tmp_path / "sqlite"
+    sqlite_dir.mkdir()
+    (sqlite_dir / "hub_registry.db").write_bytes(b"")
+    (sqlite_dir / "registry.db").write_bytes(b"")
+    data = _complete_config()
+    data["db_base_path"] = str(tmp_path)
+
+    assert registry_db_path(data) == f"{tmp_path}/sqlite/registry.db"
+
+
+# ---------------------------------------------------------------------------
+# python -m ragnart.config get
+# ---------------------------------------------------------------------------
+
+def test_get_prints_a_scalar_value(tmp_path, capsys):
+    path = _write(tmp_path / "ragnart.yaml", _complete_config())
+    assert config_module.main(["get", "rag.qdrant_url", "--config", path]) == 0
+    assert capsys.readouterr().out == "http://qdrant.example.invalid:6333\n"
+
+
+def test_get_reads_the_environment_when_no_config_flag(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("RAGNART_CONFIG", _write(tmp_path / "ragnart.yaml", _complete_config()))
+    assert config_module.main(["get", "db_base_path"]) == 0
+    assert capsys.readouterr().out == "/data/example-databases\n"
+
+
+def test_get_refuses_a_mapping_value(tmp_path, capsys):
+    path = _write(tmp_path / "ragnart.yaml", _complete_config())
+    assert config_module.main(["get", "rag", "--config", path]) == 1
+    assert "not a single value" in capsys.readouterr().err
+
+
+def test_get_refuses_with_neither_config_source(capsys):
+    assert config_module.main(["get", "db_base_path"]) == 1
+    assert "RAGNART_CONFIG" in capsys.readouterr().err

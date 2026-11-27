@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 
+from conftest import copy_test_catalogue
 from ragnart.scanner import scan_nfs_roots
 from ragnart.state import StateDB
 
@@ -32,6 +33,7 @@ def _write(path, text: str = "") -> None:
 def _config(root) -> dict:
     """A config with one user root, the way ragnart.yaml lays it out."""
     return {
+        "sources": copy_test_catalogue(),
         "rag": {"scanner": {"include_extensions": list(INCLUDE)}},
         "users": {"tester@example.com": {"owner": OWNER, "nfs_roots": [str(root)]}},
     }
@@ -277,7 +279,7 @@ def test_registered_marker_over_indexed_global_items_is_still_taken(tmp_path) ->
 
 
 # ----------------------------------------------------------------------------
-# Registered projects (the hub registry, passed in by the caller)
+# Registered projects (the registry, passed in by the caller)
 # ----------------------------------------------------------------------------
 
 

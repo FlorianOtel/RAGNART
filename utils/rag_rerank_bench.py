@@ -13,7 +13,7 @@ Usage (run from project root):
     python utils/rag_rerank_bench.py --user florian --mode hybrid           # hybrid only
     python utils/rag_rerank_bench.py --user florian --mode hybrid+rerank    # hybrid+rerank only
     python utils/rag_rerank_bench.py --user florian --top-k 10              # fetch more
-    python utils/rag_rerank_bench.py --user florian --rerank-url http://192.168.1.95:8000/v1/rerank
+    python utils/rag_rerank_bench.py --user florian --rerank-url http://HOST:8000/v1/rerank
 
 Queries file format (utils/rag_bench_queries.txt by default):
     query text | expected_path_substring   # lines starting with # are comments
@@ -37,25 +37,21 @@ import time
 from collections import Counter
 from pathlib import Path
 
-import yaml
+from ragnart.config import load_config
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.collection import get_client
+from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.search import search_rag
 
 # ---------------------------------------------------------------------------
 
-_CONFIG_PATH = Path(__file__).resolve().parent.parent / "ragnart.yaml"
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _load_config() -> dict:
-    with open(_CONFIG_PATH) as f:
-        return yaml.safe_load(f)
 
 
 def _load_queries(path: Path) -> list[tuple[str, str]]:
@@ -131,7 +127,7 @@ def _bar(n: int, total: int, width: int = 5) -> str:
 
 async def run_dense(
     query: str, user_id: str | None,
-    qdrant_client, rag_cfg: dict, top_k: int,
+    qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking disabled (Qdrant cosine order)."""
     t0 = time.perf_counter()
@@ -140,6 +136,7 @@ async def run_dense(
         user_id=user_id,
         limit=top_k,
         qdrant_client=qdrant_client,
+        collection_name=collection_name,
         rag_cfg=rag_cfg,
         rerank=False,  # Force disable reranking
     )
@@ -148,7 +145,7 @@ async def run_dense(
 
 async def run_rerank(
     query: str, user_id: str | None,
-    qdrant_client, rag_cfg: dict, top_k: int,
+    qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking enabled (cross-encoder rescoring)."""
     t0 = time.perf_counter()
@@ -157,6 +154,7 @@ async def run_rerank(
         user_id=user_id,
         limit=top_k,
         qdrant_client=qdrant_client,
+        collection_name=collection_name,
         rag_cfg=rag_cfg,
         rerank=True,  # Force enable reranking
     )
@@ -165,7 +163,7 @@ async def run_rerank(
 
 async def run_hybrid(
     query: str, user_id: str | None,
-    qdrant_client, rag_cfg: dict, top_k: int,
+    qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode enabled (bge-m3 sparse + dense combined, no reranking)."""
     t0 = time.perf_counter()
@@ -174,6 +172,7 @@ async def run_hybrid(
         user_id=user_id,
         limit=top_k,
         qdrant_client=qdrant_client,
+        collection_name=collection_name,
         rag_cfg=rag_cfg,
         hybrid=True,  # Enable hybrid search
         rerank=False,  # Disable reranking
@@ -183,7 +182,7 @@ async def run_hybrid(
 
 async def run_hybrid_rerank(
     query: str, user_id: str | None,
-    qdrant_client, rag_cfg: dict, top_k: int,
+    qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode and reranking enabled."""
     t0 = time.perf_counter()
@@ -192,6 +191,7 @@ async def run_hybrid_rerank(
         user_id=user_id,
         limit=top_k,
         qdrant_client=qdrant_client,
+        collection_name=collection_name,
         rag_cfg=rag_cfg,
         hybrid=True,  # Enable hybrid search
         rerank=True,  # Enable reranking
@@ -278,10 +278,12 @@ def main() -> int:
                    help="Run mode (default: both)")
     p.add_argument("--rerank-url", default=None,
                    help="Override reranker server URL")
+    p.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = p.parse_args()
 
-    config = _load_config()
-    rag_cfg = config.get("rag", {})
+    config = load_config(args.config)
+    rag_cfg = config["rag"]
+    alias = alias_name(config["registrar"]["name"])
 
     # Override rerank URL if provided
     if args.rerank_url:
@@ -295,11 +297,13 @@ def main() -> int:
         print("No queries loaded — check the file format.")
         return 1
 
-    qdrant_url = rag_cfg.get("qdrant_url", "http://192.168.1.93:6333")
+    qdrant_url = rag_cfg["qdrant_url"]
     qdrant_client = get_client(qdrant_url)
+    # Read-only bench: a reachable Qdrant without this registrar's alias is refused, never created.
+    check_alias(qdrant_client, alias, rag_cfg["qdrant_collection"])
 
     rerank_cfg = rag_cfg.get("rerank", {})
-    rerank_url = args.rerank_url or rerank_cfg.get("server_url", "http://192.168.1.95:8000/v1/rerank")
+    rerank_url = args.rerank_url or rerank_cfg["server_url"]
 
     print(f"\n  Reranking benchmark  user={args.user}  top_k={args.top_k}")
     print(f"  Qdrant: {qdrant_url}  |  queries: {len(queries)}  |  mode: {args.mode}")
@@ -334,11 +338,11 @@ def main() -> int:
 
             # Always run dense for comparison modes; single-mode runs only for their type
             if args.mode in ("dense", "both", "hybrid", "hybrid+rerank"):
-                d_results, d_time = await run_dense(query, args.user, qdrant_client, rag_cfg, args.top_k)
+                d_results, d_time = await run_dense(query, args.user, qdrant_client, rag_cfg, alias, args.top_k)
 
             # Run the right-side variant if in a comparison mode
             if right_runner:
-                r_results, r_time = await right_runner(query, args.user, qdrant_client, rag_cfg, args.top_k)
+                r_results, r_time = await right_runner(query, args.user, qdrant_client, rag_cfg, alias, args.top_k)
 
             d_hit = _recall(d_results, expected) if d_results else False
             r_hit = _recall(r_results, expected) if r_results else False

@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from conftest import TEST_ALIAS, answer_alias, write_test_config
+
 from ragnart.state import StateDB
 from ragnart.schema import FIELD_OWNER, FIELD_PARENT_TEXT, FIELD_SOURCE_ID, FIELD_SOURCE_PATH
 
@@ -87,7 +89,7 @@ def test_scan_with_no_filter_reports_every_source(purge_corrupt):
     """Every source is scanned by default: a corrupt NAS point and a corrupt endpoint point are both reported."""
     client = FilteringQdrant([_point("nas", NAS_PATH, GARBAGE), _point("MBP", ENDPOINT_PATH, GARBAGE)])
 
-    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD)
+    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, collection_name=TEST_ALIAS)
 
     assert set(result["corrupt_paths"]) == {NAS_PATH, ENDPOINT_PATH}
     assert result["total_points"] == 2
@@ -97,7 +99,7 @@ def test_scan_with_no_filter_reports_every_source(purge_corrupt):
 def test_scan_with_no_filter_sends_no_scroll_filter(purge_corrupt):
     client = FilteringQdrant([])
 
-    purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD)
+    purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, collection_name=TEST_ALIAS)
 
     assert client.last_filter is None
 
@@ -105,7 +107,7 @@ def test_scan_with_no_filter_sends_no_scroll_filter(purge_corrupt):
 def test_source_filter_is_the_only_condition_and_reports_that_source_alone(purge_corrupt):
     client = FilteringQdrant([_point("nas", NAS_PATH, GARBAGE), _point("MBP", ENDPOINT_PATH, GARBAGE)])
 
-    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, source_filter="nas")
+    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, collection_name=TEST_ALIAS, source_filter="nas")
 
     assert [c.key for c in client.last_filter.must] == [FIELD_SOURCE_ID]
     assert client.last_filter.must[0].match.value == "nas"
@@ -119,7 +121,7 @@ def test_user_and_source_filters_are_anded(purge_corrupt):
         _point("MBP", ENDPOINT_PATH, GARBAGE, owner="florian"),
     ])
 
-    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, user_filter="florian", source_filter="nas")
+    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, collection_name=TEST_ALIAS, user_filter="florian", source_filter="nas")
 
     assert [c.key for c in client.last_filter.must] == [FIELD_SOURCE_ID, FIELD_OWNER]
     assert set(result["corrupt_paths"]) == {NAS_PATH}
@@ -128,7 +130,7 @@ def test_user_and_source_filters_are_anded(purge_corrupt):
 def test_clean_points_are_not_reported(purge_corrupt):
     client = FilteringQdrant([_point("nas", NAS_PATH, CLEAN), _point("nas", "/nas/x.md", GARBAGE)])
 
-    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD)
+    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, collection_name=TEST_ALIAS)
 
     assert set(result["corrupt_paths"]) == {"/nas/x.md"}
     assert result["total_corrupt_points"] == 1
@@ -139,16 +141,15 @@ def test_clean_points_are_not_reported(purge_corrupt):
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def main_env(purge_corrupt, tmp_path, monkeypatch):
+def main_env(purge_corrupt, tmp_path, monkeypatch, ragnart_config):
     """
     Point main() at a temporary database base with a fake Qdrant that holds one corrupt NAS point and one corrupt
-    endpoint point. The config is replaced, so the live ragnart.yaml values are never used.
+    endpoint point. The fixture configuration (tests/conftest.py) is used, so no live configuration is read.
     """
     StateDB(str(tmp_path / "sqlite" / "rag_state.db")).close()
     client = FilteringQdrant([_point("nas", NAS_PATH, GARBAGE), _point("MBP", ENDPOINT_PATH, GARBAGE)])
-    config = {"db_base_path": str(tmp_path), "rag": {"qdrant_url": "http://unused:6333"}}
-    monkeypatch.setattr(purge_corrupt.yaml, "safe_load", lambda handle: config)
-    monkeypatch.setattr(purge_corrupt, "get_client", lambda url, timeout=60: client)
+    write_test_config(ragnart_config, {"db_base_path": str(tmp_path), "rag": {"qdrant_url": "http://unused:6333"}})
+    monkeypatch.setattr(purge_corrupt, "get_client", lambda url, timeout=60: answer_alias(client))
     return client
 
 
@@ -187,7 +188,7 @@ def test_the_retired_write_flags_are_refused_as_usage_errors(purge_corrupt, main
 
 
 def test_the_tool_has_no_lock_and_no_registry_read(purge_corrupt):
-    """The read-only tool imports neither the single-writer lock nor the hub registry."""
+    """The read-only tool imports neither the single-writer lock nor the registry."""
     assert not hasattr(purge_corrupt, "acquire_or_exit")
     assert not hasattr(purge_corrupt, "open_registry_read_only")
     assert not hasattr(purge_corrupt, "file_exists")

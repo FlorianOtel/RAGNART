@@ -3,55 +3,55 @@ Reconcile and rebuild for the NAS ingestion side (v0.3 session B2, steps A.10 an
 
 Two entry points, both per source (nas, claude-linux-shared-nfs, opencode-k11):
 
-reconcile_source()     compares the hub's listing (GET /v1/items) with the local rows of rag_state.db and
-                       brings the hub in line with them. It writes the local rows only when a row must
+reconcile_source()     compares the registrar's listing (GET /v1/items) with the local rows of rag_state.db and
+                       brings the registrar in line with them. It writes the local rows only when a row must
                        be sent again (it sets the row pending, and the normal submit path sends it). It
                        never touches Qdrant. It runs after the scan and the submit of each NAS run.
-rebuild_from_hub()     repopulates an empty rag_state.db from the hub's listing, after the state database
-                       was lost. It sends nothing to the hub.
+rebuild_from_registrar()     repopulates an empty rag_state.db from the registrar's listing, after the state database
+                       was lost. It sends nothing to the registrar.
 
 Reconcile rules, applied to each source in this order:
 
-  (a) ORPHAN. A hub item with no local row (any status) is deleted on the hub. Guards:
+  (a) ORPHAN. A registrar item with no local row (any status) is deleted on the registrar. Guards:
         - no orphan is deleted when the local state holds no completed row for the source (an empty or
-          lost state must never delete the hub's items);
+          lost state must never delete the registrar's items);
         - no orphan is deleted when their number is more than rag.sync.max_delete_fraction of the source's own
           completed rows (the same fraction the sync's mass-delete guard uses, but per source). A WARNING names the count.
       A pending, processing or ignored row is not an orphan: it has a local row.
-      Note: after a move, the hub may still list the old key until its change_key is applied. The
+      Note: after a move, the registrar may still list the old key until its change_key is applied. The
       delete then sits behind the change_key in the intake queue (the per-key order of
       ragnart/registry.py next_intake), so it finds nothing left to delete.
 
-  (b) MISSING. A completed local row whose item is still present (the scan saw it) and that the hub does
+  (b) MISSING. A completed local row whose item is still present (the scan saw it) and that the registrar does
       not list is set pending again, so the submit path sends it. Exception: a completed row with
-      chunk_count 0 is skipped. A zero-chunk completion has no points, so the hub never lists it; resubmitting
+      chunk_count 0 is skipped. A zero-chunk completion has no points, so the registrar never lists it; resubmitting
       it would loop forever. A NULL chunk_count is not zero (never recorded) and stays eligible.
 
-  (c) OLDER VERSION. A completed, present row whose hub pipeline_version is older than GET /v1/info's
+  (c) OLDER VERSION. A completed, present row whose registrar pipeline_version is older than GET /v1/info's
       (ragnart/schema.py pipeline_version_is_older) is set pending again. At most `resubmit_batch_size`
       rows are re-sent in one run (default 200), so a version change never spools the whole corpus at once.
 
-  (d) DRIFT. A completed row whose hub owner or project_id differs from the local value gets a
+  (d) DRIFT. A completed row whose registrar owner or project_id differs from the local value gets a
       change_metadata request carrying the local value of each differing field.
 
 Keys are compared exactly. In dry-run mode every rule is counted, and nothing is sent or written.
 
 Managed items are excluded (design §10.6 R15, and the operator's session-1 correction): a key starting with
 RAGNART_KEY_PREFIX ('ragnart://') is a file that the notebook commit manages. The NAS side never plans,
-tombstones, deletes or re-attaches such a key. reconcile_source() drops these keys from the hub listing before
-any rule sees it, and rebuild_from_hub() skips them, so no rule can act on one.
+tombstones, deletes or re-attaches such a key. reconcile_source() drops these keys from the registrar listing before
+any rule sees it, and rebuild_from_registrar() skips them, so no rule can act on one.
 
-Rebuild rules (rebuild_from_hub). Each hub item that is restored becomes a completed row, with its key, owner,
+Rebuild rules (rebuild_from_registrar). Each registrar item that is restored becomes a completed row, with its key, owner,
 chunk count, content hash, pipeline version, project_id, source_type and file_type. The rebuild is refused
 (nothing read, nothing written) when rag_state.db holds rows, or when a NAS crawl root (the scanner's
 nfs_roots_from_config list) or a claude_chats root is not a readable directory. All rows are then written in
 one transaction (StateDB.insert_completed_rows): all of them, or none.
-  - NAS file on disk, md5 equal to the hub's content hash: restored with the file's current mtime, size, md5
+  - NAS file on disk, md5 equal to the registrar's content hash: restored with the file's current mtime, size, md5
     and hash time, so the scanner does not queue it again. The md5 is computed with the scanner's hash_file.
   - NAS file on disk, md5 different, or unreadable: NO row. The next scan queues it as new and submits it.
   - NAS file not on disk: restored as completed with last_modified 0, so the next sync tombstones it as any
     vanished file.
-  - Claude session, found on disk: the row is restored only when the hub hash matches either the md5 of
+  - Claude session, found on disk: the row is restored only when the registrar hash matches either the md5 of
     the rendered text (the rule for points written from B2 on) or the md5 of the .jsonl bytes (the rule
     for points written before B2, which the operator chose to keep until they are re-submitted). A session
     whose hash does not match is NOT restored: the scanner then queues it as new and it is submitted again.
@@ -76,21 +76,25 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .catalogue import (
+    CONNECTOR_CLAUDE_CODE,
+    CONNECTOR_FILESYSTEM,
+    CONNECTOR_OPENCODE,
+    connector_of,
+    source_id_for_key,
+    source_ids,
+)
 from .chat_render import _parse_claude_chat
-from .endpoint_client import HubClient
+from .endpoint_client import RegistrarClient
 from .hashing import hash_file, hash_text
 from .scanner import collect_claude_session_winners, nfs_roots_from_config
 from .schema import (
     DEFAULT_RESUBMIT_BATCH_SIZE,
     RAGNART_KEY_PREFIX,
-    SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
-    SOURCE_ID_NAS,
-    SOURCE_ID_OPENCODE_K11,
     pipeline_version_is_older,
-    source_id_for_key,
 )
 from .state import StateDB
-from .sync_submit import HUB_ERRORS, REQUIRED_SOURCES
+from .sync_submit import REGISTRAR_ERRORS
 
 logger = logging.getLogger(__name__)
 
@@ -112,12 +116,12 @@ def present_keys(scan_result: dict) -> set[str]:
     return seen
 
 
-def _local_rows_of_source(state_db: StateDB, source_id: str) -> dict[str, dict]:
+def _local_rows_of_source(state_db: StateDB, source_id: str, catalogue: dict) -> dict[str, dict]:
     """The rows of one source, keyed by file_path. A row belongs to the source its key names (source_id_for_key)."""
     return {
         row["file_path"]: row
         for row in state_db.rows_for_reconcile()
-        if source_id_for_key(row["file_path"]) == source_id
+        if source_id_for_key(row["file_path"], catalogue) == source_id
     }
 
 
@@ -127,25 +131,25 @@ def _local_rows_of_source(state_db: StateDB, source_id: str) -> dict[str, dict]:
 
 def _delete_orphans(
     state_db: StateDB,
-    client: HubClient,
+    client: RegistrarClient,
     source_id: str,
-    hub: dict[str, dict],
+    registrar: dict[str, dict],
     local: dict[str, dict],
     max_delete_fraction: float,
     dry_run: bool,
     counts: Counter,
 ) -> None:
-    """Rule (a). Deletes the hub items with no local row, unless one of the two guards refuses the deletion."""
-    orphans = sorted(key for key in hub if key not in local)
+    """Rule (a). Deletes the registrar items with no local row, unless one of the two guards refuses the deletion."""
+    orphans = sorted(key for key in registrar if key not in local)
     if not orphans:
         return
 
-    # Guard 1: an empty state (no completed row for this source) must never delete the hub's items.
+    # Guard 1: an empty state (no completed row for this source) must never delete the registrar's items.
     source_completed = sum(1 for row in local.values() if row["status"] == "completed")
     if source_completed == 0:
         counts["orphan_skipped_no_completed_rows"] += len(orphans)
         logger.warning(
-            "%s: %d orphan(s) on the hub, but the local state holds no completed row for this source; "
+            "%s: %d orphan(s) on the registrar, but the local state holds no completed row for this source; "
             "no delete sent", source_id, len(orphans),
         )
         return
@@ -157,7 +161,7 @@ def _delete_orphans(
     if len(orphans) > limit:
         counts["orphan_guard_tripped"] += len(orphans)
         logger.warning(
-            "%s: %d orphan(s) on the hub, more than the mass-delete limit %.0f (%.0f%% of %d completed rows of this "
+            "%s: %d orphan(s) on the registrar, more than the mass-delete limit %.0f (%.0f%% of %d completed rows of this "
             "source); no delete sent. Check the state before any delete is allowed.",
             source_id, len(orphans), limit, max_delete_fraction * 100, source_completed,
         )
@@ -169,7 +173,7 @@ def _delete_orphans(
             continue
         try:
             client.delete(key)
-        except HUB_ERRORS as exc:
+        except REGISTRAR_ERRORS as exc:
             counts["orphan_failed"] += 1
             logger.warning("%s: orphan %s not deleted (retried next run): %s", source_id, key, exc)
             continue
@@ -180,16 +184,16 @@ def _delete_orphans(
 def _resubmit_missing(
     state_db: StateDB,
     source_id: str,
-    hub: dict[str, dict],
+    registrar: dict[str, dict],
     local: dict[str, dict],
     present: set[str],
     dry_run: bool,
     counts: Counter,
 ) -> None:
-    """Rule (b). A completed row whose item is present on disk but not listed by the hub goes back to pending."""
+    """Rule (b). A completed row whose item is present on disk but not listed by the registrar goes back to pending."""
     for key in sorted(local):
         row = local[key]
-        if row["status"] != "completed" or key in hub or key not in present:
+        if row["status"] != "completed" or key in registrar or key not in present:
             continue
         # A completion with zero chunks is a real, final outcome (for example an empty transcript). It has no
         # points, so GET /v1/items can never list it. Resubmitting it would repeat on every run and end in the
@@ -202,13 +206,13 @@ def _resubmit_missing(
             continue
         state_db.reset_to_pending(key)
         counts["missing_resubmitted"] += 1
-        logger.info("%s: %s is not listed by the hub; submitting it again", source_id, key)
+        logger.info("%s: %s is not listed by the registrar; submitting it again", source_id, key)
 
 
 def _resubmit_older_versions(
     state_db: StateDB,
     source_id: str,
-    hub: dict[str, dict],
+    registrar: dict[str, dict],
     local: dict[str, dict],
     present: set[str],
     current_version: str,
@@ -216,13 +220,13 @@ def _resubmit_older_versions(
     dry_run: bool,
     counts: Counter,
 ) -> None:
-    """Rule (c). At most batch_size completed, present rows with an older hub pipeline version go back to pending."""
+    """Rule (c). At most batch_size completed, present rows with an older registrar pipeline version go back to pending."""
     stale = [
-        key for key in sorted(hub)
+        key for key in sorted(registrar)
         if key in local
         and local[key]["status"] == "completed"
         and key in present
-        and pipeline_version_is_older(hub[key]["pipeline_version"], current_version)
+        and pipeline_version_is_older(registrar[key]["pipeline_version"], current_version)
     ]
     # The rest waits for a later run, so each run stays within the batch size.
     batch, deferred = stale[:batch_size], stale[batch_size:]
@@ -241,19 +245,19 @@ def _resubmit_older_versions(
 
 
 def _fix_drift(
-    client: HubClient,
+    client: RegistrarClient,
     source_id: str,
-    hub: dict[str, dict],
+    registrar: dict[str, dict],
     local: dict[str, dict],
     dry_run: bool,
     counts: Counter,
 ) -> None:
-    """Rule (d). A completed row whose owner or project_id the hub holds differently gets change_metadata with the local values."""
-    for key in sorted(hub):
+    """Rule (d). A completed row whose owner or project_id the registrar holds differently gets change_metadata with the local values."""
+    for key in sorted(registrar):
         row = local.get(key)
         if row is None or row["status"] != "completed":
             continue
-        item = hub[key]
+        item = registrar[key]
         # Only the fields that differ are sent. The client sends whatever it is given.
         fields = {}
         if item["owner"] != row["owner"]:
@@ -267,38 +271,40 @@ def _fix_drift(
             continue
         try:
             client.change_metadata(key, **fields)
-        except HUB_ERRORS as exc:
+        except REGISTRAR_ERRORS as exc:
             counts["drift_failed"] += 1
             logger.warning("%s: metadata of %s not corrected (retried next run): %s", source_id, key, exc)
             continue
         counts["drift_fixed"] += 1
-        logger.info("%s: corrected %s on the hub: %s", source_id, key, sorted(fields))
+        logger.info("%s: corrected %s on the registrar: %s", source_id, key, sorted(fields))
 
 
 def reconcile_source(
     state_db: StateDB,
-    client: HubClient,
+    client: RegistrarClient,
     source_id: str,
     present: set[str],
     max_delete_fraction: float,
     *,
+    catalogue: dict,
     resubmit_batch_size: int = DEFAULT_RESUBMIT_BATCH_SIZE,
     dry_run: bool = False,
-    hub_items: list[dict] | None = None,
+    registrar_items: list[dict] | None = None,
 ) -> Counter:
     """
-    Reconcile one source's hub listing with its local rows (rules a to d above). Returns how many of each outcome.
+    Reconcile one source's registrar listing with its local rows (rules a to d above). Returns how many of each outcome.
 
     Args:
         state_db:            The NAS side's rag_state.db. Written only where a row is set pending.
-        client:              The HubClient of this source (its secret selects the source on the hub).
-        source_id:           The SOURCE_ID_* of the source. Local rows are filtered to it.
+        client:              The RegistrarClient of this source (its secret selects the source on the registrar).
+        source_id:           The id of the source, as the catalogue names it. Local rows are filtered to it.
+        catalogue:           The `sources` mapping of the loaded configuration. Maps each row's key to its source.
         present:             Keys the scan saw this run (see present_keys()).
         max_delete_fraction: rag.sync.max_delete_fraction, the orphan guard's limit. Applied to this source's
                              own completed rows.
         resubmit_batch_size: The most rule (c) resubmissions in one run. Must be at least 1.
         dry_run:             True to count what would happen, without sending or writing anything.
-        hub_items:           The source's listing, when the caller has already fetched it (so it can time the
+        registrar_items:           The source's listing, when the caller has already fetched it (so it can time the
                              listing). None (the default) makes this function fetch it with client.items().
 
     Returns:
@@ -308,31 +314,31 @@ def reconcile_source(
 
     Raises:
         ValueError: resubmit_batch_size is below 1. Nothing is read or sent.
-        HubError or httpx.HTTPError: the listing or the info could not be read. Nothing is sent.
+        RegistrarError or httpx.HTTPError: the listing or the info could not be read. Nothing is sent.
     """
     if resubmit_batch_size < 1:
         raise ValueError(f"resubmit_batch_size must be at least 1; got {resubmit_batch_size}")
 
     current_version = client.info()["pipeline_version"]
-    listing = client.items() if hub_items is None else hub_items
+    listing = client.items() if registrar_items is None else registrar_items
     # Managed items (ragnart:// keys, design §10.6 R15) are left out here, before any rule sees the listing.
     # Otherwise a managed item with no local row would be an orphan, and rule (a) would delete it.
-    hub = {item["key"]: item for item in listing if not item["key"].startswith(RAGNART_KEY_PREFIX)}
-    local = _local_rows_of_source(state_db, source_id)
+    registrar = {item["key"]: item for item in listing if not item["key"].startswith(RAGNART_KEY_PREFIX)}
+    local = _local_rows_of_source(state_db, source_id, catalogue)
 
     counts: Counter = Counter()
     # Items whose points disagree are reported, not hidden. The first point's values are used (see ingest_api.py).
-    for item in hub.values():
+    for item in registrar.values():
         if item["inconsistent"]:
             counts["inconsistent_items"] += 1
             logger.warning("%s: %s has points that disagree on %s", source_id, item["key"], item["inconsistent"])
 
-    _delete_orphans(state_db, client, source_id, hub, local, max_delete_fraction, dry_run, counts)
-    _resubmit_missing(state_db, source_id, hub, local, present, dry_run, counts)
+    _delete_orphans(state_db, client, source_id, registrar, local, max_delete_fraction, dry_run, counts)
+    _resubmit_missing(state_db, source_id, registrar, local, present, dry_run, counts)
     _resubmit_older_versions(
-        state_db, source_id, hub, local, present, current_version, resubmit_batch_size, dry_run, counts,
+        state_db, source_id, registrar, local, present, current_version, resubmit_batch_size, dry_run, counts,
     )
-    _fix_drift(client, source_id, hub, local, dry_run, counts)
+    _fix_drift(client, source_id, registrar, local, dry_run, counts)
 
     logger.info("%s: reconcile %s %s", source_id, "(dry run)" if dry_run else "", dict(sorted(counts.items())))
     return counts
@@ -385,7 +391,7 @@ def _completed_row(
     hashed_at: str | None = None,
 ) -> dict:
     """
-    The queue row for one hub item, as completed. The hub supplies the item's values; the local fields
+    The queue row for one registrar item, as completed. The registrar supplies the item's values; the local fields
     (last_modified, origin_path, launch_dir, and the size and hash time of a file) are given by the caller.
     The dict is written by StateDB.insert_completed_rows(), which leaves out any None value.
     """
@@ -407,12 +413,12 @@ def _completed_row(
     }
 
 
-def _restore_file(item: dict, counts: Counter) -> dict | None:
+def _restore_file(item: dict, source_id: str, counts: Counter) -> dict | None:
     """
     A NAS file. Returns its completed row, or None when no row should be written.
 
       - not on disk: completed with last_modified 0, so the next sync tombstones it as for any vanished file.
-      - on disk, md5 equal to the hub's content_hash: completed with the file's current mtime, size, md5 and
+      - on disk, md5 equal to the registrar's content_hash: completed with the file's current mtime, size, md5 and
         hash time. The scanner then sees no change and does not queue it again.
       - on disk, md5 different, or unreadable: no row. The scanner queues it as new and it is submitted again.
 
@@ -424,7 +430,7 @@ def _restore_file(item: dict, counts: Counter) -> dict | None:
         last_modified = os.stat(key).st_mtime
     except FileNotFoundError:
         counts["file_gone"] += 1
-        return _completed_row(item, SOURCE_ID_NAS, 0.0, origin_path=key, launch_dir=None)
+        return _completed_row(item, source_id, 0.0, origin_path=key, launch_dir=None)
     except OSError as exc:
         counts["file_unreadable"] += 1
         logger.warning("%s not restored (it cannot be stat-ed): %s", key, exc)
@@ -438,26 +444,26 @@ def _restore_file(item: dict, counts: Counter) -> dict | None:
         return None
 
     if md5 != item["content_hash"]:
-        # The file changed since the hub's ingest: no row, so the scan queues and resubmits it.
+        # The file changed since the registrar's ingest: no row, so the scan queues and resubmits it.
         counts["file_resubmit"] += 1
         return None
 
     counts["file_on_disk"] += 1
     hashed_at = datetime.now(timezone.utc).isoformat()
     return _completed_row(
-        item, SOURCE_ID_NAS, last_modified, origin_path=key, launch_dir=None,
+        item, source_id, last_modified, origin_path=key, launch_dir=None,
         size_bytes=size_bytes, hashed_at=hashed_at,
     )
 
 
-def _restore_session(item: dict, found: tuple[float, str] | None, counts: Counter) -> dict | None:
+def _restore_session(item: dict, source_id: str, found: tuple[float, str] | None, counts: Counter) -> dict | None:
     """
     A Claude session. Returns its completed row, or None when no row should be written (see the module docstring).
     """
     if found is None:
         # Gone from disk: restored with last_modified 0, so the next sync tombstones it, as for any vanished session.
         counts["session_gone"] += 1
-        return _completed_row(item, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, 0.0, origin_path=None, launch_dir=None)
+        return _completed_row(item, source_id, 0.0, origin_path=None, launch_dir=None)
 
     mtime, path = found
     try:
@@ -475,40 +481,43 @@ def _restore_session(item: dict, found: tuple[float, str] | None, counts: Counte
         return None
     counts["session_restored"] += 1
     return _completed_row(
-        item, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, mtime, origin_path=path, launch_dir=launch_dir,
+        item, source_id, mtime, origin_path=path, launch_dir=launch_dir,
     )
 
 
-def rebuild_from_hub(
+def rebuild_from_registrar(
     state_db: StateDB,
-    clients: dict[str, HubClient],
+    clients: dict[str, RegistrarClient],
     config: dict,
     *,
     user_filter: str | None = None,
 ) -> Counter:
     """
-    Repopulate an empty rag_state.db from the hub's listing of each source. Sends nothing to the hub.
+    Repopulate an empty rag_state.db from the registrar's listing of each source. Sends nothing to the registrar.
 
     Args:
         state_db: The NAS side's rag_state.db. It must hold no rows.
-        clients:  One HubClient per source id (SOURCE_ID_* keys, see REQUIRED_SOURCES).
-        config:   The full ragnart.yaml dict. Reads the NAS roots (users and shared) and claude_chats.roots.
+        clients:  One RegistrarClient per source id of config["sources"] (the catalogue).
+        config:   The full ragnart.yaml dict. Reads the catalogue (sources), the NAS roots (users and shared) and
+                  claude_chats.roots.
         user_filter: Limit the walks to one owner's roots, as the scan does (--user).
 
     Returns:
         How many items of each kind were restored, skipped or left for a resubmission, and rows_written.
 
     Raises:
-        RuntimeError: the state database already holds rows (nothing is read from the hub), or a NAS crawl
+        RuntimeError: the state database already holds rows (nothing is read from the registrar), or a NAS crawl
                       root or a claude root is not a readable directory (nothing is read or written).
-        ValueError:   a source has no client (nothing is read from the hub).
+        ValueError:   a source has no client (nothing is read from the registrar).
     """
     total = state_db.get_counts()["total"]
     if total:
         raise RuntimeError(f"refusing to rebuild: rag_state.db already holds {total} row(s)")
-    missing = [source for source in REQUIRED_SOURCES if source not in clients]
+    catalogue = config["sources"]
+    source_list = source_ids(catalogue)
+    missing = [source for source in source_list if source not in clients]
     if missing:
-        raise ValueError(f"no HubClient for source(s): {', '.join(missing)}")
+        raise ValueError(f"no RegistrarClient for source(s): {', '.join(missing)}")
 
     # A NAS root that cannot be read would make its files look gone, and the next sync would tombstone them.
     # So the rebuild stops before reading anything when a root is unreadable.
@@ -516,13 +525,15 @@ def rebuild_from_hub(
     if unreadable:
         raise RuntimeError(f"NAS crawl root not readable, rebuild refused: {unreadable!r}")
     sessions = claude_session_paths(config, user_filter)
-    listings = {source_id: clients[source_id].items() for source_id in REQUIRED_SOURCES}
+    listings = {source_id: clients[source_id].items() for source_id in source_list}
 
     # Everything is read and decided before anything is written. The rows are then written in one
     # transaction: a failure leaves the state empty, so the rebuild can simply be run again.
     counts: Counter = Counter()
     rows: list[dict] = []
-    for source_id in REQUIRED_SOURCES:
+    for source_id in source_list:
+        # The connector type decides how an item is restored; the source's id is only a label here.
+        connector = connector_of(catalogue, source_id)
         for item in listings[source_id]:
             key = item["key"]
             # A managed item (design §10.6 R15) has no file on this host to restore. It is left to the commit.
@@ -531,20 +542,23 @@ def rebuild_from_hub(
                 continue
             if item["owner"] is None:
                 counts["skipped_no_owner"] += 1
-                logger.warning("%s: %s has no owner on the hub; not restored", source_id, key)
+                logger.warning("%s: %s has no owner on the registrar; not restored", source_id, key)
                 continue
-            if source_id == SOURCE_ID_OPENCODE_K11:
+            if connector == CONNECTOR_OPENCODE:
                 # No checkable hash: no row, so the next scan queues the session as new.
                 counts["opencode_resubmit"] += 1
                 continue
-            if source_id == SOURCE_ID_CLAUDE_LINUX_SHARED_NFS:
-                row = _restore_session(item, sessions.get(key), counts)
+            if connector == CONNECTOR_CLAUDE_CODE:
+                row = _restore_session(item, source_id, sessions.get(key), counts)
+            elif connector == CONNECTOR_FILESYSTEM:
+                row = _restore_file(item, source_id, counts)
             else:
-                row = _restore_file(item, counts)
+                # Unreachable: the catalogue validator accepts only the three connector types above.
+                raise ValueError(f"source {source_id!r} has connector {connector!r}, which cannot be restored")
             if row is not None:
                 rows.append(row)
 
     state_db.insert_completed_rows(rows)
     counts["rows_written"] = len(rows)
-    logger.info("rebuild from hub: %s", dict(sorted(counts.items())))
+    logger.info("rebuild from registrar: %s", dict(sorted(counts.items())))
     return counts

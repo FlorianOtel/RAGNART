@@ -9,15 +9,16 @@ It never re-embeds: it changes payloads (Qdrant set_payload) and one SQLite colu
 leaves the vectors alone.
 
 The source of every point comes from its `source_type`, which the earlier v0.2 backfill
-already set:
+already set. Each source_type names a connector type, and the one source of that connector in
+the registrar's `sources` catalogue is the source_id (ragnart/catalogue.py single_source_id):
 
-    source_type         source_id                        (the three built sources)
-    file                nas                              SOURCE_ID_NAS
-    claude_session      claude-linux-shared-nfs          SOURCE_ID_CLAUDE_LINUX_SHARED_NFS
-    opencode_session    opencode-k11                     SOURCE_ID_OPENCODE_K11
+    source_type         connector type
+    file                filesystem
+    claude_session      claude_code
+    opencode_session    opencode
 
 The queue source_id comes from the key with source_id_for_key(), the one rule in
-ragnart/schema.py, so queue and points agree by construction.
+ragnart/catalogue.py, so queue and points agree by construction.
 
 Refusal. A point whose source_type is missing, or is none of the three values above, has no
 source it can be assigned to. If any such point exists, --apply refuses and writes nothing,
@@ -55,7 +56,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-import yaml
 from qdrant_client.models import (
     FieldCondition,
     Filter,
@@ -67,36 +67,50 @@ from qdrant_client.models import (
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.collection import DOCUMENTS_COLLECTION, get_client  # noqa: E402
+from ragnart.collection import alias_name, get_client  # noqa: E402
+from ragnart.config import load_config, state_db_path  # noqa: E402
 from ragnart.lock import (  # noqa: E402
     acquire_or_exit,
     lock_path_from_config,
     nas_ingest_lock_path_from_config,
+)
+from ragnart.catalogue import (  # noqa: E402
+    CONNECTOR_CLAUDE_CODE,
+    CONNECTOR_FILESYSTEM,
+    CONNECTOR_OPENCODE,
+    single_source_id,
+    source_id_for_key,
 )
 from ragnart.schema import (  # noqa: E402
     FIELD_PIPELINE_VERSION,
     FIELD_SOURCE_ID,
     FIELD_SOURCE_TYPE,
     PIPELINE_VERSION_P1,
-    SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
-    SOURCE_ID_NAS,
-    SOURCE_ID_OPENCODE_K11,
-    source_id_for_key,
 )
 from ragnart.state import StateDB  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = REPO_ROOT / "ragnart.yaml"
-
-# The source_type value each point carries, and the source_id it is assigned. These are data
-# values of the source_type payload field, not field names. Insertion order is the apply order.
-SOURCE_TYPE_TO_SOURCE_ID: dict[str, str] = {
-    "file": SOURCE_ID_NAS,
-    "claude_session": SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
-    "opencode_session": SOURCE_ID_OPENCODE_K11,
+# The source_type value each point carries, mapped to the connector type of the source it belongs to. These are
+# data values of the source_type payload field, not field names. Insertion order is the apply order.
+SOURCE_TYPE_TO_CONNECTOR: dict[str, str] = {
+    "file": CONNECTOR_FILESYSTEM,
+    "claude_session": CONNECTOR_CLAUDE_CODE,
+    "opencode_session": CONNECTOR_OPENCODE,
 }
+
+
+def source_type_to_source_id(catalogue: dict) -> dict[str, str]:
+    """
+    Return {source_type: source_id} for the three v0.3 source types, with each id taken from the catalogue.
+
+    Each source type names a connector type, and the one source of that connector in the catalogue is its id.
+    Raises CatalogueError when the catalogue has zero or several sources of a connector type.
+    """
+    return {
+        source_type: single_source_id(catalogue, connector)
+        for source_type, connector in SOURCE_TYPE_TO_CONNECTOR.items()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +136,7 @@ def _no_known_source_type_filter() -> Filter:
     source to be assigned to, so both block --apply.
     """
     return Filter(
-        must_not=[FieldCondition(key=FIELD_SOURCE_TYPE, match=MatchAny(any=list(SOURCE_TYPE_TO_SOURCE_ID)))]
+        must_not=[FieldCondition(key=FIELD_SOURCE_TYPE, match=MatchAny(any=list(SOURCE_TYPE_TO_CONNECTOR)))]
     )
 
 
@@ -140,17 +154,17 @@ def _missing_source_id_or_version_filter() -> Filter:
     )
 
 
-def _count(qdrant_client: Any, count_filter: Filter | None = None) -> int:
+def _count(qdrant_client: Any, collection_name: str, count_filter: Filter | None = None) -> int:
     """Exact number of points matching `count_filter` (all points when it is None)."""
     result = qdrant_client.count(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         count_filter=count_filter,
         exact=True,
     )
     return int(result.count)
 
 
-def survey_qdrant(qdrant_client: Any) -> dict:
+def survey_qdrant(qdrant_client: Any, collection_name: str) -> dict:
     """
     Exact point counts before any write: per source_type, and the points with no known source_type.
 
@@ -158,10 +172,10 @@ def survey_qdrant(qdrant_client: Any) -> dict:
     """
     return {
         "per_source_type": {
-            source_type: _count(qdrant_client, _source_type_filter(source_type))
-            for source_type in SOURCE_TYPE_TO_SOURCE_ID
+            source_type: _count(qdrant_client, collection_name, _source_type_filter(source_type))
+            for source_type in SOURCE_TYPE_TO_CONNECTOR
         },
-        "no_source_type": _count(qdrant_client, _no_known_source_type_filter()),
+        "no_source_type": _count(qdrant_client, collection_name, _no_known_source_type_filter()),
     }
 
 
@@ -184,29 +198,29 @@ def null_source_keys(state_db: StateDB) -> list[str]:
     return [row[0] for row in state_db._conn.execute(sql).fetchall()]
 
 
-def write_queue_source_ids(state_db: StateDB) -> int:
+def write_queue_source_ids(state_db: StateDB, catalogue: dict) -> int:
     """
     Set source_id on every queue row where it is NULL, in one transaction. Returns the row count.
 
-    The value for each row is source_id_for_key(file_path). The WHERE clause repeats
+    The value for each row is source_id_for_key(file_path, catalogue). The WHERE clause repeats
     `source_id IS NULL`, so a row set by anyone else in the meantime is never overwritten.
     The executemany runs inside one implicit transaction, committed once at the end.
     """
     keys = null_source_keys(state_db)
     state_db._conn.executemany(
         "UPDATE ingestion_queue SET source_id = ? WHERE file_path = ? AND source_id IS NULL",
-        [(source_id_for_key(key), key) for key in keys],
+        [(source_id_for_key(key, catalogue), key) for key in keys],
     )
     state_db._conn.commit()
     return len(keys)
 
 
-def survey_queue(state_db: StateDB) -> dict:
+def survey_queue(state_db: StateDB, catalogue: dict) -> dict:
     """The NULL-source rows that --apply would set, counted per source_id from their keys."""
     keys = null_source_keys(state_db)
     return {
         "null_rows": len(keys),
-        "per_source_id": dict(Counter(source_id_for_key(key) for key in keys)),
+        "per_source_id": dict(Counter(source_id_for_key(key, catalogue) for key in keys)),
     }
 
 
@@ -222,7 +236,7 @@ def queue_counts_by_source_id(state_db: StateDB) -> dict:
 # Whole-run driver
 # ---------------------------------------------------------------------------
 
-def verify(state_db: StateDB, qdrant_client: Any) -> dict:
+def verify(state_db: StateDB, qdrant_client: Any, collection_name: str, catalogue: dict) -> dict:
     """
     Read back the state after --apply. Nothing here writes.
 
@@ -230,19 +244,21 @@ def verify(state_db: StateDB, qdrant_client: Any) -> dict:
     source ids. `points_missing_fields` must be zero.
     """
     per_source_id = {
-        source_id: _count(qdrant_client, _source_id_filter(source_id))
-        for source_id in sorted(set(SOURCE_TYPE_TO_SOURCE_ID.values()))
+        source_id: _count(qdrant_client, collection_name, _source_id_filter(source_id))
+        for source_id in sorted(set(source_type_to_source_id(catalogue).values()))
     }
     return {
         "points_per_source_id": per_source_id,
         "points_sum": sum(per_source_id.values()),
-        "points_total": _count(qdrant_client),
+        "points_total": _count(qdrant_client, collection_name),
         "queue_per_source_id": queue_counts_by_source_id(state_db),
-        "points_missing_fields": _count(qdrant_client, _missing_source_id_or_version_filter()),
+        "points_missing_fields": _count(qdrant_client, collection_name, _missing_source_id_or_version_filter()),
     }
 
 
-def run_backfill(state_db: StateDB, qdrant_client: Any, dry_run: bool) -> dict:
+def run_backfill(
+    state_db: StateDB, qdrant_client: Any, dry_run: bool, collection_name: str, catalogue: dict,
+) -> dict:
     """
     Survey (always), then either stop (dry-run or refusal) or write and verify (apply).
 
@@ -252,9 +268,11 @@ def run_backfill(state_db: StateDB, qdrant_client: Any, dry_run: bool) -> dict:
     """
     summary: dict[str, Any] = {
         "dry_run": dry_run,
+        # The source_id each source_type is assigned, from the catalogue. The report prints it beside each count.
+        "source_type_to_source_id": source_type_to_source_id(catalogue),
         "before": {
-            "qdrant": survey_qdrant(qdrant_client),
-            "queue": survey_queue(state_db),
+            "qdrant": survey_qdrant(qdrant_client, collection_name),
+            "queue": survey_queue(state_db, catalogue),
         },
     }
     summary["refused"] = summary["before"]["qdrant"]["no_source_type"] > 0
@@ -262,15 +280,15 @@ def run_backfill(state_db: StateDB, qdrant_client: Any, dry_run: bool) -> dict:
         return summary
 
     # Qdrant first. Each call is filtered on source_type and waits for Qdrant to apply it.
-    for source_type, source_id in SOURCE_TYPE_TO_SOURCE_ID.items():
+    for source_type, source_id in source_type_to_source_id(catalogue).items():
         qdrant_client.set_payload(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=collection_name,
             payload={FIELD_SOURCE_ID: source_id, FIELD_PIPELINE_VERSION: PIPELINE_VERSION_P1},
             points=_source_type_filter(source_type),
             wait=True,
         )
-    summary["queue_rows_set"] = write_queue_source_ids(state_db)
-    summary["after"] = verify(state_db, qdrant_client)
+    summary["queue_rows_set"] = write_queue_source_ids(state_db, catalogue)
+    summary["after"] = verify(state_db, qdrant_client, collection_name, catalogue)
     return summary
 
 
@@ -299,7 +317,7 @@ def print_report(summary: dict) -> None:
     print(f"=== rag_source_backfill ({'DRY-RUN' if summary['dry_run'] else 'APPLY'}) ===")
     print("Qdrant points by source_type (exact):")
     for source_type, count in before["qdrant"]["per_source_type"].items():
-        print(f"  {source_type:<18} {count:>10}  -> source_id {SOURCE_TYPE_TO_SOURCE_ID[source_type]}")
+        print(f"  {source_type:<18} {count:>10}  -> source_id {summary['source_type_to_source_id'][source_type]}")
     print(f"  no known source_type {before['qdrant']['no_source_type']:>8}")
     print("Queue rows with NULL source_id:")
     print(f"  total {before['queue']['null_rows']}")
@@ -338,15 +356,16 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Report only (the default).")
     mode.add_argument("--apply", action="store_true", help="Write source_id and pipeline_version.")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     dry_run = not args.apply
 
-    with open(CONFIG_PATH, encoding="utf-8") as handle:
-        config = yaml.safe_load(handle)
-    db_base = config.get("db_base_path", "/mnt/nfs/__Backups/RAGNART--databases")
-    db_path = f"{db_base}/sqlite/rag_state.db"
+    config = load_config(args.config)
+    db_path = state_db_path(config)
+    # The alias the points are counted and re-labelled through, from the configured registrar name.
+    alias = alias_name(config["registrar"]["name"])
 
     if dry_run:
         # The dry-run never takes the lock and never writes. SQLite is opened read-only (no
@@ -354,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         state_db = StateDB(db_path, read_only=True)
         qdrant_client = get_client(config["rag"]["qdrant_url"], timeout=120)
         try:
-            summary = run_backfill(state_db, qdrant_client, True)
+            summary = run_backfill(state_db, qdrant_client, True, alias, config["sources"])
         finally:
             state_db.close()
         print_report(summary)
@@ -367,9 +386,11 @@ def main(argv: list[str] | None = None) -> int:
     acquire_or_exit(nas_ingest_lock_path_from_config(config))
 
     state_db = StateDB(db_path)
+    # Refuse a queue database that belongs to another registrar, before anything is written.
+    state_db.check_or_set_identity(config["registrar"]["name"])
     qdrant_client = get_client(config["rag"]["qdrant_url"], timeout=120)
     try:
-        summary = run_backfill(state_db, qdrant_client, False)
+        summary = run_backfill(state_db, qdrant_client, False, alias, config["sources"])
     finally:
         state_db.close()
     print_report(summary)

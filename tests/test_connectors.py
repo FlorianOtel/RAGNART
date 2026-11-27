@@ -17,37 +17,30 @@ import pytest
 
 import ragnart.ingest
 import ragnart.scanner
+from ragnart.catalogue import CONNECTOR_FILESYSTEM
 from ragnart.connectors import (
-    BY_SOURCE_ID,
+    BY_CONNECTOR_TYPE,
     CAPABILITY_RAGNART_PROJECTS,
     CLAUDE_CODE,
     FILESYSTEM,
     OPENCODE,
 )
-from ragnart.schema import (
-    SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
-    SOURCE_ID_NAS,
-    SOURCE_ID_OPENCODE_K11,
-    SOURCES_WITH_PROJECT_SUPPORT,
-)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_each_connector_carries_its_source_id_and_type():
-    assert (FILESYSTEM.source_id, FILESYSTEM.connector_type) == (SOURCE_ID_NAS, "filesystem")
-    assert (CLAUDE_CODE.source_id, CLAUDE_CODE.connector_type) == (
-        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
-        "claude_code",
-    )
-    assert (OPENCODE.source_id, OPENCODE.connector_type) == (SOURCE_ID_OPENCODE_K11, "opencode")
+def test_each_connector_carries_its_connector_type():
+    # A connector is a type. It carries no source id: the sources are named in the catalogue.
+    assert FILESYSTEM.connector_type == "filesystem"
+    assert CLAUDE_CODE.connector_type == "claude_code"
+    assert OPENCODE.connector_type == "opencode"
 
 
-def test_by_source_id_maps_each_source_id_to_its_connector():
-    assert BY_SOURCE_ID == {
-        SOURCE_ID_NAS: FILESYSTEM,
-        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: CLAUDE_CODE,
-        SOURCE_ID_OPENCODE_K11: OPENCODE,
+def test_by_connector_type_maps_each_type_to_its_connector():
+    assert BY_CONNECTOR_TYPE == {
+        "filesystem": FILESYSTEM,
+        "claude_code": CLAUDE_CODE,
+        "opencode": OPENCODE,
     }
 
 
@@ -88,7 +81,7 @@ def test_every_contract_element_is_present_and_non_empty():
 def test_connector_is_frozen():
     # A connector is a fixed description; nothing may reassign its fields at run time.
     with pytest.raises(dataclasses.FrozenInstanceError):
-        FILESYSTEM.source_id = "other"
+        FILESYSTEM.connector_type = "other"
 
 
 def test_importing_scanner_or_ingest_does_not_import_connectors():
@@ -110,15 +103,15 @@ def test_importing_scanner_or_ingest_does_not_import_connectors():
     assert result.returncode == 0, result.stderr
 
 
-def test_sources_with_project_support_matches_the_connector_table():
-    # schema.SOURCES_WITH_PROJECT_SUPPORT is a copy of the connector table's ragnart_projects entry, kept in schema.py so
-    # that scope.py need not import connectors.py. This test fails if the two drift apart.
-    from_connectors = {
-        connector.source_id
-        for connector in BY_SOURCE_ID.values()
+def test_only_the_filesystem_connector_has_the_projects_capability():
+    # The catalogue validator accepts `projects: true` only for the filesystem connector (ragnart/catalogue.py).
+    # The connector table's capability must agree with that rule, or the two would drift apart.
+    holders = {
+        connector.connector_type
+        for connector in BY_CONNECTOR_TYPE.values()
         if CAPABILITY_RAGNART_PROJECTS in connector.capabilities
     }
-    assert SOURCES_WITH_PROJECT_SUPPORT == from_connectors
+    assert holders == {CONNECTOR_FILESYSTEM}
 
 
 def test_importing_the_search_service_loads_neither_ingest_nor_docling():

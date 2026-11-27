@@ -2,9 +2,9 @@
 The endpoint host's own state database (v0.3 session B1).
 
 Each ingestion host (the operator's Mac, in B1) keeps its own state database. It holds one row per
-item that the host has submitted to the hub, per endpoint source: what was sent, the request id the hub
-returned, and the outcome the host last saw. It is NOT the hub's registry, its queue or its StateDB:
-the hub never reads this file, and this module shares no code with ragnart/state.py.
+item that the host has submitted to the registrar, per endpoint source: what was sent, the request id the registrar
+returned, and the outcome the host last saw. It is NOT the registrar's registry, its queue or its StateDB:
+the registrar never reads this file, and this module shares no code with ragnart/state.py.
 
 The file is a plain SQLite database, opened with the stdlib sqlite3 module only. This module loads no
 docling, qdrant_client or embedder (tests/test_ingestion_side_imports.py enforces that).
@@ -125,7 +125,7 @@ class EndpointState:
         return {row["key"]: dict(row) for row in cursor.fetchall()}
 
     def count_rows(self) -> int:
-        """The number of item rows across every source. A rebuild from the hub is allowed only when this is 0."""
+        """The number of item rows across every source. A rebuild from the registrar is allowed only when this is 0."""
         return self._conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
 
     # ------------------------------------------------------------------
@@ -150,7 +150,7 @@ class EndpointState:
         Insert or fully replace the row of one item.
 
         Used when the host has just submitted an item (status 'pending' with the request id), or
-        when the hub refused it at the door (status 'ignored' with the reason).
+        when the registrar refused it at the door (status 'ignored' with the reason).
         """
         self._refuse_if_read_only()
         if status not in STATUSES:
@@ -191,7 +191,7 @@ class EndpointState:
     def set_outcome(
         self, source_id: str, key: str, status: str, reason: str | None, chunk_count: int | None
     ) -> None:
-        """Record the outcome of an item's request, as the hub's status poll reported it."""
+        """Record the outcome of an item's request, as the registrar's status poll reported it."""
         self._refuse_if_read_only()
         if status not in STATUSES:
             raise ValueError(f"unknown status {status!r}")

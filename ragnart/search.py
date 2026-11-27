@@ -21,7 +21,7 @@ from qdrant_client.models import (
     SparseVector,
 )
 
-from .collection import DOCUMENTS_COLLECTION, collection_has_sparse, ensure_collection
+from .collection import collection_has_sparse
 from .embeddings import embed_sparse, embed_text
 from .moves import EMPTY_FILE_MD5
 from .rerank import rerank as _rerank_candidates
@@ -145,6 +145,7 @@ async def search_rag(
     limit: int,
     qdrant_client: QdrantClient,
     rag_cfg: dict,
+    collection_name: str,
     file_types: list[str] | None = None,
     score_threshold: float = 0.0,
     rerank: bool | None = None,
@@ -177,6 +178,8 @@ async def search_rag(
         limit:           Max number of results to return.
         qdrant_client:   Shared Qdrant client (created once at app startup).
         rag_cfg:         config["rag"] dict — embedding_model, ollama_url, rerank, hybrid.
+        collection_name: The Qdrant name the points are read from: the registrar's alias
+                         (ragnart/collection.py alias_name), passed in from the configuration.
         file_types:      Optional list of file types to filter by.
         score_threshold: Minimum cosine score; 0.0 = no filter (only for dense-only path).
         rerank:          Enable cross-encoder reranking; None = read from rag_cfg default.
@@ -218,8 +221,10 @@ async def search_rag(
                   reranked is False, because a Qdrant cosine score cannot be judged against
                   the threshold.
     """
-    model      = rag_cfg.get("embedding_model", "bge-m3")
-    ollama_url = rag_cfg.get("ollama_url", "http://192.168.1.95:11434/api/embeddings")
+    # The embedding model and the Ollama URL are required configuration keys (ragnart/config.py),
+    # so they are read directly: no Server-2 default is substituted when one is missing.
+    model      = rag_cfg["embedding_model"]
+    ollama_url = rag_cfg["ollama_url"]
 
     # -- 0b. Resolve effective rerank settings ----
     _rerank_section = rag_cfg.get("rerank", {})
@@ -258,7 +263,8 @@ async def search_rag(
     query_filter: Filter | None = Filter(must=must) if must else None
 
     # -- 3. Search ---------------------------------------------------------
-    ensure_collection(qdrant_client)
+    # The collection is not created here. Its alias is checked once at service start (ragnart/service.py),
+    # and creating it is the job of utils/rag_registrar_setup.py alone.
 
     # Determine fetch limit based on reranking
     if effective_rerank:
@@ -276,7 +282,7 @@ async def search_rag(
                 "hybrid query requested but collection lacks sparse_text; using dense-only"
             )
             result = qdrant_client.query_points(
-                collection_name=DOCUMENTS_COLLECTION,
+                collection_name=collection_name,
                 query=vector,
                 filter=query_filter,
                 limit=_fetch_limit,
@@ -300,7 +306,7 @@ async def search_rag(
 
             # Execute hybrid query with RRF fusion
             result = qdrant_client.query_points(
-                collection_name=DOCUMENTS_COLLECTION,
+                collection_name=collection_name,
                 prefetch=[
                     Prefetch(
                         query=vector,
@@ -322,7 +328,7 @@ async def search_rag(
     else:
         # Dense-only query (existing behavior)
         result = qdrant_client.query_points(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=collection_name,
             query=vector,
             filter=query_filter,
             limit=_fetch_limit,

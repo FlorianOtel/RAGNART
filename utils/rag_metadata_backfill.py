@@ -62,12 +62,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
 from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchValue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.collection import DOCUMENTS_COLLECTION, get_client  # noqa: E402
+from ragnart.collection import alias_name, get_client  # noqa: E402
+from ragnart.config import load_config, state_db_path  # noqa: E402
 from ragnart.hashing import hash_file  # noqa: E402
 from ragnart.lock import (  # noqa: E402
     acquire_or_exit,
@@ -85,13 +85,11 @@ from ragnart.schema import (  # noqa: E402
     FIELD_SOURCE_PATH,
     FIELD_SOURCE_TYPE,
     GLOBAL_PROJECT_ID,
+    check_pipeline_model,
 )
 from ragnart.state import StateDB  # noqa: E402
 
 logger = logging.getLogger(__name__)
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = REPO_ROOT / "ragnart.yaml"
 
 # Value written to pipeline_version by this script. NULL means "not migrated yet".
 PIPELINE_VERSION = "p1"
@@ -235,7 +233,7 @@ def _source_filter(source_path: str) -> Filter:
     )
 
 
-def _set_payload(qdrant_client: Any, old_key: str, payload: dict) -> None:
+def _set_payload(qdrant_client: Any, collection_name: str, old_key: str, payload: dict) -> None:
     """
     Merge `payload` into every point whose source_path is `old_key`.
 
@@ -243,17 +241,17 @@ def _set_payload(qdrant_client: Any, old_key: str, payload: dict) -> None:
     Qdrant has applied the change before the SQLite side is written.
     """
     qdrant_client.set_payload(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         payload=payload,
         points=_source_filter(old_key),
         wait=True,
     )
 
 
-def _count_points(qdrant_client: Any, source_path: str) -> int:
+def _count_points(qdrant_client: Any, collection_name: str, source_path: str) -> int:
     """Exact number of points stored for source_path (one point is one child chunk)."""
     result = qdrant_client.count(
-        collection_name=DOCUMENTS_COLLECTION,
+        collection_name=collection_name,
         count_filter=_source_filter(source_path),
         exact=True,
     )
@@ -280,12 +278,12 @@ def _iso_utc(epoch_seconds: float) -> str:
 # Per-row migration
 # ---------------------------------------------------------------------------
 
-def _migrate_opencode(row, qdrant_client, state_db, oc_api_url, oc_password) -> None:
+def _migrate_opencode(row, qdrant_client, collection_name, state_db, oc_api_url, oc_password) -> None:
     """OpenCode session: read the launch directory, set payload in place, record the row."""
     file_path = row["file_path"]
     # Read first: an API error stops the row before anything is written.
     launch_dir = _opencode_launch_dir(file_path, oc_api_url, oc_password)
-    _set_payload(qdrant_client, file_path, {
+    _set_payload(qdrant_client, collection_name, file_path, {
         FIELD_PROJECT_ID: GLOBAL_PROJECT_ID,
         FIELD_SOURCE_TYPE: SOURCE_TYPE_OPENCODE,
         FIELD_FILE_TYPE: FILE_TYPE_OPENCODE,
@@ -301,13 +299,13 @@ def _migrate_opencode(row, qdrant_client, state_db, oc_api_url, oc_password) -> 
     )
 
 
-def _migrate_nas(row, qdrant_client, state_db, now_iso) -> None:
+def _migrate_nas(row, qdrant_client, collection_name, state_db, now_iso) -> None:
     """NAS file: hash it, set payload under its unchanged key, record the row."""
     file_path = row["file_path"]
     # Read first. A vanished file raises here, before any Qdrant write.
     size_bytes, content_hash = hash_file(file_path)
     file_type = Path(file_path).suffix.lstrip(".").lower()
-    _set_payload(qdrant_client, file_path, {
+    _set_payload(qdrant_client, collection_name, file_path, {
         FIELD_PROJECT_ID: GLOBAL_PROJECT_ID,
         FIELD_SOURCE_TYPE: SOURCE_TYPE_FILE,
         FIELD_FILE_TYPE: file_type,
@@ -315,7 +313,7 @@ def _migrate_nas(row, qdrant_client, state_db, now_iso) -> None:
         FIELD_INGESTED_AT: row["completed_at"],
         FIELD_CONTENT_HASH: content_hash,
     })
-    chunk_count = _count_points(qdrant_client, file_path)
+    chunk_count = _count_points(qdrant_client, collection_name, file_path)
     # origin_path is the file itself. launch_dir stays NULL: a NAS file has no launch directory.
     _commit_row(
         state_db,
@@ -360,7 +358,7 @@ def _pick_winner(old_key: str, existing_origin: str | None) -> tuple[str, str | 
     return ranked[-1], ranked[0]
 
 
-def _resolve_collision(old_key: str, new_key: str, existing: dict, qdrant_client, state_db) -> None:
+def _resolve_collision(old_key: str, new_key: str, existing: dict, qdrant_client, collection_name, state_db) -> None:
     """
     Resolve a row whose old key collides with an existing row under the new key.
 
@@ -384,7 +382,7 @@ def _resolve_collision(old_key: str, new_key: str, existing: dict, qdrant_client
 
     for key in (new_key, old_key):
         qdrant_client.delete(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=collection_name,
             points_selector=FilterSelector(filter=_source_filter(key)),
             wait=True,
         )
@@ -411,7 +409,7 @@ def _resolve_collision(old_key: str, new_key: str, existing: dict, qdrant_client
     )
 
 
-def _migrate_claude(row, qdrant_client, state_db, now_iso) -> bool:
+def _migrate_claude(row, qdrant_client, collection_name, state_db, now_iso) -> bool:
     """
     Claude Code transcript: hash and read its cwd, re-key in Qdrant and SQLite.
 
@@ -425,14 +423,14 @@ def _migrate_claude(row, qdrant_client, state_db, now_iso) -> bool:
     # Resolve it before any Qdrant write for this row, so the re-key below cannot fail on it.
     existing = _existing_row(state_db, new_key)
     if existing is not None:
-        _resolve_collision(old_key, new_key, existing, qdrant_client, state_db)
+        _resolve_collision(old_key, new_key, existing, qdrant_client, collection_name, state_db)
         return True
 
     # Read before the rename. A vanished transcript raises here, before any Qdrant write.
     size_bytes, content_hash, launch_dir = _hash_and_first_cwd(old_key)
     # The filter uses the OLD key, because the points still carry it. The payload
     # carries the NEW key, which is the re-key.
-    _set_payload(qdrant_client, old_key, {
+    _set_payload(qdrant_client, collection_name, old_key, {
         FIELD_SOURCE_PATH: new_key,
         FIELD_PROJECT_ID: GLOBAL_PROJECT_ID,
         FIELD_SOURCE_TYPE: SOURCE_TYPE_CLAUDE,
@@ -443,7 +441,7 @@ def _migrate_claude(row, qdrant_client, state_db, now_iso) -> bool:
     })
     # Count under the new key, so the number is right whether or not set_payload has
     # already run in an earlier attempt.
-    chunk_count = _count_points(qdrant_client, new_key)
+    chunk_count = _count_points(qdrant_client, collection_name, new_key)
     # One UPDATE moves the row to its new key and writes the metadata. The old .jsonl
     # path is kept in origin_path, where the bytes are read. The existence check above
     # guarantees no row sits under new_key, so this UPDATE cannot collide.
@@ -462,6 +460,7 @@ def process_one(
     row: dict,
     kind: str,
     qdrant_client: Any,
+    collection_name: str,
     state_db: StateDB,
     now_iso: str,
     oc_api_url: str | None = None,
@@ -484,13 +483,13 @@ def process_one(
     if kind == KIND_OPENCODE:
         if oc_api_url is None or oc_password is None:
             raise ValueError("OpenCode row needs oc_api_url and oc_password")
-        _migrate_opencode(row, qdrant_client, state_db, oc_api_url, oc_password)
+        _migrate_opencode(row, qdrant_client, collection_name, state_db, oc_api_url, oc_password)
         return False
     if kind == KIND_NAS:
-        _migrate_nas(row, qdrant_client, state_db, now_iso)
+        _migrate_nas(row, qdrant_client, collection_name, state_db, now_iso)
         return False
     if kind == KIND_CLAUDE:
-        return _migrate_claude(row, qdrant_client, state_db, now_iso)
+        return _migrate_claude(row, qdrant_client, collection_name, state_db, now_iso)
     raise ValueError(f"unknown row kind {kind!r}")
 
 
@@ -553,8 +552,10 @@ def run_backfill(
     """
     claude_roots = [entry["path"] for entry in config.get("claude_chats", {}).get("roots", [])]
     oc_api_url = config.get("opencode", {}).get("api_url")
+    # The alias every re-key is written through, derived from the configured registrar name.
+    collection_name = alias_name(config["registrar"]["name"])
 
-    classified = [(row, classify(row["file_path"], claude_roots)) for row in candidates(state_db, prefix)]
+    classified =[(row, classify(row["file_path"], claude_roots)) for row in candidates(state_db, prefix)]
     if dry_run:
         return _dry_run_summary(classified, assumed_mb_per_sec)
 
@@ -571,7 +572,7 @@ def run_backfill(
             skipped_journal += 1
         else:
             try:
-                if process_one(row, kind, qdrant_client, state_db, now_iso, oc_api_url, oc_password):
+                if process_one(row, kind, qdrant_client, collection_name, state_db, now_iso, oc_api_url, oc_password):
                     collisions += 1
                 processed += 1
             except Exception as exc:  # per-row: log, count, continue; the row stays NULL
@@ -652,15 +653,18 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         help="Progress file for --apply, one line per 100 rows. Default: next to rag_state.db.",
     )
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     dry_run = not args.apply
 
-    with open(CONFIG_PATH) as handle:
-        config = yaml.safe_load(handle)
-    db_base = config.get("db_base_path", "/mnt/nfs/__Backups/RAGNART--databases")
-    db_path = f"{db_base}/sqlite/rag_state.db"
+    config = load_config(args.config)
+    # Refuse a configuration naming another embedding pipeline, before any apply run writes.
+    if not dry_run:
+        check_pipeline_model(config)
+    db_base = config["db_base_path"]
+    db_path = state_db_path(config)
 
     if dry_run:
         # The dry-run never takes the lock and never writes. It opens SQLite read-only,
@@ -687,6 +691,8 @@ def main(argv: list[str] | None = None) -> int:
     checkpoint_file = args.checkpoint_file or f"{db_base}/sqlite/metadata_backfill.checkpoint"
 
     state_db = StateDB(db_path)
+    # Refuse a queue database that belongs to another registrar, before anything is re-keyed.
+    state_db.check_or_set_identity(config["registrar"]["name"])
     qdrant_client = get_client(config["rag"]["qdrant_url"], timeout=120)
     try:
         summary = run_backfill(

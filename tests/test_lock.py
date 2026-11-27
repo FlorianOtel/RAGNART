@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from conftest import complete_test_config
+from ragnart import lock as lock_module
 from ragnart.lock import (
     ENV_HOLDERS,
     EXIT_LOCK_HELD,
@@ -167,10 +169,79 @@ def test_held_by_ancestor_false_when_recorded_pid_is_not_an_ancestor(tmp_path, m
     assert held_by_ancestor(lock_path) is False
 
 
+# ---------------------------------------------------------------------------
+# _parent_pid: /proc first, `ps` as the fallback for hosts without /proc (macOS).
+# Both are monkeypatched, so the fallback runs on this Linux host.
+# ---------------------------------------------------------------------------
+
+def test_parent_pid_reads_proc_and_does_not_run_ps_when_proc_answers(monkeypatch):
+    # /proc is tried first. When it answers, no ps child process is started.
+    def ps_must_not_run(*args, **kwargs):
+        raise AssertionError("ps ran although /proc answered")
+
+    monkeypatch.setattr(lock_module.subprocess, "run", ps_must_not_run)
+
+    assert lock_module._parent_pid(os.getpid()) == os.getppid()
+
+
+def test_parent_pid_falls_back_to_ps_when_proc_cannot_be_read(monkeypatch):
+    # Pretend /proc is absent (as on macOS): reading any /proc path fails, so the parent comes from ps.
+    real_read_text = Path.read_text
+
+    def read_text_without_proc(self, *args, **kwargs):
+        if str(self).startswith("/proc/"):
+            raise OSError("no /proc on this host")
+        return real_read_text(self, *args, **kwargs)
+
+    calls = []
+
+    def fake_ps(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="  4321\n", stderr="")
+
+    monkeypatch.setattr(Path, "read_text", read_text_without_proc)
+    monkeypatch.setattr(lock_module.subprocess, "run", fake_ps)
+
+    assert lock_module._parent_pid(1234) == 4321
+    assert calls == [["ps", "-o", "ppid=", "-p", "1234"]]
+
+
+@pytest.mark.parametrize(
+    "fake_outcome",
+    [
+        # ps exits non-zero, as it does for a pid that no longer exists.
+        subprocess.CompletedProcess(["ps"], 1, stdout="", stderr=""),
+        # ps prints something that is not a pid.
+        subprocess.CompletedProcess(["ps"], 0, stdout="not-a-pid\n", stderr=""),
+        # ps is not installed.
+        FileNotFoundError("ps"),
+    ],
+)
+def test_parent_pid_is_none_when_proc_and_ps_both_fail(monkeypatch, fake_outcome):
+    real_read_text = Path.read_text
+
+    def read_text_without_proc(self, *args, **kwargs):
+        if str(self).startswith("/proc/"):
+            raise OSError("no /proc on this host")
+        return real_read_text(self, *args, **kwargs)
+
+    def fake_ps(argv, **kwargs):
+        if isinstance(fake_outcome, BaseException):
+            raise fake_outcome
+        return fake_outcome
+
+    monkeypatch.setattr(Path, "read_text", read_text_without_proc)
+    monkeypatch.setattr(lock_module.subprocess, "run", fake_ps)
+
+    assert lock_module._parent_pid(1234) is None
+
+
 def _write_config(tmp_path: Path, lock_path: str) -> Path:
-    """Write a minimal ragnart.yaml-shaped file that points rag.ingest_lock at lock_path."""
+    """Write a complete test configuration (every required key, placeholder values) that points rag.ingest_lock at lock_path."""
     config_path = tmp_path / "ragnart.yaml"
-    config_path.write_text(yaml.safe_dump({"rag": {"ingest_lock": lock_path}}), encoding="utf-8")
+    config = complete_test_config(tmp_path / "databases")
+    config["rag"]["ingest_lock"] = lock_path
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     return config_path
 
 
@@ -294,14 +365,14 @@ def test_nas_ingest_lock_path_requires_its_key_and_never_falls_back_to_the_index
 # ---------------------------------------------------------------------------
 
 def _write_two_lock_config(tmp_path: Path) -> tuple[Path, str, str]:
-    """Write a ragnart.yaml-shaped file with both locks. Returns (config path, index lock path, NAS lock path)."""
+    """Write a complete test configuration with both locks. Returns (config path, index lock path, NAS lock path)."""
     index_path = str(tmp_path / "rag-ingest.lock")
     nas_path = str(tmp_path / "rag-nas-ingest.lock")
     config_path = tmp_path / "ragnart.yaml"
-    config_path.write_text(
-        yaml.safe_dump({"rag": {"ingest_lock": index_path, "nas_ingest": {"lock": nas_path}}}),
-        encoding="utf-8",
-    )
+    config = complete_test_config(tmp_path / "databases")
+    config["rag"]["ingest_lock"] = index_path
+    config["rag"]["nas_ingest"]["lock"] = nas_path
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     return config_path, index_path, nas_path
 
 

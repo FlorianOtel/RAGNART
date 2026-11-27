@@ -36,6 +36,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL
+
 from ragnart import ingest
 from ragnart.chat_render import _parse_claude_chat, _parse_opencode_session
 from ragnart.ingest import IngestResult, ingest_content
@@ -63,7 +65,7 @@ ROOT_PLACEHOLDER = "<ROOT>"
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "payload_parity_expected.json"
 
 RAG_CFG = {
-    "embedding_model": "bge-m3",
+    "embedding_model": "bge-m3", "ollama_url": TEST_RAG_MODEL["ollama_url"],
     "opencode_api_url": OPENCODE_URL,
     "admission": {
         "max_text_file_size_bytes": 5_000_000,
@@ -84,7 +86,7 @@ FILE_PAYLOAD_KEYS = frozenset({
 # this list cannot go stale silently.
 #
 # claude_session, content_hash: the stored point carries the .jsonl file's MD5 (what ingest_file hashed).
-# ingest_content hashes the rendered text, because the hub stores the hash of what it received (operator
+# ingest_content hashes the rendered text, because the registrar stores the hash of what it received (operator
 # decision, 2026-11-19). Session points stored before B2 keep the file's MD5 until they are re-submitted.
 EXPECTED_DIFFERENCES: dict[str, frozenset[str]] = {
     "plain_md": frozenset(),
@@ -201,8 +203,7 @@ def _doubles() -> ExitStack:
     OpenCode API) while the arguments are being built, not only when ingest_content runs.
     """
     stack = ExitStack()
-    stack.enter_context(patch.object(ingest, "ensure_collection", MagicMock()))
-    stack.enter_context(patch.object(ingest, "_is_sparse_ready", lambda _client: False))
+    stack.enter_context(patch.object(ingest, "_is_sparse_ready", lambda _client, _name: False))
     stack.enter_context(patch.object(ingest, "embed_batch", AsyncMock(side_effect=_fake_embed)))
     stack.enter_context(patch("ragnart.chat_render.load_password", return_value="test-password"))
     stack.enter_context(patch("urllib.request.urlopen", side_effect=_fake_opencode_urlopen))
@@ -323,7 +324,7 @@ def _build_content_args(name: str, root: Path) -> dict:
 def _run_content(content_args: dict) -> tuple[list[dict], list[list[float]], IngestResult]:
     """Run ingest_content() with a mock Qdrant client. Returns the payloads and vectors it upserted, and its result."""
     client = MagicMock()
-    result = asyncio.run(ingest_content(qdrant_client=client, rag_cfg=RAG_CFG, **content_args))
+    result = asyncio.run(ingest_content(qdrant_client=client, collection_name=TEST_ALIAS, rag_cfg=RAG_CFG, **content_args))
     points = [point for call in client.upsert.call_args_list for point in call.kwargs["points"]]
     return [point.payload for point in points], [list(point.vector) for point in points], result
 

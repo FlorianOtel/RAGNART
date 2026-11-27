@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-import yaml
+from conftest import write_test_config
+from ragnart.config import load_config
 
 from ragnart.ragignore import (
     DEFAULT_GLOBAL_PATH,
@@ -41,7 +42,6 @@ from ragnart.scanner import include_extensions_from_config, is_includable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_PATH = REPO_ROOT / "config" / "ragignore.example"
-RAGNART_YAML = REPO_ROOT / "ragnart.yaml"
 
 MARKER = "#> "
 """The prefix that marks an example line. Removing it activates the line."""
@@ -468,9 +468,11 @@ def test_scanner_reads_only_dot_ragignore_and_the_global_file(tmp_path: Path) ->
     assert _ignored_by_matcher(matcher, str(root)) == frozenset()
 
 
-def test_example_extension_is_never_indexed() -> None:
+def test_example_extension_is_never_indexed(ragnart_config) -> None:
     """'.example' is not on the include whitelist, so the template is never queued."""
-    config = yaml.safe_load(RAGNART_YAML.read_text(encoding="utf-8"))
+    # A test configuration whose include list is a realistic one, with no .example entry in it.
+    write_test_config(ragnart_config, {"rag": {"scanner": {"include_extensions": [".md", ".txt", ".pdf"]}}})
+    config = load_config()
     include_exts = include_extensions_from_config(config)
 
     assert EXAMPLE_PATH.suffix == ".example"

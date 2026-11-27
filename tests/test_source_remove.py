@@ -4,7 +4,7 @@ nothing; a source homing a ragnart project is refused without --allow-projects-s
 points (the delete filter is checked), its intake rows and its spool files, and keeps the source
 registered; the ingestion lock held means exit 75 and nothing removed.
 
-The hub registry and ragnart.yaml are tmp files. Qdrant is a small fake that stores (source_id,
+The registry and ragnart.yaml are tmp files. Qdrant is a small fake that stores (source_id,
 source_path) pairs and honours the source_id filter of scroll and delete, so the tests check which
 points the tool selects, not just which filter it built. The ingestion lock is a recorder or a
 refusal, so the production lock file is never taken.
@@ -19,9 +19,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, answer_alias, write_test_config
 
-from ragnart.cli import registry_db_path
+from ragnart.config import load_config, registry_db_path
 from ragnart.lock import EXIT_LOCK_HELD
 from ragnart.registry import RegistryDB
 
@@ -91,25 +91,23 @@ def qdrant_points():
 
 
 @pytest.fixture
-def env(tmp_path, tool, monkeypatch, qdrant_points):
+def env(tmp_path, tool, monkeypatch, qdrant_points, ragnart_config):
     """
-    A tmp ragnart.yaml, a hub registry with MBP and claude-MBP (endpoint) plus the seeded
+    The fixture configuration pointed at tmp, a registry with MBP and claude-MBP (endpoint) plus the seeded
     sources, intake rows and spool files for each, a fake Qdrant, and a recorder in place of the lock.
     """
-    cfg = {
+    write_test_config(ragnart_config, {
         "db_base_path": str(tmp_path / "db"),
         "rag": {"ingest_lock": str(tmp_path / "rag-ingest.lock"), "qdrant_url": "http://unused:6333"},
-    }
-    config_path = tmp_path / "ragnart.yaml"
-    config_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    monkeypatch.setattr(tool, "CONFIG_PATH", config_path)
+    })
 
     lock_calls: list[str] = []
     monkeypatch.setattr(tool, "acquire_or_exit", lambda path: lock_calls.append(path))
 
-    qdrant = FakeQdrant(qdrant_points)
+    qdrant = answer_alias(FakeQdrant(qdrant_points))
     monkeypatch.setattr(tool, "get_client", lambda url: qdrant)
 
+    cfg = load_config()
     registry_path = registry_db_path(cfg)
     registry = RegistryDB(registry_path)
     registry.register_source("MBP", "filesystem", "endpoint", "florian", hashlib.sha256(b"s1").hexdigest())
@@ -140,7 +138,7 @@ def env(tmp_path, tool, monkeypatch, qdrant_points):
 
 
 def _home_project(env, source_id: str) -> None:
-    """Give the hub registry one project homed on source_id."""
+    """Give the registry one project homed on source_id."""
     registry = RegistryDB(env["registry_path"])
     try:
         registry.upsert_project("proj-1", "/some/path", "Project One", "florian", source_id)
@@ -238,10 +236,10 @@ def test_nas_with_no_project_in_the_registry_is_not_refused(tool, env, capsys):
     assert "/mnt/nfs/Florian/x.md" in capsys.readouterr().out
 
 
-def test_a_hub_kind_source_that_holds_no_projects_is_not_refused_without_the_flag(tool, env, capsys):
+def test_a_registrar_kind_source_that_holds_no_projects_is_not_refused_without_the_flag(tool, env, capsys):
     """
     The gate follows the projects homed in the registry, not the registry kind. claude-linux-shared-nfs is a
-    hub-kind row (seeded by the migration) that holds no projects, so the dry-run lists it with no flag.
+    registrar-kind row (seeded by the migration) that holds no projects, so the dry-run lists it with no flag.
     """
     assert tool.main(["--source", "claude-linux-shared-nfs"]) == 0
     assert "items: 0" in capsys.readouterr().out
@@ -258,7 +256,7 @@ def test_unregistered_source_is_refused(tool, env, capsys):
 
 def test_absent_registry_is_refused(tool, env, monkeypatch, tmp_path, capsys):
     """With no registry file the tool refuses and creates nothing."""
-    missing = tmp_path / "absent" / "hub_registry.db"
+    missing = tmp_path / "absent" / "registry.db"
     monkeypatch.setattr(tool, "registry_db_path", lambda config: str(missing))
 
     rc = tool.main(["--source", "MBP", "--apply"])

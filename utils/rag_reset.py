@@ -9,7 +9,7 @@ Partial reset (--user florian): deletes only Florian's Qdrant points and
 resets only Florian's SQLite rows to 'pending'. Other users are untouched.
 
 Alias refusal: if 'documents' resolves to a Qdrant alias (not a real
-collection, as after rag_sparse_migrate.py --swap), a FULL reset refuses with
+collection), a FULL reset refuses with
 a non-zero exit and drops nothing. The manual procedure is in
 docs/RAG-strategy.md §9.3.
 
@@ -34,28 +34,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import yaml  # noqa: E402
-
 from qdrant_client import QdrantClient  # noqa: E402
 from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchValue  # noqa: E402
 
 from ragnart.collection import (  # noqa: E402
-    DOCUMENTS_COLLECTION,
+    AliasError,
+    alias_name,
+    check_alias,
     collection_exists,
     collection_is_alias,
-    ensure_collection,
     get_client,
 )
+from ragnart.config import load_config, state_db_path  # noqa: E402
+from ragnart.identity import RegistrarIdentityError  # noqa: E402
 from ragnart.lock import (  # noqa: E402
     acquire_or_exit,
     lock_path_from_config,
     nas_ingest_lock_path_from_config,
 )
-from ragnart.schema import FIELD_OWNER  # noqa: E402
+from ragnart.schema import FIELD_OWNER, PipelineModelError, check_pipeline_model  # noqa: E402
 from ragnart.state import StateDB  # noqa: E402
-
-# Used only when config/ragnart.yaml omits rag.qdrant_url.
-_DEFAULT_QDRANT_URL = "http://192.168.1.93:6333"
 
 # Reference printed in the alias-refusal message.
 _ALIAS_RUNBOOK = "docs/RAG-strategy.md §9.3"
@@ -68,7 +66,7 @@ _RESET_ASSIGNMENTS = (
 
 
 class AliasResetRefused(Exception):
-    """A full reset was requested but DOCUMENTS_COLLECTION is a Qdrant alias."""
+    """A full reset was requested but the configured physical collection is a Qdrant alias."""
 
 
 def _owner_filter(owner: str) -> Filter:
@@ -76,33 +74,34 @@ def _owner_filter(owner: str) -> Filter:
     return Filter(must=[FieldCondition(key=FIELD_OWNER, match=MatchValue(value=owner))])
 
 
-def _refuse_if_alias(qdrant: QdrantClient) -> None:
-    """Raise AliasResetRefused if DOCUMENTS_COLLECTION is an alias.
+def _refuse_if_alias(qdrant: QdrantClient, physical: str) -> None:
+    """Raise AliasResetRefused if the configured physical collection (rag.qdrant_collection) is an alias.
 
     A full reset drops the collection by its real name. If the name is an alias,
     that drop would be wrong, and a mass delete through the alias is not
     implemented here. So we stop before touching anything.
     """
-    if collection_is_alias(qdrant, DOCUMENTS_COLLECTION):
+    if collection_is_alias(qdrant, physical):
         raise AliasResetRefused(
-            f"'{DOCUMENTS_COLLECTION}' is a Qdrant alias, not a real collection. "
+            f"'{physical}' is a Qdrant alias, not a real collection. "
             "A full reset refuses to act on an alias. Nothing was deleted. "
             f"See {_ALIAS_RUNBOOK} for the manual procedure."
         )
 
 
-def partial_reset(qdrant: QdrantClient, conn: sqlite3.Connection, owner: str, dry_run: bool) -> None:
+def partial_reset(qdrant: QdrantClient, conn: sqlite3.Connection, owner: str, dry_run: bool, alias: str) -> None:
     """Delete one owner's Qdrant points and reset that owner's queue rows.
 
     With dry_run=True this only counts. It issues no Qdrant delete and no SQLite
     UPDATE. `conn` should be read-only in that case (see main()).
     """
     # Only query Qdrant if the collection exists. Otherwise there is nothing to count.
-    has_collection = collection_exists(qdrant, DOCUMENTS_COLLECTION)
+    # The points are read and deleted through the registrar's alias.
+    has_collection = collection_exists(qdrant, alias)
     points = 0
     if has_collection:
         points = qdrant.count(
-            DOCUMENTS_COLLECTION, count_filter=_owner_filter(owner), exact=True
+            alias, count_filter=_owner_filter(owner), exact=True
         ).count
     rows = conn.execute(
         "SELECT COUNT(*) FROM ingestion_queue WHERE owner = ?", (owner,)
@@ -115,7 +114,7 @@ def partial_reset(qdrant: QdrantClient, conn: sqlite3.Connection, owner: str, dr
 
     if has_collection:
         qdrant.delete(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=alias,
             points_selector=FilterSelector(filter=_owner_filter(owner)),
         )
         print(f"Deleted Qdrant points for owner={owner}")
@@ -127,32 +126,37 @@ def partial_reset(qdrant: QdrantClient, conn: sqlite3.Connection, owner: str, dr
     print(f"Reset {rows_reset} SQLite row(s) to 'pending' for owner={owner}")
 
 
-def full_reset(qdrant: QdrantClient, conn: sqlite3.Connection, dry_run: bool) -> None:
-    """Drop the whole documents collection, re-create it empty, reset all queue rows.
+def full_reset(qdrant: QdrantClient, conn: sqlite3.Connection, dry_run: bool, physical: str) -> None:
+    """Drop the whole physical collection, reset all queue rows. Re-creation is left to the setup tool.
 
     Refuses (raises AliasResetRefused) when the name is an alias. In that case
     no delete_collection call and no SQLite write happen.
     With dry_run=True this only counts. It issues no delete and no SQLite UPDATE.
+
+    The collection is NOT re-created here: only utils/rag_registrar_setup.py creates a collection and
+    its alias. The operator runs it after this reset, before any service starts.
     """
-    _refuse_if_alias(qdrant)
+    _refuse_if_alias(qdrant, physical)
 
     # The alias case was excluded above, so a hit here means a real collection.
-    has_collection = collection_exists(qdrant, DOCUMENTS_COLLECTION)
+    has_collection = collection_exists(qdrant, physical)
     points = 0
     if has_collection:
-        points = qdrant.count(DOCUMENTS_COLLECTION, exact=True).count
+        points = qdrant.count(physical, exact=True).count
     rows = conn.execute("SELECT COUNT(*) FROM ingestion_queue").fetchone()[0]
 
     if dry_run:
-        print(f"[dry-run] would drop Qdrant collection '{DOCUMENTS_COLLECTION}' ({points} point(s))")
+        print(f"[dry-run] would drop Qdrant collection '{physical}' ({points} point(s))")
         print(f"[dry-run] would reset {rows} SQLite row(s) to 'pending'")
         return
 
     if has_collection:
-        qdrant.delete_collection(DOCUMENTS_COLLECTION)
-        print(f"Dropped Qdrant collection '{DOCUMENTS_COLLECTION}'")
-    ensure_collection(qdrant)
-    print(f"Re-created empty collection '{DOCUMENTS_COLLECTION}'")
+        qdrant.delete_collection(physical)
+        print(f"Dropped Qdrant collection '{physical}'")
+    print(
+        "Next: run utils/rag_registrar_setup.py to re-create the collection and its alias "
+        "before any service or writer starts."
+    )
 
     rows_reset = conn.execute(f"UPDATE ingestion_queue SET {_RESET_ASSIGNMENTS}").rowcount
     conn.commit()
@@ -166,22 +170,37 @@ def main() -> None:
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print counts of what would change; change nothing")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args()
 
-    with open(Path(__file__).resolve().parent.parent / "ragnart.yaml") as f:
-        config = yaml.safe_load(f)
-
-    rag_cfg = config.get("rag", {})
-    db_base = config.get("db_base_path", "/mnt/nfs/__Backups/RAGNART--databases")
-    db_path = f"{db_base}/sqlite/rag_state.db"
-    qdrant = get_client(rag_cfg.get("qdrant_url", _DEFAULT_QDRANT_URL))
+    config = load_config(args.config)
+    # Refuse a configuration naming another embedding pipeline before any reset.
+    try:
+        check_pipeline_model(config)
+    except PipelineModelError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+    rag_cfg = config["rag"]
+    db_path = state_db_path(config)
+    qdrant = get_client(rag_cfg["qdrant_url"])
+    # The alias the points are read and deleted through, and the physical collection a full reset drops.
+    alias = alias_name(config["registrar"]["name"])
+    physical = rag_cfg["qdrant_collection"]
 
     # Refuse a full reset on an alias before asking for confirmation, so the
     # operator is never prompted for an action that will be refused.
     if not args.user:
         try:
-            _refuse_if_alias(qdrant)
+            _refuse_if_alias(qdrant, physical)
         except AliasResetRefused as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+    # A writing run needs the alias in place. A dry run only counts, so it does not require it.
+    if not args.dry_run:
+        try:
+            check_alias(qdrant, alias, physical)
+        except AliasError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             sys.exit(1)
 
@@ -189,7 +208,7 @@ def main() -> None:
     action = (
         f"Delete Qdrant points for {scope} and reset SQLite rows to 'pending'."
         if args.user else
-        f"DROP the entire Qdrant '{DOCUMENTS_COLLECTION}' collection and reset all SQLite rows."
+        f"DROP the entire Qdrant collection '{physical}' and reset all SQLite rows."
     )
 
     print(f"\n{action}")
@@ -221,14 +240,20 @@ def main() -> None:
         acquire_or_exit(nas_ingest_lock_path_from_config(config))
 
         state_db = StateDB(db_path)
+        # Refuse a queue database that belongs to another registrar, before anything is deleted or reset.
+        try:
+            state_db.check_or_set_identity(config["registrar"]["name"])
+        except RegistrarIdentityError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(1)
         conn = state_db._conn
 
     try:
         if args.user:
-            partial_reset(qdrant, conn, args.user, dry_run=args.dry_run)
+            partial_reset(qdrant, conn, args.user, dry_run=args.dry_run, alias=alias)
         else:
             try:
-                full_reset(qdrant, conn, dry_run=args.dry_run)
+                full_reset(qdrant, conn, dry_run=args.dry_run, physical=physical)
             except AliasResetRefused as exc:
                 print(f"ERROR: {exc}", file=sys.stderr)
                 sys.exit(1)

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  LaunchAgent for the endpoint runner on the operator's Mac (MBP endpoint, host M3Max.local).
+  LaunchAgent for the endpoint runner on a Mac (host YOUR_HOST).
 
-  Install on the Mac (not on the hub):
-    1. Build the launcher app: scripts/macos/ragnart-ingest-app/build.sh
+  Install on the Mac (not on the registrar):
+    1. Build the launcher app: example/source/ragnart-ingest-app/build.sh
        (macOS charges Local Network access to this app, not to python).
     2. Approve the "RAGNART Ingest" Local Network prompt on its first network use, while at the Mac.
     3. Copy this file to ~/Library/LaunchAgents/com.ragnart.ingest.plist, then
@@ -21,10 +21,10 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/fotel/Applications/RAGNART Ingest.app/Contents/MacOS/ragnart-ingest</string>
+        <string>YOUR_HOME/Applications/RAGNART Ingest.app/Contents/MacOS/ragnart-ingest</string>
         <string>run</string>
         <string>--config</string>
-        <string>/Users/fotel/.ragnart/endpoint.yaml</string>
+        <string>YOUR_HOME/.ragnart/endpoint.yaml</string>
     </array>
 
     <!-- Ties this job to the app, so the Local Network permission is the app's. -->
@@ -40,9 +40,9 @@
     <false/>
 
     <key>StandardOutPath</key>
-    <string>/Users/fotel/.ragnart/logs/launchd.out</string>
+    <string>YOUR_HOME/.ragnart/logs/launchd.out</string>
 
     <key>StandardErrorPath</key>
-    <string>/Users/fotel/.ragnart/logs/launchd.err</string>
+    <string>YOUR_HOME/.ragnart/logs/launchd.err</string>
 </dict>
 </plist>

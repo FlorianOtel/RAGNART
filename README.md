@@ -94,10 +94,11 @@ planned, so multi-tenancy does not depend on filesystem permissions.
 | Path | What's there |
 | --- | --- |
 | `ragnart/` | The Python package: scanner, chunking/ingestion, embeddings, Qdrant collection, hybrid search, reranking, state DB, OpenCode client, and the FastAPI service (`ragnart/service.py`) |
-| `ragnart.yaml` | All configuration: model and service URLs, scanner include rules, admission caps, sync guard, rerank and hybrid parameters, users and shared spaces |
+| `ragnart.yaml` | Not in this repository. An instance's configuration (model and service URLs, source catalogue, scanner include rules, admission caps, sync guard, rerank and hybrid parameters, users and shared spaces) lives in the registrar's own private instance repository, `RAGNART-<role>-<name>`; see `example/registrar/` |
 | `config/ragignore` | Global exclusion rules for the NAS crawl (gitignore syntax), applied under every root; per-directory `.ragignore` files add to them |
-| `utils/` | Operator tools: ingestion daemon, NFS sync, search CLI, status, corpus maintenance (purge, reset, sparse-vector migration), smoke and benchmark scripts, endpoint comparison |
-| `scripts/` | systemd units (`ragnart-search.service`, `ragnart-ingest.{service,timer}`), the ingestion wrapper, Qdrant + SQLite snapshot script, logrotate config, install script; `scripts/qdrant/` holds Qdrant's config, unit and installer for Server 1 |
+| `utils/` | Operator tools: ingestion daemon, NFS sync, search CLI, status, registrar setup, corpus maintenance (purge, reset, backfill), smoke and benchmark scripts, endpoint comparison |
+| `scripts/` | Generic scripts only: the ingestion wrapper and the Qdrant + SQLite snapshot script. Both read every value through `RAGNART_CONFIG` and `RAGNART_PYTHON`. An instance's deployment-specific files (systemd units and their installers, Qdrant's installer, logrotate config, OpenCode backup) live in its own private repository; see `example/registrar/` and `example/source/` |
+| `example/` | Templates with placeholder values, not read at run time: `example/registrar/` (a registrar's configuration, service unit and README) and `example/source/` (a source's endpoint configuration and macOS launcher). An instance's private repository starts from these |
 | `docs/` | Design and operations docs (see below) |
 | `assets/` | Logo / avatar images |
 
@@ -106,6 +107,10 @@ planned, so multi-tenancy does not depend on filesystem permissions.
 Requirements: Python 3.12, a reachable Qdrant, an Ollama instance serving
 `bge-m3`, and (optionally) a `/v1/rerank` endpoint (e.g. llama-server behind
 llama-swap) for the reranker. Endpoints are set in `ragnart.yaml`.
+
+Every command and service needs its configuration file: set `RAGNART_CONFIG` to the path of the
+instance's `ragnart.yaml`, or pass `--config <path>`. There is no default path. `ragnart where` needs no
+configuration. The configuration of an instance is kept in its own private repository, not in this one.
 
 ```bash
 # from the repo root, in a Python 3.12 env with the dependencies from pyproject.toml
@@ -131,9 +136,9 @@ ragnart ls-files [--ignored|--others|--stage] [<path>...]   # indexed files, or 
 ragnart check-ignore -v <path>            # the .ragignore or config/ragignore line that excludes a path
 ```
 
-For a permanent install, `sudo scripts/install-units.sh` installs the
-search service and the ingestion timer as systemd units, plus the log
-rotation config. Qdrant has its own installer, `scripts/qdrant/install-qdrant.sh`.
+The systemd units, their installer, Qdrant's installer and the log rotation config are not in this
+repository. Each instance keeps its own in its private repository (`RAGNART-<role>-<name>`), whose units set
+`RAGNART_CONFIG` to that instance's `ragnart.yaml`. `example/registrar/` and `example/source/` hold the templates.
 
 ## Roadmap
 

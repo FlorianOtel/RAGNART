@@ -33,8 +33,9 @@ from __future__ import annotations
 
 from qdrant_client.models import FieldCondition, Filter, MatchAny
 
+from .catalogue import has_projects
 from .registry import RegistryDB
-from .schema import FIELD_PROJECT_ID, GLOBAL_PROJECT_ID, SOURCES_WITH_PROJECT_SUPPORT
+from .schema import FIELD_PROJECT_ID, GLOBAL_PROJECT_ID
 
 # The single term that selects everything (global items plus all ragnart projects).
 ALL_TERM = "all"
@@ -44,10 +45,6 @@ TAG_PREFIX = "tag:"
 
 # Prefix of a name term. The text after it is a project name, compared case-insensitively.
 NAME_PREFIX = "name:"
-
-# The project-holding sources, casefolded, so that a term's source can be checked against
-# them case-insensitively (source ids are compared case-insensitively everywhere).
-_WITH_PROJECT_SUPPORT_FOLDED = frozenset(source.casefold() for source in SOURCES_WITH_PROJECT_SUPPORT)
 
 
 class ScopeError(ValueError):
@@ -61,6 +58,7 @@ class ScopeError(ValueError):
 def resolve_scope(
     scope_terms: list[str],
     registry_db: RegistryDB,
+    catalogue: dict,
     principal: str | None = None,
 ) -> tuple[Filter | None, dict]:
     """
@@ -71,7 +69,9 @@ def resolve_scope(
 
     Args:
         scope_terms: The raw `scope` values, in request order. Must not be empty.
-        registry_db: The RegistryDB holding the projects, the tags and the sources.
+        registry_db: The RegistryDB holding the projects and the tags.
+        catalogue:   The `sources` catalogue of the loaded configuration. It names the sources a path
+                     term may use, and says which of them can hold projects (ragnart/catalogue.py).
         principal:   The search request's `user`, or None. Every caller passes it (design
                      D46, P5), but it is NOT enforced yet: the result does not depend on it.
                      It is accepted here so that access rules can be added later without
@@ -94,9 +94,10 @@ def resolve_scope(
 
     # Every ragnart project, in a stable order. The reserved global row is excluded.
     projects = [p for p in registry_db.list_projects() if p["id"] != GLOBAL_PROJECT_ID]
-    # Maps the casefolded id of each registered source to its stored id. A term's source is
-    # looked up through this map, so 'NAS:' finds the source stored as 'nas'.
-    source_ids = {source["id"].casefold(): source["id"] for source in registry_db.list_sources()}
+    # Maps the casefolded id of each configured source to its stored id. A term's source is
+    # looked up through this map, so 'NAS:' finds the source whose id is 'nas'. The catalogue is the
+    # list of sources, so a source the registrar does not configure is an unknown source here.
+    source_ids = {source_id.casefold(): source_id for source_id in catalogue}
 
     select_all = False
     matched_ids: set[str] = set()
@@ -112,7 +113,7 @@ def resolve_scope(
         elif term.startswith(NAME_PREFIX):
             matched_ids |= _ids_for_name_term(term, projects)
         else:
-            matched_ids |= _ids_for_path_term(term, projects, source_ids)
+            matched_ids |= _ids_for_path_term(term, projects, source_ids, catalogue)
 
     if select_all:
         # `all` searches everything, so there is no project restriction.
@@ -133,7 +134,9 @@ def resolve_scope(
     }
 
 
-def _ids_for_path_term(term: str, projects: list[dict], source_ids: dict[str, str]) -> set[str]:
+def _ids_for_path_term(
+    term: str, projects: list[dict], source_ids: dict[str, str], catalogue: dict,
+) -> set[str]:
     """
     Return the ids of the projects a `<source>:<path>` or `<source>:<path>/` term selects.
 
@@ -151,8 +154,8 @@ def _ids_for_path_term(term: str, projects: list[dict], source_ids: dict[str, st
     stored_source = source_ids.get(typed_source.casefold())
     if stored_source is None:
         raise ScopeError(f"{term}: unknown source '{typed_source}'")
-    # The support check reads the schema set, not the connector table (see SOURCES_WITH_PROJECT_SUPPORT).
-    if stored_source.casefold() not in _WITH_PROJECT_SUPPORT_FOLDED:
+    # Only a source whose catalogue entry says projects: true can hold a project a path term may name.
+    if not has_projects(catalogue, stored_source):
         raise ScopeError(f"{term}: {stored_source} has no project support yet")
 
     # Only the projects homed in this source can match this term. Compared case-insensitively.

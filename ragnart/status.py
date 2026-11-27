@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
-from .collection import DOCUMENTS_COLLECTION, collection_exists, get_client
+from .collection import collection_exists, get_client
 from .schema import FIELD_OWNER
 from .state import StateDB
 
@@ -22,6 +22,7 @@ from .state import StateDB
 def print_status(
     state_db: StateDB,
     qdrant_url: str,
+    collection_name: str,
     user: str | None = None,
     show_ignored: bool = False,
 ) -> None:
@@ -29,8 +30,9 @@ def print_status(
     Print the queue counts, the Qdrant point counts and, optionally, the ignored files.
 
     Args:
-        state_db:     Queue database to count from. Only read.
-        qdrant_url:   Qdrant server to count points on. Only read.
+        state_db:        Queue database to count from. Only read.
+        qdrant_url:      Qdrant server to count points on. Only read.
+        collection_name: The registrar's alias the points are counted through (from the configuration).
         user:         If set, counts are filtered to this owner.
         show_ignored: If True, also list every ignored file with its retry count and reason.
 
@@ -72,26 +74,25 @@ def print_status(
     # --- Qdrant stats ---
     try:
         qdrant = get_client(qdrant_url)
-        # collection_exists() also accepts an alias, so this finds the 'documents'
-        # name whether it is a real collection or an alias (after --swap).
-        if collection_exists(qdrant, DOCUMENTS_COLLECTION):
-            total_pts = qdrant.count(DOCUMENTS_COLLECTION, exact=True).count
+        # collection_exists() also accepts an alias, so this finds the registrar's alias name.
+        if collection_exists(qdrant, collection_name):
+            total_pts = qdrant.count(collection_name, exact=True).count
             if user:
                 user_pts = qdrant.count(
-                    DOCUMENTS_COLLECTION,
+                    collection_name,
                     count_filter=Filter(must=[
                         FieldCondition(key=FIELD_OWNER, match=MatchValue(value=user))
                     ]),
                     exact=True,
                 ).count
-                print(f"\nQdrant '{DOCUMENTS_COLLECTION}' collection:")
+                print(f"\nQdrant '{collection_name}' collection:")
                 print(f"  total points    : {total_pts}")
                 print(f"  {user:15s} : {user_pts}")
             else:
-                print(f"\nQdrant '{DOCUMENTS_COLLECTION}' collection:")
+                print(f"\nQdrant '{collection_name}' collection:")
                 print(f"  total points    : {total_pts}")
         else:
-            print(f"\nQdrant: collection '{DOCUMENTS_COLLECTION}' does not exist yet")
+            print(f"\nQdrant: collection '{collection_name}' does not exist yet")
     except Exception as exc:
         print(f"\nQdrant: unavailable ({exc})")
 

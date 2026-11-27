@@ -21,13 +21,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import yaml  # noqa: E402
+from ragnart.config import load_config  # noqa: E402
 
 from ragnart.collection import get_client
 from ragnart.search import resolve_max_hits_per_source, search_rag
 
 
-async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_cfg: dict, file_types: list[str] | None = None, score_threshold: float = 0.0, rerank: bool | None = None, max_hits_per_source: int | None = None) -> None:
+async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_cfg: dict, collection_name: str, file_types: list[str] | None = None, score_threshold: float = 0.0, rerank: bool | None = None, max_hits_per_source: int | None = None) -> None:
     qdrant_client = get_client(qdrant_url)
 
     # search_rag() returns (results, reranked, good_hits). This CLI does not print the verdict yet.
@@ -37,6 +37,7 @@ async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_
         limit=top_k,
         qdrant_client=qdrant_client,
         rag_cfg=rag_cfg,
+        collection_name=collection_name,
         file_types=file_types,
         score_threshold=score_threshold,
         rerank=rerank,
@@ -105,6 +106,7 @@ def main() -> None:
                         help="Disable cross-encoder reranking (use Qdrant cosine order only)")
     parser.add_argument("--max-hits-per-source", type=positive_int, default=None, metavar="N",
                         help="Per-source cap on results (default: ragnart.yaml rag.search.max_hits_per_source)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args()
 
     if not args.no_filter and not args.user:
@@ -112,11 +114,11 @@ def main() -> None:
 
     user_id = None if args.no_filter else args.user
 
-    # Config lives at the repo root (ragnart.yaml), next to this utils/ directory.
-    with open(Path(__file__).resolve().parent.parent / "ragnart.yaml") as f:
-        config = yaml.safe_load(f)
+    # The configuration comes from --config or RAGNART_CONFIG (ragnart/config.py).
+    config = load_config(args.config)
 
-    rag_cfg = config.get("rag", {})
+    rag_cfg = config["rag"]
+    alias = alias_name(config["registrar"]["name"])
 
     rerank = False if args.no_rerank else None
 
@@ -124,7 +126,7 @@ def main() -> None:
     # the one actually applied (CLI flag if given, otherwise ragnart.yaml).
     max_hits = resolve_max_hits_per_source(args.max_hits_per_source, rag_cfg)
 
-    asyncio.run(run(args.query, user_id, args.top_k, rag_cfg.get("qdrant_url", "http://192.168.1.93:6333"), rag_cfg, file_types=args.file_types or None, score_threshold=args.score_threshold, rerank=rerank, max_hits_per_source=max_hits))
+    asyncio.run(run(args.query, user_id, args.top_k, rag_cfg["qdrant_url"], rag_cfg, alias, file_types=args.file_types or None, score_threshold=args.score_threshold, rerank=rerank, max_hits_per_source=max_hits))
 
 
 if __name__ == "__main__":

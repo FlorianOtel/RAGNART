@@ -17,6 +17,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
 import ragnart.search as search
@@ -52,7 +54,6 @@ def stub_search(monkeypatch):
         return [0.0]
 
     monkeypatch.setattr(search, "embed_text", fake_embed_text)
-    monkeypatch.setattr(search, "ensure_collection", lambda client: None)
 
 
 def _run_search(points: list, **kwargs) -> tuple[list[dict], MagicMock]:
@@ -68,7 +69,8 @@ def _run_search(points: list, **kwargs) -> tuple[list[dict], MagicMock]:
         search.search_rag(
             query="q",
             qdrant_client=qdrant_client,
-            rag_cfg={},
+            collection_name=TEST_ALIAS,
+            rag_cfg=dict(TEST_RAG_MODEL),
             **kwargs,
         )
     )

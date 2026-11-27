@@ -12,18 +12,29 @@ import sqlite3
 
 import pytest
 
+from conftest import TEST_CATALOGUE
 from ragnart.notebook import (
     NotebookError,
-    file_origin,
-    item_origin_for_path,
     page_origin,
     path_origin,
     provenance_path,
     write_provenance,
 )
+from ragnart.notebook import file_origin as _file_origin
+from ragnart.notebook import item_origin_for_path as _item_origin_for_path
 from ragnart.schema import SOURCE_ID_NAS
 
 ADDED_AT = "2026-11-21T10:00:00+00:00"
+
+
+def item_origin_for_path(original, state_db_path):
+    """The item origin with the test catalogue, which names the source of the row's key."""
+    return _item_origin_for_path(original, state_db_path, TEST_CATALOGUE)
+
+
+def file_origin(original, state_db_path):
+    """The file origin with the test catalogue, which names the source of an indexed row's key."""
+    return _file_origin(original, state_db_path, TEST_CATALOGUE)
 
 
 @pytest.fixture

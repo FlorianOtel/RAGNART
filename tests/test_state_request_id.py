@@ -3,7 +3,7 @@ Tests for session B2 step A.7 in ragnart/state.py: migration 5 (the request_id c
 request_id on mark_processing(), and the helpers the submit and poll steps use.
 
 Covers:
-  - a fresh database reaches user_version 5 with the request_id column;
+  - a fresh database reaches user_version 6 (the latest) with the request_id column;
   - a database at user_version 4 (migration 4 reserved and empty) upgrades to 5 and keeps its rows;
   - mark_processing() stores the request id, and clears it when none is given (the default);
   - processing_rows_with_request_id() returns only processing rows that name a request;
@@ -64,9 +64,9 @@ def db(db_path) -> StateDB:
     state.close()
 
 
-def test_fresh_database_reaches_version_5_with_request_id(db, db_path):
-    # A brand-new database runs every migration, so migration 5 adds the column.
-    assert _user_version(db_path) == 5
+def test_fresh_database_reaches_version_6_with_request_id(db, db_path):
+    # A brand-new database runs every migration, so migration 5 adds the column and migration 6 the meta table.
+    assert _user_version(db_path) == 6
     assert "request_id" in _columns(db_path)
 
 
@@ -86,7 +86,7 @@ def test_upgrade_from_version_4_keeps_rows_and_adds_request_id(db_path, tmp_path
 
     upgraded = StateDB(db_path)
     try:
-        assert _user_version(db_path) == 5
+        assert _user_version(db_path) == 6
         assert "request_id" in _columns(db_path)
         counts = upgraded.get_counts()
         assert counts["completed"] == 1

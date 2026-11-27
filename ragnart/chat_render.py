@@ -255,7 +255,7 @@ def _parse_opencode_session(
     Fetch an OpenCode 2.x session via its HTTP API and extract user/assistant text turns.
 
     path is the synthetic key "opencode://{session_id}".
-    oc_api_url is the opencode API base URL (e.g. "http://192.168.1.95:4096").
+    oc_api_url is the opencode API base URL (e.g. "http://HOST:4096").
     password_env_file names the file holding OPENCODE_SERVER_PASSWORD
     (opencode.password_env_file; see ragnart/opencode_client.py).
 

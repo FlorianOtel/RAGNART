@@ -16,7 +16,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from conftest import write_test_config
+from ragnart.config import load_config
 from ragnart.registry import RegistryDB
+from ragnart.schema import SOURCE_ID_NAS
 from ragnart.schema import SOURCE_ID_NAS
 from ragnart.state import StateDB
 
@@ -45,7 +48,7 @@ def legacy(tmp_path):
 
 @pytest.fixture
 def registry(tmp_path):
-    db = RegistryDB(str(tmp_path / "sqlite" / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "sqlite" / "registry.db"))
     yield db
     db.close()
 
@@ -91,7 +94,7 @@ def _user_version(db: StateDB) -> int:
 def test_happy_path_copies_projects_tags_and_grants_and_verifies(migrate, legacy, registry):
     _seed_legacy(legacy)
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=False)
+    report = migrate.run_apply(legacy, registry, drop_legacy=False, filesystem_id=SOURCE_ID_NAS)
 
     assert report["refused"] is None
     assert report["mismatches"] == []
@@ -114,12 +117,12 @@ def test_happy_path_copies_projects_tags_and_grants_and_verifies(migrate, legacy
 def test_copy_is_idempotent_when_run_twice(migrate, legacy, registry):
     _seed_legacy(legacy)
 
-    migrate.run_apply(legacy, registry, drop_legacy=False)
+    migrate.run_apply(legacy, registry, drop_legacy=False, filesystem_id=SOURCE_ID_NAS)
     projects_once = registry.list_projects()
     tags_once = registry.list_all_tags()
     grants_once = registry.list_grants()
 
-    second = migrate.run_apply(legacy, registry, drop_legacy=False)
+    second = migrate.run_apply(legacy, registry, drop_legacy=False, filesystem_id=SOURCE_ID_NAS)
 
     assert second["mismatches"] == []
     assert registry.list_projects() == projects_once
@@ -130,12 +133,12 @@ def test_copy_is_idempotent_when_run_twice(migrate, legacy, registry):
 def test_a_tag_removed_from_the_legacy_table_is_removed_from_the_registry_on_rerun(migrate, legacy, registry):
     # The copy replaces each project's tag set, so the registry matches the legacy rows exactly.
     _seed_legacy(legacy)
-    migrate.run_apply(legacy, registry, drop_legacy=False)
+    migrate.run_apply(legacy, registry, drop_legacy=False, filesystem_id=SOURCE_ID_NAS)
     _exec(legacy, "DELETE FROM project_tags WHERE project_id = ?", ("RAGNART",))
     _exec(legacy, "INSERT INTO project_tags (project_id, key, value) VALUES (?, ?, ?)",
           ("RAGNART", "kind", "notes"))
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=False)
+    report = migrate.run_apply(legacy, registry, drop_legacy=False, filesystem_id=SOURCE_ID_NAS)
 
     assert report["mismatches"] == []
     assert registry.project_tags("RAGNART") == {"kind": "notes"}
@@ -155,7 +158,7 @@ def test_non_empty_link_table_refuses_and_copies_nothing(migrate, legacy, regist
         _exec(legacy, "INSERT INTO source_links (project_id, source_path) VALUES (?, ?)",
               ("RAGNART", REPO_PATH + "/docs"))
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=True)
+    report = migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
     assert report["refused"] is not None
     assert table in report["refused"]
@@ -178,14 +181,14 @@ def test_verification_mismatch_refuses_the_drop(migrate, legacy, registry):
     _exec(legacy, "INSERT INTO project_tags (project_id, key, value) VALUES (?, ?, ?)",
           ("ORPHAN", "kind", "repo"))
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=True)
+    report = migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
     assert report["mismatches"]
     assert any(line.startswith("project_tags:") for line in report["mismatches"])
     assert report["dropped"] is False
     assert _table_exists(legacy, "projects")
     assert _table_exists(legacy, "project_tags")
-    assert _user_version(legacy) == 5  # StateDB set 5 on open; a refused drop leaves it as is
+    assert _user_version(legacy) == 6  # StateDB set 6 on open; a refused drop leaves it as is
     assert migrate.exit_code(report) == 1
 
 
@@ -193,17 +196,17 @@ def test_simulated_verification_failure_also_refuses_the_drop(migrate, legacy, r
     _seed_legacy(legacy)
     monkeypatch.setattr(migrate, "verify_copy", lambda legacy_rows, reg: ["projects: simulated"])
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=True)
+    report = migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
     assert report["dropped"] is False
     assert _table_exists(legacy, "projects")
-    assert _user_version(legacy) == 5  # StateDB set 5 on open; a refused drop leaves it as is
+    assert _user_version(legacy) == 6  # StateDB set 6 on open; a refused drop leaves it as is
 
 
 def test_drop_removes_the_legacy_tables_and_sets_user_version_4(migrate, legacy, registry):
     _seed_legacy(legacy)
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=True)
+    report = migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
     assert report["mismatches"] == []
     assert report["dropped"] is True
@@ -218,14 +221,14 @@ def test_drop_removes_the_legacy_tables_and_sets_user_version_4(migrate, legacy,
 
 
 def test_drop_works_on_a_db_statedb_already_advanced_to_version_4(migrate, legacy, registry):
-    # StateDB has already set user_version 5 (migration 4 is empty, migration 5 adds request_id)
-    # and the legacy tables are present. The drop must decide by table presence, so it still
-    # copies, verifies and drops.
+    # StateDB has already set user_version 6 (migration 4 is empty, migration 5 adds request_id,
+    # migration 6 adds the meta table) and the legacy tables are present. The drop must decide by
+    # table presence, so it still copies, verifies and drops.
     _seed_legacy(legacy)
-    assert _user_version(legacy) == 5
+    assert _user_version(legacy) == 6
     assert _table_exists(legacy, "projects")
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=True)
+    report = migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
     assert report["already_dropped"] is False
     assert report["mismatches"] == []
@@ -247,12 +250,12 @@ def test_db_at_version_3_auto_advanced_by_statedb_still_drops(migrate, tmp_path)
     first.close()
 
     state = StateDB(path)
-    registry = RegistryDB(str(tmp_path / "sqlite" / "hub_registry.db"))
+    registry = RegistryDB(str(tmp_path / "sqlite" / "registry.db"))
     try:
-        assert _user_version(state) == 5
+        assert _user_version(state) == 6
         assert _table_exists(state, "projects")
 
-        report = migrate.run_apply(state, registry, drop_legacy=True)
+        report = migrate.run_apply(state, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
         assert report["mismatches"] == []
         assert report["dropped"] is True
@@ -265,10 +268,10 @@ def test_db_at_version_3_auto_advanced_by_statedb_still_drops(migrate, tmp_path)
 
 def test_rerun_after_the_drop_is_safe(migrate, legacy, registry):
     _seed_legacy(legacy)
-    migrate.run_apply(legacy, registry, drop_legacy=True)
+    migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
     projects_after_drop = registry.list_projects()
 
-    report = migrate.run_apply(legacy, registry, drop_legacy=True)
+    report = migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
     assert report["already_dropped"] is True
     assert report["mismatches"] == []
@@ -279,13 +282,13 @@ def test_rerun_after_the_drop_is_safe(migrate, legacy, registry):
 
 
 def test_after_the_drop_a_fresh_statedb_open_still_works(migrate, legacy, registry, tmp_path):
-    # The drop records user_version 4. Reopening then runs migration 5 (request_id), and the queue works.
+    # The drop records user_version 4. Reopening then runs migrations 5 (request_id) and 6 (meta), and the queue works.
     _seed_legacy(legacy)
-    migrate.run_apply(legacy, registry, drop_legacy=True)
+    migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
 
     reopened = StateDB(str(tmp_path / "sqlite" / "rag_state.db"))
     try:
-        assert _user_version(reopened) == 5
+        assert _user_version(reopened) == 6
         assert not _table_exists(reopened, "projects")
         assert reopened.item_counts_by_project() == {}
     finally:
@@ -362,12 +365,12 @@ def test_print_report_covers_dry_run_refusal_and_apply(migrate, legacy, registry
         conn.close()
     assert "DRY-RUN" in capsys.readouterr().out
 
-    migrate.print_report(migrate.run_apply(legacy, registry, drop_legacy=True))
+    migrate.print_report(migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS))
     out = capsys.readouterr().out
     assert "verification PASSED" in out
     assert "legacy tables dropped" in out
 
-    migrate.print_report(migrate.run_apply(legacy, registry, drop_legacy=True))
+    migrate.print_report(migrate.run_apply(legacy, registry, drop_legacy=True, filesystem_id=SOURCE_ID_NAS))
     assert "already dropped" in capsys.readouterr().out
 
 
@@ -378,17 +381,16 @@ def test_print_report_covers_dry_run_refusal_and_apply(migrate, legacy, registry
 # writing. The dry-run takes neither. The lock stubs stand in for acquire_or_exit.
 
 @pytest.fixture
-def apply_config(migrate, tmp_path, monkeypatch):
-    """Point main() at tmp_path, with both lock keys present, so no real ragnart.yaml is read."""
-    config = {
+def apply_config(migrate, tmp_path, ragnart_config):
+    """Point main() at tmp_path through the fixture configuration, with both lock keys under tmp_path."""
+    write_test_config(ragnart_config, {
+        "db_base_path": str(tmp_path),
         "rag": {
             "ingest_lock": str(tmp_path / "rag.lock"),
             "nas_ingest": {"lock": str(tmp_path / "rag-nas.lock")},
         },
-        "db_base_path": str(tmp_path),
-    }
-    monkeypatch.setattr(migrate.yaml, "safe_load", lambda handle: config)
-    return config
+    })
+    return load_config()
 
 
 def test_main_apply_takes_the_index_lock_then_the_nas_lock(migrate, legacy, apply_config, tmp_path, monkeypatch):
@@ -423,4 +425,4 @@ def test_main_apply_with_nas_lock_held_exits_75_before_any_write(
     assert exc.value.code == EXIT_LOCK_HELD
     # The legacy tables are still there, and the registry file was never created.
     assert _table_exists(legacy, "projects")
-    assert not (tmp_path / "sqlite" / "hub_registry.db").exists()
+    assert not (tmp_path / "sqlite" / "registry.db").exists()

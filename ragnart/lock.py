@@ -4,9 +4,9 @@ Single-writer ingestion lock for every process that writes the RAG index.
 Two locks, each one exclusive, each named in ragnart.yaml:
 
 - `rag.ingest_lock` (the index lock, `--which index`, the default). Every writer of the index takes
-  it: the intake worker and hub maintenance. The snapshot script takes it too.
+  it: the intake worker and registrar maintenance. The snapshot script takes it too.
 - `rag.nas_ingest.lock` (the NAS-ingestion lock, `--which nas`). The NAS ingestion run takes it. It
-  writes only its own state DB and submits to the hub, so it does not exclude the intake worker.
+  writes only its own state DB and submits to the registrar, so it does not exclude the intake worker.
 
 The snapshot takes both (index first, then NAS), so the restore triple is taken while neither writer runs.
 
@@ -44,7 +44,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import yaml
+from .config import load_config
 
 # Exit code for "another writer holds the ingestion lock". 75 is sysexits.h
 # EX_TEMPFAIL: a temporary failure that a retry may fix. It is deliberately
@@ -56,13 +56,6 @@ EXIT_LOCK_HELD = 75
 # file path the wrapper chain holds to the pid of the wrapper process that holds it. One variable covers
 # every lock, so a child of a NAS run and a process nested under it both see the locks above them.
 ENV_HOLDERS = "RAGNART_LOCK_HOLDERS"
-
-# Repository root: ragnart/lock.py -> parent is ragnart/, its parent is the root.
-REPO_ROOT = Path(__file__).resolve().parent.parent
-
-# Default config for the command-line entry points. Scripts call `held` and
-# `run` without arguments, so this must point at the real ragnart.yaml.
-DEFAULT_CONFIG_PATH = REPO_ROOT / "ragnart.yaml"
 
 # Longest command line that is written into the holder line. Longer command
 # lines are cut so that the holder line stays readable in an error message.
@@ -105,7 +98,7 @@ def lock_path_from_config(config: dict) -> str:
     """
     Return the index-writer lock file path (`rag.ingest_lock`) from a loaded ragnart.yaml dict.
 
-    This is the lock every writer of the index takes: the intake worker, hub maintenance and the
+    This is the lock every writer of the index takes: the intake worker, registrar maintenance and the
     snapshot. The NAS ingestion run takes its own lock instead (nas_ingest_lock_path_from_config).
 
     Raises ValueError if the key is missing or empty.
@@ -118,7 +111,7 @@ def nas_ingest_lock_path_from_config(config: dict) -> str:
     Return the NAS ingestion run's lock file path (`rag.nas_ingest.lock`) from a loaded ragnart.yaml dict.
 
     The NAS ingestion run (utils/rag_sync_nfs.py) takes this lock, not rag.ingest_lock. It writes only its
-    own state DB and submits to the hub, so it does not need to exclude the intake worker. The snapshot takes
+    own state DB and submits to the registrar, so it does not need to exclude the intake worker. The snapshot takes
     both locks, so the restore triple stays consistent.
 
     Raises ValueError if the key is missing or empty.
@@ -239,9 +232,39 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _parent_pid_from_ps(pid: int) -> int | None:
+    """
+    Return the parent pid of `pid` by asking `ps`, or None if ps fails or prints nothing usable.
+
+    `ps -o ppid= -p <pid>` prints only the parent pid, with no header line. It is the fallback for hosts
+    without /proc, such as macOS. For a pid that no longer exists, ps exits non-zero and prints nothing,
+    which gives None.
+    """
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "ppid=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        # ps is missing, or it did not finish in time: the parent cannot be found.
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return None
+
+
 def _parent_pid(pid: int) -> int | None:
     """
-    Return the parent pid of `pid` from /proc, or None if it can't be read.
+    Return the parent pid of `pid`, or None if it cannot be found.
+
+    /proc is tried first: on Linux it is read directly, with no child process. Where /proc/<pid>/stat cannot
+    be read (macOS has no /proc), `ps` is asked instead (_parent_pid_from_ps).
 
     /proc/<pid>/stat has the form `pid (comm) state ppid ...`. The comm field
     can contain spaces and parentheses, so the line is split after the LAST
@@ -251,7 +274,8 @@ def _parent_pid(pid: int) -> int | None:
     try:
         text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
+        # No /proc entry for this pid: on macOS there is no /proc at all, so ask ps.
+        return _parent_pid_from_ps(pid)
     after_comm = text.rsplit(")", 1)[1].split()
     try:
         return int(after_comm[1])
@@ -288,10 +312,11 @@ def held_by_ancestor(lock_path: str) -> bool:
       2. The lock file's holder line records that same pid. An env var alone
          can be forged or inherited by accident, so the lock file is checked too.
       3. That pid is still alive.
-      4. That pid is a real ancestor of this process, found by walking /proc.
+      4. That pid is a real ancestor of this process, found by walking up the parent pids (_parent_pid).
 
     If any check fails, the env var is ignored and the caller must acquire the lock normally.
-    This is Linux-only, which is fine because every host here runs Linux.
+    The parent of each pid is read from /proc where it exists (Linux), and from `ps` where it does not
+    (macOS), so the check works on both. A parent that cannot be found at all ends the walk as "not an ancestor".
     """
     holder_pid = _holders_from_env(os.environ).get(lock_path)
     if holder_pid is None:
@@ -302,7 +327,7 @@ def held_by_ancestor(lock_path: str) -> bool:
     if not _pid_alive(holder_pid):
         return False
 
-    # Walk up from this process. The walk stops at pid 1 or when /proc can't be read.
+    # Walk up from this process. The walk stops at pid 1, or when a parent pid cannot be found by either method.
     current = os.getpid()
     while current > 1:
         parent = _parent_pid(current)
@@ -314,7 +339,7 @@ def held_by_ancestor(lock_path: str) -> bool:
     return False
 
 
-def _cmd_run(config_path: Path, which: str, command: list[str]) -> int:
+def _cmd_run(config_path: str | None, which: str, command: list[str]) -> int:
     """
     Take the lock in this wrapper, run `command` as a child, and return its exit code.
 
@@ -359,11 +384,13 @@ def _cmd_run(config_path: Path, which: str, command: list[str]) -> int:
     return returncode
 
 
-def _lock_path_from_file(config_path: Path, which: str) -> str:
-    """Load ragnart.yaml and return the path of the named lock. Used by the command-line entry points only."""
-    with open(config_path, encoding="utf-8") as handle:
-        config = yaml.safe_load(handle)
-    return lock_path_for(config, which)
+def _lock_path_from_file(config_path: str | None, which: str) -> str:
+    """
+    Load the configuration and return the path of the named lock. Used by the command-line entry points only.
+
+    config_path is the --config value, or None to use RAGNART_CONFIG. load_config() refuses with neither set.
+    """
+    return lock_path_for(load_config(config_path), which)
 
 
 def _build_parser():
@@ -374,9 +401,9 @@ def _build_parser():
     )
     parser.add_argument(
         "--config",
-        type=Path,
-        default=DEFAULT_CONFIG_PATH,
-        help="Path to ragnart.yaml (default: the one at the repository root).",
+        type=str,
+        default=None,
+        help="Path to ragnart.yaml (default: the RAGNART_CONFIG environment variable; no other default).",
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
 

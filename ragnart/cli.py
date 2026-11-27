@@ -11,9 +11,9 @@ There are two kinds of command, and they must not be confused.
   them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro` URI
   (StateDB(read_only=True)), and the NAS is only listed and read for its metadata.
 - Notebook commands: init, add and commit. They write. init creates a notebook folder and publishes its record to
-  the hub. add copies files into a notebook's resources/ folder and records their labels and provenance. commit
-  submits the notebook's managed files to the hub and records each outcome in the notebook's index. Their folder
-  logic lives in ragnart/notebook.py, and the hub is reached through HubClient (ragnart/endpoint_client.py).
+  the registrar. add copies files into a notebook's resources/ folder and records their labels and provenance. commit
+  submits the notebook's managed files to the registrar and records each outcome in the notebook's index. Their folder
+  logic lives in ragnart/notebook.py, and the registrar is reached through RegistrarClient (ragnart/endpoint_client.py).
 
 ls-files and status look at the notebook they are run in when the working directory is inside one (design
 docs/RAGNART-design.md §7.3). The plain command then lists the notebook's files and their outcomes. Outside a
@@ -25,13 +25,13 @@ Commands, each named after the git command it mirrors:
   status        queue counts and Qdrant point counts               (git status)         read-only
   init <name>   create a notebook folder here and publish it       (git init)           writes
   add <path>    copy files or folders into the notebook            (git add)            writes
-  commit        submit the notebook's files to the hub             (git commit)         writes
+  commit        submit the notebook's files to the registrar       (git commit)         writes
   where         name the notebook the working directory is in      (no git analogue)    read-only
 
 Exit codes follow git's conventions:
   0    success. For check-ignore: at least one path matched a rule.
   1    check-ignore only: no path matched a rule. For the notebook commands: a refusal, a file refused or failed by
-       the hub, or a notebook command that could not run (for example, not inside a notebook).
+       the registrar, or a notebook command that could not run (for example, not inside a notebook).
   75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py).
   128  fatal error: unreadable config, path outside every root, unopenable database.
   2    usage error, reported by argparse. Git uses 129 here; this CLI does not.
@@ -47,30 +47,24 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
-import yaml
 
 from . import notebook
-from .endpoint_client import HubClient, HubError
+from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
+from .collection import alias_name
+from .config import ConfigError, load_config, registry_db_path, state_db_path
+from .endpoint_client import RegistrarClient, RegistrarError
+from .identity import RegistrarIdentityError
 from .ragignore import RagIgnoreMatcher, Verdict
 from .registry import RegistryDB
 from .scanner import include_extensions_from_config, is_includable, nfs_roots_from_config
-from .schema import SOURCE_ID_NAS
 from .state import StateDB
 from .status import print_status
-
-# This module lives at <repo>/ragnart/cli.py, so the repo root is one level up.
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = REPO_ROOT / "ragnart.yaml"
-
-# Defaults mirror utils/rag_status.py, which reads the same config keys.
-_DEFAULT_DB_BASE = "/mnt/nfs/__Backups/RAGNART--databases"
-_DEFAULT_QDRANT_URL = "http://192.168.1.93:6333"
 
 EXIT_OK = 0
 EXIT_NO_MATCH = 1
 EXIT_FATAL = 128
 
-# The exit code of a notebook command that was refused, or whose files were refused or failed by the hub. check-ignore
+# The exit code of a notebook command that was refused, or whose files were refused or failed by the registrar. check-ignore
 # also uses 1, for "no path matched", which has a different meaning there.
 EXIT_NOTEBOOK_REFUSED = 1
 
@@ -83,60 +77,52 @@ class FatalError(Exception):
 # Config, database and root helpers
 # ---------------------------------------------------------------------------
 
-def load_config() -> dict:
+def open_queue_read_only(config: dict, registrar_name: str) -> StateDB:
     """
-    Load <repo>/ragnart.yaml. Read at call time, so tests can point CONFIG_PATH elsewhere.
-    """
-    try:
-        with open(CONFIG_PATH) as f:
-            return yaml.safe_load(f)
-    except (OSError, yaml.YAMLError) as exc:
-        raise FatalError(f"cannot read config {CONFIG_PATH}: {exc}") from exc
+    Open the queue database read-only, and refuse it unless it belongs to registrar_name.
 
-
-def state_db_path(config: dict) -> str:
-    """Return the queue database path, as the operator script builds it."""
-    base = config.get("db_base_path", _DEFAULT_DB_BASE)
-    return f"{base}/sqlite/rag_state.db"
-
-
-def open_queue_read_only(config: dict) -> StateDB:
-    """
-    Open the queue database read-only. A missing or unreadable file is fatal.
-
-    The file is never created here, unlike a normal StateDB open.
+    A missing or unreadable file is fatal (FatalError). The file is never created here, unlike a normal
+    StateDB open. An identity mismatch is NOT turned into FatalError: RegistrarIdentityError propagates,
+    so a service start does not tolerate it either. Every read-only caller goes through this check.
     """
     path = state_db_path(config)
     try:
-        return StateDB(path, read_only=True)
+        db = StateDB(path, read_only=True)
     except sqlite3.Error as exc:
         raise FatalError(f"cannot open queue database read-only: {path}: {exc}") from exc
+    try:
+        db.check_identity_read_only(registrar_name)
+    except BaseException:
+        # Do not leak the read-only connection when the store is refused.
+        db.close()
+        raise
+    return db
 
 
-def registry_db_path(config: dict) -> str:
+def open_registry_read_only(config: dict, registrar_name: str) -> RegistryDB:
     """
-    Return the hub registry path: the same sqlite directory as the queue, in hub_registry.db.
-    """
-    base = config.get("db_base_path", _DEFAULT_DB_BASE)
-    return f"{base}/sqlite/hub_registry.db"
+    Open the registry read-only, and refuse it unless it belongs to registrar_name.
 
-
-def open_registry_read_only(config: dict) -> RegistryDB:
-    """
-    Open the hub registry read-only. A missing or unreadable file is fatal.
-
-    The file is never created here, unlike a normal RegistryDB open.
+    A missing or unreadable file is fatal (FatalError). The file is never created here, unlike a normal
+    RegistryDB open. An identity mismatch propagates as RegistrarIdentityError, as for the queue database.
     """
     path = registry_db_path(config)
     try:
-        return RegistryDB(path, read_only=True)
+        db = RegistryDB(path, read_only=True)
     except sqlite3.Error as exc:
-        raise FatalError(f"cannot open hub registry read-only: {path}: {exc}") from exc
+        raise FatalError(f"cannot open registry read-only: {path}: {exc}") from exc
+    try:
+        db.check_identity_read_only(registrar_name)
+    except BaseException:
+        # Do not leak the read-only connection when the store is refused.
+        db.close()
+        raise
+    return db
 
 
 def open_registry(config: dict) -> RegistryDB:
     """
-    Open the hub registry for writing. Creates the file and applies pending migrations.
+    Open the registry for writing. Creates the file and applies pending migrations.
 
     Used by the sync and the migration tools. No read-only command calls it.
     """
@@ -362,33 +348,38 @@ def in_scope(file_path: str, targets: list[str] | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Notebook helpers: the hub client, the notebook the working directory is in, and the printed outcomes
+# Notebook helpers: the registrar client, the notebook the working directory is in, and the printed outcomes
 # ---------------------------------------------------------------------------
 
-def build_hub_client(config: dict) -> HubClient:
+def build_registrar_client(config: dict) -> RegistrarClient:
     """
-    Make the HubClient the notebook commands use: the nas source's client, built as utils/rag_sync_nfs.py builds it.
+    Make the RegistrarClient the notebook commands use: the nas source's client, built as utils/rag_sync_nfs.py builds it.
 
-    The hub URL is rag.nas_ingest.hub_url and the secret is rag.nas_ingest.secrets.nas. The client is named
-    'ragnart-cli' in the hub's log. utils/rag_sync_nfs.py cannot be imported here: it changes sys.path and configures
+    The registrar URL is rag.nas_ingest.registrar_url and the secret is rag.nas_ingest.secrets.nas. The client is named
+    'ragnart-cli' in the registrar's log. utils/rag_sync_nfs.py cannot be imported here: it changes sys.path and configures
     logging when it is loaded. So the few lines are repeated, and they read the same config keys.
 
     Raises:
-        FatalError: the config lacks the hub URL or the nas secret path, or the secret file cannot be read.
+        FatalError: the config lacks the registrar URL or the nas secret path, or the secret file cannot be read.
     """
     block = (config.get("rag") or {}).get("nas_ingest")
     if not isinstance(block, dict):
         raise FatalError("ragnart.yaml is missing the 'rag.nas_ingest' block")
-    hub_url = block.get("hub_url")
-    if not isinstance(hub_url, str) or not hub_url:
-        raise FatalError("ragnart.yaml rag.nas_ingest.hub_url must be a non-empty URL string")
-    secret_path = (block.get("secrets") or {}).get(SOURCE_ID_NAS)
-    if not secret_path:
-        raise FatalError(f"ragnart.yaml rag.nas_ingest.secrets has no path for source '{SOURCE_ID_NAS}'")
+    registrar_url = block.get("registrar_url")
+    if not isinstance(registrar_url, str) or not registrar_url:
+        raise FatalError("ragnart.yaml rag.nas_ingest.registrar_url must be a non-empty URL string")
+    # The filesystem source's id comes from the catalogue, not from a constant. The secret is keyed by that id.
     try:
-        return HubClient(hub_url, secret_path, source_id=SOURCE_ID_NAS, agent="ragnart-cli")
+        filesystem_id = single_source_id(config["sources"], CONNECTOR_FILESYSTEM)
+    except CatalogueError as exc:
+        raise FatalError(f"ragnart.yaml sources: {exc}") from exc
+    secret_path = (block.get("secrets") or {}).get(filesystem_id)
+    if not secret_path:
+        raise FatalError(f"ragnart.yaml rag.nas_ingest.secrets has no path for source '{filesystem_id}'")
+    try:
+        return RegistrarClient(registrar_url, secret_path, source_id=filesystem_id, agent="ragnart-cli")
     except (OSError, ValueError) as exc:
-        raise FatalError(f"cannot build the hub client: {exc}") from exc
+        raise FatalError(f"cannot build the registrar client: {exc}") from exc
 
 
 def _notebook_here() -> Path:
@@ -428,7 +419,7 @@ def _print_commit_result(result: dict) -> bool:
     """
     Print a commit's result: one line per file it submitted, the deletions, and a summary.
 
-    Returns True when the commit did not complete cleanly: a file was refused or failed, a hub item could not be
+    Returns True when the commit did not complete cleanly: a file was refused or failed, a registrar item could not be
     deleted, or the deletion phase was skipped (its reason is printed). Changed-while-read files are not a failure:
     the next commit submits them.
     """
@@ -481,7 +472,7 @@ def cmd_check_ignore(args: argparse.Namespace) -> int:
     if args.non_matching and not args.verbose:
         raise FatalError("--non-matching is only valid with --verbose")
 
-    config = load_config()
+    config = load_config(args.config)
     matchers = build_matchers(config)
     roots = list(matchers)
 
@@ -527,7 +518,7 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
         if notebook_root is not None:
             return _print_project_view(notebook_root, header=False)
 
-    config = load_config()
+    config = load_config(args.config)
     roots = configured_roots(config)
 
     # Resolve every path before reading anything, so a path outside every root is
@@ -550,7 +541,7 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
             print(path)
         return EXIT_OK
 
-    db = open_queue_read_only(config)
+    db = open_queue_read_only(config, config["registrar"]["name"])
     try:
         if args.others:
             # Includable, not excluded, on disk, and absent from the queue entirely.
@@ -589,11 +580,14 @@ def cmd_status(args: argparse.Namespace) -> int:
         if notebook_root is not None:
             return _print_project_view(notebook_root, header=True)
 
-    config = load_config()
-    qdrant_url = config.get("rag", {}).get("qdrant_url", _DEFAULT_QDRANT_URL)
-    db = open_queue_read_only(config)
+    config = load_config(args.config)
+    qdrant_url = config["rag"]["qdrant_url"]
+    collection_name = alias_name(config["registrar"]["name"])
+    db = open_queue_read_only(config, config["registrar"]["name"])
     try:
-        print_status(db, qdrant_url=qdrant_url, user=args.user, show_ignored=args.ignored)
+        print_status(
+            db, qdrant_url=qdrant_url, collection_name=collection_name, user=args.user, show_ignored=args.ignored,
+        )
     finally:
         db.close()
     return EXIT_OK
@@ -605,9 +599,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_init(args: argparse.Namespace) -> int:
     """Create the notebook folder <name> in the working directory and publish it (ragnart/notebook.py init)."""
-    config = load_config()
-    hub = build_hub_client(config)
-    result = notebook.init(args.name, Path(logical_cwd()), hub, config)
+    config = load_config(args.config)
+    registrar = build_registrar_client(config)
+    result = notebook.init(args.name, Path(logical_cwd()), registrar, config)
     print(result["message"])
     return EXIT_OK
 
@@ -616,17 +610,17 @@ def cmd_add(args: argparse.Namespace) -> int:
     """
     Copy files or folders into the notebook the working directory is in, and by default commit them.
 
-    The paths are taken relative to the working directory. With --no-commit no hub client is needed, so none is built.
+    The paths are taken relative to the working directory. With --no-commit no registrar client is needed, so none is built.
     """
-    config = load_config()
+    config = load_config(args.config)
     root = _notebook_here()
-    hub = None if args.no_commit else build_hub_client(config)
+    registrar = None if args.no_commit else build_registrar_client(config)
     cwd = Path(logical_cwd())
     paths = [str(cwd / given) for given in args.paths]
     result = notebook.add(
         paths,
         root,
-        hub,
+        registrar,
         config,
         no_commit=args.no_commit,
         page_url=args.page_url,
@@ -656,11 +650,11 @@ def _print_add_result(result: dict) -> int:
 
 
 def cmd_commit(args: argparse.Namespace) -> int:
-    """Submit the notebook's managed files to the hub and record each outcome (ragnart/notebook.py commit)."""
-    config = load_config()
+    """Submit the notebook's managed files to the registrar and record each outcome (ragnart/notebook.py commit)."""
+    config = load_config(args.config)
     root = _notebook_here()
-    hub = build_hub_client(config)
-    result = notebook.commit(root, hub, config)
+    registrar = build_registrar_client(config)
+    result = notebook.commit(root, registrar, config)
     return EXIT_NOTEBOOK_REFUSED if _print_commit_result(result) else EXIT_OK
 
 
@@ -684,7 +678,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ragnart",
         description=(
             "RAGNART notebooks and the NAS corpus. check-ignore, ls-files, status and where only read; "
-            "init, add and commit create and index a notebook through the hub."
+            "init, add and commit create and index a notebook through the registrar."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
@@ -745,10 +739,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     init_cmd = sub.add_parser(
         "init",
-        help="create a notebook folder here and publish it to the hub",
+        help="create a notebook folder here and publish it to the registrar",
         description=(
             "Create the notebook folder <name> in the working directory, with .ragnart/project.toml, resources/, "
-            "collateral/ and inbox/, and publish its record to the hub. The folder must lie under a nas crawl root of "
+            "collateral/ and inbox/, and publish its record to the registrar. The folder must lie under a nas crawl root of "
             "ragnart.yaml. Nothing is indexed: use `ragnart add` and then `ragnart commit`."
         ),
     )
@@ -768,7 +762,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd.add_argument("paths", nargs="+", metavar="<path>", help="files or folders to copy into the notebook")
     add_cmd.add_argument(
         "--no-commit", action="store_true",
-        help="copy and record the files, but do not submit them to the hub (run `ragnart commit` later)",
+        help="copy and record the files, but do not submit them to the registrar (run `ragnart commit` later)",
     )
     add_cmd.add_argument("--page-url", metavar="URL", help="the URL of the web page the one saved file came from")
     add_cmd.add_argument(
@@ -778,10 +772,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     commit_cmd = sub.add_parser(
         "commit",
-        help="submit the notebook's files to the hub and record each outcome",
+        help="submit the notebook's files to the registrar and record each outcome",
         description=(
-            "Submit the notebook's new, changed and missing files to the hub under ragnart:// keys, wait for each "
-            "outcome, record it in .ragnart/index.json, and delete the hub items of files that are gone. Exit 1 when "
+            "Submit the notebook's new, changed and missing files to the registrar under ragnart:// keys, wait for each "
+            "outcome, record it in .ragnart/index.json, and delete the registrar items of files that are gone. Exit 1 when "
             "a file was refused or failed. Exit 75 when another commit of this notebook holds its lock "
             "(.ragnart/commit.lock); a commit never waits for the scheduled NAS run."
         ),
@@ -794,6 +788,18 @@ def build_parser() -> argparse.ArgumentParser:
         description="Print the notebook's name, a tab, and its folder. Exit 1 when the directory is not in a notebook.",
     )
     where_cmd.set_defaults(handler=cmd_where)
+
+    # Every command except `where` reads the configuration, so each of them takes --config. `where` stays
+    # config-free: it works with neither --config nor RAGNART_CONFIG set.
+    for name, subparser in sub.choices.items():
+        if name == "where":
+            continue
+        subparser.add_argument(
+            "--config",
+            metavar="PATH",
+            default=None,
+            help="configuration file (default: the RAGNART_CONFIG environment variable)",
+        )
 
     return parser
 
@@ -811,9 +817,17 @@ def main(argv: list[str] | None = None) -> int:
     except FatalError as exc:
         print(f"ragnart: fatal: {exc}", file=sys.stderr)
         return EXIT_FATAL
+    except ConfigError as exc:
+        # The configuration is missing (no --config and no RAGNART_CONFIG), unreadable, or lacks a required key.
+        print(f"ragnart: fatal: config: {exc}", file=sys.stderr)
+        return EXIT_FATAL
     except ValueError as exc:
         # Raised by scanner.include_extensions_from_config for a stale or missing key.
         print(f"ragnart: fatal: config: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    except RegistrarIdentityError as exc:
+        # A store (queue or registry) belongs to another registrar, or carries no identity yet. Refused, not read.
+        print(f"ragnart: fatal: identity: {exc}", file=sys.stderr)
         return EXIT_FATAL
     except sqlite3.Error as exc:
         print(f"ragnart: fatal: queue database: {exc}", file=sys.stderr)
@@ -822,11 +836,11 @@ def main(argv: list[str] | None = None) -> int:
         # A notebook command that could not run, or a folder the notebook logic refused. Nothing was left half-done.
         print(f"ragnart: refused: {exc}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
-    except HubError as exc:
-        print(f"ragnart: refused: the hub answered: {exc}", file=sys.stderr)
+    except RegistrarError as exc:
+        print(f"ragnart: refused: the registrar answered: {exc}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
     except httpx.TransportError as exc:
-        print(f"ragnart: refused: the hub could not be reached: {exc}", file=sys.stderr)
+        print(f"ragnart: refused: the registrar could not be reached: {exc}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
     except BrokenPipeError:
         # The reader went away, as with `ragnart ls-files | head`. Point stdout at

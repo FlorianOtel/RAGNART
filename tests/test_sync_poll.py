@@ -1,11 +1,11 @@
 """
-Tests for ragnart/sync_poll.py (session B2, step A.9): the status poll that records each hub outcome.
+Tests for ragnart/sync_poll.py (session B2, step A.9): the status poll that records each registrar outcome.
 
 Each test queues rows in a real StateDB (tmp file), marks them processing with a request id, and runs
-poll_outstanding() against one mocked HubClient per source id. The status each test expects is the status
+poll_outstanding() against one mocked RegistrarClient per source id. The status each test expects is the status
 GET /v1/status would return, as ragnart/ingest_api.py builds it (STATUS_FIELDS).
 
-No live database, hub or Qdrant is touched.
+No live database, registrar or Qdrant is touched.
 """
 
 from __future__ import annotations
@@ -16,10 +16,18 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
-from ragnart.endpoint_client import HubClient, HubError
+from conftest import TEST_CATALOGUE
+from ragnart.endpoint_client import RegistrarClient, RegistrarError
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 from ragnart.state import StateDB
-from ragnart.sync_poll import REASON_UNKNOWN_REQUEST, poll_outstanding
+from ragnart.sync_poll import REASON_UNKNOWN_REQUEST
+from ragnart.sync_poll import poll_outstanding as _poll_outstanding
+
+
+def poll_outstanding(state, clients):
+    """Poll with the test catalogue: poll_outstanding takes the catalogue to route each row's key."""
+    return _poll_outstanding(state, clients, TEST_CATALOGUE)
+
 
 NAS_FILE = "/mnt/nfs/Florian/a.md"
 CLAUDE_KEY = "claude-session://11111111-2222-3333-4444-555555555555"
@@ -36,11 +44,11 @@ def state(tmp_path) -> StateDB:
 
 @pytest.fixture
 def clients() -> dict:
-    """One mocked HubClient per source id. Each one's status() is set by the test."""
+    """One mocked RegistrarClient per source id. Each one's status() is set by the test."""
     return {
-        SOURCE_ID_NAS: MagicMock(spec=HubClient),
-        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: MagicMock(spec=HubClient),
-        SOURCE_ID_OPENCODE_K11: MagicMock(spec=HubClient),
+        SOURCE_ID_NAS: MagicMock(spec=RegistrarClient),
+        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: MagicMock(spec=RegistrarClient),
+        SOURCE_ID_OPENCODE_K11: MagicMock(spec=RegistrarClient),
     }
 
 
@@ -69,11 +77,11 @@ def _status(clients: dict, answer: dict) -> None:
 # One test per outcome
 # ---------------------------------------------------------------------------
 
-def test_completed_records_the_hubs_chunk_count_pipeline_and_hash(state, clients):
-    """A completed request records the chunk count, pipeline version and content hash the hub reports."""
+def test_completed_records_the_registrars_chunk_count_pipeline_and_hash(state, clients):
+    """A completed request records the chunk count, pipeline version and content hash the registrar reports."""
     _submitted(state, NAS_FILE, "req-1")
     _status(clients, {"status": "completed", "chunk_count": 7, "pipeline_version": "p1",
-                      "content_hash": "hub-md5", "kind": "upsert", "key": NAS_FILE})
+                      "content_hash": "registrar-md5", "kind": "upsert", "key": NAS_FILE})
 
     counts = poll_outstanding(state, clients)
 
@@ -81,12 +89,12 @@ def test_completed_records_the_hubs_chunk_count_pipeline_and_hash(state, clients
     assert row["status"] == "completed"
     assert row["chunk_count"] == 7
     assert row["pipeline_version"] == "p1"
-    assert row["content_hash"] == "hub-md5"
+    assert row["content_hash"] == "registrar-md5"
     assert counts["completed"] == 1
 
 
-def test_completed_keeps_the_fields_the_hub_does_not_report(state, clients):
-    """launch_dir and project_id, stored at submission, survive completion: the hub does not report them."""
+def test_completed_keeps_the_fields_the_registrar_does_not_report(state, clients):
+    """launch_dir and project_id, stored at submission, survive completion: the registrar does not report them."""
     key = CLAUDE_KEY
     state.discover_or_update(key, "florian", MTIME, origin_path="/x/s.jsonl", source_type="claude_session",
                              source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
@@ -116,8 +124,8 @@ def test_completed_with_no_chunks_records_zero(state, clients):
     assert _row(state, NAS_FILE)["chunk_count"] == 0
 
 
-def test_ignored_records_the_hubs_admission_reason(state, clients):
-    """An ignored request is recorded as ignored, with the hub's reason as the skip reason."""
+def test_ignored_records_the_registrars_admission_reason(state, clients):
+    """An ignored request is recorded as ignored, with the registrar's reason as the skip reason."""
     _submitted(state, NAS_FILE, "req-i")
     _status(clients, {"status": "ignored", "admission_reason": "text-like file is larger than the cap"})
 
@@ -130,7 +138,7 @@ def test_ignored_records_the_hubs_admission_reason(state, clients):
 
 
 def test_failed_goes_back_to_pending_with_the_retry_counted(state, clients):
-    """A failed request follows the retry rule: pending again, one retry used, the hub's error kept."""
+    """A failed request follows the retry rule: pending again, one retry used, the registrar's error kept."""
     _submitted(state, NAS_FILE, "req-f")
     _status(clients, {"status": "failed", "error": "embedding timed out"})
 
@@ -159,10 +167,10 @@ def test_failed_on_the_last_retry_is_ignored(state, clients):
     assert row["skip_reason"] == "still failing"
 
 
-def test_a_request_the_hub_does_not_know_fails_the_row_with_a_fixed_reason(state, clients):
-    """404 from the hub means the request was never applied: the row is failed (retry counted) and submitted again."""
+def test_a_request_the_registrar_does_not_know_fails_the_row_with_a_fixed_reason(state, clients):
+    """404 from the registrar means the request was never applied: the row is failed (retry counted) and submitted again."""
     _submitted(state, NAS_FILE, "req-gone")
-    clients[SOURCE_ID_NAS].status.side_effect = HubError(404, "no such request")
+    clients[SOURCE_ID_NAS].status.side_effect = RegistrarError(404, "no such request")
 
     counts = poll_outstanding(state, clients)
 
@@ -188,9 +196,9 @@ def test_a_request_still_in_progress_is_left_alone(state, clients, status):
 
 
 def test_a_transport_error_leaves_the_row_for_the_next_run(state, clients):
-    """The hub could not be reached: nothing is recorded, and the row keeps its request id."""
+    """The registrar could not be reached: nothing is recorded, and the row keeps its request id."""
     _submitted(state, NAS_FILE, "req-t")
-    clients[SOURCE_ID_NAS].status.side_effect = httpx.ConnectError("hub down")
+    clients[SOURCE_ID_NAS].status.side_effect = httpx.ConnectError("registrar down")
 
     counts = poll_outstanding(state, clients)
 
@@ -200,15 +208,15 @@ def test_a_transport_error_leaves_the_row_for_the_next_run(state, clients):
     assert counts["transport"] == 1
 
 
-def test_a_hub_error_other_than_404_leaves_the_row_alone(state, clients):
+def test_a_registrar_error_other_than_404_leaves_the_row_alone(state, clients):
     """A 500 (or any non-404 failure) is not an answer about the request: the row is left alone."""
     _submitted(state, NAS_FILE, "req-5")
-    clients[SOURCE_ID_NAS].status.side_effect = HubError(500, "internal error")
+    clients[SOURCE_ID_NAS].status.side_effect = RegistrarError(500, "internal error")
 
     counts = poll_outstanding(state, clients)
 
     assert _row(state, NAS_FILE)["status"] == "processing"
-    assert counts["hub_error"] == 1
+    assert counts["registrar_error"] == 1
 
 
 def test_an_unknown_status_leaves_the_row_alone(state, clients):

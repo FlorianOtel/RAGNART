@@ -1,18 +1,19 @@
 """
-RAGNART ingestion API (v0.3 sessions B1 and B2): the hub's write endpoints for every source.
+RAGNART ingestion API (v0.3 sessions B1 and B2): the registrar's write endpoints for every source.
 
 An endpoint source is a store that a host submits to (the operator's Mac, for example). The API
-is served by its own uvicorn process on port 8101 (scripts/ragnart-ingest-api.service). The search
+is served by its own uvicorn process on port 8101. The search
 service on port 8100 stays read-only and does not import this module.
 
-Run (systemd, see scripts/ragnart-ingest-api.service):
+Run (systemd: a registrar's units live in its own private instance repository, named RAGNART-<role>-<name>;
+see example/registrar/ for the unit template):
     uvicorn ragnart.ingest_api:app --host 0.0.0.0 --port 8101
 
 What the API does, and what it never does:
   - Every request carries `Authorization: Bearer <secret>`. The secret identifies one endpoint
     source. The registry stores only the SHA-256 of each secret.
-  - A request writes one row to the intake table of the hub registry, with status 'received'.
-    The hub's intake worker applies the row later, under the ingestion lock. A bytes upload is
+  - A request writes one row to the intake table of the registry, with status 'received'.
+    The registrar's intake worker applies the row later, under the ingestion lock. A bytes upload is
     first written to the spool directory, <db_base_path>/spool/<request id>.
   - The API never touches Qdrant for a write. The only Qdrant access is the read in GET /v1/items.
 
@@ -38,9 +39,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
-from ragnart.cli import load_config, registry_db_path
-from ragnart.collection import DOCUMENTS_COLLECTION, get_client
+from ragnart.catalogue import has_projects
+from ragnart.collection import alias_name, check_alias, get_client
+from ragnart.config import load_config, registry_db_path
 from ragnart.registry import RegistryDB
+from ragnart.schema import check_pipeline_model
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
     FIELD_FILE_TYPE,
@@ -58,7 +61,6 @@ from ragnart.schema import (
     OPENCODE_KEY_PREFIX,
     PIPELINE_VERSION_P1,
     RAGNART_KEY_PREFIX,
-    SOURCES_WITH_PROJECT_SUPPORT,
     project_name_is_valid,
 )
 
@@ -90,7 +92,7 @@ _NON_TEXT_FILE_TYPES = frozenset({"ipynb", "jsonl"})
 
 # The only metadata an upsert may carry. The worker spreads upsert metadata into every point it
 # writes, so any other name (source_id, source_path, content_hash, ...) would let a host overwrite
-# a field that the hub sets itself. These three are the chat-session fields that
+# a field that the registrar sets itself. These three are the chat-session fields that
 # ragnart/chat_render.py _parse_claude_chat returns.
 ALLOWED_UPSERT_METADATA = frozenset({FIELD_SESSION_ID, FIELD_PROJECT, FIELD_SESSION_TITLE})
 
@@ -144,23 +146,35 @@ UPLOAD_CHUNK_BYTES = 1024 * 1024
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Load the config, open the hub registry for writing, and create the spool directory.
+    Load the config, open the registry for writing, and create the spool directory.
 
     The registry is opened once for the whole process. Every registry call runs on the event-loop
     thread (the endpoints are async, and the Qdrant scroll runs in a worker thread that never
     touches the registry), so the single connection is never used from two threads.
     """
+    # load_config() also validates the `sources` catalogue, so a bad catalogue refuses the start here.
     config = load_config()
     app.state.config = config
+    # The source catalogue: which sources exist, their connector, and which of them can hold projects.
+    app.state.catalogue = config["sources"]
+    # Refuse a configuration naming another embedding pipeline, before anything is opened or written.
+    check_pipeline_model(config)
+    registrar_name = config["registrar"]["name"]
     app.state.registry = RegistryDB(registry_db_path(config))
+    # Refuse a registry that belongs to another registrar; the first writer stores this name.
+    app.state.registry.check_or_set_identity(registrar_name)
 
     # The spool holds uploaded bytes until the intake worker ingests them. Owner-only access,
     # because the spool holds other people's files until they are deleted.
     app.state.spool_dir = Path(config["db_base_path"]) / "spool"
     app.state.spool_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    # The Qdrant client is made on the first /v1/items request, so the API starts even when Qdrant is down.
-    app.state.qdrant_client = None
+    # The client construction does not contact Qdrant, so the API still starts when Qdrant is down.
+    app.state.qdrant_client = get_client(config["rag"]["qdrant_url"])
+    # The registrar's alias: every read goes through it. check_alias refuses a reachable Qdrant that lacks
+    # it or aims it elsewhere; an unreachable Qdrant is tolerated there (a warning, then answers 503 later).
+    app.state.collection_name = alias_name(registrar_name)
+    check_alias(app.state.qdrant_client, app.state.collection_name, config["rag"]["qdrant_collection"])
     logger.info("RAGNART ingestion API ready (spool %s)", app.state.spool_dir)
 
     yield
@@ -169,13 +183,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="RAGNART ingestion API", version="0.3.0-b1", lifespan=lifespan)
-
-
-def _qdrant_client(state) -> Any:
-    """Return the Qdrant client, creating it on first use from rag.qdrant_url."""
-    if state.qdrant_client is None:
-        state.qdrant_client = get_client(state.config["rag"]["qdrant_url"])
-    return state.qdrant_client
 
 
 # ---------------------------------------------------------------------------
@@ -234,13 +241,16 @@ async def authenticated_source(
 # Request checks
 # ---------------------------------------------------------------------------
 
-def _check_key(source: dict, key: str) -> None:
+def _check_key(source: dict, key: str, catalogue: dict) -> None:
     """
     Refuse a key that is outside the source's namespace, with 422.
 
     A claude_code source keys by 'claude-session://...'. An opencode source keys by 'opencode://...'.
     A filesystem source keys by absolute path, or by 'ragnart://<project id>/...' for a managed file
     of a notebook (design §10.6 R15). _check_ragnart_key() checks the project of such a key.
+
+    catalogue is the `sources` mapping of the configuration. It says whether the source can hold projects,
+    which decides whether a ragnart:// key is accepted from it.
     """
     connector = source["connector"]
     if connector == CONNECTOR_CLAUDE_CODE:
@@ -256,9 +266,9 @@ def _check_key(source: dict, key: str) -> None:
     if connector == CONNECTOR_FILESYSTEM:
         if key.startswith(FILESYSTEM_KEY_PREFIX):
             return
-        # A managed file (ragnart://) is accepted only from a source with project support: today nas. An
-        # endpoint source that has no projects of its own may not write into a notebook.
-        if key.startswith(RAGNART_KEY_PREFIX) and _has_project_support(source["id"]):
+        # A managed file (ragnart://) is accepted only from a source whose catalogue entry says projects: true.
+        # An endpoint source that has no projects of its own may not write into a notebook.
+        if key.startswith(RAGNART_KEY_PREFIX) and has_projects(catalogue, source["id"]):
             return
         raise HTTPException(422, f"key {key!r} is outside the {source['id']} namespace: "
                                  f"keys for a filesystem source are absolute paths, or ragnart:// keys "
@@ -317,14 +327,14 @@ def _checked_file_type(config: dict, file_type: str) -> str:
 
     Canonical form is lowercase with no leading dot, so '.MD' becomes 'md'. The type must be one of
     rag.scanner.include_extensions, the list GET /v1/info publishes, so a host can only send types the
-    hub would ingest. That list is compared in the same canonical form.
+    registrar would ingest. That list is compared in the same canonical form.
     """
     canonical = file_type.lstrip(".").lower()
     accepted = {ext.lstrip(".").lower() for ext in config["rag"]["scanner"]["include_extensions"]}
     if canonical not in accepted:
         raise HTTPException(
             422,
-            f"file type {file_type!r} is not accepted: the hub ingests only the types listed by GET /v1/info",
+            f"file type {file_type!r} is not accepted: the registrar ingests only the types listed by GET /v1/info",
         )
     return canonical
 
@@ -352,7 +362,7 @@ def configured_owners(config: dict) -> set[str]:
     Return the owner names configured in ragnart.yaml: the owner of each `users` entry, and `shared`'s owner.
 
     These are the only names an upsert's owner may take. The same keys are read by ragnart/scanner.py
-    when the NAS is crawled, so a name the hub accepts is one the crawl would use.
+    when the NAS is crawled, so a name the registrar accepts is one the crawl would use.
     """
     owners = {entry["owner"] for entry in config.get("users", {}).values()}
     shared = config.get("shared", {})
@@ -385,7 +395,7 @@ def _checked_owner(config: dict, source: dict, owner: str | None) -> str | None:
 
 def _checked_project_id(registry: RegistryDB, project_id: str | None) -> str | None:
     """
-    Return a project id that exists in the hub registry, or 'global'; refuse any other with 422.
+    Return a project id that exists in the registry, or 'global'; refuse any other with 422.
 
     None means the request did not name a project, and passes through unchanged.
     """
@@ -519,7 +529,7 @@ async def upsert_bytes(
     if source["connector"] != CONNECTOR_FILESYSTEM:
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: only a filesystem "
                                  "source sends bytes; send its sessions with POST /v1/upsert/text")
-    _check_key(source, key)
+    _check_key(source, key, request.app.state.catalogue)
     parsed_metadata = _parse_metadata_form(metadata, key)
     parsed_modified_at = _checked_modified_at(modified_at)
 
@@ -573,7 +583,7 @@ async def upsert_text(
     if source["connector"] not in SESSION_CONNECTORS:
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: send its files as bytes "
                                  "with POST /v1/upsert/bytes, not as text")
-    _check_key(source, body.key)
+    _check_key(source, body.key, request.app.state.catalogue)
     _check_upsert_metadata(body.metadata, body.key)
     parsed_modified_at = _checked_modified_at(body.modified_at)
     state = request.app.state
@@ -594,8 +604,8 @@ async def delete_item(
     body: DeleteBody,
     source: dict = Depends(authenticated_source),
 ):
-    """Ask the hub to remove one item of this source. The worker deletes its points."""
-    _check_key(source, body.key)
+    """Ask the registrar to remove one item of this source. The worker deletes its points."""
+    _check_key(source, body.key, request.app.state.catalogue)
     request_id = request.app.state.registry.insert_intake(source["id"], "delete", body.key)
     return _accepted(request, source, request_id)
 
@@ -606,13 +616,13 @@ async def change_key(
     body: ChangeKeyBody,
     source: dict = Depends(authenticated_source),
 ):
-    """Ask the hub to rewrite one item's key, so a moved file keeps its points."""
+    """Ask the registrar to rewrite one item's key, so a moved file keeps its points."""
     # A session item (claude_code or opencode) is keyed by its id. A session never moves, so the request is refused.
     if source["connector"] in SESSION_CONNECTORS:
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: sessions are keyed by id "
                                  "and never move")
-    _check_key(source, body.key)
-    _check_key(source, body.new_key)
+    _check_key(source, body.key, request.app.state.catalogue)
+    _check_key(source, body.new_key, request.app.state.catalogue)
     request_id = request.app.state.registry.insert_intake(
         source["id"], "change_key", body.key, new_key=body.new_key,
     )
@@ -625,8 +635,8 @@ async def change_metadata(
     body: ChangeMetadataBody,
     source: dict = Depends(authenticated_source),
 ):
-    """Ask the hub to change one item's metadata: `owner` or `project_id` (CHANGEABLE_METADATA); anything else is 422."""
-    _check_key(source, body.key)
+    """Ask the registrar to change one item's metadata: `owner` or `project_id` (CHANGEABLE_METADATA); anything else is 422."""
+    _check_key(source, body.key, request.app.state.catalogue)
     unknown = set(body.metadata) - CHANGEABLE_METADATA
     if unknown:
         raise HTTPException(422, f"metadata field(s) not changeable in this API version: {sorted(unknown)}")
@@ -671,11 +681,14 @@ async def request_status(
     return {field: row[field] for field in STATUS_FIELDS}
 
 
-def _scroll_source_points(client: Any, source_id: str, project_id: str | None = None) -> list[dict]:
+def _scroll_source_points(
+    client: Any, collection_name: str, source_id: str, project_id: str | None = None,
+) -> list[dict]:
     """
     Return the payload of every point whose source_id is `source_id`, read from Qdrant page by page.
 
-    When project_id is given, only the points whose project_id is that value are read as well.
+    `collection_name` is the registrar's alias the points are read through. When project_id is given,
+    only the points whose project_id is that value are read as well.
     Runs in a worker thread (asyncio.to_thread), because the Qdrant client is synchronous.
     """
     conditions = [FieldCondition(key=FIELD_SOURCE_ID, match=MatchValue(value=source_id))]
@@ -686,7 +699,7 @@ def _scroll_source_points(client: Any, source_id: str, project_id: str | None = 
     offset = None
     while True:
         points, offset = client.scroll(
-            collection_name=DOCUMENTS_COLLECTION,
+            collection_name=collection_name,
             scroll_filter=scroll_filter,
             with_payload=ITEM_PAYLOAD_FIELDS,
             with_vectors=False,
@@ -711,8 +724,8 @@ def group_points_by_key(payloads: list[dict]) -> list[dict]:
     points agree. Nothing is dropped: a caller that needs the true value of a mixed item must look at
     the points themselves.
 
-    The hub keeps no per-item table: the items are derived from the points each time, because the
-    hub keeps nothing beyond the chunks themselves (design D19).
+    The registrar keeps no per-item table: the items are derived from the points each time, because the
+    registrar keeps nothing beyond the chunks themselves (design D19).
     """
     items: dict[str, dict] = {}
     # Per item, the field names on which a point disagrees with the first point. Kept apart from the
@@ -754,8 +767,10 @@ async def list_items(
     Only this source's points are read: the filter carries the authenticated source's id, never a
     value from the request. The project_id is an extra condition on top of that, not a replacement.
     """
-    client = _qdrant_client(request.app.state)
-    payloads = await asyncio.to_thread(_scroll_source_points, client, source["id"], project_id)
+    state = request.app.state
+    payloads = await asyncio.to_thread(
+        _scroll_source_points, state.qdrant_client, state.collection_name, source["id"], project_id,
+    )
     return {"items": group_points_by_key(payloads)}
 
 
@@ -779,22 +794,16 @@ async def info(
 
 
 # ---------------------------------------------------------------------------
-# Projects (session B2): the hub registry is written here, synchronously
+# Projects (session B2): the registry is written here, synchronously
 #
 # A project is not an item, so it does not go through the intake queue: the registry row and its
 # tags are written when the request arrives. Two refusals, both 409, checked in this order:
 #   1. D21 (one home): a project id homed on another source is refused, so one source can never
 #      take over another source's project.
-#   2. Project support: only the sources in SOURCES_WITH_PROJECT_SUPPORT (today nas) have project
-#      support built in their ingestion; endpoint project support is v0.4. Every other source is
-#      refused until then.
+#   2. Project support: only a source whose catalogue entry says projects: true (ragnart/catalogue.py)
+#      has project support built in its ingestion; endpoint project support is v0.4. Every other source
+#      is refused until then.
 # ---------------------------------------------------------------------------
-
-def _has_project_support(source_id: str) -> bool:
-    """True when project support is built for the source. Source ids compare case-insensitively."""
-    supported = {source.casefold() for source in SOURCES_WITH_PROJECT_SUPPORT}
-    return source_id.casefold() in supported
-
 
 def _project_refusal(source: dict, project_id: str, name: str, why: str) -> JSONResponse:
     """
@@ -868,7 +877,7 @@ async def publish_project(
     existing = _project_by_id(registry, body.id)
     if existing is not None and _homed_on_another_source(existing, source):
         return _home_refusal(source, existing)
-    if not _has_project_support(source["id"]):
+    if not has_projects(request.app.state.catalogue, source["id"]):
         return _unsupported_refusal(source, body.id, body.name)
     # A name names the project in scope terms (name:<name>), so it may not carry their separators.
     if not project_name_is_valid(body.name):
@@ -908,7 +917,7 @@ async def remove_project(
     # D21 first, then project support, then existence.
     if existing is not None and _homed_on_another_source(existing, source):
         return _home_refusal(source, existing)
-    if not _has_project_support(source["id"]):
+    if not has_projects(request.app.state.catalogue, source["id"]):
         return _unsupported_refusal(source, body.id, "")
     if existing is None:
         raise HTTPException(404, f"no project {body.id!r} in the registry")

@@ -1,5 +1,5 @@
 """
-Endpoint runner (v0.3 session B1): submits one endpoint host's items to the hub's ingestion API.
+Endpoint runner (v0.3 session B1): submits one endpoint host's items to the registrar's ingestion API.
 
 An endpoint host (the operator's Mac, in B1) runs this module, from its LaunchAgent or by hand:
 
@@ -12,22 +12,22 @@ One run goes through each configured source once, in this order:
      filesystem source walks its files; a claude_code source walks Claude Code transcripts and renders
      each session to text to hash it.
   c) Plan: new, changed and failed items are submitted; a vanished file that matches a new file by
-     content is a move (the hub rewrites its key; filesystem only); other vanished items are marked
+     content is a move (the registrar rewrites its key; filesystem only); other vanished items are marked
      missing and are deleted once they have been missing for the grace period.
-  d) Submit: the planned requests go to the hub. Each one is recorded in the state database as it
+  d) Submit: the planned requests go to the registrar. Each one is recorded in the state database as it
      is accepted, so an interrupted run leaves a consistent state.
-  e) Reconcile: the hub's own listing of this source's items is compared with the state. A hub item
-     with no local row is deleted; a completed row missing from the hub is submitted again; a completed
-     row whose hub points were written by an older pipeline version is submitted again, at most
+  e) Reconcile: the registrar's own listing of this source's items is compared with the state. A registrar item
+     with no local row is deleted; a completed row missing from the registrar is submitted again; a completed
+     row whose registrar points were written by an older pipeline version is submitted again, at most
      resubmit_batch_size a run (the same rule as the NAS side, ragnart/sync_reconcile.py).
-  f) Project markers: each `.ragnart/project.toml` under the root is offered to the hub. The hub
+  f) Project markers: each `.ragnart/project.toml` under the root is offered to the registrar. The registrar
      refuses projects in B1, and the refusal is logged at WARNING.
 
---dry-run runs (a), (b) and (e) as reads, prints the plan, and writes nothing: no hub write and no
+--dry-run runs (a), (b) and (e) as reads, prints the plan, and writes nothing: no registrar write and no
 state write. The state database is opened read-only.
 
---rebuild-from-hub repopulates an EMPTY state database from the hub's listing. It sends nothing to the hub,
-and it is refused when the state already holds rows. See rebuild_from_hub() for the rule of each item kind.
+--rebuild-from-registrar repopulates an EMPTY state database from the registrar's listing. It sends nothing to the registrar,
+and it is refused when the state already holds rows. See rebuild_from_registrar() for the rule of each item kind.
 
 Dependencies: the standard library, PyYAML and httpx (through ragnart.endpoint_client). No docling,
 qdrant_client or embedder is loaded (tests/test_ingestion_side_imports.py enforces that).
@@ -49,7 +49,7 @@ import httpx
 import yaml
 
 from ragnart.chat_render import _parse_claude_chat
-from ragnart.endpoint_client import HubClient, HubError
+from ragnart.endpoint_client import RegistrarClient, RegistrarError
 from ragnart.endpoint_state import EndpointState
 from ragnart.hashing import hash_file, hash_text
 from ragnart.moves import detect_moves
@@ -60,7 +60,7 @@ from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE, pipeline_version_is_olde
 
 logger = logging.getLogger("ragnart.endpoint")
 
-# Exit codes. 75 is the same EX_TEMPFAIL code the hub's ingestion lock uses (ragnart/lock.py).
+# Exit codes. 75 is the same EX_TEMPFAIL code the registrar's ingestion lock uses (ragnart/lock.py).
 EXIT_OK = 0
 EXIT_FAILED = 1       # at least one source failed; the other sources still ran
 EXIT_CONFIG = 2       # the config file is unreadable or invalid, or a --source id is unknown
@@ -70,7 +70,7 @@ CONNECTOR_FILESYSTEM = "filesystem"
 CONNECTOR_CLAUDE_CODE = "claude_code"
 CONNECTORS = (CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE)
 
-# The file type recorded for a claude_code session. The hub stores the same type for its own sessions.
+# The file type recorded for a claude_code session. The registrar stores the same type for its own sessions.
 CLAUDE_FILE_TYPE = "claude_chat"
 
 DEFAULT_GRACE_HOURS = 24
@@ -87,12 +87,12 @@ BUILTIN_EXCLUDED_PREFIXES = ("._", "~$")
 PROJECT_MARKER_DIR = ".ragnart"
 PROJECT_MARKER_FILE = "project.toml"
 
-# 413: the hub refused the upload as too large. That is an admission decision: the item will never be accepted
-# as it is. Its old points are deleted, and the row is recorded ignored with the hub's reason. The NAS side
+# 413: the registrar refused the upload as too large. That is an admission decision: the item will never be accepted
+# as it is. Its old points are deleted, and the row is recorded ignored with the registrar's reason. The NAS side
 # (ragnart/sync_submit.py) follows the same rule.
 ADMISSION_REFUSED = 413
 
-# 422: the hub refused the request itself, as a bad request (for example, an owner sent to a fixed-owner source).
+# 422: the registrar refused the request itself, as a bad request (for example, an owner sent to a fixed-owner source).
 # That is not a decision on the item, so nothing is deleted and the row is left exactly as it was. The planner
 # sends the item again on the next run, and an ERROR line names the cause for the operator.
 REQUEST_REFUSED = 422
@@ -100,7 +100,7 @@ REQUEST_REFUSED = 422
 # A request is over once it reaches one of these. 'received' and 'processing' are not terminal.
 TERMINAL_STATUSES = ("completed", "ignored", "failed")
 
-_TOP_LEVEL_KEYS = frozenset({"hub_url", "state_db", "log_file", "grace_hours", "sources", "resubmit_batch_size"})
+_TOP_LEVEL_KEYS = frozenset({"registrar_url", "state_db", "log_file", "grace_hours", "sources", "resubmit_batch_size"})
 _SOURCE_KEYS = frozenset({"id", "connector", "root", "secret_file", "ignore_file"})
 
 
@@ -118,7 +118,7 @@ class SourceError(RuntimeError):
 
 @dataclass(frozen=True)
 class SourceConfig:
-    """One source of this host: an id the hub knows it by, a connector, a root and a secret file."""
+    """One source of this host: an id the registrar knows it by, a connector, a root and a secret file."""
     id: str
     connector: str
     root: str
@@ -130,7 +130,7 @@ class SourceConfig:
 @dataclass(frozen=True)
 class EndpointConfig:
     """The whole config file, with ~ expanded in every path."""
-    hub_url: str
+    registrar_url: str
     state_db: str
     log_file: str | None
     grace_hours: float
@@ -158,14 +158,14 @@ class FoundFile:
 @dataclass(frozen=True)
 class Action:
     """
-    One thing the hub must hear, or one state change, decided by plan_actions().
+    One thing the registrar must hear, or one state change, decided by plan_actions().
 
     kind:
       'upsert'  submit the item (found; row is its state row, or None when it has none)
       'move'    change the key of a row from key to new_key, keeping its points (found, row)
       'observe' store the new size and mtime of an unchanged file (found)
       'missing' mark a row missing since `since` (row)
-      'delete'  ask the hub to delete key, and drop its row (row is None for an orphan on the hub)
+      'delete'  ask the registrar to delete key, and drop its row (row is None for an orphan on the registrar)
     """
     kind: str
     key: str
@@ -231,12 +231,16 @@ def load_config(path: str) -> EndpointConfig:
     Read and validate an endpoint.yaml file.
 
     Raises ConfigError for a missing or invalid value, an unknown key, or a duplicate source id
-    (ids compare case-insensitively, as on the hub). OSError and yaml.YAMLError propagate.
+    (ids compare case-insensitively, as on the registrar). OSError and yaml.YAMLError propagate.
     """
     with open(path, encoding="utf-8") as handle:
         raw = yaml.safe_load(handle)
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: the file must hold a YAML mapping")
+    # The key was called hub_url before the v0.4b rename. Refuse it by name, so the operator is told
+    # exactly what to rename, rather than getting a generic unknown-key or missing-key message.
+    if "hub_url" in raw:
+        raise ConfigError(f"{path}: the key 'hub_url' was renamed to 'registrar_url'; rename it in this file")
     _check_known_keys(raw, _TOP_LEVEL_KEYS, path)
 
     sources_raw = raw.get("sources")
@@ -275,7 +279,7 @@ def load_config(path: str) -> EndpointConfig:
 
     log_file = _optional_text(raw, "log_file", path)
     return EndpointConfig(
-        hub_url=_required_text(raw, "hub_url", path),
+        registrar_url=_required_text(raw, "registrar_url", path),
         state_db=os.path.expanduser(_required_text(raw, "state_db", path)),
         log_file=os.path.expanduser(log_file) if log_file is not None else None,
         grace_hours=_checked_grace_hours(raw.get("grace_hours", DEFAULT_GRACE_HOURS)),
@@ -411,7 +415,7 @@ def scan_filesystem(root_real: str, source: SourceConfig, accepted: set[str], ro
     Walk the root and return the accepted files, each with its size, mtime and content hash.
 
     Skipped: symlinked folders; any path outside the root or under /Volumes (checked on the real path);
-    built-in names; paths that a .ragignore file excludes; file types the hub does not accept. Only the
+    built-in names; paths that a .ragignore file excludes; file types the registrar does not accept. Only the
     .ragignore files under the root apply, unless the source names a global ignore file.
     """
     scan = Scan()
@@ -456,7 +460,7 @@ def _claude_may_enter_folder(dirpath: str, name: str, root_real: str) -> bool:
     """
     True when the transcript walk may descend into dirpath/name.
 
-    No .ragignore applies to transcripts: the hub's Claude Code connector applies none either. A symlinked
+    No .ragignore applies to transcripts: the registrar's Claude Code connector applies none either. A symlinked
     folder is never entered, and the real path must stay under the root and off /Volumes.
     """
     full = os.path.join(dirpath, name)
@@ -482,7 +486,7 @@ def _describe_session(key: str, path: str, row: dict | None) -> FoundFile:
         content_hash = row["content_hash"]
     else:
         # _parse_claude_chat returns empty text when the file cannot be read, and an empty session would
-        # delete the item's points on the hub. So readability is checked first, and an OSError propagates.
+        # delete the item's points on the registrar. So readability is checked first, and an OSError propagates.
         with open(path, "rb"):
             pass
         text, _metadata, _launch_dir = _parse_claude_chat(Path(path))
@@ -501,7 +505,7 @@ def scan_claude_code(root_real: str, source: SourceConfig, rows: dict[str, dict]
     """
     Walk the root for Claude Code transcripts and return one FoundFile per session key.
 
-    Discovery is the hub's Claude Code connector's (ragnart/scanner.py claude_jsonl_key): main sessions,
+    Discovery is the registrar's Claude Code connector's (ragnart/scanner.py claude_jsonl_key): main sessions,
     direct subagent transcripts and workflow agents are admitted, and a workflow journal is excluded
     (claude_jsonl_key returns None for it). Symlinked transcripts and folders are never followed.
 
@@ -557,7 +561,7 @@ def scan_claude_code(root_real: str, source: SourceConfig, rows: dict[str, dict]
 # ---------------------------------------------------------------------------
 
 def _iso_utc(mtime: float) -> str:
-    """A file's mtime as an ISO-8601 UTC string with its offset, as the hub requires for modified_at."""
+    """A file's mtime as an ISO-8601 UTC string with its offset, as the registrar requires for modified_at."""
     return datetime.fromtimestamp(mtime, timezone.utc).isoformat()
 
 
@@ -567,22 +571,22 @@ def plan_actions(
     complete: bool,
     now: datetime,
     grace: timedelta,
-    hub_keys: set[str],
+    registrar_keys: set[str],
     allow_moves: bool,
     stale_keys: frozenset[str] = frozenset(),
     resubmit_limit: int = DEFAULT_RESUBMIT_BATCH_SIZE,
 ) -> list[Action]:
     """
-    Decide what the hub must hear for one source, and which local rows change. Performs no I/O.
+    Decide what the registrar must hear for one source, and which local rows change. Performs no I/O.
 
     found:     the items on disk, keyed by key (a real path for a filesystem file).
     rows:      the state rows of this source, keyed by key (as they stand before this run's writes).
     complete:  False when the scan was partial. Then nothing is treated as vanished, and no move is made.
     now, grace: a row missing for at least `grace` is deleted.
-    hub_keys:  the keys the hub lists for this source.
+    registrar_keys:  the keys the registrar lists for this source.
     allow_moves: True for the filesystem connector. A claude_code session never moves: its key is its
                  uuid, so a vanished session is missing and then deleted, like any vanished item.
-    stale_keys:  the hub keys whose points were written by an older pipeline version (see
+    stale_keys:  the registrar keys whose points were written by an older pipeline version (see
                  ragnart/schema.py pipeline_version_is_older).
     resubmit_limit: the most stale items submitted in one run. The rest wait for a later run.
 
@@ -592,7 +596,7 @@ def plan_actions(
 
     # 1. Moves. A completed row whose file vanished, and a new file with the same content hash, pair up
     # when each hash occurs exactly once on each side (ragnart/moves.py, design docs/RAGNART-design.md §4.2).
-    # A move keeps the points: the hub rewrites the key, so nothing is re-embedded.
+    # A move keeps the points: the registrar rewrites the key, so nothing is re-embedded.
     moves: dict[str, str] = {}
     if complete and allow_moves:
         vanished_hashes = {
@@ -637,30 +641,30 @@ def plan_actions(
                 actions.append(Action("delete", key, row=row))
                 deleted.add(key)
 
-    # 4. Reconcile with the hub's listing, judged against the local rows as this run leaves them.
-    # A key the hub lists with no local row is this source's leftover, and is deleted. The keys this run
-    # moved or deleted are excluded: the hub still lists them until its worker has applied the request.
+    # 4. Reconcile with the registrar's listing, judged against the local rows as this run leaves them.
+    # A key the registrar lists with no local row is this source's leftover, and is deleted. The keys this run
+    # moved or deleted are excluded: the registrar still lists them until its worker has applied the request.
     # When there are no local rows at all, the orphan rule is not applied: an empty state (a lost state
-    # database) must never delete the hub's items.
+    # database) must never delete the registrar's items.
     handled = moved_old | deleted
     planned_local = (set(rows) - handled) | moved_new | upserted
     if rows:
-        for key in sorted(hub_keys - planned_local - handled):
+        for key in sorted(registrar_keys - planned_local - handled):
             actions.append(Action("delete", key))
 
-    # A completed row with chunks that the hub no longer lists is submitted again, while the file is on disk.
+    # A completed row with chunks that the registrar no longer lists is submitted again, while the file is on disk.
     # Rows already submitted this run are skipped.
     for key, row in rows.items():
         if (
             row["status"] == "completed"
             and (row["chunk_count"] or 0) > 0
             and key in found
-            and key not in hub_keys
+            and key not in registrar_keys
             and key not in upserted
         ):
             actions.append(Action("upsert", key, found=found[key], row=row))
 
-    # 5. Older pipeline versions. A completed row whose item is on disk, and whose hub points an older pipeline
+    # 5. Older pipeline versions. A completed row whose item is on disk, and whose registrar points an older pipeline
     # wrote, is submitted again. In key order, and at most resubmit_limit a run, so a version change is spread
     # over runs. An item this run has already submitted is not sent twice.
     already_submitted = {action.key for action in actions if action.kind == "upsert"}
@@ -678,7 +682,7 @@ def plan_actions(
 
 
 # ---------------------------------------------------------------------------
-# Execute: each action is a hub request, then a state write
+# Execute: each action is a registrar request, then a state write
 # ---------------------------------------------------------------------------
 
 def _describe(action: Action) -> str:
@@ -690,12 +694,12 @@ def _describe(action: Action) -> str:
     return f"{action.kind} {action.key}"
 
 
-def _send_upsert(action: Action, source: SourceConfig, client: HubClient) -> dict:
+def _send_upsert(action: Action, source: SourceConfig, client: RegistrarClient) -> dict:
     """
-    Send one item to the hub and return the hub's answer.
+    Send one item to the registrar and return the registrar's answer.
 
     A filesystem file goes as its bytes. A claude_code session is rendered here, and goes as text with
-    the three chat fields the API allows as metadata. An empty session still goes: the hub records it
+    the three chat fields the API allows as metadata. An empty session still goes: the registrar records it
     completed with no chunks (ragnart/ingest.py ingest_content).
     """
     found = action.found
@@ -708,17 +712,17 @@ def _send_upsert(action: Action, source: SourceConfig, client: HubClient) -> dic
 def _submit_upsert(
     action: Action,
     source: SourceConfig,
-    client: HubClient,
+    client: RegistrarClient,
     state: EndpointState,
     counts: Counter,
-    hub_keys: set[str],
+    registrar_keys: set[str],
 ) -> None:
     """
     Send one item. Two refusals are answers, and the other failures are raised.
 
-    413 (too large, an admission decision): the item is recorded ignored with the hub's reason. Before that,
+    413 (too large, an admission decision): the item is recorded ignored with the registrar's reason. Before that,
     its old points are deleted when it had any. An item had points when its row was completed with chunks,
-    or when the hub lists its key. This is the same rule as the hub's own path, where an item that becomes
+    or when the registrar lists its key. This is the same rule as the registrar's own path, where an item that becomes
     ignored loses its old points (ragnart/ingest.py deletes before admission). Without the delete, the file's
     old text would stay searchable.
 
@@ -728,11 +732,11 @@ def _submit_upsert(
     found = action.found
     try:
         answer = _send_upsert(action, source, client)
-    except HubError as exc:
+    except RegistrarError as exc:
         if exc.status_code == REQUEST_REFUSED:
             counts["request_error"] += 1
             logger.error(
-                "%s: %s refused by the hub as a bad request (422); nothing deleted, left for the next run: %s",
+                "%s: %s refused by the registrar as a bad request (422); nothing deleted, left for the next run: %s",
                 source.id, found.key, exc.detail,
             )
             return
@@ -741,7 +745,7 @@ def _submit_upsert(
         row = action.row
         had_points = (
             (row is not None and row["status"] == "completed" and (row["chunk_count"] or 0) > 0)
-            or found.key in hub_keys
+            or found.key in registrar_keys
         )
         if had_points:
             # The delete is accepted before the row changes. If it fails, the row keeps its old state and
@@ -754,7 +758,7 @@ def _submit_upsert(
             status="ignored", reason=str(exc.detail),
         )
         counts["refused"] += 1
-        logger.info("%s: refused by the hub %s: %s (old points deleted: %s)", source.id, found.key, exc.detail, had_points)
+        logger.info("%s: refused by the registrar %s: %s (old points deleted: %s)", source.id, found.key, exc.detail, had_points)
         return
     state.put(
         source.id, found.key,
@@ -764,8 +768,8 @@ def _submit_upsert(
     logger.info("%s: submitted %s (request %s)", source.id, found.key, answer["request_id"])
 
 
-def _submit_move(action: Action, source: SourceConfig, client: HubClient, state: EndpointState) -> None:
-    """Ask the hub to change a key. The row moves to the new key and keeps its chunk count until the hub reports one."""
+def _submit_move(action: Action, source: SourceConfig, client: RegistrarClient, state: EndpointState) -> None:
+    """Ask the registrar to change a key. The row moves to the new key and keeps its chunk count until the registrar reports one."""
     found = action.found
     answer = client.change_key(action.key, action.new_key)
     state.delete(source.id, action.key)
@@ -781,10 +785,10 @@ def _submit_move(action: Action, source: SourceConfig, client: HubClient, state:
 def _execute(
     actions: list[Action],
     source: SourceConfig,
-    client: HubClient,
+    client: RegistrarClient,
     state: EndpointState,
     dry_run: bool,
-    hub_keys: set[str],
+    registrar_keys: set[str],
 ) -> Counter:
     """Run the actions in order, or only log them on a dry run. Returns how many of each kind there were."""
     counts: Counter = Counter()
@@ -794,7 +798,7 @@ def _execute(
             logger.info("%s: would %s", source.id, _describe(action))
             continue
         if action.kind == "upsert":
-            _submit_upsert(action, source, client, state, counts, hub_keys)
+            _submit_upsert(action, source, client, state, counts, registrar_keys)
         elif action.kind == "move":
             _submit_move(action, source, client, state)
         elif action.kind == "observe":
@@ -803,8 +807,8 @@ def _execute(
             state.set_missing(source.id, action.key, action.since)
             logger.info("%s: %s", source.id, _describe(action))
         elif action.kind == "delete":
-            # The row is dropped as soon as the hub accepts the request. A delete is idempotent, and the
-            # reconcile step above sends it again if the hub still lists the key on a later run.
+            # The row is dropped as soon as the registrar accepts the request. A delete is idempotent, and the
+            # reconcile step above sends it again if the registrar still lists the key on a later run.
             client.delete(action.key)
             state.delete(source.id, action.key)
             logger.info("%s: deleted %s", source.id, action.key)
@@ -813,9 +817,9 @@ def _execute(
     return counts
 
 
-def _poll_outstanding(source: SourceConfig, client: HubClient, state: EndpointState, rows: dict[str, dict], dry_run: bool) -> Counter:
+def _poll_outstanding(source: SourceConfig, client: RegistrarClient, state: EndpointState, rows: dict[str, dict], dry_run: bool) -> Counter:
     """
-    Ask the hub about each pending row, and record a terminal outcome.
+    Ask the registrar about each pending row, and record a terminal outcome.
 
     The in-memory rows are updated in every mode, so the plan that follows sees the same rows in a
     dry run as in a real run. Only the state write is skipped on a dry run.
@@ -826,11 +830,11 @@ def _poll_outstanding(source: SourceConfig, client: HubClient, state: EndpointSt
             continue
         try:
             answer = client.status(row["request_id"])
-        except HubError as exc:
+        except RegistrarError as exc:
             if exc.status_code != 404:
                 raise
-            # The hub does not know the request, so it was never applied. The row becomes failed, and the plan submits it again.
-            status, reason, chunk_count = "failed", "the hub does not know this request", row["chunk_count"]
+            # The registrar does not know the request, so it was never applied. The row becomes failed, and the plan submits it again.
+            status, reason, chunk_count = "failed", "the registrar does not know this request", row["chunk_count"]
         else:
             if answer["status"] not in TERMINAL_STATUSES:
                 continue  # still queued or running: nothing to record yet
@@ -853,8 +857,8 @@ def _poll_outstanding(source: SourceConfig, client: HubClient, state: EndpointSt
     return counts
 
 
-def _publish_projects(source: SourceConfig, client: HubClient, project_dirs: list[str], dry_run: bool) -> Counter:
-    """Offer each project marker to the hub. In B1 the hub refuses every one, and the refusal is logged at WARNING."""
+def _publish_projects(source: SourceConfig, client: RegistrarClient, project_dirs: list[str], dry_run: bool) -> Counter:
+    """Offer each project marker to the registrar. In B1 the registrar refuses every one, and the refusal is logged at WARNING."""
     counts: Counter = Counter()
     for dirpath in project_dirs:
         marker = os.path.join(dirpath, PROJECT_MARKER_DIR, PROJECT_MARKER_FILE)
@@ -869,7 +873,7 @@ def _publish_projects(source: SourceConfig, client: HubClient, project_dirs: lis
         answer = client.publish_project(project["id"], project["name"], path=dirpath)
         if answer.get("refused"):
             counts["refused"] += 1
-            logger.warning("%s: refused by the hub: %s", source.id, answer.get("reason"))
+            logger.warning("%s: refused by the registrar: %s", source.id, answer.get("reason"))
         else:
             counts["published"] += 1
             logger.info("%s: published project %s from %s", source.id, project["id"], dirpath)
@@ -879,7 +883,7 @@ def _publish_projects(source: SourceConfig, client: HubClient, project_dirs: lis
 def run_source(
     source: SourceConfig,
     *,
-    client: HubClient,
+    client: RegistrarClient,
     state: EndpointState,
     grace: timedelta,
     now: datetime,
@@ -889,8 +893,8 @@ def run_source(
     """
     Run one source once: poll, scan, plan, submit, reconcile, publish. Returns the counts of the run.
 
-    Raises SourceError when the root cannot be walked, and HubError for a hub failure the run cannot
-    recover from. Every state write happens after its hub request is accepted, so when the run stops
+    Raises SourceError when the root cannot be walked, and RegistrarError for a registrar failure the run cannot
+    recover from. Every state write happens after its registrar request is accepted, so when the run stops
     early the state holds only completed steps, and the next run starts from them.
 
     The two connectors differ only in how the walk finds items (scan_filesystem, scan_claude_code). The
@@ -922,19 +926,19 @@ def run_source(
     if not scan.complete:
         logger.warning("%s: the walk was incomplete; no item is treated as vanished on this run", source.id)
 
-    hub_items = client.items()
-    hub_keys = {item["key"] for item in hub_items}
+    registrar_items = client.items()
+    registrar_keys = {item["key"] for item in registrar_items}
     # The items whose points an older pipeline wrote. The current version is the one /v1/info reports.
     stale_keys = frozenset(
-        item["key"] for item in hub_items
+        item["key"] for item in registrar_items
         if pipeline_version_is_older(item["pipeline_version"], info["pipeline_version"])
     )
     actions = plan_actions(
-        scan.found, rows, scan.complete, now, grace, hub_keys,
+        scan.found, rows, scan.complete, now, grace, registrar_keys,
         allow_moves=source.connector == CONNECTOR_FILESYSTEM,
         stale_keys=stale_keys, resubmit_limit=resubmit_batch_size,
     )
-    counts.update(_execute(actions, source, client, state, dry_run, hub_keys))
+    counts.update(_execute(actions, source, client, state, dry_run, registrar_keys))
     counts.update(_publish_projects(source, client, scan.project_dirs, dry_run))
 
     logger.info("%s: summary %s", source.id, dict(sorted(counts.items())))
@@ -977,7 +981,7 @@ def run(
             try:
                 # The client is not closed here. The process ends after the run, and closing would also
                 # close a client that a caller passed in (the tests do).
-                client = HubClient(config.hub_url, source.secret_file, source_id=source.id, agent="ragnart-endpoint")
+                client = RegistrarClient(config.registrar_url, source.secret_file, source_id=source.id, agent="ragnart-endpoint")
                 run_source(
                     source, client=client, state=state, grace=grace, now=now, dry_run=dry_run,
                     resubmit_batch_size=batch,
@@ -986,11 +990,11 @@ def run(
                 failed += 1
                 logger.error("%s: %s", source.id, exc)
             except httpx.TransportError as exc:
-                # The hub could not be reached (connect error, timeout, network error). The cause is
+                # The registrar could not be reached (connect error, timeout, network error). The cause is
                 # plain, so one line without a traceback; nothing was sent, and the next run retries.
                 failed += 1
                 logger.error(
-                    "%s: hub unreachable (%s: %s); nothing sent, the next run retries",
+                    "%s: registrar unreachable (%s: %s); nothing sent, the next run retries",
                     source.id, type(exc).__name__, exc,
                 )
             except Exception:
@@ -1002,21 +1006,21 @@ def run(
 
 
 # ---------------------------------------------------------------------------
-# Rebuild from the hub (session B2, step A.18)
+# Rebuild from the registrar (session B2, step A.18)
 # ---------------------------------------------------------------------------
 
-# The stat a row restored from the hub carries. No real file has size -1, so the next scan never matches it,
-# and it hashes the file and compares the hash with the hub's (see plan_actions and _describe_file).
+# The stat a row restored from the registrar carries. No real file has size -1, so the next scan never matches it,
+# and it hashes the file and compares the hash with the registrar's (see plan_actions and _describe_file).
 PLACEHOLDER_SIZE = -1
 PLACEHOLDER_MTIME = -1.0
 
 
 def _restore_item(state: EndpointState, source: SourceConfig, item: dict, found: dict[str, FoundFile], counts: Counter) -> None:
     """
-    Write one hub item as a completed local row, or leave it without a row when it must be submitted again.
+    Write one registrar item as a completed local row, or leave it without a row when it must be submitted again.
 
-    A claude_code session on disk whose rendered text no longer matches the hub's hash has no row: the next
-    run finds it as new and submits it. Every other item is restored completed, with the hub's hash and chunk
+    A claude_code session on disk whose rendered text no longer matches the registrar's hash has no row: the next
+    run finds it as new and submits it. Every other item is restored completed, with the registrar's hash and chunk
     count, so the next run only compares. A session with no transcript is restored too: the grace period then
     runs as for any vanished session.
     """
@@ -1036,15 +1040,15 @@ def _restore_item(state: EndpointState, source: SourceConfig, item: dict, found:
     counts["restored"] += 1
 
 
-def rebuild_from_hub(config: EndpointConfig, *, source_id: str | None = None) -> Counter:
+def rebuild_from_registrar(config: EndpointConfig, *, source_id: str | None = None) -> Counter:
     """
-    Repopulate an EMPTY local state from the hub's listing of each configured source. Sends nothing to the hub.
+    Repopulate an EMPTY local state from the registrar's listing of each configured source. Sends nothing to the registrar.
 
     Rules, by item kind:
-      - filesystem file: restored with the hub's hash and a placeholder stat. The next scan hashes the file and
+      - filesystem file: restored with the registrar's hash and a placeholder stat. The next scan hashes the file and
         compares: a changed file is submitted again, an unchanged one only has its stat stored, and a file no
         longer on disk is missing, so the grace period runs.
-      - claude_code session on disk: restored only when the md5 of its rendered text equals the hub's hash. A
+      - claude_code session on disk: restored only when the md5 of its rendered text equals the registrar's hash. A
         session that no longer matches is not restored, so the next run submits it as new.
       - claude_code session not on disk: restored, so the grace period runs as for any vanished session.
 
@@ -1052,7 +1056,7 @@ def rebuild_from_hub(config: EndpointConfig, *, source_id: str | None = None) ->
     leaves the state empty and the rebuild can simply be run again.
 
     Raises:
-        RuntimeError: the state already holds rows (nothing is read from the hub), or a source cannot be walked
+        RuntimeError: the state already holds rows (nothing is read from the registrar), or a source cannot be walked
                       (its root is not a directory, or the walk was incomplete). Nothing is written.
         ConfigError:  source_id names no configured source.
     """
@@ -1071,7 +1075,7 @@ def rebuild_from_hub(config: EndpointConfig, *, source_id: str | None = None) ->
         # Phase 1: read every listing and walk. Nothing is written yet.
         plans: list[tuple[SourceConfig, list[dict], dict[str, FoundFile]]] = []
         for source in sources:
-            client = HubClient(config.hub_url, source.secret_file, source_id=source.id, agent="ragnart-endpoint")
+            client = RegistrarClient(config.registrar_url, source.secret_file, source_id=source.id, agent="ragnart-endpoint")
             items = client.items()
             found: dict[str, FoundFile] = {}
             if source.connector == CONNECTOR_CLAUDE_CODE:
@@ -1086,7 +1090,7 @@ def rebuild_from_hub(config: EndpointConfig, *, source_id: str | None = None) ->
         for source, items, found in plans:
             for item in items:
                 _restore_item(state, source, item, found, counts)
-            logger.info("%s: rebuilt from the hub, %d item(s) listed", source.id, len(items))
+            logger.info("%s: rebuilt from the registrar, %d item(s) listed", source.id, len(items))
         return counts
     finally:
         state.close()
@@ -1100,12 +1104,12 @@ def _build_parser() -> argparse.ArgumentParser:
     """The command line: one subcommand, 'run'."""
     parser = argparse.ArgumentParser(
         prog="python -m ragnart.endpoint",
-        description="Submit this endpoint host's items to the RAGNART hub's ingestion API.",
+        description="Submit this endpoint host's items to the RAGNART registrar's ingestion API.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run_cmd = commands.add_parser("run", help="run every configured source once")
     run_cmd.add_argument("--config", required=True, help="path to endpoint.yaml")
-    run_cmd.add_argument("--dry-run", action="store_true", help="print the plan; write nothing to the hub or the state")
+    run_cmd.add_argument("--dry-run", action="store_true", help="print the plan; write nothing to the registrar or the state")
     run_cmd.add_argument("--grace-hours", type=float, default=None, help="override grace_hours from the config")
     run_cmd.add_argument("--source", default=None, help="run only the source with this id")
     run_cmd.add_argument(
@@ -1113,20 +1117,20 @@ def _build_parser() -> argparse.ArgumentParser:
         help="override resubmit_batch_size from the config: most items sent again per run for an older pipeline version",
     )
     run_cmd.add_argument(
-        "--rebuild-from-hub", action="store_true",
-        help="repopulate an EMPTY state database from the hub's listing; sends nothing to the hub, and is refused otherwise",
+        "--rebuild-from-registrar", action="store_true",
+        help="repopulate an EMPTY state database from the registrar's listing; sends nothing to the registrar, and is refused otherwise",
     )
     return parser
 
 
 def _run_rebuild(config: EndpointConfig, source_id: str | None) -> int:
-    """Run rebuild_from_hub and return its exit code. A refusal is logged and exits EXIT_FAILED."""
+    """Run rebuild_from_registrar and return its exit code. A refusal is logged and exits EXIT_FAILED."""
     try:
-        counts = rebuild_from_hub(config, source_id=source_id)
+        counts = rebuild_from_registrar(config, source_id=source_id)
     except RuntimeError as exc:
         logger.error("rebuild refused: %s", exc)
         return EXIT_FAILED
-    logger.info("rebuild from hub: %s", dict(sorted(counts.items())))
+    logger.info("rebuild from registrar: %s", dict(sorted(counts.items())))
     return EXIT_OK
 
 
@@ -1145,7 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.warning("another endpoint run holds the lock on %s: this run does nothing", config.state_db)
         return EXIT_LOCK_HELD
     try:
-        if args.rebuild_from_hub:
+        if args.rebuild_from_registrar:
             return _run_rebuild(config, args.source)
         return run(
             config, dry_run=args.dry_run, grace_hours=args.grace_hours, source_id=args.source,

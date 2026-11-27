@@ -5,7 +5,7 @@ No live Qdrant, Ollama or NAS database is used:
   - get_client() and ensure_collection() are replaced, as in test_service_health.py.
   - search_rag() is replaced by a recorder, so each test can see the Qdrant filter
     and the other arguments the handler passed.
-  - The hub registry is a real RegistryDB in tmp_path (service_registry_db fixture in
+  - The registry is a real RegistryDB in tmp_path (service_registry_db fixture in
     tests/conftest.py), seeded through the public RegistryDB methods. The queue
     database is opened too, because the lifespan opens it (service_state_db fixture).
 """
@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import TEST_ALIAS, answer_alias
 import ragnart.service as service
 from ragnart.cli import FatalError
 from ragnart.schema import FIELD_PROJECT_ID, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS
@@ -35,9 +36,8 @@ def _dbs(service_state_db, service_registry_db):
 @pytest.fixture
 def served(monkeypatch):
     """Stub the Qdrant client, the collection check and search_rag; record each search call."""
-    client = MagicMock(name="qdrant_client")
+    client = answer_alias(MagicMock(name="qdrant_client"))
     monkeypatch.setattr(service, "get_client", lambda url, timeout=60: client)
-    monkeypatch.setattr(service, "ensure_collection", lambda c: None)
 
     recorder = SimpleNamespace(calls=[])
 
@@ -163,9 +163,9 @@ def test_search_passes_the_request_user_as_the_principal(seeded, served, monkeyp
     principals: list = []
     real_resolve_scope = service.resolve_scope
 
-    def recording_resolve_scope(scope_terms, registry_db, principal=None):
+    def recording_resolve_scope(scope_terms, registry_db, catalogue, principal=None):
         principals.append(principal)
-        return real_resolve_scope(scope_terms, registry_db, principal)
+        return real_resolve_scope(scope_terms, registry_db, catalogue, principal)
 
     monkeypatch.setattr(service, "resolve_scope", recording_resolve_scope)
     with TestClient(service.app) as client:
@@ -226,21 +226,21 @@ def test_subtree_scope_selects_projects_below_path(seeded, served):
 def test_search_returns_503_when_registry_could_not_be_opened(seeded, served, monkeypatch):
     # A missing registry must not guess a scope. Every scope needs it, `all` included,
     # because the echo of `all` lists every project.
-    def unavailable(config):
-        raise FatalError("cannot open hub registry read-only")
+    def unavailable(config, registrar_name):
+        raise FatalError("cannot open registry read-only")
 
     monkeypatch.setattr(service, "open_registry_read_only", unavailable)
     with TestClient(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Hub registry unavailable"}
+    assert response.json() == {"detail": "Registry unavailable"}
     assert served.calls == []
 
 
 def test_path_scope_also_returns_503_when_registry_is_missing(seeded, served, monkeypatch):
-    def unavailable(config):
-        raise FatalError("cannot open hub registry read-only")
+    def unavailable(config, registrar_name):
+        raise FatalError("cannot open registry read-only")
 
     monkeypatch.setattr(service, "open_registry_read_only", unavailable)
     with TestClient(service.app) as client:

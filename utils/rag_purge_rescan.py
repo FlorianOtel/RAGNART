@@ -51,23 +51,20 @@ from typing import Any, Callable, TypeVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import yaml  # noqa: E402
-
 from qdrant_client.models import FieldCondition, Filter, MatchValue  # noqa: E402
 
-from ragnart.collection import DOCUMENTS_COLLECTION, get_client  # noqa: E402
+from ragnart.collection import alias_name, check_alias, get_client  # noqa: E402
+from ragnart.config import load_config, state_db_path  # noqa: E402
 # The admission definitions are imported, not copied, so this tool cannot drift from ingest.
 from ragnart.ingest import fffd_ratio, is_text_like_path  # noqa: E402
 from ragnart.ragignore import RagIgnoreMatcher  # noqa: E402
 from ragnart.scanner import is_includable  # noqa: E402
-from ragnart.schema import FIELD_PARENT_TEXT, FIELD_SOURCE_ID, FIELD_SOURCE_PATH, source_id_for_key  # noqa: E402
+from ragnart.catalogue import source_id_for_key  # noqa: E402
+from ragnart.schema import FIELD_PARENT_TEXT, FIELD_SOURCE_ID, FIELD_SOURCE_PATH  # noqa: E402
 from ragnart.textquality import GATE_THRESHOLD, printable_ratio, sniff_binary_text  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = REPO_ROOT / "ragnart.yaml"
 
 # Types whose text comes from docling. Their text is only available as stored Qdrant
 # parent_text, so the gate is judged by sampling those points.
@@ -167,17 +164,17 @@ def admission_from_config(config: dict) -> Admission:
 # Qdrant access (reads only, each with retry)
 # ---------------------------------------------------------------------------
 
-def _source_filter(file_path: str) -> Filter:
+def _source_filter(file_path: str, catalogue: dict) -> Filter:
     """
     Filter matching every point stored for one source file.
 
-    Two conditions, both required: the source_id (derived from the key by source_id_for_key)
-    AND the source_path. Matching on source_path alone could reach a point of another source
+    Two conditions, both required: the source_id (derived from the key by source_id_for_key, using the
+    catalogue) AND the source_path. Matching on source_path alone could reach a point of another source
     that happens to carry the same path. Used by the reads (count, scroll).
     """
     return Filter(
         must=[
-            FieldCondition(key=FIELD_SOURCE_ID, match=MatchValue(value=source_id_for_key(file_path))),
+            FieldCondition(key=FIELD_SOURCE_ID, match=MatchValue(value=source_id_for_key(file_path, catalogue))),
             FieldCondition(key=FIELD_SOURCE_PATH, match=MatchValue(value=file_path)),
         ]
     )
@@ -201,7 +198,7 @@ def _call_with_retry(call: Callable[..., T], what: str, **kwargs: Any) -> T:
     raise last_exc  # type: ignore[misc]
 
 
-def count_points(client: Any, file_path: str) -> int:
+def count_points(client: Any, collection_name: str, file_path: str, catalogue: dict) -> int:
     """
     Exact number of Qdrant points stored for source_path.
 
@@ -211,14 +208,14 @@ def count_points(client: Any, file_path: str) -> int:
     result = _call_with_retry(
         client.count,
         "count",
-        collection_name=DOCUMENTS_COLLECTION,
-        count_filter=_source_filter(file_path),
+        collection_name=collection_name,
+        count_filter=_source_filter(file_path, catalogue),
         exact=True,
     )
     return int(result.count)
 
 
-def parent_texts(client: Any, file_path: str) -> list[str]:
+def parent_texts(client: Any, collection_name: str, file_path: str, catalogue: dict) -> list[str]:
     """
     Every stored parent_text for source_path, read across all scroll pages.
 
@@ -230,8 +227,8 @@ def parent_texts(client: Any, file_path: str) -> list[str]:
         points, offset = _call_with_retry(
             client.scroll,
             "scroll",
-            collection_name=DOCUMENTS_COLLECTION,
-            scroll_filter=_source_filter(file_path),
+            collection_name=collection_name,
+            scroll_filter=_source_filter(file_path, catalogue),
             limit=_SCROLL_PAGE_SIZE,
             offset=offset,
             with_payload=[FIELD_PARENT_TEXT],
@@ -319,8 +316,10 @@ def _check_text_like(file_path: str, admission: Admission) -> tuple[str, str] | 
 def classify_row(
     file_path: str,
     client: Any,
+    collection_name: str,
     admission: Admission,
     matchers: dict[str, RagIgnoreMatcher],
+    catalogue: dict,
 ) -> tuple[str, Candidate | None]:
     """
     Decide one completed row's fate.
@@ -349,12 +348,12 @@ def classify_row(
         return SKIP_RAGIGNORE, None
 
     # 2. Admission. Points are counted once and reused for the reason text.
-    points = count_points(client, file_path)
+    points = count_points(client, collection_name, file_path, catalogue)
     file_type = Path(file_path).suffix.lstrip(".").lower()
 
     if file_type in _GATED_DOCLING_TYPES:
         # Sample every point's parent_text. Repeated parents are counted once.
-        distinct_texts = dict.fromkeys(parent_texts(client, file_path))
+        distinct_texts = dict.fromkeys(parent_texts(client, collection_name, file_path, catalogue))
         ratio = printable_ratio("\n".join(distinct_texts))
         if ratio < GATE_THRESHOLD:
             # Re-parse rather than ignore: the parser may do better on a second attempt.
@@ -400,7 +399,9 @@ def classify_row(
 def scan_completed(
     db_path: str,
     client: Any,
+    collection_name: str,
     admission: Admission,
+    catalogue: dict,
 ) -> tuple[Counter, list[Candidate]]:
     """Classify every completed row. Returns per-category counts and the candidates."""
     counts: Counter = Counter()
@@ -408,7 +409,9 @@ def scan_completed(
     matchers: dict[str, RagIgnoreMatcher] = {}
 
     for file_path in read_completed_paths(db_path):
-        category, candidate = classify_row(file_path, client, admission, matchers)
+        category, candidate = classify_row(
+            file_path, client, collection_name, admission, matchers, catalogue,
+        )
         counts[category] += 1
         if candidate is not None:
             candidates.append(candidate)
@@ -416,7 +419,9 @@ def scan_completed(
     return counts, candidates
 
 
-def scan_transient(db_path: str, client: Any) -> tuple[Counter, list[Candidate]]:
+def scan_transient(
+    db_path: str, client: Any, collection_name: str, catalogue: dict,
+) -> tuple[Counter, list[Candidate]]:
     """List the ignored rows that --requeue-transient would reset."""
     counts: Counter = Counter()
     candidates: list[Candidate] = []
@@ -428,7 +433,7 @@ def scan_transient(db_path: str, client: Any) -> tuple[Counter, list[Candidate]]
                 action=ACTION_REQUEUE,
                 category=REQUEUE_TRANSIENT,
                 file_path=file_path,
-                points=count_points(client, file_path),
+                points=count_points(client, collection_name, file_path, catalogue),
                 reason=skip_reason,
             )
         )
@@ -493,16 +498,20 @@ def main(argv: list[str] | None = None) -> None:
         metavar="FILE",
         help="Write the full candidate list as TSV to FILE",
     )
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args(argv)
 
     # --rescan is the default report unless only --requeue-transient was asked for.
     run_rescan = args.rescan or not args.requeue_transient
 
-    with open(CONFIG_PATH) as handle:
-        config = yaml.safe_load(handle)
+    config = load_config(args.config)
     admission = admission_from_config(config)
-    db_path = f"{config['db_base_path']}/sqlite/rag_state.db"
+    db_path = state_db_path(config)
     client = get_client(config["rag"]["qdrant_url"], timeout=120)
+    # The alias the points are counted and read through, from the configured registrar name.
+    alias = alias_name(config["registrar"]["name"])
+    # Read-only tool: a missing or wrong alias is refused, never created.
+    check_alias(client, alias, config["rag"]["qdrant_collection"])
 
     print("=== rag_purge_rescan (REPORT ONLY) ===")
     print(f"  SQLite: {db_path}")
@@ -513,12 +522,12 @@ def main(argv: list[str] | None = None) -> None:
     all_candidates: list[Candidate] = []
 
     if run_rescan:
-        counts, candidates = scan_completed(db_path, client, admission)
+        counts, candidates = scan_completed(db_path, client, alias, admission, config["sources"])
         print_report("Rescan of completed rows", counts, candidates)
         all_candidates.extend(candidates)
 
     if args.requeue_transient:
-        counts, candidates = scan_transient(db_path, client)
+        counts, candidates = scan_transient(db_path, client, alias, config["sources"])
         print_report("Requeue of transient failures", counts, candidates)
         all_candidates.extend(candidates)
 

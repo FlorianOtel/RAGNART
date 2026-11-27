@@ -6,7 +6,7 @@ to the ingestion API. The ported assertions are noted in
 the test docstrings ("Ported from ..." or "Dropped: ...").
 
 A real temporary StateDB holds the queue and a real temporary RegistryDB holds the projects. The scan result is built
-by hand, so no filesystem is walked. Nothing here writes to a hub, a Qdrant server or a live database.
+by hand, so no filesystem is walked. Nothing here writes to a registrar, a Qdrant server or a live database.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import logging
 
 import pytest
 
+from conftest import copy_test_catalogue
 from ragnart.moves import EMPTY_FILE_MD5
 from ragnart.registry import RegistryDB
 from ragnart.schema import (
@@ -42,13 +43,14 @@ def state_db(tmp_path):
 
 @pytest.fixture
 def registry_db(tmp_path):
-    db = RegistryDB(str(tmp_path / "registry" / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry" / "registry.db"))
     yield db
     db.close()
 
 
 def _config(max_delete_fraction: float = 0.10) -> dict:
     return {
+        "sources": copy_test_catalogue(),
         "rag": {
             "scanner": {"include_extensions": [".md"]},
             "sync": {"max_delete_fraction": max_delete_fraction},
@@ -135,7 +137,7 @@ def test_move_is_planned_when_the_new_path_has_a_matching_hash(state_db, registr
     Ported from the plan half of test_move_renames_key_in_sqlite_and_qdrant_and_deletes_the_scanned_pending_row.
 
     Dropped: its Qdrant set_payload and SQLite rename assertions. The change_key request and the rename after the
-    hub accepts it are covered by tests/test_sync_submit.py (test_move_sends_change_key_and_renames_the_row_only_after_acceptance).
+    registrar accepts it are covered by tests/test_sync_submit.py (test_move_sends_change_key_and_renames_the_row_only_after_acceptance).
     """
     old, new = "/nas/old.md", "/nas/new.md"
     _completed(state_db, old, content_hash="h1", chunk_count=7)
@@ -380,7 +382,7 @@ def test_project_marker_is_planned_with_its_owner_and_tags(state_db, registry_db
     """
     Ported from test_project_marker_is_upserted_with_its_home_source_and_tags (the plan half).
 
-    Dropped: the registry-row assertions. The hub writes the registry when it publishes a project; that is covered by
+    Dropped: the registry-row assertions. The registrar writes the registry when it publishes a project; that is covered by
     tests/test_sync_submit.py (test_projects_are_published_before_the_uploads_that_name_them) and the project tests of
     tests/test_ingest_api.py.
     """
@@ -417,7 +419,7 @@ def test_removed_marker_is_planned_as_removal_and_reattaches_its_items(state_db,
     """
     Ported from test_removed_marker_removes_project_and_reattaches_its_items (the plan half).
 
-    The project is in the registry because the hub published it on an earlier run; the registry is seeded directly.
+    The project is in the registry because the registrar published it on an earlier run; the registry is seeded directly.
     Dropped: the apply steps and their Qdrant set_payload. The removal request and the attachment request are covered
     by tests/test_sync_submit.py (test_project_removal_is_sent_and_a_404_counts_as_already_removed and
     test_attachment_sends_change_metadata_and_sets_the_project_after_acceptance).

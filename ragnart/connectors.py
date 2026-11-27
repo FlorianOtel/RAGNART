@@ -22,15 +22,11 @@ from typing import Any
 from .chat_render import _parse_claude_chat, _parse_opencode_session
 from .ingest import _parse_to_text
 from .scanner import scan_claude_chats, scan_nfs_roots, scan_opencode_sessions
-from .schema import (
-    SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
-    SOURCE_ID_NAS,
-    SOURCE_ID_OPENCODE_K11,
-)
 
 # Capability name for a connector that can hold ragnart projects: it needs a tree
 # and write access (design §4.5). Only the filesystem connector has it in v0.3.
-# scope.py checks this name before it accepts a source-qualified path term.
+# Whether a configured source may hold projects is decided by its catalogue entry's `projects`
+# flag (ragnart/catalogue.py has_projects), not by this name; this name documents the capability.
 CAPABILITY_RAGNART_PROJECTS = "ragnart_projects"
 
 
@@ -43,10 +39,12 @@ class Connector:
     not parsed by code. The callable fields are the existing functions, stored by
     reference. Their signatures differ per connector, because each keeps its own
     locator (see each field below).
+
+    A connector is a type, not a source. It carries no source id: the sources built on it
+    are named in the registrar's `sources` catalogue (ragnart/catalogue.py).
     """
 
-    # Identity of the source this connector backs, and the connector's type name.
-    source_id: str
+    # The connector's type name. It is the key of BY_CONNECTOR_TYPE and the value a catalogue entry names.
     connector_type: str  # "filesystem" | "claude_code" | "opencode"
 
     # Element 1: the key, the identity of an item within one source.
@@ -76,7 +74,6 @@ class Connector:
 
 # The filesystem connector: the files under the NAS crawl roots.
 FILESYSTEM = Connector(
-    source_id=SOURCE_ID_NAS,
     connector_type="filesystem",
     key_format="The full path of the file",
     locator_format="The same path",
@@ -86,7 +83,7 @@ FILESYSTEM = Connector(
         "Incomplete when a crawl root is not a directory, or yields no file while "
         "queue rows exist under it"
     ),
-    # Submits bytes: the hub parses them by file type (_parse_to_text).
+    # Submits bytes: the registrar parses them by file type (_parse_to_text).
     fetch=_parse_to_text,
     capabilities=frozenset({
         "exclusion",                    # .ragignore files (design §1.2)
@@ -100,7 +97,6 @@ FILESYSTEM = Connector(
 
 # The Claude Code connector: transcripts under the NFS-shared ~/.claude/projects tree.
 CLAUDE_CODE = Connector(
-    source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     connector_type="claude_code",
     key_format="claude-session://<uuid>[/agent-<id>]",
     locator_format="The transcript's path",
@@ -118,7 +114,6 @@ CLAUDE_CODE = Connector(
 
 # The OpenCode connector: sessions read from the OpenCode server's HTTP API.
 OPENCODE = Connector(
-    source_id=SOURCE_ID_OPENCODE_K11,
     connector_type="opencode",
     key_format="opencode://<id>",
     # No locator: the session is read by its id through the OpenCode API.
@@ -132,9 +127,9 @@ OPENCODE = Connector(
     duplicate_rule="None",
 )
 
-# Every built connector, keyed by its source id.
-BY_SOURCE_ID: dict[str, Connector] = {
-    FILESYSTEM.source_id: FILESYSTEM,
-    CLAUDE_CODE.source_id: CLAUDE_CODE,
-    OPENCODE.source_id: OPENCODE,
+# Every built connector, keyed by its connector type. A catalogue entry's `connector` value selects one of these.
+BY_CONNECTOR_TYPE: dict[str, Connector] = {
+    FILESYSTEM.connector_type: FILESYSTEM,
+    CLAUDE_CODE.connector_type: CLAUDE_CODE,
+    OPENCODE.connector_type: OPENCODE,
 }

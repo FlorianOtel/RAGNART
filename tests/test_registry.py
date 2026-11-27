@@ -24,7 +24,7 @@ from ragnart.schema import SOURCE_ID_NAS
 
 @pytest.fixture
 def registry(tmp_path):
-    db = RegistryDB(str(tmp_path / "hub_registry.db"))
+    db = RegistryDB(str(tmp_path / "registry.db"))
     yield db
     db.close()
 
@@ -197,11 +197,11 @@ def test_source_by_id_is_case_insensitive_and_returns_the_stored_id(registry) ->
     }
 
 
-def test_source_by_id_finds_a_seeded_hub_source_in_any_case(registry) -> None:
+def test_source_by_id_finds_a_seeded_registrar_source_in_any_case(registry) -> None:
     found = registry.source_by_id("NAS")
 
     assert found["id"] == SOURCE_ID_NAS
-    assert found["kind"] == "hub"
+    assert found["kind"] == "registrar"
     assert found["owner"] is None
     assert found["secret_hash"] is None
 
@@ -359,9 +359,9 @@ def test_insert_intake_stores_owner_tag_and_project_id(registry) -> None:
 
 
 def test_sources_with_secret_lists_every_kind_that_holds_a_hash(registry) -> None:
-    """sources_with_secret covers hub and endpoint sources alike, and leaves out rows without a hash."""
+    """sources_with_secret covers registrar and endpoint sources alike, and leaves out rows without a hash."""
     registry.register_source("MBP", "filesystem", "endpoint", "florian", "f" * 64)
-    # The seeded hub sources have no secret, so they are not listed until one is stored.
+    # The seeded registrar sources have no secret, so they are not listed until one is stored.
     assert [row["id"] for row in registry.sources_with_secret()] == ["MBP"]
 
     registry._conn.execute("UPDATE sources SET secret_hash = ? WHERE id = ?", ("h" * 64, SOURCE_ID_NAS))
@@ -373,7 +373,7 @@ def test_sources_with_secret_lists_every_kind_that_holds_a_hash(registry) -> Non
     assert set(rows[SOURCE_ID_NAS]) == {"id", "connector", "owner", "secret_hash"}
 
 
-def test_set_secret_hash_replaces_the_hash_of_a_hub_source_in_any_case(registry) -> None:
+def test_set_secret_hash_replaces_the_hash_of_a_registrar_source_in_any_case(registry) -> None:
     """set_secret_hash stores the new hash on the row whatever its kind, and matches the id case-insensitively."""
     assert registry.set_secret_hash("nas", "a" * 64) is True
 

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Build "RAGNART Ingest.app" -- run ON THE MAC (needs swiftc from the Xcode command line tools).
 #
-#   cd scripts/macos/ragnart-ingest-app && ./build.sh            # first install
+#   cd example/source/ragnart-ingest-app && ./build.sh            # first install
 #   ./build.sh --replace                                          # rebuild over an existing app
 #
-# Why an app: macOS charges Local Network access (reaching the hub on the LAN) to the app that
+# Why an app: macOS charges Local Network access (reaching the registrar on the LAN) to the app that
 # makes the connection. A bare python process launched by launchd has no identity to approve, so
 # the endpoint runner is started through this small launcher app instead (main.swift runs the
 # runner as a child process).

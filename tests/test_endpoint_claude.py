@@ -1,12 +1,12 @@
 """
-End-to-end tests for the claude_code endpoint runner (ragnart/endpoint.py, scan_claude_code) against the real hub API.
+End-to-end tests for the claude_code endpoint runner (ragnart/endpoint.py, scan_claude_code) against the real registrar API.
 
-The hub side is the real ragnart.ingest_api app, driven through starlette's TestClient (an httpx.Client). The
-endpoint side is ragnart.endpoint.run(), with its HubClient pointed at the same TestClient, so every request the
+The registrar side is the real ragnart.ingest_api app, driven through starlette's TestClient (an httpx.Client). The
+endpoint side is ragnart.endpoint.run(), with its RegistrarClient pointed at the same TestClient, so every request the
 runner makes goes through the API's auth, validation and intake writes. The intake table is read back to see
-what the hub recorded.
+what the registrar recorded.
 
-The hub's worker is not run. Its outcome is simulated by settle(): each received upsert is completed through the
+The registrar's worker is not run. Its outcome is simulated by settle(): each received upsert is completed through the
 registry, and the Qdrant listing (a MagicMock) shows each item whose latest intake row is an upsert.
 
 Nothing live is touched: tmp dirs, a tmp registry and a tmp spool only.
@@ -29,11 +29,11 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-import ragnart.cli as cli
 import ragnart.endpoint as endpoint
 import ragnart.ingest_api as ingest_api
-from ragnart.cli import registry_db_path
-from ragnart.endpoint_client import HubClient
+from conftest import answer_alias, write_test_config
+from ragnart.config import load_config, registry_db_path
+from ragnart.endpoint_client import RegistrarClient
 from ragnart.chat_render import _parse_claude_chat
 from ragnart.endpoint_state import EndpointState
 from ragnart.hashing import hash_text
@@ -41,7 +41,7 @@ from ragnart.registry import RegistryDB
 
 CLAUDE_SOURCE = "claude-MBP"
 CLAUDE_SECRET = "claude-secret-for-claude-code-tests"
-BASE_URL = "http://hub.test:8101"
+BASE_URL = "http://registrar.test:8101"
 
 # A fixed clock. The grace period is measured from here, so the tests never depend on the real time.
 NOW = datetime(2026, 11, 19, 10, 0, tzinfo=timezone.utc)
@@ -68,16 +68,15 @@ def _reset_endpoint_logger():
 
 
 # ---------------------------------------------------------------------------
-# Hub fixtures
+# Registrar fixtures
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def hub_config(tmp_path, monkeypatch) -> dict:
-    """A tmp ragnart.yaml: the admission caps and include list the API reads. The cap is 1000 bytes for bytes uploads."""
+def registrar_config(ragnart_config, tmp_path) -> dict:
+    """The fixture configuration with the admission caps and include list the API reads. The cap is 1000 bytes for bytes uploads."""
     cfg = {
-        "db_base_path": str(tmp_path / "hub-db"),
+        "db_base_path": str(tmp_path / "registrar-db"),
         "rag": {
-            "qdrant_url": "http://qdrant.invalid:6333",
             "admission": {
                 "max_text_file_size_bytes": 1000,
                 "max_chunks_per_item": 5000,
@@ -86,25 +85,23 @@ def hub_config(tmp_path, monkeypatch) -> dict:
             "scanner": {"include_extensions": [".md", ".jsonl"]},
         },
     }
-    path = tmp_path / "ragnart.yaml"
-    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    monkeypatch.setattr(cli, "CONFIG_PATH", path)
-    return cfg
+    write_test_config(ragnart_config, cfg)
+    return load_config()
 
 
 @pytest.fixture
 def qdrant(monkeypatch) -> MagicMock:
-    """A mocked Qdrant client. GET /v1/items reads its scroll result; by default the hub lists nothing."""
-    client = MagicMock(name="qdrant_client")
+    """A mocked Qdrant client. GET /v1/items reads its scroll result; by default the registrar lists nothing."""
+    client = answer_alias(MagicMock(name="qdrant_client"))
     client.scroll.return_value = ([], None)
     monkeypatch.setattr(ingest_api, "get_client", lambda url, timeout=60: client)
     return client
 
 
 @pytest.fixture
-def hub(hub_config, qdrant):
+def registrar(registrar_config, qdrant):
     """The ingestion API with the claude_code source registered. The lifespan has run."""
-    registry = RegistryDB(registry_db_path(hub_config))
+    registry = RegistryDB(registry_db_path(registrar_config))
     registry.register_source(CLAUDE_SOURCE, "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
     registry.close()
     with TestClient(ingest_api.app) as client:
@@ -112,10 +109,10 @@ def hub(hub_config, qdrant):
 
 
 @pytest.fixture
-def sent(hub) -> list:
-    """Every request the endpoint sends to the hub, in order."""
+def sent(registrar) -> list:
+    """Every request the endpoint sends to the registrar, in order."""
     requests: list[httpx.Request] = []
-    hub.event_hooks["request"].append(requests.append)
+    registrar.event_hooks["request"].append(requests.append)
     return requests
 
 
@@ -124,7 +121,7 @@ def sent(hub) -> list:
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def ws(tmp_path, hub, monkeypatch) -> SimpleNamespace:
+def ws(tmp_path, registrar, monkeypatch) -> SimpleNamespace:
     """
     A tmp endpoint host: a projects root shaped like ~/.claude/projects, a state database, a secret and the config.
 
@@ -136,10 +133,10 @@ def ws(tmp_path, hub, monkeypatch) -> SimpleNamespace:
     secret = base / "claude.secret"
     secret.write_text(CLAUDE_SECRET + "\n", encoding="utf-8")
 
-    real_client = HubClient
+    real_client = RegistrarClient
     monkeypatch.setattr(
-        endpoint, "HubClient",
-        lambda base_url, secret_file, **kwargs: real_client(base_url, secret_file, http_client=hub, **kwargs),
+        endpoint, "RegistrarClient",
+        lambda base_url, secret_file, **kwargs: real_client(base_url, secret_file, http_client=registrar, **kwargs),
     )
     workspace = SimpleNamespace(
         base=base,
@@ -156,7 +153,7 @@ def ws(tmp_path, hub, monkeypatch) -> SimpleNamespace:
 def write_config(ws: SimpleNamespace, *, root: Path | None = None, grace_hours: float = 24) -> None:
     """Write endpoint.yaml for the claude_code source. The root defaults to the workspace's projects tree."""
     cfg = {
-        "hub_url": BASE_URL,
+        "registrar_url": BASE_URL,
         "state_db": str(ws.state_db),
         "log_file": str(ws.log),
         "grace_hours": grace_hours,
@@ -217,9 +214,9 @@ def append_turn(path: Path, session_id: str, text: str, mtime: float) -> None:
 # Reads and simulated worker steps
 # ---------------------------------------------------------------------------
 
-def intake_rows(hub_config: dict) -> list[dict]:
+def intake_rows(registrar_config: dict) -> list[dict]:
     """Every intake row of the claude_code source, in insertion order. Read-only."""
-    conn = sqlite3.connect(f"file:{registry_db_path(hub_config)}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{registry_db_path(registrar_config)}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         return [dict(row) for row in conn.execute(
@@ -228,14 +225,14 @@ def intake_rows(hub_config: dict) -> list[dict]:
         conn.close()
 
 
-def upserts_for(hub_config: dict, key: str) -> list[dict]:
-    """The upsert rows the hub recorded for one key, oldest first."""
-    return [row for row in intake_rows(hub_config) if row["kind"] == "upsert" and row["key"] == key]
+def upserts_for(registrar_config: dict, key: str) -> list[dict]:
+    """The upsert rows the registrar recorded for one key, oldest first."""
+    return [row for row in intake_rows(registrar_config) if row["kind"] == "upsert" and row["key"] == key]
 
 
-def upserted_keys(hub_config: dict) -> set[str]:
-    """The keys of every upsert the hub recorded."""
-    return {row["key"] for row in intake_rows(hub_config) if row["kind"] == "upsert"}
+def upserted_keys(registrar_config: dict) -> set[str]:
+    """The keys of every upsert the registrar recorded."""
+    return {row["key"] for row in intake_rows(registrar_config) if row["kind"] == "upsert"}
 
 
 def state_rows(ws: SimpleNamespace) -> dict[str, dict]:
@@ -247,20 +244,20 @@ def state_rows(ws: SimpleNamespace) -> dict[str, dict]:
         state.close()
 
 
-def settle(hub_config: dict, qdrant: MagicMock) -> None:
+def settle(registrar_config: dict, qdrant: MagicMock) -> None:
     """
     Simulate the worker: complete every received upsert with two chunks, and list in Qdrant every key whose latest
     intake row is an upsert (a key whose latest row is a delete is not listed).
     """
-    registry = RegistryDB(registry_db_path(hub_config))
+    registry = RegistryDB(registry_db_path(registrar_config))
     try:
-        for row in intake_rows(hub_config):
+        for row in intake_rows(registrar_config):
             if row["kind"] == "upsert" and row["status"] == "received":
                 registry.update_intake(row["id"], status="completed", chunk_count=2)
     finally:
         registry.close()
     latest_kind: dict[str, str] = {}
-    for row in intake_rows(hub_config):
+    for row in intake_rows(registrar_config):
         latest_kind[row["key"]] = row["kind"]
     points = [
         SimpleNamespace(payload={"source_path": key, "content_hash": "h", "pipeline_version": "p1"})
@@ -278,14 +275,14 @@ def key_of(session_id: str, agent: str | None = None) -> str:
 # Submit: keys, text, metadata
 # ---------------------------------------------------------------------------
 
-def test_session_is_submitted_as_text_with_its_chat_metadata(ws, hub_config, sent):
+def test_session_is_submitted_as_text_with_its_chat_metadata(ws, registrar_config, sent):
     """A main session is a text upsert under claude-session://<uuid>, with the three chat fields and the file's mtime."""
     uuid = "11111111-aaaa-4bbb-8ccc-000000000001"
     path = write_transcript(ws.root / "-Users-fotel-demo" / f"{uuid}.jsonl", uuid, "How do I rotate the backup key?")
 
     assert run(ws, now=NOW) == 0
 
-    rows = upserts_for(hub_config, key_of(uuid))
+    rows = upserts_for(registrar_config, key_of(uuid))
     assert len(rows) == 1
     row = rows[0]
     assert row["source_id"] == CLAUDE_SOURCE
@@ -304,7 +301,7 @@ def test_session_is_submitted_as_text_with_its_chat_metadata(ws, hub_config, sen
     assert [request.url.path for request in sent if request.method == "POST"] == ["/v1/upsert/text"]
 
 
-def test_subagent_transcripts_get_their_agent_keys(ws, hub_config):
+def test_subagent_transcripts_get_their_agent_keys(ws, registrar_config):
     """A direct subagent and a workflow agent are submitted under the parent session's uuid and their own agent id."""
     uuid = "22222222-aaaa-4bbb-8ccc-000000000002"
     write_transcript(ws.root / "-Users-fotel-demo" / f"{uuid}.jsonl", uuid, "parent question")
@@ -315,14 +312,14 @@ def test_subagent_transcripts_get_their_agent_keys(ws, hub_config):
 
     assert run(ws, now=NOW) == 0
 
-    assert upserted_keys(hub_config) == {
+    assert upserted_keys(registrar_config) == {
         key_of(uuid),
         key_of(uuid, "agent-a1bbf3e4e190989ea"),
         key_of(uuid, "agent-b2c3d4"),
     }
 
 
-def test_workflow_journal_is_never_submitted(ws, hub_config):
+def test_workflow_journal_is_never_submitted(ws, registrar_config):
     """A workflow journal is an orchestration log: it has no key, and the runner never submits it."""
     uuid = "33333333-aaaa-4bbb-8ccc-000000000003"
     write_transcript(ws.root / "-Users-fotel-demo" / f"{uuid}.jsonl", uuid, "a real conversation")
@@ -331,10 +328,10 @@ def test_workflow_journal_is_never_submitted(ws, hub_config):
 
     assert run(ws, now=NOW) == 0
 
-    assert upserted_keys(hub_config) == {key_of(uuid)}
+    assert upserted_keys(registrar_config) == {key_of(uuid)}
 
 
-def test_duplicate_uuid_submits_only_the_newest_copy(ws, hub_config):
+def test_duplicate_uuid_submits_only_the_newest_copy(ws, registrar_config):
     """Two project folders hold one session uuid: only the copy with the newer mtime is submitted, and its metadata is its own."""
     uuid = "44444444-aaaa-4bbb-8ccc-000000000004"
     older = write_transcript(ws.root / "projA" / f"{uuid}.jsonl", uuid, "older copy",
@@ -346,13 +343,13 @@ def test_duplicate_uuid_submits_only_the_newest_copy(ws, hub_config):
 
     assert run(ws, now=NOW) == 0
 
-    rows = upserts_for(hub_config, key_of(uuid))
+    rows = upserts_for(registrar_config, key_of(uuid))
     assert len(rows) == 1, "one item for the uuid, not one per copy"
     assert json.loads(rows[0]["metadata"])["project"] == "newer-proj"
     assert "newer copy" in rows[0]["text"]
 
 
-def test_duplicate_uuid_with_equal_mtime_goes_to_the_greatest_path(ws, hub_config):
+def test_duplicate_uuid_with_equal_mtime_goes_to_the_greatest_path(ws, registrar_config):
     """An exact mtime tie goes to the greatest path, as the scanner's rule does (docs/RAGNART-design.md §4.2)."""
     uuid = "55555555-aaaa-4bbb-8ccc-000000000005"
     first = write_transcript(ws.root / "projA" / f"{uuid}.jsonl", uuid, "copy in projA", cwd="/x/from-a")
@@ -362,12 +359,12 @@ def test_duplicate_uuid_with_equal_mtime_goes_to_the_greatest_path(ws, hub_confi
 
     assert run(ws, now=NOW) == 0
 
-    rows = upserts_for(hub_config, key_of(uuid))
+    rows = upserts_for(registrar_config, key_of(uuid))
     assert len(rows) == 1
     assert json.loads(rows[0]["metadata"])["project"] == "from-b"
 
 
-def test_symlinked_transcript_is_never_followed(ws, hub_config):
+def test_symlinked_transcript_is_never_followed(ws, registrar_config):
     """A transcript symlink, even one pointing at a real transcript outside the root, contributes nothing."""
     outside = ws.base / "outside"
     uuid = "66666666-aaaa-4bbb-8ccc-000000000006"
@@ -378,37 +375,37 @@ def test_symlinked_transcript_is_never_followed(ws, hub_config):
 
     assert run(ws, now=NOW) == 0
 
-    assert upserted_keys(hub_config) == set()
+    assert upserted_keys(registrar_config) == set()
 
 
 # ---------------------------------------------------------------------------
 # Change detection, vanish, moves
 # ---------------------------------------------------------------------------
 
-def test_edited_session_is_upserted_again(ws, hub_config, qdrant):
+def test_edited_session_is_upserted_again(ws, registrar_config, qdrant):
     """An appended turn changes the rendered text and the hash, so the session is submitted again."""
     uuid = "77777777-aaaa-4bbb-8ccc-000000000007"
     path = write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "first question")
     assert run(ws, now=NOW) == 0
-    settle(hub_config, qdrant)
+    settle(registrar_config, qdrant)
     assert run(ws, now=NOW) == 0
     assert state_rows(ws)[key_of(uuid)]["status"] == "completed"
 
     append_turn(path, uuid, "a new answer", mtime=path.stat().st_mtime + 60)
     assert run(ws, now=NOW) == 0
 
-    rows = upserts_for(hub_config, key_of(uuid))
+    rows = upserts_for(registrar_config, key_of(uuid))
     assert len(rows) == 2
     assert "a new answer" in rows[-1]["text"]
     assert state_rows(ws)[key_of(uuid)]["content_hash"] == _md5(rows[-1]["text"])
 
 
-def test_unchanged_session_is_not_rendered_or_submitted_again(ws, hub_config, qdrant, monkeypatch):
+def test_unchanged_session_is_not_rendered_or_submitted_again(ws, registrar_config, qdrant, monkeypatch):
     """With the same size and mtime as its row, a session keeps its stored hash and is not rendered again."""
     uuid = "88888888-aaaa-4bbb-8ccc-000000000008"
     write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "a question")
     assert run(ws, now=NOW) == 0
-    settle(hub_config, qdrant)
+    settle(registrar_config, qdrant)
     assert run(ws, now=NOW) == 0
 
     rendered = []
@@ -418,31 +415,31 @@ def test_unchanged_session_is_not_rendered_or_submitted_again(ws, hub_config, qd
     assert run(ws, now=NOW) == 0
 
     assert rendered == [], "the hash is reused while size and mtime are unchanged"
-    assert len(upserts_for(hub_config, key_of(uuid))) == 1
+    assert len(upserts_for(registrar_config, key_of(uuid))) == 1
 
 
-def test_vanished_session_is_marked_missing_then_deleted_after_grace(ws, hub_config, qdrant):
+def test_vanished_session_is_marked_missing_then_deleted_after_grace(ws, registrar_config, qdrant):
     """A vanished session is marked missing, then deleted by a run after the grace period, like a file."""
     uuid = "99999999-aaaa-4bbb-8ccc-000000000009"
     keep = "99999999-aaaa-4bbb-8ccc-000000000010"
     gone_path = write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "to be removed")
     write_transcript(ws.root / "proj" / f"{keep}.jsonl", keep, "stays")
     assert run(ws, now=NOW) == 0
-    settle(hub_config, qdrant)
+    settle(registrar_config, qdrant)
     assert run(ws, now=NOW) == 0
 
     gone_path.unlink()
     assert run(ws, now=NOW) == 0
     assert state_rows(ws)[key_of(uuid)]["missing_since"] == NOW.isoformat(timespec="seconds")
-    assert not any(row["kind"] == "delete" for row in intake_rows(hub_config)), "still inside the grace period"
+    assert not any(row["kind"] == "delete" for row in intake_rows(registrar_config)), "still inside the grace period"
 
     assert run(ws, now=NOW + timedelta(hours=25)) == 0
-    deletes = [row["key"] for row in intake_rows(hub_config) if row["kind"] == "delete"]
+    deletes = [row["key"] for row in intake_rows(registrar_config) if row["kind"] == "delete"]
     assert deletes == [key_of(uuid)]
     assert key_of(uuid) not in state_rows(ws)
 
 
-def test_sessions_never_move_and_no_change_key_is_sent(ws, hub_config, qdrant):
+def test_sessions_never_move_and_no_change_key_is_sent(ws, registrar_config, qdrant):
     """
     A session is keyed by its uuid, so it never moves. A file renamed to another folder keeps its key and is not
     resubmitted. A new uuid with the same content is a new item, and the old one is missing, not a change_key.
@@ -452,13 +449,13 @@ def test_sessions_never_move_and_no_change_key_is_sent(ws, hub_config, qdrant):
     write_transcript(ws.root / "keep" / "bbbbbbbb-aaaa-4bbb-8ccc-00000000000b.jsonl",
                      "bbbbbbbb-aaaa-4bbb-8ccc-00000000000b", "stays")
     assert run(ws, now=NOW) == 0
-    settle(hub_config, qdrant)
+    settle(registrar_config, qdrant)
     assert run(ws, now=NOW) == 0
 
     (ws.root / "new-folder").mkdir()
     os.rename(original, ws.root / "new-folder" / f"{uuid}.jsonl")
     assert run(ws, now=NOW) == 0
-    assert len(upserts_for(hub_config, key_of(uuid))) == 1, "the renamed session is not resubmitted"
+    assert len(upserts_for(registrar_config, key_of(uuid))) == 1, "the renamed session is not resubmitted"
 
     # Same content, new uuid, old file gone: the new key is a new item; the old one goes missing.
     copy_uuid = "cccccccc-aaaa-4bbb-8ccc-00000000000c"
@@ -466,21 +463,21 @@ def test_sessions_never_move_and_no_change_key_is_sent(ws, hub_config, qdrant):
     os.remove(ws.root / "new-folder" / f"{uuid}.jsonl")
     assert run(ws, now=NOW) == 0
 
-    assert len(upserts_for(hub_config, key_of(copy_uuid))) == 1
+    assert len(upserts_for(registrar_config, key_of(copy_uuid))) == 1
     assert state_rows(ws)[key_of(uuid)]["missing_since"] == NOW.isoformat(timespec="seconds")
-    assert not any(row["kind"] == "change_key" for row in intake_rows(hub_config)), "a session never moves"
+    assert not any(row["kind"] == "change_key" for row in intake_rows(registrar_config)), "a session never moves"
 
 
-def test_hub_listing_of_an_unknown_session_gets_a_delete(ws, hub_config, qdrant):
+def test_registrar_listing_of_an_unknown_session_gets_a_delete(ws, registrar_config, qdrant):
     """
-    A key the hub lists with no local row is deleted, as for a file (the reconcile step).
+    A key the registrar lists with no local row is deleted, as for a file (the reconcile step).
 
     The first run gives the state rows, since with no local rows at all the orphan rule is not applied.
     """
     uuid = "dddddddd-aaaa-4bbb-8ccc-00000000000d"
     write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "local")
     assert run(ws, now=NOW) == 0
-    settle(hub_config, qdrant)
+    settle(registrar_config, qdrant)
     ghost = key_of("eeeeeeee-aaaa-4bbb-8ccc-00000000000e")
     qdrant.scroll.return_value = (
         [SimpleNamespace(payload={"source_path": ghost, "content_hash": "h", "pipeline_version": "p1"})], None,
@@ -488,7 +485,7 @@ def test_hub_listing_of_an_unknown_session_gets_a_delete(ws, hub_config, qdrant)
 
     assert run(ws, now=NOW) == 0
 
-    deletes = [row["key"] for row in intake_rows(hub_config) if row["kind"] == "delete"]
+    deletes = [row["key"] for row in intake_rows(registrar_config) if row["kind"] == "delete"]
     assert deletes == [ghost]
 
 
@@ -496,42 +493,42 @@ def test_hub_listing_of_an_unknown_session_gets_a_delete(ws, hub_config, qdrant)
 # Dry run
 # ---------------------------------------------------------------------------
 
-def test_dry_run_writes_nothing(ws, hub_config, sent, caplog):
-    """A dry run makes no hub write and no state write: no intake row, no state file, and only GET requests."""
+def test_dry_run_writes_nothing(ws, registrar_config, sent, caplog):
+    """A dry run makes no registrar write and no state write: no intake row, no state file, and only GET requests."""
     uuid = "f0f0f0f0-aaaa-4bbb-8ccc-0000000000f0"
     write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "would be submitted")
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
 
     assert run(ws, now=NOW, dry_run=True) == 0
 
-    assert intake_rows(hub_config) == []
+    assert intake_rows(registrar_config) == []
     assert not ws.state_db.exists()
     assert {request.method for request in sent} == {"GET"}, "a dry run only reads"
     assert f"would upsert {key_of(uuid)}" in caplog.text
 
 
 # ---------------------------------------------------------------------------
-# Session B2 (A.18): --rebuild-from-hub for sessions
+# Session B2 (A.18): --rebuild-from-registrar for sessions
 # ---------------------------------------------------------------------------
 
 def _rendered_hash(path: Path) -> str:
-    """The md5 of a transcript's rendered text, the hash the hub keeps for a session it ingested."""
+    """The md5 of a transcript's rendered text, the hash the registrar keeps for a session it ingested."""
     text, _metadata, _launch_dir = _parse_claude_chat(path)
     return hash_text(text)
 
 
 def _listed(key: str, content_hash: str) -> list[SimpleNamespace]:
-    """Two Qdrant points of one session, as the hub lists it."""
+    """Two Qdrant points of one session, as the registrar lists it."""
     payload = {"source_path": key, "content_hash": content_hash, "pipeline_version": "p1"}
     return [SimpleNamespace(payload=payload), SimpleNamespace(payload=payload)]
 
 
 def _rebuild(ws: SimpleNamespace):
-    return endpoint.rebuild_from_hub(endpoint.load_config(str(ws.config)))
+    return endpoint.rebuild_from_registrar(endpoint.load_config(str(ws.config)))
 
 
-def test_rebuild_restores_a_session_whose_rendered_text_matches_and_sends_nothing(ws, hub_config, qdrant, sent):
-    """A session on disk whose rendered md5 equals the hub's hash is restored; the rebuild sends only the listing read."""
+def test_rebuild_restores_a_session_whose_rendered_text_matches_and_sends_nothing(ws, registrar_config, qdrant, sent):
+    """A session on disk whose rendered md5 equals the registrar's hash is restored; the rebuild sends only the listing read."""
     uuid = "22222222-aaaa-4bbb-8ccc-000000000021"
     path = write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "rebuild this")
     key = key_of(uuid)
@@ -547,13 +544,13 @@ def test_rebuild_restores_a_session_whose_rendered_text_matches_and_sends_nothin
 
     # The next run re-renders the session (its placeholder stat never matches), finds the same hash, and sends nothing.
     assert run(ws, now=NOW) == 0
-    assert intake_rows(hub_config) == []
+    assert intake_rows(registrar_config) == []
 
 
-def test_rebuild_leaves_a_session_whose_text_changed_without_a_row_so_it_is_submitted_again(ws, hub_config, qdrant):
-    """A session whose rendered text no longer matches the hub's hash gets no row, and the next run submits it as new."""
+def test_rebuild_leaves_a_session_whose_text_changed_without_a_row_so_it_is_submitted_again(ws, registrar_config, qdrant):
+    """A session whose rendered text no longer matches the registrar's hash gets no row, and the next run submits it as new."""
     uuid = "22222222-aaaa-4bbb-8ccc-000000000022"
-    write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "changed since the hub's ingest")
+    write_transcript(ws.root / "proj" / f"{uuid}.jsonl", uuid, "changed since the registrar's ingest")
     key = key_of(uuid)
     qdrant.scroll.return_value = (_listed(key, "hash-of-an-older-text"), None)
 
@@ -562,10 +559,10 @@ def test_rebuild_leaves_a_session_whose_text_changed_without_a_row_so_it_is_subm
     assert counts["session_resubmit"] == 1
     assert state_rows(ws) == {}
     assert run(ws, now=NOW) == 0
-    assert len(upserts_for(hub_config, key)) == 1
+    assert len(upserts_for(registrar_config, key)) == 1
 
 
-def test_rebuild_restores_a_session_not_on_disk_so_its_grace_period_runs(ws, hub_config, qdrant):
+def test_rebuild_restores_a_session_not_on_disk_so_its_grace_period_runs(ws, registrar_config, qdrant):
     """A session with no transcript is restored completed, and the next run marks it missing (grace starts then)."""
     keep_uuid = "22222222-aaaa-4bbb-8ccc-000000000023"
     gone_uuid = "22222222-aaaa-4bbb-8ccc-000000000024"

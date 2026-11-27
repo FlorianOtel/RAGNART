@@ -19,6 +19,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL
+
 from ragnart import ingest
 from ragnart.ingest import IngestResult, ingest_content
 from ragnart.schema import (
@@ -37,7 +39,7 @@ from ragnart.schema import (
 )
 
 RAG_CFG = {
-    "embedding_model": "bge-m3",
+    "embedding_model": "bge-m3", "ollama_url": TEST_RAG_MODEL["ollama_url"],
     "admission": {
         "max_text_file_size_bytes": 5_000_000,
         "fffd_ratio_threshold": 0.005,
@@ -49,8 +51,7 @@ RAG_CFG = {
 @pytest.fixture(autouse=True)
 def _no_live_services(monkeypatch):
     """Replace the collection check, the embedder and sparse readiness. Returns the embedder mock."""
-    monkeypatch.setattr(ingest, "ensure_collection", MagicMock())
-    monkeypatch.setattr(ingest, "_is_sparse_ready", lambda _client: False)
+    monkeypatch.setattr(ingest, "_is_sparse_ready", lambda _client, _name: False)
     embed = AsyncMock(side_effect=lambda texts, **_kwargs: [[0.1, 0.2, 0.3, 0.4] for _ in texts])
     monkeypatch.setattr(ingest, "embed_batch", embed)
     return embed
@@ -62,6 +63,7 @@ def _ingest(rag_cfg: dict | None = None, **kwargs) -> tuple[IngestResult, MagicM
     result = asyncio.run(
         ingest_content(
             qdrant_client=client,
+            collection_name=TEST_ALIAS,
             rag_cfg=rag_cfg if rag_cfg is not None else RAG_CFG,
             **kwargs,
         )
@@ -251,7 +253,7 @@ class TestParsingByDeclaredType:
 
 class TestAdmission:
     def test_oversize_text_like_upload_is_ignored_with_cap_reason(self, tmp_path, _no_live_services):
-        cfg = {"admission": {**RAG_CFG["admission"], "max_text_file_size_bytes": 10}}
+        cfg = {**RAG_CFG, "admission": {**RAG_CFG["admission"], "max_text_file_size_bytes": 10}}
         spool = _spool(tmp_path, b"x" * 100)
 
         result, client = _ingest(rag_cfg=cfg, source_id="MBP", key="/Users/fotel/MBP/big.txt",
@@ -295,7 +297,7 @@ class TestAdmission:
         client.upsert.assert_not_called()
 
     def test_chunk_cap_ignores_the_item(self):
-        cfg = {"admission": {**RAG_CFG["admission"], "max_chunks_per_item": 1}}
+        cfg = {**RAG_CFG, "admission": {**RAG_CFG["admission"], "max_chunks_per_item": 1}}
 
         result, client = _ingest(connector="claude_code", rag_cfg=cfg, source_id="claude-MBP", key="claude-session://long",
                                  owner="florian", text="word " * 3000)
