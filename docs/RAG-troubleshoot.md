@@ -2,8 +2,8 @@
 title: "RAGNART — RAG troubleshooting guide"
 created_at: 20260422-000000
 created_by: Claude Code (Claude Sonnet 4.6)
-updated_by: OpenCode (Claude Sonnet 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion loss, old-venv pollution, cross-host WAL "malformed"); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state troubleshooting guide); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore checks, sync guards, ignored-reason entries, Qdrant 503 and /health behaviour); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048, context-length 500 entry in §2.13); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: OpenCode database backup entry in §3); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: metadata backfill entry §2.14; automatic collision resolution §2.14; skipped-root message §2.6 and §2.12); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: sync plan, moves, tombstones and grace period §2.15; reconciliation anomalies and refused zombie deletes §2.16; GET /v1/search 422 §4.8 (smoke and compare tools send scope=all); sync message and La-Familia entries §1, §2.6, §2.12); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: intake cadence every minute)
-updated_at: 2026-11-21--18-32
+updated_by: OpenCode (Claude Sonnet 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion loss, old-venv pollution, cross-host WAL "malformed"); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state troubleshooting guide); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore checks, sync guards, ignored-reason entries, Qdrant 503 and /health behaviour); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048, context-length 500 entry in §2.13); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: OpenCode database backup entry in §3); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: metadata backfill entry §2.14; automatic collision resolution §2.14; skipped-root message §2.6 and §2.12); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: sync plan, moves, tombstones and grace period §2.15; reconciliation anomalies and refused zombie deletes §2.16; GET /v1/search 422 §4.8 (smoke and compare tools send scope=all); sync message and La-Familia entries §1, §2.6, §2.12); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: intake cadence every minute); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry)
+updated_at: 2026-11-27--10-51
 context: >
   Troubleshooting guide for RAGNART, the RAG retrieval and ingestion stack: Qdrant on
   Server 1 (um690, 192.168.1.93) and the search service, ingestion timer, Ollama bge-m3
@@ -84,11 +84,11 @@ One run of `ragnart-ingest.service` (`scripts/ragnart-ingest-run.sh`) does, in o
 
 | Step | What | Typical duration |
 |---|---|---|
-| 1 | `rag_sync_nfs.py`: poll the outcome of the previous run's requests, walk every configured root (`/mnt/nfs/Florian`, `/mnt/nfs/La-Familia`), `~/.claude/projects` and the OpenCode API, plan, reconcile against the hub's listing of each source, and submit to the ingestion API: new/changed files as uploads, renamed files as key changes, gone files as tombstones, tombstones older than 24 h as delete requests | about 10 to 15 min (the three listings take about 15 s) |
+| 1 | `rag_sync_nfs.py`: poll the outcome of the previous run's requests, walk every configured root (`/mnt/nfs/Florian`, `/mnt/nfs/La-Familia`), `~/.claude/projects` and the OpenCode API, plan, reconcile against the registrar's listing of each source, and submit to the ingestion API: new/changed files as uploads, renamed files as key changes, gone files as tombstones, tombstones older than 24 h as delete requests | about 10 to 15 min (the three listings take about 15 s) |
 | 2 | `PRAGMA wal_checkpoint(TRUNCATE)` on `rag_state.db`, then on `hub_registry.db` | seconds |
 | 3 | `sqlite-qdrant-snapshot.sh --keep 7` if the newest NAS snapshot is older than 20 h (§3) | ~4–5 min |
 
-The run submits requests; the hub's intake worker (`ragnart-intake.timer`, every minute,
+The run submits requests; the registrar's intake worker (`ragnart-intake.timer`, every minute,
 `ragnart-intake.service`) parses, chunks, embeds and writes the points. The service is killed after
 `TimeoutStartSec=7200` (2 h). Env overrides for a manual run: `RAG_LOGFILE`, `RAG_SNAPSHOT_MIN_AGE_H`,
 `RAG_FORCE_SNAPSHOT=1`.
@@ -96,7 +96,7 @@ The run submits requests; the hub's intake worker (`ragnart-intake.timer`, every
 Queue states in `ingestion_queue`: `pending` → `processing` → `completed`; a failure goes
 back to `pending` until `retry_count` reaches `max_retries` (5), then `ignored` with
 `skip_reason` set. `failed` rows are reset to `pending` by the next sync. `processing` means submitted to
-the hub and waiting for its outcome, which the next run's poll reads. The retries are counted over runs,
+the registrar and waiting for its outcome, which the next run's poll reads. The retries are counted over runs,
 one per run.
 
 ### 2.1 Did the last run succeed? Is one running now?
@@ -126,8 +126,8 @@ A source dropping to 0, or a jump of hundreds of files under one directory, is t
 
 | Symptom | Check | Cause | Fix |
 |---|---|---|---|
-| `ActiveState=activating` for close to 2 h | `tail -f …/logs/rag-ingest.log` | A large scan, or a slow hub (the listing or an upload) | Let it hit the 2 h cap; the next slot continues. The intake worker drains the requests on its own timer. |
-| Rows stuck in `processing` | `python utils/rag_status.py`; `curl -s -H "Authorization: Bearer <secret>" http://127.0.0.1:8101/v1/status/<request_id>` | The request is still waiting in the hub's intake table, or the intake worker is not running | Nothing, when the intake queue is draining: the next run's poll closes the row (`completed`, `failed`, `ignored`). A request the hub no longer knows (404) is marked `failed` and sent again. Check `systemctl status ragnart-intake.timer ragnart-intake.service`. |
+| `ActiveState=activating` for close to 2 h | `tail -f …/logs/rag-ingest.log` | A large scan, or a slow registrar (the listing or an upload) | Let it hit the 2 h cap; the next slot continues. The intake worker drains the requests on its own timer. |
+| Rows stuck in `processing` | `python utils/rag_status.py`; `curl -s -H "Authorization: Bearer <secret>" http://127.0.0.1:8101/v1/status/<request_id>` | The request is still waiting in the registrar's intake table, or the intake worker is not running | Nothing, when the intake queue is draining: the next run's poll closes the row (`completed`, `failed`, `ignored`). A request the registrar no longer knows (404) is marked `failed` and sent again. Check `systemctl status ragnart-intake.timer ragnart-intake.service`. |
 | Run started late after a reboot | `systemctl list-timers` | `Persistent=true` fires a missed slot at boot | Expected. |
 
 Manual run (Server 2, when `ActiveState` is `inactive`):
@@ -221,7 +221,7 @@ Work down the layers. Steps 1–2 run on Server 2.
    |---|---|---|
    | no row | The scanner did not see it | Go to step 3 |
    | `pending` | Not submitted yet | Wait for the next slot, or run the sync (§2.2) |
-   | `processing` | Submitted, waiting for the hub | Wait for the intake timer, or run `python -m ragnart.intake_worker`; the next sync's poll closes the row |
+   | `processing` | Submitted, waiting for the registrar | Wait for the intake timer, or run `python -m ragnart.intake_worker`; the next sync's poll closes the row |
    | `ignored`, `skip_reason` = `binary content: NN% printable chars` | Parsed text was under 85 % printable (scanned or encrypted PDF, OLE2 `.pptx`, garbage) | Fix or replace the file; a changed mtime re-queues it automatically |
    | `ignored`, other reason | 5 attempts failed; `skip_reason` is the last error | Fix the cause, then re-queue (§2.10) |
    | `completed` | Points should exist | Go to step 4 |
@@ -383,7 +383,7 @@ ssh 192.168.1.93 "pgrep -af 'rag_|ragnart'"
   §8 / `docs/RAG-strategy.md` §9.4 (state-DB-only restore). Restore only the main `.db`
   file, delete `rag_state.db-wal` and `rag_state.db-shm`, then run
   `python utils/rag_sync_nfs.py --user florian`: the sync and its reconciliation compare the restored rows
-  with the hub's listing and submit the gap. With no usable copy, rebuild the file from the hub:
+  with the registrar's listing and submit the gap. With no usable copy, rebuild the file from the registrar:
   `python utils/rag_sync_nfs.py --rebuild-from-hub` (about 10 minutes and 8 GB of memory; it refuses unless
   the state database has no rows).
 - Prevention: every tool that opens the DB runs on Server 2 (§0). `rag_purge_corrupt.py`
@@ -604,7 +604,7 @@ tombstones nothing, removes no stale rows and exits 1. Moves still apply. The `-
 ### 2.16 Reconciliation sends an item again, corrects it, or refuses an orphan delete
 
 Reconciliation (`docs/RAG-strategy.md` §5.8) runs inside every `rag_sync_nfs.py` run, after the scan and before the
-submit, for each NAS-side source. It compares `rag_state.db` with the hub's listing (`GET /v1/items`) and acts only
+submit, for each NAS-side source. It compares `rag_state.db` with the registrar's listing (`GET /v1/items`) and acts only
 through API requests; it never writes Qdrant. Each source ends with one summary line, `<source>: reconcile {counts}`,
 and the run summary prints the same counts under `Reconcile:`.
 
@@ -612,18 +612,18 @@ and the run summary prints the same counts under `Reconcile:`.
 |---|---|---|
 | `<source>: N orphan(s) on the hub, but the local state holds no completed row for this source; no delete sent` (WARNING) | Empty-state guard: the state database has no completed row for the source, as after a lost or reset `rag_state.db`. | Do not delete by hand. Rebuild the rows (`python utils/rag_sync_nfs.py --rebuild-from-hub`), or restore `rag_state.db` from the snapshot triple. |
 | `<source>: N orphan(s) on the hub, more than the mass-delete limit L (P% of C completed rows of this source); no delete sent. …` (WARNING) | Mass-delete guard, per source: more orphans than `rag.sync.max_delete_fraction` of this source's completed rows. Nothing was deleted. | Find why the rows vanished (a reset, a lost or restored state DB, a key change). `--dry-run` shows `orphan_would_delete` and `orphan_guard_tripped`. |
-| `<source>: deleted orphan <key> (no local row)` | A hub item with no row in the state DB was deleted. | Normally nothing. |
+| `<source>: deleted orphan <key> (no local row)` | A registrar item with no row in the state DB was deleted. | Normally nothing. |
 | `<source>: orphan <key> not deleted (retried next run): <error>` (WARNING) | The delete request failed. | `systemctl status ragnart-ingest-api.service`. |
-| `<source>: <key> is not listed by the hub; submitting it again` | A completed row whose file is on disk has no points on the hub, for example a hub write that failed after the request was accepted. The row goes back to pending and is sent in the same run. | Normally nothing. If the same key returns every run, check the intake request's error (`/v1/status/<id>`). |
+| `<source>: <key> is not listed by the hub; submitting it again` | A completed row whose file is on disk has no points on the registrar, for example a registrar write that failed after the request was accepted. The row goes back to pending and is sent in the same run. | Normally nothing. If the same key returns every run, check the intake request's error (`/v1/status/<id>`). |
 | `<source>: N item(s) on an older pipeline version; M resubmitted this run, K deferred` | Items ingested by an older pipeline version are sent again, at most `rag.nas_ingest.resubmit_batch_size` (200) per run; the rest wait for the next runs. | Expected after a pipeline-version change; the count falls run by run. |
-| `<source>: corrected <key> on the hub: ['owner', 'project_id']` | The hub's `owner` or `project_id` differed from the state DB; a `change_metadata` request was sent. | Normally nothing. Many at once point to a wrong owner mapping or project markers. |
+| `<source>: corrected <key> on the hub: ['owner', 'project_id']` | The registrar's `owner` or `project_id` differed from the state DB; a `change_metadata` request was sent. | Normally nothing. Many at once point to a wrong owner mapping or project markers. |
 | `<source>: metadata of <key> not corrected (retried next run): <error>` (WARNING) | That request failed. | The ingestion API. |
 | `<source>: <key> has points that disagree on [...]` (WARNING) | The item's points carry different values of a listed field. | Re-send the item (touch the file, or reset its row to pending), which rewrites all its points. |
 | `<source>: the hub listing could not be read; reconcile skipped this run: <error>` (ERROR) | `GET /v1/items` failed. The other sources still reconcile. | The API, and the source's secret (`/v1/info` returns 401 for a wrong one). |
 | `<source>: the hub did not answer the reconcile info call; reconcile skipped: <error>` (ERROR) | `GET /v1/info` failed. | As above. |
 
 `missing_zero_chunks_skipped` in the counts is informational: completed rows with zero chunks (empty transcripts,
-empty notebooks) have no points, so the hub cannot list them, and they are left alone.
+empty notebooks) have no points, so the registrar cannot list them, and they are left alone.
 
 **Count the points under one key** (Server 2, read-only; the collection is `documents` on Server 1):
 
@@ -636,7 +636,7 @@ sqlite3 "$DB" "SELECT status, chunk_count, pipeline_version, missing_since FROM 
   WHERE file_path = '/exact/path/to/file';"
 ```
 
-**Re-run.** `python utils/rag_sync_nfs.py --dry-run` reads the live hub, prints the counts for each rule per source,
+**Re-run.** `python utils/rag_sync_nfs.py --dry-run` reads the live registrar, prints the counts for each rule per source,
 sends nothing and writes nothing. It takes no lock, so it is safe while the timers run. On a settled corpus every rule
 shows zero except `missing_zero_chunks_skipped`.
 
@@ -808,7 +808,7 @@ python utils/rag_purge_corrupt.py --source nas        # one source
 The tool reports and deletes nothing (it has no `--confirm`, `--force` or `--dry-run`). `IN_DB` rows are
 cleaned by removing or renaming the file and running a sync, which sends the delete after the grace period. A
 `NOT_IN_DB` item (points with no queue row) is an orphan: the next sync's reconciliation deletes it on the
-hub, under the guards of `docs/RAG-strategy.md` §5.8; check `python utils/qdrant_status.py` is green before a
+registrar, under the guards of `docs/RAG-strategy.md` §5.8; check `python utils/qdrant_status.py` is green before a
 large delete drains.
 
 ### 4.5 Results are not reranked (no `rerank_score`), or ordering got worse
@@ -988,7 +988,7 @@ python utils/qdrant_status.py --watch 30   # poll until green and lag 0
 | What | Where | How |
 |---|---|---|
 | Ingestion runs (sync, checkpoints, snapshot) | `/mnt/nfs/__Backups/RAGNART--databases/logs/rag-ingest.log` (+ `.1.gz` … `.7.gz`) | `grep -E ' (ERROR|WARNING):'`; run markers `=== RAG ingestion starting/complete ===`; live: `tail -f <log>` |
-| Hub intake (the points are written here) | journal of `ragnart-intake.service` (Server 2) | `ssh root@localhost 'journalctl -u ragnart-intake.service --since today --no-pager'` |
+| Registrar intake (the points are written here) | journal of `ragnart-intake.service` (Server 2) | `ssh root@localhost 'journalctl -u ragnart-intake.service --since today --no-pager'` |
 | Ingestion API | journal of `ragnart-ingest-api.service` (Server 2) | `ssh root@localhost 'journalctl -u ragnart-ingest-api.service --since -1h --no-pager'` |
 | NAS run stdout/stderr, tracebacks, the run summary | journal of `ragnart-ingest.service` (Server 2) | `ssh root@localhost 'journalctl -u ragnart-ingest.service --since today --no-pager'` |
 | Intake worker: ingested, ignored and failed requests, tracebacks | journal of `ragnart-intake.service` (Server 2) | `ssh root@localhost 'journalctl -u ragnart-intake.service --since today --no-pager'` |

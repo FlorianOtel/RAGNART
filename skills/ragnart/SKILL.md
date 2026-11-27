@@ -54,7 +54,7 @@ outcomes. Outside one it prints the queue view.
 2. Save WebFetch's output, as it is, to a new temporary `.md` file (for example `mktemp --suffix=.md`).
 3. Run `ragnart add <that file> --page-url <url> --fetched-at <time>`, where `<time>` is the fetch time as an
    ISO-8601 string with a UTC offset, for example `date -u +%Y-%m-%dT%H:%M:%S+00:00`.
-4. Report the outcome line that `ragnart add` prints (label, outcome, path). Exit 1 means the hub refused or failed
+4. Report the outcome line that `ragnart add` prints (label, outcome, path). Exit 1 means the registrar refused or failed
    the page.
 
 Adding a page changes neither the scope nor the grounding.
