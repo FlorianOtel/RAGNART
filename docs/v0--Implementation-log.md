@@ -2,8 +2,8 @@
 title: "RAGNART -- v0 implementation log"
 created_at: 2026-11-13--14-04
 created_by: Claude Code (/brain pipeline -- Claude Opus 5.5 orchestrating, Claude Haiku 5.5 implementing)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1b entry: macOS check of the S1 code)
-updated_at: 2026-11-27--18-32
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1b entry: macOS check of the S1 code); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S2 entry: the aws registrar)
+updated_at: 2026-11-27--22-36
 context: >
   Per-session log for RAGNART's v0 train (v0.1 spin-off through v0.5 tenancy),
   mirroring AYA's docs/v0--Implementation-log.md format. The plan is
@@ -37,6 +37,77 @@ log records what happened, including what diverged.
 ## v0.4 -- Project mode
 
 Plan: `docs/Implementation-plan.md` Section 6, v0.4. Status: **in progress** (see Plan Section 9), in two parts: v0.4a and v0.4b.
+
+### 2026-11-27--22-36 -- v0.4b session S2: the aws registrar brought up
+
+Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the
+session directory `.claude/orchestra/sessions/20261127T190724Z-90690`. Plan Section 6 v0.4b, work items of
+session S2. Code on branch `raws`: `7d4a5e8` (part A), `bb179b5` and `df485f9` (fixes found during bring-up).
+The aws registrar runs on the AWS-MBA, fully local under `/usr/local/RAWS`, as launchd user agents. Its
+configuration, launchd jobs and installer live in the private instance repository, not in this repository.
+
+**What was done.**
+
+- Part A (`7d4a5e8`): per-source admission. Two keys, `deny_real_paths` (absolute paths, denied before any
+  read) and `symlinks_outside_roots` (`follow` or `refuse`), are applied in both scanner walks. Matching is by
+  identity (device and inode), so a case-variant spelling of a denied path on a case-insensitive filesystem
+  cannot bypass the denial. The defaults reproduce the previous scan, so home's behaviour is unchanged.
+- Part A: `rag.opencode_api_url` is required only when an opencode source is configured. The setup tool
+  registers catalogue sources as kind `registrar` and prunes unused seed rows; on a fresh registry that removes
+  the three home seed rows.
+- Part A: `file_mtime` is portable across both scripts. `service.py` direct-run default is `127.0.0.1`. Launchd
+  templates added under `example/registrar/`. The `aws` source is named in the design document and the plan.
+- `bb179b5`: `python-multipart` is declared in the registrar extra. A fresh registrar venv could not import the
+  ingestion API without it.
+- `df485f9`, three fixes found in bring-up:
+  - (F1) Search regression from S1: `search.py` called `collection_has_sparse` without the collection, so every
+    `/v1/search` returned 500 under the S1 code. Home's live checkout still runs pre-S1 code, so home was not
+    affected. The fix must be in the code the home window fast-forwards to.
+  - (F2) OCR is pinned to RapidOCR on every registrar. The operator's rule is that every capability behaves the
+    same on every registrar; docling's auto mode picks ocrmac on macOS and RapidOCR on Linux. The options are
+    identical to docling 2.89's Linux auto choice, and rapidocr 3.8.1 and onnxruntime 1.24.4 are pinned to home's
+    versions, so home's output is unchanged.
+  - (F3) GNU-only `df` replaced. The run script's snapshot age check read `qdrant-snapshots/documents`, while the
+    snapshot script writes `qdrant-snapshots/<collection>`. After the home window it would have taken a snapshot
+    on every run.
+- Bring-up on the macOS host under `/usr/local/RAWS`, as launchd user agents. Every listener is on `127.0.0.1`
+  (checked with `lsof`):
+  - Qdrant 1.17.1 (release checksum verified).
+  - Ollama with bge-m3 (digest `790764642607`, the same as home).
+  - llama-server with home's reranker GGUF (sha256 verified, home's flags, `/v1/rerank` served).
+  - docling and fastembed models pre-fetched; `HF_HUB_OFFLINE=1` in the jobs.
+- Sources: `aws` (filesystem; roots `~/AWS-MBA` then `~/_AWS`, AWS-MBA first because `~/_AWS` holds a symlink to
+  it) and `claude-aws-mba` (`~/.claude/projects`). Both deny the mounted-volumes folder and refuse links that
+  point outside the roots. `aws` has `projects: true`.
+- Results: 113 items ingested (`aws`: 31 files, 289 points; `claude-aws-mba`: 1492 points). Search on
+  `127.0.0.1` returns hits from both sources.
+- Live admission check: two scratch links into the mounted-volumes folder, one spelled in lower case. Both were
+  refused and logged, nothing was indexed, and the links were removed.
+- First snapshot pair written locally. The second run skipped the snapshot (age check, F3). Intake and ingest
+  schedules are enabled.
+- Tests: macOS 1546 passed, 1 skipped (test venv and registrar venv). Linux 1545 passed, 2 skipped. The
+  two-process lock test on APFS was recorded in S1b.
+
+**Deviations from the plan.**
+
+- The aws data was built once with the automatic OCR engine (ocrmac), then wiped and rebuilt after the RapidOCR
+  pin. The rebuilt data is fresh; no earlier state is kept.
+- Root order: `~/AWS-MBA` first, as above.
+- `python-multipart` was missing from the registrar extra (fixed in `bb179b5`).
+- The S1 regressions (F1 to F3) were found during bring-up and fixed here.
+
+**Docling OCR default.** docling 2.89 defaults to `do_ocr=True` with automatic engine selection: ocrmac on
+macOS, RapidOCR on Linux. The registrar now pins RapidOCR on every host (F2).
+
+**Open items.**
+
+- RapidOCR fetches its `*_mobile.onnx` model files from modelscope.cn into a fresh venv on first use. They are
+  byte-identical to the bundled `*_infer.onnx` files, and home uses the same files. Pre-stage them, or point
+  RapidOCR at the bundled files (S5).
+- Home window: fast-forward to a `raws` that includes `df485f9`.
+- Home's old `qdrant-snapshots/documents` directory is no longer rotated. Decide at the window.
+- The scrub of identifying content in older document text (LAN IPs, real paths in older log entries) remains.
+- Pushes of `raws` are the operator's.
 
 ### 2026-11-27--18-32 -- v0.4b session S1b: macOS check of the S1 code
 
