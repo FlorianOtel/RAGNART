@@ -20,7 +20,7 @@ def test_registrar_template_loads_with_the_current_required_keys():
     config = load_config(str(EXAMPLE_REGISTRAR / "ragnart.yaml.example"))
 
     # The placeholder name stays a placeholder: nothing in the template is a real deployment value.
-    assert config["registrar"]["name"] == "YOUR_REGISTRAR_NAME"
+    assert config["registrar"]["name"] == "your-registrar-name"
     # The sources catalogue holds at least one entry, as the loader requires.
     assert config["sources"]
 

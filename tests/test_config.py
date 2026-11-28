@@ -129,6 +129,20 @@ def test_empty_registrar_name_is_refused(tmp_path):
         load_config(_write(tmp_path / "ragnart.yaml", data))
 
 
+@pytest.mark.parametrize("name", ["all", "local", "Home", "has_underscore"])
+def test_reserved_or_malformed_registrar_name_is_refused(tmp_path, name):
+    data = _complete_config()
+    data["registrar"]["name"] = name
+    with pytest.raises(ConfigError, match="'registrar.name' is refused"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_a_valid_registrar_name_is_accepted(tmp_path):
+    data = _complete_config()
+    data["registrar"]["name"] = "home-2"
+    assert load_config(_write(tmp_path / "ragnart.yaml", data))["registrar"]["name"] == "home-2"
+
+
 def test_a_tuning_key_is_not_required(tmp_path):
     # top_k keeps its code default, so a configuration without it is still valid.
     data = _complete_config()

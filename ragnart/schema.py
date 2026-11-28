@@ -92,6 +92,65 @@ def validate_source_id(source_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Registrar names and client ids (v0.4b, S3). A registrar name is a namespace of its own: it names a
+# deployment, appears as an `@name` token in the client command, and builds the alias '<name>--documents'.
+# A client id names a caller of the search API. Neither is a scope term, so neither shares the source
+# reserved list above.
+# ---------------------------------------------------------------------------
+
+# Words that can never be a registrar name: @all selects every registrar on the card, and the others are kept
+# free so that they cannot collide with a keyword of the client command. Compared exactly: names are
+# lowercase by rule (validate_registrar_name), so there is no case to fold.
+RESERVED_REGISTRAR_NAMES = frozenset({"all", "any", "none", "default", "local"})
+
+# A registrar name: lowercase letters and digits, with hyphens allowed after the first character.
+_REGISTRAR_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def validate_registrar_name(name: str) -> None:
+    """
+    Raise ValueError unless name is a valid registrar name.
+
+    A valid name matches [a-z0-9][a-z0-9-]* as a whole string (fullmatch, so a trailing newline is refused),
+    and it is not in RESERVED_REGISTRAR_NAMES. Uppercase is refused rather than folded, so the name in the
+    configuration, the card and the alias is always the same string.
+
+    Args:
+        name: The candidate name, as it appears in ragnart.yaml or in the client card.
+
+    Raises:
+        ValueError: if the name is not a string, has a character outside the allowed shape, or is reserved.
+    """
+    if not isinstance(name, str):
+        raise ValueError(f"invalid registrar name {name!r}: it must be a string")
+    if not _REGISTRAR_NAME_PATTERN.fullmatch(name):
+        raise ValueError(
+            f"invalid registrar name {name!r}: use lowercase letters, digits and '-' only, "
+            "starting with a letter or a digit"
+        )
+    if name in RESERVED_REGISTRAR_NAMES:
+        raise ValueError(f"registrar name {name!r} is reserved")
+
+
+def validate_client_id(client_id: str) -> None:
+    """
+    Raise ValueError unless client_id is a valid client id.
+
+    A client id has the same shape as a source id, [A-Za-z0-9][A-Za-z0-9-]* as a whole string, and nothing
+    more: no reserved-word list. A client id is never a scope term or a keyword, so the source reserved words
+    do not apply. Ids are compared case-insensitively where they are stored (clients table, COLLATE NOCASE).
+
+    Raises:
+        ValueError: if the id has a character outside the allowed shape.
+    """
+    if not _SOURCE_ID_PATTERN.fullmatch(client_id):
+        raise ValueError(
+            f"invalid client id {client_id!r}: use letters, digits and '-' only, "
+            "starting with a letter or a digit"
+        )
+
+
+# ---------------------------------------------------------------------------
 # Project names and managed-file keys (v0.4a). A project name appears in scope
 # terms (name:<name>), and ':' and '/' separate parts of a scope term and of a
 # key, so neither may appear in a name (design §14 D45).

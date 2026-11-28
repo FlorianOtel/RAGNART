@@ -12,7 +12,7 @@
 # The registrar's identity. Written once into the state database and the registry (the `meta`
 # table) and checked on every start: a database that names another registrar is refused.
 registrar:
-  name: "YOUR_REGISTRAR_NAME"          # a short name for this registrar, e.g. the host's role
+  name: "your-registrar-name"          # a short name for this registrar, e.g. the host's role: lowercase, digits, hyphens
 
 # The folder that holds every database of this registrar: {db_base_path}/sqlite/rag_state.db.
 db_base_path: "/path/to/your/RAGNART--databases"

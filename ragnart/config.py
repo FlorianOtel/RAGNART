@@ -32,6 +32,7 @@ from typing import Any
 import yaml
 
 from .catalogue import CONNECTOR_OPENCODE, CatalogueError, ids_for_connector, validate_catalogue
+from .schema import validate_registrar_name
 
 # The environment variable that names the configuration file when --config is not given.
 RAGNART_CONFIG_ENV = "RAGNART_CONFIG"
@@ -125,6 +126,12 @@ def load_config(path: str | None = None) -> dict:
         # None, an empty string, an empty list or an empty mapping all count as not set.
         if value in (None, "", [], {}):
             raise ConfigError(f"configuration key '{dotted}' must not be empty")
+    # The registrar name has its own rule (v0.4b S3, ragnart/schema.py): lowercase letters, digits and hyphens,
+    # and not a reserved word. A name that fails it is refused here, with the key and the reason named.
+    try:
+        validate_registrar_name(data["registrar"]["name"])
+    except ValueError as exc:
+        raise ConfigError(f"configuration {config_path}: the key 'registrar.name' is refused: {exc}") from exc
     # The source catalogue has its own rules (connector, projects, owner_binding, ids). A bad catalogue
     # refuses the start, and the message names every bad entry. CatalogueError is re-raised as ConfigError
     # so that every caller handles one exception type for a bad configuration.

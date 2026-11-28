@@ -570,6 +570,42 @@ class RegistryDB:
             ) from exc
         self._conn.commit()
 
+    def client_by_id(self, client_id: str) -> dict | None:
+        """
+        Return the client whose id equals client_id, compared case-insensitively, or None.
+
+        The dict has id (the stored id, in its stored case), principal and created_at. The hash is not
+        returned: the client-registration tool needs only the id, to refuse a duplicate or to rotate.
+        """
+        row = self._conn.execute(
+            "SELECT id, principal, created_at FROM clients WHERE id = ? COLLATE NOCASE",
+            (client_id,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_clients(self) -> list[dict]:
+        """
+        Return every registered client as {id, created_at}, sorted by id. Never includes a secret hash.
+
+        Used by the --list mode of utils/rag_client_register.py.
+        """
+        cur = self._conn.execute("SELECT id, created_at FROM clients ORDER BY id")
+        return [dict(row) for row in cur.fetchall()]
+
+    def set_client_secret_hash(self, client_id: str, secret_hash: str) -> bool:
+        """
+        Replace the stored secret hash of one client, compared case-insensitively, and return True if a row changed.
+
+        Used by the secret-rotation mode of utils/rag_client_register.py. Only the SHA-256 hex digest is passed
+        in and stored, never the plaintext secret. Returns False when no client has that id.
+        """
+        cur = self._conn.execute(
+            "UPDATE clients SET secret_hash = ? WHERE id = ? COLLATE NOCASE",
+            (secret_hash, client_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
     def clients_with_secret(self) -> list[dict]:
         """
         Return every registered client as {id, secret_hash, principal}.
