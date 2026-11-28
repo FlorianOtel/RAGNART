@@ -525,7 +525,11 @@ def _user_agent_of_one_request(tmp_path, **client_kwargs) -> str:
 
 def test_user_agent_names_agent_version_and_source(tmp_path):
     """The header is '<agent>/<package version> (source <id>)', and the version is the package's own."""
-    from importlib.metadata import version
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        version("ragnart")
+    except PackageNotFoundError:
+        pytest.skip("ragnart is not installed as a distribution in this venv: no package version to compare")
     agent = _user_agent_of_one_request(tmp_path, agent="ragnart-endpoint", source_id="MBP")
     assert agent == f"ragnart-endpoint/{version('ragnart')} (source MBP)"
 
