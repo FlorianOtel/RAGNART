@@ -235,3 +235,146 @@ def test_setup_stamps_the_identity_into_both_databases(setup_tool, tmp_path):
     # A second registry pointed at the same databases is refused, and nothing is overwritten.
     with pytest.raises(RegistryIdentityError, match="home"):
         setup_tool.stamp_identity({**config, "registry": {"name": "other"}})
+
+
+class _SpyQdrant(_FakeQdrant):
+    """A _FakeQdrant that also records every call, reads included, so a test can assert that none was made."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.calls: list[str] = []
+
+    def get_collections(self):
+        self.calls.append("get_collections")
+        return super().get_collections()
+
+    def get_aliases(self):
+        self.calls.append("get_aliases")
+        return super().get_aliases()
+
+    def create_collection(self, collection_name, **kwargs):
+        self.calls.append(f"create_collection {collection_name}")
+        return super().create_collection(collection_name, **kwargs)
+
+    def update_collection_aliases(self, change_aliases_operations):
+        self.calls.append("update_collection_aliases")
+        return super().update_collection_aliases(change_aliases_operations)
+
+    def get_collection(self, name):
+        self.calls.append(f"get_collection {name}")
+        return super().get_collection(name)
+
+    def create_payload_index(self, **kwargs):
+        self.calls.append("create_payload_index")
+        return super().create_payload_index(**kwargs)
+
+
+def _write_config(tmp_path, registry_name):
+    config = {
+        "registry": {"name": registry_name},
+        "db_base_path": str(tmp_path),
+        "rag": {
+            "qdrant_url": "http://qdrant.example.invalid:6333",
+            "qdrant_collection": "documents",
+            "embedding_model": "bge-m3",
+            "ollama_url": "http://models.example.invalid:11434/api/embeddings",
+            "opencode_api_url": "http://opencode.example.invalid:4096",
+            "ingest_lock": str(tmp_path / "rag-ingest.lock"),
+            "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
+            "nas_ingest": {
+                "lock": str(tmp_path / "rag-nas-ingest.lock"),
+                "registry_url": "http://registry.example.invalid:8101",
+            },
+        },
+        "auth": {"mode": "shared-secret"},
+        "sources": {"example-source": {"connector": "filesystem", "projects": False, "owner_binding": "example owner text"}},
+    }
+    config_path = tmp_path / "ragnart.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    return config_path
+
+
+def _install_spy(setup_tool, monkeypatch, spy):
+    urls_seen = []
+
+    def fake_get_client(url):
+        urls_seen.append(url)
+        return spy
+
+    monkeypatch.setattr(setup_tool, "get_client", fake_get_client)
+    return urls_seen
+
+
+def test_main_refuses_a_wrong_registry_before_any_qdrant_call(setup_tool, monkeypatch, tmp_path, capsys):
+    # The databases are stamped "home". A config naming "other" is refused before Qdrant is even reached:
+    # no client is built and no collection or alias is read or written.
+    (tmp_path / "sqlite").mkdir()
+    setup_tool.stamp_identity({"registry": {"name": "home"}, "db_base_path": str(tmp_path)})
+    spy = _SpyQdrant()
+    urls_seen = _install_spy(setup_tool, monkeypatch, spy)
+
+    rc = setup_tool.main(["--config", str(_write_config(tmp_path, "other"))])
+
+    assert rc == 1
+    assert spy.calls == []
+    assert urls_seen == []
+    assert spy.created == [] and spy.alias_ops == [] and spy.aliases == {}
+    err = capsys.readouterr().err
+    assert "belongs to registry 'home'" in err and "'other'" in err
+
+
+def test_main_refuses_a_legacy_registrar_name_with_another_value_before_any_qdrant_call(
+    setup_tool, monkeypatch, tmp_path, capsys
+):
+    # A store still carrying only the legacy key registrar_name, with another value, is refused the same way.
+    import sqlite3
+
+    (tmp_path / "sqlite").mkdir()
+    raw = sqlite3.connect(str(tmp_path / "sqlite" / "store.db"))
+    raw.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    raw.execute("INSERT INTO meta (key, value) VALUES ('registrar_name', 'home')")
+    raw.commit()
+    raw.close()
+    spy = _SpyQdrant()
+    urls_seen = _install_spy(setup_tool, monkeypatch, spy)
+
+    rc = setup_tool.main(["--config", str(_write_config(tmp_path, "other"))])
+
+    assert rc == 1
+    assert spy.calls == [] and urls_seen == []
+    assert "registrar_name" in capsys.readouterr().err
+
+
+def test_precheck_creates_no_database_file_and_passes_a_fresh_root(setup_tool, tmp_path):
+    config = {"registry": {"name": "home"}, "db_base_path": str(tmp_path)}
+
+    setup_tool.check_identity_before_qdrant(config)
+
+    assert not (tmp_path / "sqlite").exists()
+
+
+def test_fresh_data_root_creates_alias_and_identity(setup_tool, monkeypatch, tmp_path, capsys):
+    from ragnart.config import state_db_path, store_db_path
+    from ragnart.state import StateDB
+    from ragnart.store import StoreDB
+
+    spy = _SpyQdrant()
+    urls_seen = _install_spy(setup_tool, monkeypatch, spy)
+
+    rc = setup_tool.main(["--config", str(_write_config(tmp_path, "home"))])
+
+    assert rc == 0
+    assert urls_seen == ["http://qdrant.example.invalid:6333"]
+    assert spy.created == ["documents"]
+    assert spy.aliases == {"home--documents": "documents"}
+    assert "home--documents -> documents: created collection and alias" in capsys.readouterr().out
+    state = StateDB(state_db_path({"db_base_path": str(tmp_path)}), read_only=True)
+    try:
+        state.check_identity_read_only("home")
+    finally:
+        state.close()
+    store = StoreDB(store_db_path({"db_base_path": str(tmp_path)}), read_only=True)
+    try:
+        store.check_identity_read_only("home")
+    finally:
+        store.close()

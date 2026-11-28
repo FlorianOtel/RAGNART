@@ -13,8 +13,20 @@ Behaviour, by what already exists in Qdrant:
   - the physical collection is missing: it is created with the documents schema, then the alias;
   - the physical collection exists: only the alias is created. Its payload indexes are not touched.
 
-It then writes the registry's name into the meta table of the queue database and of the store
-(ragnart/identity.py). A database already carrying another name is refused, and nothing is overwritten.
+Order of steps:
+  1. Identity pre-check, before any Qdrant call: each of the store and the queue database that EXISTS is
+     read with a read-only plain SQL read of its meta table. Nothing is written, migrated or created. A
+     database carrying a registry_name other than the configured one is refused; so is a database that
+     still carries only the legacy key registrar_name with a different value. A database with no name
+     yet passes.
+  2. Alias: created or validated in Qdrant (setup_alias), as described above.
+  3. Stamp: the registry's name is written into the meta table of the queue database and of the store
+     (ragnart/identity.py, check_or_set_identity). A database already carrying another name is refused,
+     and nothing is overwritten.
+  4. Reconcile: the store's source rows are reconciled with the configured catalogue, as below.
+
+Step 1 exists so that a configuration naming the wrong registry is refused before it can create or
+change anything in the production index.
 
 Then it reconciles the store's source rows with the configured catalogue (the `sources` mapping):
   - registers every catalogue source that is not yet in the store, as a kind='registry' row, and
@@ -34,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -184,6 +197,59 @@ def reconcile_sources(config: dict) -> None:
         store.close()
 
 
+def _read_identity_names(path: str) -> tuple[str | None, str | None]:
+    """
+    Return (registry_name, legacy registrar_name) from the meta table of an existing database, read-only.
+
+    Opened through a mode=ro URI: no migration runs, no file is created, nothing is written. A database
+    with no meta table yet returns (None, None). Any other failure to read it is refused.
+    """
+    uri = Path(path).absolute().as_uri() + "?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+    except sqlite3.OperationalError as exc:
+        raise RegistryIdentityError(f"cannot read the registry identity of {path}: {exc}") from exc
+    try:
+        rows = dict(
+            conn.execute(
+                "SELECT key, value FROM meta WHERE key IN ('registry_name', 'registrar_name')"
+            ).fetchall()
+        )
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):
+            return None, None
+        raise RegistryIdentityError(f"cannot read the registry identity of {path}: {exc}") from exc
+    finally:
+        conn.close()
+    return rows.get("registry_name"), rows.get("registrar_name")
+
+
+def check_identity_before_qdrant(config: dict) -> None:
+    """
+    Refuse, before any Qdrant call, a local database that belongs to another registry.
+
+    Checks each of store.db and rag_state.db that exists (a missing file is skipped, never created). A
+    registry_name other than the configured one is refused. A database with no registry_name, but still
+    carrying the legacy key registrar_name with a different value, is refused too. A database with no
+    name yet passes; stamp_identity() stamps it later.
+    """
+    registry_name = config["registry"]["name"]
+    for path in (store_db_path(config), state_db_path(config)):
+        if not Path(path).exists():
+            continue
+        current, legacy = _read_identity_names(path)
+        if current is not None and current != registry_name:
+            raise RegistryIdentityError(
+                f"this database belongs to registry {current!r}, but the configuration names "
+                f"{registry_name!r}: check registry.name and the database path"
+            )
+        if current is None and legacy is not None and legacy != registry_name:
+            raise RegistryIdentityError(
+                f"this database still carries the legacy identity key 'registrar_name' ({legacy!r}), but the "
+                f"configuration names {registry_name!r}: check registry.name and the database path"
+            )
+
+
 def stamp_identity(config: dict) -> None:
     """
     Write the registry's name into the meta table of both local databases, the queue and the store.
@@ -207,7 +273,7 @@ def stamp_identity(config: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Read the configuration, set up the alias on the configured Qdrant, stamp the identity, and return the exit code."""
+    """Read the configuration, pre-check the identity, set up the alias on the configured Qdrant, stamp the identity, and return the exit code."""
     parser = argparse.ArgumentParser(description="Create the registry's Qdrant alias and store its identity (one-time setup).")
     parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args(argv)
@@ -217,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(args.config)
         alias = alias_name(config["registry"]["name"])
         physical = config["rag"]["qdrant_collection"]
+        check_identity_before_qdrant(config)
         client = get_client(config["rag"]["qdrant_url"])
         outcome = setup_alias(client, alias, physical)
         stamp_identity(config)
