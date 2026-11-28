@@ -5,8 +5,8 @@ No live Qdrant, Ollama or NAS database is used:
   - get_client() and ensure_collection() are replaced, as in test_service_health.py.
   - search_rag() is replaced by a recorder, so each test can see the Qdrant filter
     and the other arguments the handler passed.
-  - The registry is a real RegistryDB in tmp_path (service_registry_db fixture in
-    tests/conftest.py), seeded through the public RegistryDB methods. The queue
+  - The store is a real StoreDB in tmp_path (service_store_db fixture in
+    tests/conftest.py), seeded through the public StoreDB methods. The queue
     database is opened too, because the lifespan opens it (service_state_db fixture).
 """
 
@@ -27,9 +27,9 @@ OTHER_PATH = "/mnt/nfs/Florian/Gin-AI/projects/Other"
 
 
 @pytest.fixture(autouse=True)
-def _dbs(service_state_db, service_registry_db):
-    """Every test here starts the service, whose lifespan opens the queue and the registry; use tmp ones."""
-    return service_registry_db
+def _dbs(service_state_db, service_store_db):
+    """Every test here starts the service, whose lifespan opens the queue and the store; use tmp ones."""
+    return service_store_db
 
 
 @pytest.fixture
@@ -50,12 +50,12 @@ def served(monkeypatch):
 
 
 @pytest.fixture
-def seeded(service_registry_db):
+def seeded(service_store_db):
     """Two ragnart projects owned by florian, both homed in nas; RAGNART carries the tag kind=code."""
-    service_registry_db.upsert_project("proj-ragnart", RAGNART_PATH, "RAGNART", "florian", SOURCE_ID_NAS)
-    service_registry_db.replace_project_tags("proj-ragnart", {"kind": "code"})
-    service_registry_db.upsert_project("proj-other", OTHER_PATH, "Other", "florian", SOURCE_ID_NAS)
-    return service_registry_db
+    service_store_db.upsert_project("proj-ragnart", RAGNART_PATH, "RAGNART", "florian", SOURCE_ID_NAS)
+    service_store_db.replace_project_tags("proj-ragnart", {"kind": "code"})
+    service_store_db.upsert_project("proj-other", OTHER_PATH, "Other", "florian", SOURCE_ID_NAS)
+    return service_store_db
 
 
 def _filter_project_ids(call: dict) -> list[str] | None:
@@ -164,9 +164,9 @@ def test_search_passes_the_caller_principal_not_the_user_parameter(seeded, serve
     principals: list = []
     real_resolve_scope = service.resolve_scope
 
-    def recording_resolve_scope(scope_terms, registry_db, catalogue, principal=None):
+    def recording_resolve_scope(scope_terms, store_db, catalogue, principal=None):
         principals.append(principal)
-        return real_resolve_scope(scope_terms, registry_db, catalogue, principal)
+        return real_resolve_scope(scope_terms, store_db, catalogue, principal)
 
     monkeypatch.setattr(service, "resolve_scope", recording_resolve_scope)
     with authed_client(service.app) as client:
@@ -225,26 +225,26 @@ def test_subtree_scope_selects_projects_below_path(seeded, served):
     assert _filter_project_ids(served.calls[0]) == ["proj-other", "proj-ragnart"]
 
 
-def test_search_returns_503_when_registry_could_not_be_opened(seeded, served, monkeypatch):
-    # A missing registry must not guess a scope. Every scope needs it, `all` included,
+def test_search_returns_503_when_store_could_not_be_opened(seeded, served, monkeypatch):
+    # A missing store must not guess a scope. Every scope needs it, `all` included,
     # because the echo of `all` lists every project.
     def unavailable(config, registrar_name):
-        raise FatalError("cannot open registry read-only")
+        raise FatalError("cannot open store read-only")
 
-    monkeypatch.setattr(service, "open_registry_read_only", unavailable)
+    monkeypatch.setattr(service, "open_store_read_only", unavailable)
     with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Registry unavailable"}
+    assert response.json() == {"detail": "Store unavailable"}
     assert served.calls == []
 
 
-def test_path_scope_also_returns_503_when_registry_is_missing(seeded, served, monkeypatch):
+def test_path_scope_also_returns_503_when_store_is_missing(seeded, served, monkeypatch):
     def unavailable(config, registrar_name):
-        raise FatalError("cannot open registry read-only")
+        raise FatalError("cannot open store read-only")
 
-    monkeypatch.setattr(service, "open_registry_read_only", unavailable)
+    monkeypatch.setattr(service, "open_store_read_only", unavailable)
     with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": _nas(RAGNART_PATH)})
 

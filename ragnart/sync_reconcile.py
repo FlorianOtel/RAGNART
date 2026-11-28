@@ -20,7 +20,7 @@ Reconcile rules, applied to each source in this order:
       A pending, processing or ignored row is not an orphan: it has a local row.
       Note: after a move, the registrar may still list the old key until its change_key is applied. The
       delete then sits behind the change_key in the intake queue (the per-key order of
-      ragnart/registry.py next_intake), so it finds nothing left to delete.
+      ragnart/store.py next_intake), so it finds nothing left to delete.
 
   (b) MISSING. A completed local row whose item is still present (the scan saw it) and that the registrar does
       not list is set pending again, so the submit path sends it. Exception: a completed row with

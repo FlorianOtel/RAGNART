@@ -146,7 +146,7 @@ repository. Each instance keeps its own in its private repository (`RAGNART-<rol
 | --- | --- |
 | **v0.1 — Spin-off** (done) | Standalone repo, search service and ingestion timer |
 | **v0.2 — Nested** (done) | Project tree, data model and access model in the state DB and Qdrant payload (payload-only backfill, no re-embedding); scoped search |
-| **v0.3 — Sources** | Multi-point ingestion: connectors and sources, an index at the registrar, fed by ingestion hosts through an ingestion API, a registry of sources and projects, source-qualified search scope |
+| **v0.3 — Sources** | Multi-point ingestion: connectors and sources, an index at the registrar, fed by ingestion hosts through an ingestion API, a store of sources and projects, source-qualified search scope |
 | **v0.4 — Project mode** | In three parts. **v0.4a**, the notebook loop: `ragnart init`, `add` and `commit`, the `name:` scope term, the relevance verdict in the search response, `/ragnart ask`. **v0.4b**, registrars: a second, fully local registrar from the same code base, client authentication, notebooks across registrars, OCR and images. **v0.4c**, the rest: sessions in a notebook by reference, the session-start hook and the status line, capture into the Transient cache, collateral, `drop`, `rm`, `mv` and `repair`, references between ragnart projects |
 | **v0.5 — Kotaemon** | Browser notebook UI via a [Kotaemon](https://github.com/Cinnamon/kotaemon) index plugin: project picker as scope, cited answers, uploads as resources |
 | **v0.6 — Tenancy & auth** | Authentication (per-client tokens, optional OAuth with group claims), enforced grants, grant management |
@@ -170,7 +170,7 @@ RAGNART:
 
 - **[ragnar](https://ragnar.tidyverse.org/)**, an R package from the
   tidyverse team for building RAG workflows in R (Markdown conversion,
-  chunking, DuckDB store, vector + BM25 retrieval), designed to work with
+  chunking, DuckDB database, vector + BM25 retrieval), designed to work with
   `ellmer`. On [CRAN](https://cran.r-project.org/package=ragnar).
 - **[Ragna](https://github.com/Quansight/ragna)**, an open-source RAG
   orchestration framework in Python from Quansight, with a Python API, a

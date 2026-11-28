@@ -279,7 +279,7 @@ def test_registered_marker_over_indexed_global_items_is_still_taken(tmp_path) ->
 
 
 # ----------------------------------------------------------------------------
-# Registered projects (the registry, passed in by the caller)
+# Registered projects (the store, passed in by the caller)
 # ----------------------------------------------------------------------------
 
 

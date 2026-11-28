@@ -2,7 +2,7 @@
 Registrar intake worker (v0.3 session B1): applies the requests that endpoint sources sent to the ingestion API.
 
 The ingestion API (ragnart/ingest_api.py) only records a request: one row in the intake table of the
-registry, with status 'received', and for bytes a spool file. This worker does the work later.
+store, with status 'received', and for bytes a spool file. This worker does the work later.
 
 Run:
     python -m ragnart.intake_worker
@@ -21,14 +21,14 @@ Per request, oldest first, one at a time:
     change_metadata  set the owner or project_id on the points of (source_id, key) ->  completed
 
 A pool of DEFAULT_WORKERS workers drains the queue (drain_intake). Each worker claims a request with
-RegistryDB.next_intake(), which never hands out a request while an earlier request of the same item
+StoreDB.next_intake(), which never hands out a request while an earlier request of the same item
 (same source, same key or new_key) is still received or processing. So requests for one item run
 strictly in order, and requests for different items run in parallel.
 
-The workers are asyncio tasks on ONE event-loop thread, not threads. Every registry call (claim,
+The workers are asyncio tasks on ONE event-loop thread, not threads. Every store call (claim,
 status update, source lookup) therefore runs on that thread, and the single SQLite connection of
-RegistryDB is never shared across threads. Only the parse and hash steps run in worker threads
-(asyncio.to_thread), and they never touch the registry. No lock is needed between the workers.
+StoreDB is never shared across threads. Only the parse and hash steps run in worker threads
+(asyncio.to_thread), and they never touch the store. No lock is needed between the workers.
 
 A request that raises is recorded as failed with its error, and the worker moves on to the next one.
 A request is never run twice by this worker: each one is claimed (status 'processing') before it runs.
@@ -45,13 +45,13 @@ from pathlib import Path
 from qdrant_client import QdrantClient
 from qdrant_client.models import FilterSelector
 
-from ragnart.cli import open_registry
+from ragnart.cli import open_store
 from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.config import load_config
 from ragnart.ingest import ingest_content, item_filter
 from ragnart.lock import acquire_or_exit, lock_path_from_config
 from ragnart.schema import check_pipeline_model
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 from ragnart.schema import (
     FIELD_FILE_NAME,
     FIELD_OWNER,
@@ -203,7 +203,7 @@ def _outcome_text(fields: dict) -> str:
 
 
 async def _process_row(
-    row: dict, registry: RegistryDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+    row: dict, store: StoreDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
 ) -> str:
     """
     Apply one claimed request and record its outcome. Returns the outcome text for the log.
@@ -213,9 +213,9 @@ async def _process_row(
     intake row is then the only record the registrar needs.
     """
     request_id = row["id"]
-    source = registry.source_by_id(row["source_id"])
+    source = store.source_by_id(row["source_id"])
     if source is None:
-        registry.update_intake(request_id, status="failed", error="unknown source")
+        store.update_intake(request_id, status="failed", error="unknown source")
         logger.error("intake request=%s source=%s unknown: failed", request_id, row["source_id"])
         return "failed: unknown source"
 
@@ -234,14 +234,14 @@ async def _process_row(
     except Exception as exc:
         # The request failed. Its error is recorded and the loop carries on with the next request.
         error_text = str(exc)[:MAX_ERROR_CHARS]
-        registry.update_intake(request_id, status="failed", error=error_text)
+        store.update_intake(request_id, status="failed", error=error_text)
         logger.error(
             "intake request=%s source=%s kind=%s key=%s failed: %s",
             request_id, source["id"], kind, row["key"], error_text,
         )
         return f"failed: {error_text}"
 
-    registry.update_intake(request_id, **fields)
+    store.update_intake(request_id, **fields)
 
     # Only a terminal success or refusal removes the spool file. A failed upload keeps it for diagnosis.
     if row["spool_path"] is not None and fields["status"] in ("completed", "ignored"):
@@ -256,7 +256,7 @@ async def _process_row(
 
 
 async def _drain_worker(
-    registry: RegistryDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+    store: StoreDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
 ) -> int:
     """
     One worker of the pool: claim and apply requests until next_intake() finds none. Returns its count.
@@ -267,14 +267,14 @@ async def _drain_worker(
     never held back. So if that last claim finds nothing, nothing is waiting. No worker needs to poll.
     """
     processed = 0
-    while (row := registry.next_intake()) is not None:
-        await _process_row(row, registry, rag_cfg, qdrant_client, collection_name)
+    while (row := store.next_intake()) is not None:
+        await _process_row(row, store, rag_cfg, qdrant_client, collection_name)
         processed += 1
     return processed
 
 
 async def drain_intake(
-    registry: RegistryDB,
+    store: StoreDB,
     rag_cfg: dict,
     qdrant_client: QdrantClient,
     collection_name: str,
@@ -283,11 +283,11 @@ async def drain_intake(
     """
     Process every waiting request with a pool of `workers` workers. Returns how many were processed.
 
-    The workers are asyncio tasks in one TaskGroup. If one of them raises (a registry error, say), the
+    The workers are asyncio tasks in one TaskGroup. If one of them raises (a store error, say), the
     group cancels the others, and the error propagates. A request a cancelled worker had claimed stays
     'processing' until the next run resets it (main() does, under the lock).
 
-    The lock is taken by main(), not here, so this function can be run on a registry and a client
+    The lock is taken by main(), not here, so this function can be run on a store and a client
     that a test supplies. Requests are claimed one at a time by next_intake(), so a request is
     recorded before it runs.
     """
@@ -295,7 +295,7 @@ async def drain_intake(
         raise ValueError(f"the worker pool needs at least one worker, not {workers}")
     async with asyncio.TaskGroup() as group:
         tasks = [
-            group.create_task(_drain_worker(registry, rag_cfg, qdrant_client, collection_name))
+            group.create_task(_drain_worker(store, rag_cfg, qdrant_client, collection_name))
             for _ in range(workers)
         ]
     return sum(task.result() for task in tasks)
@@ -319,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     """
     Take the ingestion lock, then apply the waiting intake requests. Returns the process exit status.
 
-    The lock is taken before the registry or Qdrant is opened, so a refused run touches nothing. On
+    The lock is taken before the store or Qdrant is opened, so a refused run touches nothing. On
     contention acquire_or_exit exits the process with EXIT_LOCK_HELD (75) and names the holder.
     """
     args = _parse_args(argv)
@@ -334,14 +334,14 @@ def main(argv: list[str] | None = None) -> int:
     registrar_name = config["registrar"]["name"]
     # The alias every write goes through: <registrar>--documents, pointing at rag.qdrant_collection.
     collection_name = alias_name(registrar_name)
-    registry = open_registry(config)
+    store = open_store(config)
     try:
-        # Refuse a registry that belongs to another registrar; the first writer stores this name.
-        registry.check_or_set_identity(registrar_name)
+        # Refuse a store that belongs to another registrar; the first writer stores this name.
+        store.check_or_set_identity(registrar_name)
 
         # Crash recovery. A run that died mid-request left its row 'processing', and no later run would
         # claim it again. The lock is held, so no other worker is running and every such row is an orphan.
-        reset_count = registry.reset_processing_intake()
+        reset_count = store.reset_processing_intake()
         if reset_count > 0:
             logger.warning("intake: %d request(s) left processing by an interrupted run set back to received",
                            reset_count)
@@ -350,10 +350,10 @@ def main(argv: list[str] | None = None) -> int:
         # Refuse a reachable Qdrant that lacks this registrar's alias. Nothing creates it here.
         check_alias(qdrant_client, collection_name, rag_cfg["qdrant_collection"])
         processed = asyncio.run(
-            drain_intake(registry, rag_cfg, qdrant_client, collection_name, workers=args.workers)
+            drain_intake(store, rag_cfg, qdrant_client, collection_name, workers=args.workers)
         )
     finally:
-        registry.close()
+        store.close()
 
     logger.info("intake queue empty: %d request(s) processed", processed)
     return 0

@@ -68,7 +68,7 @@ def env(tmp_path, ragnart_config):
 def _seed_queue(db_path, rows: dict[str, str]) -> None:
     """Create the queue database with one row per (file_path -> status) entry, stamped with the test registrar."""
     db = StateDB(str(db_path))
-    # A writer stores the registrar identity on first use; the read-only commands refuse a store without it.
+    # A writer stores the registrar identity on first use; the read-only commands refuse a queue database without it.
     db.check_or_set_identity(TEST_REGISTRAR_NAME)
     for file_path, status in rows.items():
         db.discover_or_update(file_path, "florian", 1.0)
@@ -734,7 +734,7 @@ def test_status_missing_database_is_fatal(env, capsys, fake_qdrant):
 
 
 def test_status_refuses_a_queue_database_of_another_registrar(env, capsys, fake_qdrant):
-    # `ragnart status` must not print another registrar's queue counts: the store is refused, with nothing printed.
+    # `ragnart status` must not print another registrar's queue counts: the queue database is refused, with nothing printed.
     env.db_path.parent.mkdir(parents=True, exist_ok=True)
     other = StateDB(str(env.db_path))
     other.check_or_set_identity("some-other-registrar")
@@ -748,7 +748,7 @@ def test_status_refuses_a_queue_database_of_another_registrar(env, capsys, fake_
 
 
 def test_status_refuses_a_queue_database_with_no_identity_yet(env, capsys, fake_qdrant):
-    # A read-only reader cannot verify a store that has no name stored yet: it is refused, not read.
+    # A read-only reader cannot verify a queue database that has no name stored yet: it is refused, not read.
     env.db_path.parent.mkdir(parents=True, exist_ok=True)
     StateDB(str(env.db_path)).close()
 

@@ -2,8 +2,8 @@
 Tests for ragnart/ingest_api.py: the auth gate, the writes (intake rows and spool files), the
 key and connector rules, the status and items reads, info, and the refused project publish.
 
-Everything runs against tmp files and a mocked Qdrant client. The registry is a real
-RegistryDB in tmp_path; the configuration is a tmp file that RAGNART_CONFIG names (see tests/conftest.py).
+Everything runs against tmp files and a mocked Qdrant client. The store is a real
+StoreDB in tmp_path; the configuration is a tmp file that RAGNART_CONFIG names (see tests/conftest.py).
 No live database, no Qdrant server and no service is touched.
 """
 
@@ -23,11 +23,11 @@ from qdrant_client.models import FieldCondition
 
 import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
-from ragnart.config import load_config, registry_db_path
-from ragnart.registry import RegistryDB
+from ragnart.config import load_config, store_db_path
+from ragnart.store import StoreDB
 from ragnart.schema import SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
-# Secrets used by the seeded sources. The registry stores only their hashes.
+# Secrets used by the seeded sources. The store stores only their hashes.
 MBP_SECRET = "mbp-secret-for-tests"
 CLAUDE_SECRET = "claude-secret-for-tests"
 REGISTRAR_SECRET = "registrar-secret-for-tests"
@@ -40,7 +40,7 @@ WRONG = "not-a-secret-the-registrar-knows"
 CONFIGURED_OWNER = "florian"
 SHARED_OWNER = "la-familia"
 
-# A project that exists in the seeded registry.
+# A project that exists in the seeded store.
 PROJECT_ID = "proj-1"
 
 # A text-like size cap small enough to exceed in a test.
@@ -81,23 +81,23 @@ def config(ragnart_config) -> dict:
 @pytest.fixture
 def seeded(config):
     """
-    A registry with the sources and the project the tests submit against.
+    A store with the sources and the project the tests submit against.
 
     MBP is a filesystem source with a fixed owner, claude-MBP a claude_code source with a fixed owner.
     'legacy-src' is a registrar-kind source that holds a secret hash: the kind no longer decides who may submit,
     so it authenticates like any other source that holds a secret.
     nas (filesystem, no fixed owner) and opencode-k11 (opencode, no fixed owner) are the seeded registrar
     sources, given a secret hash the way a rotation would give it one.
-    proj-1 is a project in the registry, so an upsert may attach to it.
+    proj-1 is a project in the store, so an upsert may attach to it.
     """
-    registry = RegistryDB(registry_db_path(config))
-    registry.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
-    registry.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
-    registry.register_source("legacy-src", "filesystem", "registrar", None, _sha256(REGISTRAR_SECRET))
-    registry.set_secret_hash(SOURCE_ID_NAS, _sha256(NAS_SECRET))
-    registry.set_secret_hash(SOURCE_ID_OPENCODE_K11, _sha256(OPENCODE_SECRET))
-    registry.upsert_project(PROJECT_ID, "/mnt/nfs/Florian/proj", "My Project", "florian", SOURCE_ID_NAS)
-    registry.close()
+    store = StoreDB(store_db_path(config))
+    store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
+    store.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
+    store.register_source("legacy-src", "filesystem", "registrar", None, _sha256(REGISTRAR_SECRET))
+    store.set_secret_hash(SOURCE_ID_NAS, _sha256(NAS_SECRET))
+    store.set_secret_hash(SOURCE_ID_OPENCODE_K11, _sha256(OPENCODE_SECRET))
+    store.upsert_project(PROJECT_ID, "/mnt/nfs/Florian/proj", "My Project", "florian", SOURCE_ID_NAS)
+    store.close()
     return config
 
 
@@ -111,14 +111,14 @@ def qdrant(monkeypatch) -> MagicMock:
 
 @pytest.fixture
 def api(seeded, qdrant):
-    """A TestClient whose lifespan has run: the registry is open and the spool directory exists."""
+    """A TestClient whose lifespan has run: the store is open and the spool directory exists."""
     with TestClient(ingest_api.app) as client:
         yield client
 
 
-def _registry(config) -> RegistryDB:
-    """Open the same registry file read-only, to inspect what a request wrote."""
-    return RegistryDB(registry_db_path(config), read_only=True)
+def _store(config) -> StoreDB:
+    """Open the same store file read-only, to inspect what a request wrote."""
+    return StoreDB(store_db_path(config), read_only=True)
 
 
 def _spool_dir(config) -> Path:
@@ -133,11 +133,11 @@ def _spool_files(config) -> list:
 
 def _change_metadata_rows(config, source_id: str) -> list[dict]:
     """The change_metadata intake rows of one source. A refused request leaves none."""
-    registry = _registry(config)
+    store = _store(config)
     try:
-        return [row for row in registry.intake_for_source(source_id) if row["kind"] == "change_metadata"]
+        return [row for row in store.intake_for_source(source_id) if row["kind"] == "change_metadata"]
     finally:
-        registry.close()
+        store.close()
 
 
 # ---------------------------------------------------------------------------
@@ -161,11 +161,11 @@ def test_bytes_upsert_is_accepted_and_spooled(api, config):
     spool_file = _spool_dir(config) / request_id
     assert spool_file.read_bytes() == b"hello world"
 
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(request_id)
+        row = store.intake_by_id(request_id)
     finally:
-        registry.close()
+        store.close()
     assert row["status"] == "received"
     assert row["kind"] == "upsert"
     assert row["source_id"] == "MBP"
@@ -183,11 +183,11 @@ def test_bytes_upsert_metadata_is_stored_when_allowed(api, config):
         data={"key": "/Users/fotel/MBP/a.md", "file_type": "md", "metadata": json.dumps({"project": "p"})},
     )
 
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["metadata"] == {"project": "p"}
 
 
@@ -204,11 +204,11 @@ def test_text_upsert_is_stored_inline_with_metadata(api, config):
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["source_id"] == "claude-MBP"
     assert row["kind"] == "upsert"
     assert row["text"] == "the session text"
@@ -233,11 +233,11 @@ def test_delete_change_key_and_change_metadata_return_202(api, config):
     )
 
     assert [delete.status_code, rename.status_code, owner.status_code] == [202, 202, 202]
-    registry = _registry(config)
+    store = _store(config)
     try:
-        kinds = [registry.intake_by_id(r.json()["request_id"])["kind"] for r in (delete, rename, owner)]
+        kinds = [store.intake_by_id(r.json()["request_id"])["kind"] for r in (delete, rename, owner)]
     finally:
-        registry.close()
+        store.close()
     assert kinds == ["delete", "change_key", "change_metadata"]
 
 
@@ -280,11 +280,11 @@ def test_body_cannot_name_a_source(api, config):
         headers=_auth(MBP_SECRET),
         json={"key": "/Users/fotel/MBP/a.md", "source_id": "claude-MBP"},
     )
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["source_id"] == "MBP"
 
 
@@ -328,11 +328,11 @@ def test_file_type_is_canonicalised_and_stored(api, config, file_type, stored):
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["file_type"] == stored
 
 
@@ -360,11 +360,11 @@ def test_bytes_upsert_stores_modified_at_in_utc(api, config):
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["modified_at"] == "2023-11-14T22:13:20+00:00"
 
 
@@ -377,11 +377,11 @@ def test_text_upsert_stores_modified_at(api, config):
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["modified_at"] == "2023-11-14T22:13:20+00:00"
 
 
@@ -416,11 +416,11 @@ def test_change_key_from_claude_source_is_422_and_records_nothing(api, config):
 
     assert response.status_code == 422
     assert "never move" in response.json()["detail"]
-    registry = _registry(config)
+    store = _store(config)
     try:
-        count = registry._conn.execute("SELECT COUNT(*) FROM intake").fetchone()[0]
+        count = store._conn.execute("SELECT COUNT(*) FROM intake").fetchone()[0]
     finally:
-        registry.close()
+        store.close()
     assert count == 0
 
 
@@ -633,17 +633,17 @@ def test_project_publish_is_refused_and_logged(api, caplog):
 
 
 # ---------------------------------------------------------------------------
-# Projects (session B2): publish and remove write the registry synchronously
+# Projects (session B2): publish and remove write the store synchronously
 # ---------------------------------------------------------------------------
 
 def _seed_project(config, project_id: str, home: str | None, owner: str | None = CONFIGURED_OWNER) -> None:
-    """Write one project row into the tmp registry, homed on `home`, with one tag."""
-    registry = RegistryDB(registry_db_path(config))
+    """Write one project row into the tmp store, homed on `home`, with one tag."""
+    store = StoreDB(store_db_path(config))
     try:
-        registry.upsert_project(project_id, f"/mnt/nfs/Florian/{project_id}", project_id, owner, home)
-        registry.replace_project_tags(project_id, {"kind": "seed"})
+        store.upsert_project(project_id, f"/mnt/nfs/Florian/{project_id}", project_id, owner, home)
+        store.replace_project_tags(project_id, {"kind": "seed"})
     finally:
-        registry.close()
+        store.close()
 
 
 def _publish_body(**overrides) -> dict:
@@ -665,9 +665,9 @@ def test_nas_publish_writes_the_project_row_and_its_tags(api, config):
 
     assert response.status_code == 200
     assert response.json() == {"published": True, "id": "marker-proj"}
-    registry = _registry(config)
+    store = _store(config)
     try:
-        project = next(p for p in registry.list_projects() if p["id"] == "marker-proj")
+        project = next(p for p in store.list_projects() if p["id"] == "marker-proj")
         assert project == {
             "id": "marker-proj",
             "path": "/mnt/nfs/Florian/marker-proj",
@@ -675,9 +675,9 @@ def test_nas_publish_writes_the_project_row_and_its_tags(api, config):
             "owner": CONFIGURED_OWNER,
             "home_source_id": SOURCE_ID_NAS,
         }
-        assert registry.project_tags("marker-proj") == {"kind": "repo", "area": "home"}
+        assert store.project_tags("marker-proj") == {"kind": "repo", "area": "home"}
     finally:
-        registry.close()
+        store.close()
 
 
 def test_nas_republish_updates_the_row_and_replaces_the_tags(api, config):
@@ -690,13 +690,13 @@ def test_nas_republish_updates_the_row_and_replaces_the_tags(api, config):
     )
 
     assert response.status_code == 200
-    registry = _registry(config)
+    store = _store(config)
     try:
-        project = next(p for p in registry.list_projects() if p["id"] == "marker-proj")
+        project = next(p for p in store.list_projects() if p["id"] == "marker-proj")
         assert project["name"] == "Renamed"
-        assert registry.project_tags("marker-proj") == {"kind": "docs"}
+        assert store.project_tags("marker-proj") == {"kind": "docs"}
     finally:
-        registry.close()
+        store.close()
 
 
 def test_nas_publish_without_an_owner_is_refused_with_422(api, config):
@@ -704,11 +704,11 @@ def test_nas_publish_without_an_owner_is_refused_with_422(api, config):
     response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body(owner=None))
 
     assert response.status_code == 422
-    registry = _registry(config)
+    store = _store(config)
     try:
-        assert all(p["id"] != "marker-proj" for p in registry.list_projects())
+        assert all(p["id"] != "marker-proj" for p in store.list_projects())
     finally:
-        registry.close()
+        store.close()
 
 
 def test_nas_publish_with_an_unconfigured_owner_is_refused_with_422(api, config):
@@ -724,11 +724,11 @@ def test_publish_of_the_reserved_global_id_is_refused_with_422(api, config):
     response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body(id="global"))
 
     assert response.status_code == 422
-    registry = _registry(config)
+    store = _store(config)
     try:
-        assert registry.project_tags("global") == {}
+        assert store.project_tags("global") == {}
     finally:
-        registry.close()
+        store.close()
 
 
 def test_publish_with_a_non_string_tag_is_refused_with_422(api):
@@ -754,14 +754,14 @@ def test_publish_of_a_project_homed_on_another_source_is_refused_with_409(api, c
     body = response.json()
     assert body["refused"] is True
     assert body["reason"] == "project mbp-proj (mbp-proj) is homed on MBP; a project has one home (D21)"
-    registry = _registry(config)
+    store = _store(config)
     try:
-        project = next(p for p in registry.list_projects() if p["id"] == "mbp-proj")
+        project = next(p for p in store.list_projects() if p["id"] == "mbp-proj")
         assert project["name"] == "mbp-proj"
         assert project["home_source_id"] == "MBP"
-        assert registry.project_tags("mbp-proj") == {"kind": "seed"}
+        assert store.project_tags("mbp-proj") == {"kind": "seed"}
     finally:
-        registry.close()
+        store.close()
 
 
 def test_home_comparison_is_case_insensitive(api, config):
@@ -799,21 +799,21 @@ def test_a_new_project_id_from_mbp_gets_the_not_supported_yet_reason(api):
     assert "D21" not in reason
 
 
-def test_a_source_without_project_support_writes_nothing_to_the_registry(api, config):
-    """MBP has no project support built: its publish is refused with 409 and the registry gets no row."""
+def test_a_source_without_project_support_writes_nothing_to_the_store(api, config):
+    """MBP has no project support built: its publish is refused with 409 and the store gets no row."""
     api.post("/v1/projects", headers=_auth(MBP_SECRET), json=_publish_body(id="from-mbp", owner=None))
 
-    registry = _registry(config)
+    store = _store(config)
     try:
-        assert all(p["id"] != "from-mbp" for p in registry.list_projects())
+        assert all(p["id"] != "from-mbp" for p in store.list_projects())
     finally:
-        registry.close()
+        store.close()
 
 
 def test_fixed_owner_supported_source_refuses_an_owner_in_the_publish(api, config):
     """A source with project support and a fixed owner may not name one: the same rule as an upsert (_checked_owner)."""
-    # nas is made to have a fixed owner for this test only: the owner rule reads the registry row.
-    raw = sqlite3.connect(registry_db_path(config))
+    # nas is made to have a fixed owner for this test only: the owner rule reads the store row.
+    raw = sqlite3.connect(store_db_path(config))
     raw.execute("UPDATE sources SET owner = ? WHERE id = ?", (CONFIGURED_OWNER, SOURCE_ID_NAS))
     raw.commit()
     raw.close()
@@ -830,15 +830,15 @@ def test_nas_removes_a_project_it_homes(api, config):
 
     assert response.status_code == 200
     assert response.json() == {"removed": True, "id": PROJECT_ID}
-    registry = _registry(config)
+    store = _store(config)
     try:
-        assert all(p["id"] != PROJECT_ID for p in registry.list_projects())
+        assert all(p["id"] != PROJECT_ID for p in store.list_projects())
     finally:
-        registry.close()
+        store.close()
 
 
 def test_remove_of_an_unknown_project_is_404(api):
-    """A project the registry does not hold answers 404."""
+    """A project the store does not hold answers 404."""
     response = api.post("/v1/projects/remove", headers=_auth(NAS_SECRET), json={"id": "no-such-project"})
 
     assert response.status_code == 404
@@ -852,11 +852,11 @@ def test_remove_of_a_project_homed_elsewhere_is_409_and_keeps_it(api, config):
 
     assert response.status_code == 409
     assert response.json()["refused"] is True
-    registry = _registry(config)
+    store = _store(config)
     try:
-        assert any(p["id"] == "mbp-proj" for p in registry.list_projects())
+        assert any(p["id"] == "mbp-proj" for p in store.list_projects())
     finally:
-        registry.close()
+        store.close()
 
 
 def test_remove_from_a_source_without_project_support_is_409(api, config):
@@ -864,11 +864,11 @@ def test_remove_from_a_source_without_project_support_is_409(api, config):
     response = api.post("/v1/projects/remove", headers=_auth(MBP_SECRET), json={"id": PROJECT_ID})
 
     assert response.status_code == 409
-    registry = _registry(config)
+    store = _store(config)
     try:
-        assert any(p["id"] == PROJECT_ID for p in registry.list_projects())
+        assert any(p["id"] == PROJECT_ID for p in store.list_projects())
     finally:
-        registry.close()
+        store.close()
 
 
 def test_remove_of_the_global_project_is_409(api, config):
@@ -876,11 +876,11 @@ def test_remove_of_the_global_project_is_409(api, config):
     response = api.post("/v1/projects/remove", headers=_auth(NAS_SECRET), json={"id": "global"})
 
     assert response.status_code == 409
-    registry = _registry(config)
+    store = _store(config)
     try:
-        assert any(p["id"] == "global" for p in registry.list_projects())
+        assert any(p["id"] == "global" for p in store.list_projects())
     finally:
-        registry.close()
+        store.close()
 
 
 def test_project_routes_refuse_a_wrong_secret(api):
@@ -921,11 +921,11 @@ def test_opencode_text_upsert_is_accepted_under_the_opencode_namespace(api, conf
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["source_id"] == SOURCE_ID_OPENCODE_K11
     assert row["kind"] == "upsert"
     assert row["key"] == "opencode://ses_abc"
@@ -975,11 +975,11 @@ def test_opencode_session_cannot_change_key(api, config):
 
     assert response.status_code == 422
     assert "never move" in response.json()["detail"]
-    registry = _registry(config)
+    store = _store(config)
     try:
-        count = registry._conn.execute("SELECT COUNT(*) FROM intake").fetchone()[0]
+        count = store._conn.execute("SELECT COUNT(*) FROM intake").fetchone()[0]
     finally:
-        registry.close()
+        store.close()
     assert count == 0
 
 
@@ -997,11 +997,11 @@ def test_no_fixed_owner_source_stores_the_configured_owner_it_names(api, config)
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["owner"] == CONFIGURED_OWNER
     assert row["source_id"] == SOURCE_ID_NAS
 
@@ -1082,11 +1082,11 @@ def test_fixed_owner_source_stores_no_owner_on_the_row(api, config):
         data={"key": "/Users/fotel/MBP/a.md", "file_type": "md"},
     )
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["owner"] is None
 
 
@@ -1104,11 +1104,11 @@ def test_bytes_upsert_stores_tag_and_project_id(api, config):
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert (row["tag"], row["project_id"]) == ("cisco", PROJECT_ID)
     assert row["metadata"] is None
 
@@ -1122,16 +1122,16 @@ def test_text_upsert_stores_tag_and_project_id(api, config):
     )
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert (row["tag"], row["project_id"]) == ("demo", "global")
 
 
 def test_upsert_with_unknown_project_is_422_and_not_spooled(api, config):
-    """A project_id that is not in the registry is refused with 422 before anything is spooled."""
+    """A project_id that is not in the store is refused with 422 before anything is spooled."""
     response = api.post(
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
@@ -1156,7 +1156,7 @@ def test_text_upsert_with_unknown_project_is_422(api):
 # change-metadata: project_id
 # ---------------------------------------------------------------------------
 
-def test_change_metadata_project_id_must_name_a_registry_project(api):
+def test_change_metadata_project_id_must_name_a_store_project(api):
     """project_id is changeable; an existing project and 'global' are accepted, an unknown one is 422."""
     url = "/v1/change-metadata"
     key = "/Users/fotel/MBP/a.md"
@@ -1185,11 +1185,11 @@ def test_change_metadata_project_id_and_owner_together_are_both_accepted(api, co
         json={"key": "/mnt/nfs/Florian/a.md", "metadata": {"project_id": PROJECT_ID, "owner": CONFIGURED_OWNER}},
     )
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     # The stored metadata carries the checked owner and the project id, both as sent.
     assert row["metadata"] == {"project_id": PROJECT_ID, "owner": CONFIGURED_OWNER}
 
@@ -1264,11 +1264,11 @@ def test_managed_key_with_its_own_registered_project_is_accepted_from_nas(api, c
     response = _post_nas_bytes(api, MANAGED_KEY, project_id=PROJECT_ID)
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["key"] == MANAGED_KEY
     assert row["project_id"] == PROJECT_ID
 
@@ -1290,7 +1290,7 @@ def test_managed_key_without_a_project_id_is_422(api, config):
 
 
 def test_managed_key_of_an_unregistered_project_is_422(api, config):
-    """The key names a project the registry does not hold: refused with 422, not stored."""
+    """The key names a project the store does not hold: refused with 422, not stored."""
     response = _post_nas_bytes(api, "ragnart://ghost/resources/Resource-1.md", project_id="ghost")
 
     assert response.status_code == 422
@@ -1298,7 +1298,7 @@ def test_managed_key_of_an_unregistered_project_is_422(api, config):
 
 
 def test_managed_key_of_the_global_project_is_422(api, config):
-    """'global' is a registry row, but a managed file always belongs to a notebook: refused with 422."""
+    """'global' is a store row, but a managed file always belongs to a notebook: refused with 422."""
     response = _post_nas_bytes(api, "ragnart://global/resources/Resource-1.md", project_id="global")
 
     assert response.status_code == 422
@@ -1323,11 +1323,11 @@ def test_label_is_accepted_on_a_managed_key(api, config):
     response = _post_nas_bytes(api, MANAGED_KEY, project_id=PROJECT_ID, metadata={"label": "Resource-1"})
 
     assert response.status_code == 202
-    registry = _registry(config)
+    store = _store(config)
     try:
-        row = registry.intake_by_id(response.json()["request_id"])
+        row = store.intake_by_id(response.json()["request_id"])
     finally:
-        registry.close()
+        store.close()
     assert row["metadata"] == {"label": "Resource-1"}
 
 
@@ -1361,13 +1361,13 @@ def test_items_without_a_project_id_has_only_the_source_condition(api, qdrant):
     assert (condition.key, condition.match.value) == ("source_id", SOURCE_ID_NAS)
 
 
-def _registry_project_ids(config) -> set[str]:
-    """The ids of every registry project row, read through a read-only registry."""
-    registry = _registry(config)
+def _store_project_ids(config) -> set[str]:
+    """The ids of every store project row, read through a read-only store."""
+    store = _store(config)
     try:
-        return {project["id"] for project in registry.list_projects()}
+        return {project["id"] for project in store.list_projects()}
     finally:
-        registry.close()
+        store.close()
 
 
 def test_publish_with_a_colon_in_the_name_is_422(api, config):
@@ -1375,7 +1375,7 @@ def test_publish_with_a_colon_in_the_name_is_422(api, config):
     response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body(name="Q2: Plan"))
 
     assert response.status_code == 422
-    assert _registry_project_ids(config) == {PROJECT_ID, "global"}
+    assert _store_project_ids(config) == {PROJECT_ID, "global"}
 
 
 def test_publish_with_a_slash_in_the_name_is_422(api, config):
@@ -1383,7 +1383,7 @@ def test_publish_with_a_slash_in_the_name_is_422(api, config):
     response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body(name="Q2/Plan"))
 
     assert response.status_code == 422
-    assert _registry_project_ids(config) == {PROJECT_ID, "global"}
+    assert _store_project_ids(config) == {PROJECT_ID, "global"}
 
 
 def test_publish_under_a_name_another_project_holds_is_409_in_any_case(api, config):
@@ -1393,7 +1393,7 @@ def test_publish_under_a_name_another_project_holds_is_409_in_any_case(api, conf
     assert response.status_code == 409
     assert response.json()["refused"] is True
     assert PROJECT_ID in response.json()["reason"]
-    assert "marker-proj" not in _registry_project_ids(config)
+    assert "marker-proj" not in _store_project_ids(config)
 
 
 def test_republishing_a_project_under_its_own_name_is_not_a_clash(api, config):

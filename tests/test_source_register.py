@@ -3,7 +3,7 @@ Tests for utils/rag_source_register.py: the dry-run writes nothing, the apply st
 of a secret that sits in a 0600 file, an existing or case-only-duplicate id is refused with no
 file left behind, and the secret never reaches stdout or stderr.
 
-The registry and ragnart.yaml are tmp files. The ingestion lock is replaced by a recorder, so
+The store and ragnart.yaml are tmp files. The ingestion lock is replaced by a recorder, so
 a test can assert that the lock is taken on --apply and never on the dry-run.
 """
 
@@ -21,8 +21,8 @@ from conftest import write_test_config
 from ragnart.config import load_config
 import yaml
 
-from ragnart.cli import registry_db_path
-from ragnart.registry import RegistryDB
+from ragnart.cli import store_db_path
+from ragnart.store import StoreDB
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -57,8 +57,8 @@ def env(tmp_path, tool, monkeypatch, ragnart_config):
     return {"config": cfg, "lock_calls": lock_calls, "tmp": tmp_path}
 
 
-def _registry(env) -> RegistryDB:
-    return RegistryDB(registry_db_path(env["config"]))
+def _store(env) -> StoreDB:
+    return StoreDB(store_db_path(env["config"]))
 
 
 def _apply_args(env, source_id: str, secret_out: Path, connector: str = "filesystem") -> list[str]:
@@ -75,32 +75,32 @@ def _dry_args(source_id: str, connector: str = "filesystem") -> list[str]:
 # ---------------------------------------------------------------------------
 
 def test_dry_run_writes_nothing_and_takes_no_lock(tool, env, capsys):
-    """The default mode reports what would be registered, and creates no registry, secret or lock."""
+    """The default mode reports what would be registered, and creates no store, secret or lock."""
     rc = tool.main(_dry_args("MBP"))
 
     assert rc == 0
     assert "would register: id=MBP kind=endpoint connector=filesystem owner=florian" in capsys.readouterr().out
-    assert not Path(registry_db_path(env["config"])).exists()
+    assert not Path(store_db_path(env["config"])).exists()
     assert list((env["tmp"] / "secrets").iterdir()) == []
     assert env["lock_calls"] == []
 
 
 def test_dry_run_refuses_an_id_already_registered_in_another_case(tool, env, capsys):
     """A dry-run reports a case-only duplicate as a refusal, and writes nothing."""
-    registry = _registry(env)
-    registry.register_source("mbp", "filesystem", "endpoint", "florian", "0" * 64)
-    registry.close()
+    store = _store(env)
+    store.register_source("mbp", "filesystem", "endpoint", "florian", "0" * 64)
+    store.close()
 
     rc = tool.main(_dry_args("MBP"))
 
     assert rc == 1
     assert "REFUSED" in capsys.readouterr().out
     # Only the 'mbp' row I registered is in that case-insensitive family: the dry-run added nothing.
-    registry = _registry(env)
+    store = _store(env)
     try:
-        family = [s["id"] for s in registry.list_sources() if s["id"].casefold() == "mbp"]
+        family = [s["id"] for s in store.list_sources() if s["id"].casefold() == "mbp"]
     finally:
-        registry.close()
+        store.close()
     assert family == ["mbp"]
 
 
@@ -115,18 +115,18 @@ def test_invalid_or_reserved_id_is_refused_in_dry_run(tool, env, bad_id):
 # ---------------------------------------------------------------------------
 
 def test_apply_stores_the_hash_of_the_file_content(tool, env):
-    """The registry holds sha256 of the file's content, which is the secret, and the lock was taken."""
+    """The store holds sha256 of the file's content, which is the secret, and the lock was taken."""
     secret_file = env["tmp"] / "secrets" / "MBP"
 
     rc = tool.main(_apply_args(env, "MBP", secret_file))
 
     assert rc == 0
     secret = secret_file.read_text(encoding="utf-8")
-    registry = _registry(env)
+    store = _store(env)
     try:
-        row = registry.source_by_id("MBP")
+        row = store.source_by_id("MBP")
     finally:
-        registry.close()
+        store.close()
     assert row["id"] == "MBP"
     assert row["kind"] == "endpoint"
     assert row["connector"] == "filesystem"
@@ -153,11 +153,11 @@ def test_existing_secret_out_is_refused_and_not_overwritten(tool, env):
 
     assert rc == 1
     assert secret_file.read_text(encoding="utf-8") == "old-content"
-    registry = _registry(env)
+    store = _store(env)
     try:
-        assert registry.source_by_id("MBP") is None
+        assert store.source_by_id("MBP") is None
     finally:
-        registry.close()
+        store.close()
 
 
 def test_case_only_duplicate_is_refused_and_leaves_no_file(tool, env):
@@ -175,11 +175,11 @@ def test_case_only_duplicate_is_refused_and_leaves_no_file(tool, env):
     assert rc == 1
     assert sorted(p.name for p in secrets_dir.iterdir()) == ["mbp"]
     assert first.read_text(encoding="utf-8") == first_content
-    registry = _registry(env)
+    store = _store(env)
     try:
-        assert [s["id"] for s in registry.list_sources() if s["id"].casefold() == "mbp"] == ["mbp"]
+        assert [s["id"] for s in store.list_sources() if s["id"].casefold() == "mbp"] == ["mbp"]
     finally:
-        registry.close()
+        store.close()
 
 
 def test_failed_registration_removes_the_secret_file(tool, env, monkeypatch):
@@ -187,7 +187,7 @@ def test_failed_registration_removes_the_secret_file(tool, env, monkeypatch):
     def fail(self, *args, **kwargs):
         raise ValueError("simulated registration failure")
 
-    monkeypatch.setattr(tool.RegistryDB, "register_source", fail)
+    monkeypatch.setattr(tool.StoreDB, "register_source", fail)
     secret_file = env["tmp"] / "secrets" / "MBP"
 
     rc = tool.main(_apply_args(env, "MBP", secret_file))
@@ -235,22 +235,22 @@ def test_stdout_and_stderr_never_contain_the_secret(tool, env, capsys):
 # ---------------------------------------------------------------------------
 
 def _seed_endpoint(env, source_id: str = "MBP", connector: str = "filesystem", owner: str = "florian") -> str:
-    """Register an endpoint source directly in the registry, with a known hash. Returns the hash."""
+    """Register an endpoint source directly in the store, with a known hash. Returns the hash."""
     known_hash = "e" * 64
-    registry = _registry(env)
+    store = _store(env)
     try:
-        registry.register_source(source_id, connector, "endpoint", owner, known_hash)
+        store.register_source(source_id, connector, "endpoint", owner, known_hash)
     finally:
-        registry.close()
+        store.close()
     return known_hash
 
 
 def _stored_hash(env, source_id: str):
-    registry = _registry(env)
+    store = _store(env)
     try:
-        row = registry.source_by_id(source_id)
+        row = store.source_by_id(source_id)
     finally:
-        registry.close()
+        store.close()
     return None if row is None else row["secret_hash"]
 
 
@@ -311,20 +311,20 @@ def test_rotate_writes_the_new_secret_with_mode_0600(tool, env):
 def test_rotate_keeps_the_kind_connector_and_owner_of_a_registrar_source(tool, env, capsys):
     """Rotating works on a registrar source (here the seeded nas row) and changes nothing but its hash."""
     secret_file = env["tmp"] / "secrets" / "nas"
-    registry = _registry(env)
+    store = _store(env)
     try:
-        before = registry.source_by_id("nas")
+        before = store.source_by_id("nas")
     finally:
-        registry.close()
+        store.close()
 
     rc = tool.main(_rotate_args("nas", secret_file))
 
     assert rc == 0
-    registry = _registry(env)
+    store = _store(env)
     try:
-        after = registry.source_by_id("nas")
+        after = store.source_by_id("nas")
     finally:
-        registry.close()
+        store.close()
     assert (after["kind"], after["connector"], after["owner"]) == (before["kind"], before["connector"], before["owner"])
     assert after["secret_hash"] is not None
     assert "rotated: id=nas kind=registrar connector=filesystem owner=None" in capsys.readouterr().out
@@ -338,11 +338,11 @@ def test_rotate_matches_the_id_in_any_letter_case(tool, env):
     assert tool.main(_rotate_args("mbp", secret_file)) == 0
 
     secret = secret_file.read_text(encoding="utf-8")
-    registry = _registry(env)
+    store = _store(env)
     try:
-        row = registry.source_by_id("MBP")
+        row = store.source_by_id("MBP")
     finally:
-        registry.close()
+        store.close()
     assert row["id"] == "MBP"
     assert row["secret_hash"] == hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
@@ -363,7 +363,7 @@ def test_rotate_refuses_an_existing_secret_out_and_keeps_the_hash(tool, env):
 def test_rotate_removes_the_new_file_when_the_hash_is_not_replaced(tool, env, monkeypatch):
     """If the hash cannot be replaced after the file is written, the new file is removed and the refusal is reported."""
     old_hash = _seed_endpoint(env)
-    monkeypatch.setattr(tool.RegistryDB, "set_secret_hash", lambda self, source_id, secret_hash: False)
+    monkeypatch.setattr(tool.StoreDB, "set_secret_hash", lambda self, source_id, secret_hash: False)
     secret_file = env["tmp"] / "secrets" / "MBP"
 
     rc = tool.main(_rotate_args("MBP", secret_file))

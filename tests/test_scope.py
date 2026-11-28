@@ -1,7 +1,7 @@
 """
 Tests for scope resolution (ragnart/scope.py), grammar as in docs/RAGNART-design.md §8.8.
 
-Every test runs on a real RegistryDB in tmp_path with a small fixed set of ragnart
+Every test runs on a real StoreDB in tmp_path with a small fixed set of ragnart
 projects. No mocks, no Qdrant, no NAS. The projects are seeded through the public
 upsert_project / replace_project_tags calls, the same ones the marker sync uses.
 
@@ -18,7 +18,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import TEST_CATALOGUE
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 from ragnart.schema import (
     FIELD_PROJECT_ID,
     FIELD_SOURCE_ID,
@@ -31,9 +31,9 @@ from ragnart.scope import ScopeError
 from ragnart.scope import resolve_scope as _resolve_scope
 
 
-def resolve_scope(scope_terms, registry_db, principal=None):
+def resolve_scope(scope_terms, store_db, principal=None):
     """Resolve with the test catalogue: resolve_scope takes the catalogue to name the sources a path term may use."""
-    return _resolve_scope(scope_terms, registry_db, TEST_CATALOGUE, principal)
+    return _resolve_scope(scope_terms, store_db, TEST_CATALOGUE, principal)
 
 OWNER = "tester"
 ROOT_PATH = "/mnt/nfs/x/proj"
@@ -41,18 +41,18 @@ CHILD_PATH = "/mnt/nfs/x/proj/sub"
 OTHER_PATH = "/mnt/nfs/y/other"
 
 
-def _new_db(tmp_path) -> RegistryDB:
-    """Return a fresh RegistryDB with the three test projects and their tags seeded."""
-    registry_db = RegistryDB(str(tmp_path / "registry.db"))
+def _new_db(tmp_path) -> StoreDB:
+    """Return a fresh StoreDB with the three test projects and their tags seeded."""
+    store_db = StoreDB(str(tmp_path / "store.db"))
     seed = [
         ("p-root", ROOT_PATH, "Root", {"kind": "customer"}),
         ("p-child", CHILD_PATH, "Child", {"kind": "internal"}),
         ("p-other", OTHER_PATH, "Other", {"kind": "customer"}),
     ]
     for project_id, path, name, tags in seed:
-        registry_db.upsert_project(project_id, path, name, OWNER, SOURCE_ID_NAS)
-        registry_db.replace_project_tags(project_id, tags)
-    return registry_db
+        store_db.upsert_project(project_id, path, name, OWNER, SOURCE_ID_NAS)
+        store_db.replace_project_tags(project_id, tags)
+    return store_db
 
 
 def _selected_ids(echo: dict) -> set[str]:
@@ -77,9 +77,9 @@ def _nas(path: str) -> str:
 # all
 
 def test_all_returns_no_filter_and_echoes_every_project_plus_global(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["all"], registry_db)
+    query_filter, echo = resolve_scope(["all"], store_db)
 
     assert query_filter is None
     assert echo["all"] is True
@@ -91,9 +91,9 @@ def test_all_returns_no_filter_and_echoes_every_project_plus_global(tmp_path):
 
 
 def test_all_with_other_terms_still_returns_no_filter(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["all", _nas(ROOT_PATH)], registry_db)
+    query_filter, echo = resolve_scope(["all", _nas(ROOT_PATH)], store_db)
 
     assert query_filter is None
     assert echo["all"] is True
@@ -101,19 +101,19 @@ def test_all_with_other_terms_still_returns_no_filter(tmp_path):
 
 def test_all_still_validates_every_other_term(tmp_path):
     # A bare path next to `all` is still refused: every term is validated.
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="must name its source"):
-        resolve_scope(["all", ROOT_PATH], registry_db)
+        resolve_scope(["all", ROOT_PATH], store_db)
 
 
 # ----------------------------------------------------------------------
 # <source>:<path> exact
 
 def test_exact_path_term_matches_one_project(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([_nas(ROOT_PATH)], registry_db)
+    query_filter, echo = resolve_scope([_nas(ROOT_PATH)], store_db)
 
     assert _filter_ids(query_filter) == ["p-root"]
     assert echo == {
@@ -125,27 +125,27 @@ def test_exact_path_term_matches_one_project(tmp_path):
 
 
 def test_exact_path_term_does_not_match_descendants(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    _, echo = resolve_scope([_nas(ROOT_PATH)], registry_db)
+    _, echo = resolve_scope([_nas(ROOT_PATH)], store_db)
 
     assert "p-child" not in _selected_ids(echo)
 
 
 def test_unknown_path_raises_scope_error(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="no ragnart project at this path"):
-        resolve_scope([_nas("/mnt/nfs/x/not-a-project")], registry_db)
+        resolve_scope([_nas("/mnt/nfs/x/not-a-project")], store_db)
 
 
 # ----------------------------------------------------------------------
 # <source>:<path>/ subtree
 
 def test_trailing_slash_term_matches_project_and_descendants(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([_nas(f"{ROOT_PATH}/")], registry_db)
+    query_filter, echo = resolve_scope([_nas(f"{ROOT_PATH}/")], store_db)
 
     assert sorted(_filter_ids(query_filter)) == ["p-child", "p-root"]
     assert _selected_ids(echo) == {"p-root", "p-child"}
@@ -153,9 +153,9 @@ def test_trailing_slash_term_matches_project_and_descendants(tmp_path):
 
 def test_trailing_slash_term_on_non_project_base_returns_projects_below(tmp_path):
     # /mnt/nfs/x is not itself a ragnart project, but two projects sit below it.
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([_nas("/mnt/nfs/x/")], registry_db)
+    query_filter, echo = resolve_scope([_nas("/mnt/nfs/x/")], store_db)
 
     assert sorted(_filter_ids(query_filter)) == ["p-child", "p-root"]
     assert _selected_ids(echo) == {"p-root", "p-child"}
@@ -163,19 +163,19 @@ def test_trailing_slash_term_on_non_project_base_returns_projects_below(tmp_path
 
 def test_trailing_slash_does_not_match_sibling_with_shared_prefix(tmp_path):
     # /mnt/nfs/x/proj/ must not match a sibling named /mnt/nfs/x/proj-extra.
-    registry_db = _new_db(tmp_path)
-    registry_db.upsert_project("p-sibling", "/mnt/nfs/x/proj-extra", "Sibling", OWNER, SOURCE_ID_NAS)
+    store_db = _new_db(tmp_path)
+    store_db.upsert_project("p-sibling", "/mnt/nfs/x/proj-extra", "Sibling", OWNER, SOURCE_ID_NAS)
 
-    _, echo = resolve_scope([_nas(f"{ROOT_PATH}/")], registry_db)
+    _, echo = resolve_scope([_nas(f"{ROOT_PATH}/")], store_db)
 
     assert "p-sibling" not in _selected_ids(echo)
 
 
 def test_trailing_slash_term_with_no_projects_below_raises(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="no ragnart project at or below"):
-        resolve_scope([_nas("/mnt/nfs/nowhere/")], registry_db)
+        resolve_scope([_nas("/mnt/nfs/nowhere/")], store_db)
 
 
 # ----------------------------------------------------------------------
@@ -183,45 +183,45 @@ def test_trailing_slash_term_with_no_projects_below_raises(tmp_path):
 
 @pytest.mark.parametrize("bare_term", [ROOT_PATH, f"{ROOT_PATH}/", "/mnt/nfs/x/"])
 def test_bare_path_term_is_refused_as_unqualified(tmp_path, bare_term):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="a path term must name its source, e.g. nas:<path>"):
-        resolve_scope([bare_term], registry_db)
+        resolve_scope([bare_term], store_db)
 
 
 def test_unknown_source_is_refused(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="unknown source 'nsa'"):
-        resolve_scope([f"nsa:{ROOT_PATH}"], registry_db)
+        resolve_scope([f"nsa:{ROOT_PATH}"], store_db)
 
 
 @pytest.mark.parametrize("source_id", [SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11])
 def test_source_that_cannot_hold_projects_is_refused(tmp_path, source_id):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match=f"{source_id} has no project support yet"):
-        resolve_scope([f"{source_id}:{ROOT_PATH}"], registry_db)
+        resolve_scope([f"{source_id}:{ROOT_PATH}"], store_db)
 
 
 def test_path_term_only_matches_projects_homed_in_its_source(tmp_path):
     # A project homed in another source is not matched by a nas: term, even at the same path.
-    registry_db = _new_db(tmp_path)
-    registry_db.upsert_project(
+    store_db = _new_db(tmp_path)
+    store_db.upsert_project(
         "p-elsewhere", "/mnt/nfs/x/elsewhere", "Elsewhere", OWNER, SOURCE_ID_OPENCODE_K11,
     )
 
     with pytest.raises(ScopeError, match="no ragnart project at this path"):
-        resolve_scope([_nas("/mnt/nfs/x/elsewhere")], registry_db)
+        resolve_scope([_nas("/mnt/nfs/x/elsewhere")], store_db)
 
 
 # ----------------------------------------------------------------------
-# name (design §8.8): resolved through the registry's project names, never the global row
+# name (design §8.8): resolved through the store's project names, never the global row
 
 def test_name_term_selects_the_project_with_that_name(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["name:Root"], registry_db)
+    query_filter, echo = resolve_scope(["name:Root"], store_db)
 
     assert _filter_ids(query_filter) == ["p-root"]
     assert echo == {
@@ -234,64 +234,64 @@ def test_name_term_selects_the_project_with_that_name(tmp_path):
 
 @pytest.mark.parametrize("term", ["name:root", "name:ROOT", "name:rOoT"])
 def test_name_term_is_case_insensitive(tmp_path, term):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([term], registry_db)
+    query_filter, echo = resolve_scope([term], store_db)
 
     assert _filter_ids(query_filter) == ["p-root"]
     assert _selected_ids(echo) == {"p-root"}
 
 
 def test_name_term_unions_with_other_terms(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([_nas(ROOT_PATH), "name:Other"], registry_db)
+    query_filter, echo = resolve_scope([_nas(ROOT_PATH), "name:Other"], store_db)
 
     assert sorted(_filter_ids(query_filter)) == ["p-other", "p-root"]
     assert _selected_ids(echo) == {"p-root", "p-other"}
 
 
 def test_unknown_name_raises_scope_error(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="no ragnart project has this name"):
-        resolve_scope(["name:Nowhere"], registry_db)
+        resolve_scope(["name:Nowhere"], store_db)
 
 
 @pytest.mark.parametrize("term", ["name:Global", "name:global"])
 def test_name_term_never_selects_the_global_row(tmp_path, term):
-    # The reserved 'global' row is named 'Global' in the registry, but it is never a selection.
-    registry_db = _new_db(tmp_path)
+    # The reserved 'global' row is named 'Global' in the store, but it is never a selection.
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="no ragnart project has this name"):
-        resolve_scope([term], registry_db)
+        resolve_scope([term], store_db)
 
 
 @pytest.mark.parametrize("bad_term", ["name:", "name:   "])
 def test_empty_name_term_raises(tmp_path, bad_term):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="non-empty name"):
-        resolve_scope([bad_term], registry_db)
+        resolve_scope([bad_term], store_db)
 
 
 # ----------------------------------------------------------------------
 # principal (design D46, P5): accepted by every caller, enforced by nothing yet
 
 def test_principal_is_accepted_and_does_not_change_the_result(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    without = resolve_scope(["tag:kind=customer"], registry_db)
-    with_principal = resolve_scope(["tag:kind=customer"], registry_db, principal="florian")
+    without = resolve_scope(["tag:kind=customer"], store_db)
+    with_principal = resolve_scope(["tag:kind=customer"], store_db, principal="florian")
 
     assert sorted(_filter_ids(with_principal[0])) == sorted(_filter_ids(without[0]))
     assert with_principal[1] == without[1]
 
 
 def test_principal_with_all_still_returns_no_filter(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["all"], registry_db, principal="someone-else")
+    query_filter, echo = resolve_scope(["all"], store_db, principal="someone-else")
 
     assert query_filter is None
     assert echo["all"] is True
@@ -301,9 +301,9 @@ def test_principal_with_all_still_returns_no_filter(tmp_path):
 # tag
 
 def test_tag_term_matches_by_project_tags(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["tag:kind=customer"], registry_db)
+    query_filter, echo = resolve_scope(["tag:kind=customer"], store_db)
 
     assert sorted(_filter_ids(query_filter)) == ["p-other", "p-root"]
     assert _selected_ids(echo) == {"p-root", "p-other"}
@@ -311,27 +311,27 @@ def test_tag_term_matches_by_project_tags(tmp_path):
 
 
 def test_tag_term_with_no_matching_project_raises(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="carries this tag"):
-        resolve_scope(["tag:kind=vendor"], registry_db)
+        resolve_scope(["tag:kind=vendor"], store_db)
 
 
 @pytest.mark.parametrize("bad_term", ["tag:kind", "tag:=customer", "tag:kind=", "tag:"])
 def test_malformed_tag_term_raises(tmp_path, bad_term):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="tag:<key>=<value>"):
-        resolve_scope([bad_term], registry_db)
+        resolve_scope([bad_term], store_db)
 
 
 # ----------------------------------------------------------------------
 # union, errors, global
 
 def test_repeated_terms_union(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([_nas(ROOT_PATH), "tag:kind=customer"], registry_db)
+    query_filter, echo = resolve_scope([_nas(ROOT_PATH), "tag:kind=customer"], store_db)
 
     # p-root is matched by both terms and must appear once.
     assert sorted(_filter_ids(query_filter)) == ["p-other", "p-root"]
@@ -340,14 +340,14 @@ def test_repeated_terms_union(tmp_path):
 
 @pytest.mark.parametrize("bad_terms", [[], [""], ["   "], [_nas(ROOT_PATH), ""]])
 def test_empty_or_missing_terms_raise(tmp_path, bad_terms):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError):
-        resolve_scope(bad_terms, registry_db)
+        resolve_scope(bad_terms, store_db)
 
 
 def test_selection_terms_never_include_global(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     selections = [
         [_nas(ROOT_PATH)],
@@ -357,7 +357,7 @@ def test_selection_terms_never_include_global(tmp_path):
         [_nas(ROOT_PATH), "tag:kind=customer"],
     ]
     for terms in selections:
-        query_filter, echo = resolve_scope(terms, registry_db)
+        query_filter, echo = resolve_scope(terms, store_db)
         assert GLOBAL_PROJECT_ID not in _filter_ids(query_filter), terms
         assert GLOBAL_PROJECT_ID not in _selected_ids(echo), terms
         assert echo["global"] is False, terms
@@ -365,16 +365,16 @@ def test_selection_terms_never_include_global(tmp_path):
 
 
 # ----------------------------------------------------------------------
-# RegistryDB helper used by scope
+# StoreDB helper used by scope
 
 def test_project_ids_by_tag_matches_exact_key_and_value(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    assert registry_db.project_ids_by_tag("kind", "customer") == ["p-other", "p-root"]
-    assert registry_db.project_ids_by_tag("kind", "internal") == ["p-child"]
+    assert store_db.project_ids_by_tag("kind", "customer") == ["p-other", "p-root"]
+    assert store_db.project_ids_by_tag("kind", "internal") == ["p-child"]
     # A value that is a prefix of an existing value must not match.
-    assert registry_db.project_ids_by_tag("kind", "custom") == []
-    assert registry_db.project_ids_by_tag("other", "customer") == []
+    assert store_db.project_ids_by_tag("kind", "custom") == []
+    assert store_db.project_ids_by_tag("other", "customer") == []
 
 
 # ---------------------------------------------------------------------------
@@ -404,9 +404,9 @@ def _project_ids_in(query_filter):
 
 
 def test_bare_source_term_restricts_to_the_whole_source_with_no_project_restriction(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([f"source:{SOURCE_ID_NAS}"], registry_db)
+    query_filter, echo = resolve_scope([f"source:{SOURCE_ID_NAS}"], store_db)
 
     assert _project_ids_in(query_filter) is None
     assert _source_ids_in(query_filter) == [SOURCE_ID_NAS]
@@ -415,9 +415,9 @@ def test_bare_source_term_restricts_to_the_whole_source_with_no_project_restrict
 
 
 def test_bare_source_term_is_allowed_for_a_source_that_holds_no_projects(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([f"source:{SOURCE_ID_OPENCODE_K11}"], registry_db)
+    query_filter, echo = resolve_scope([f"source:{SOURCE_ID_OPENCODE_K11}"], store_db)
 
     assert _source_ids_in(query_filter) == [SOURCE_ID_OPENCODE_K11]
     assert echo["sources"] == [SOURCE_ID_OPENCODE_K11]
@@ -425,9 +425,9 @@ def test_bare_source_term_is_allowed_for_a_source_that_holds_no_projects(tmp_pat
 
 @pytest.mark.parametrize("term", ["source:NAS", "source:Nas", "source:nAs"])
 def test_source_term_id_is_case_insensitive_and_echoes_the_stored_id(tmp_path, term):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([term], registry_db)
+    query_filter, echo = resolve_scope([term], store_db)
 
     assert _source_ids_in(query_filter) == [SOURCE_ID_NAS]
     assert echo["sources"] == [SOURCE_ID_NAS]
@@ -435,25 +435,25 @@ def test_source_term_id_is_case_insensitive_and_echoes_the_stored_id(tmp_path, t
 
 @pytest.mark.parametrize("term", ["source:nope", "source:nas-typo", "source:nas:/mnt/nfs/x"])
 def test_unknown_source_term_raises_scope_error(tmp_path, term):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="unknown source"):
-        resolve_scope([term], registry_db)
+        resolve_scope([term], store_db)
 
 
 @pytest.mark.parametrize("bad_term", ["source:", "source:   "])
 def test_empty_source_term_raises_scope_error(tmp_path, bad_term):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="non-empty id"):
-        resolve_scope([bad_term], registry_db)
+        resolve_scope([bad_term], store_db)
 
 
 def test_several_source_terms_are_ored(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     query_filter, echo = resolve_scope(
-        [f"source:{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}", f"source:{SOURCE_ID_NAS}"], registry_db,
+        [f"source:{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}", f"source:{SOURCE_ID_NAS}"], store_db,
     )
 
     assert _project_ids_in(query_filter) is None
@@ -462,9 +462,9 @@ def test_several_source_terms_are_ored(tmp_path):
 
 
 def test_source_term_is_anded_with_a_name_term(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["name:Root", f"source:{SOURCE_ID_NAS}"], registry_db)
+    query_filter, echo = resolve_scope(["name:Root", f"source:{SOURCE_ID_NAS}"], store_db)
 
     assert _project_ids_in(query_filter) == ["p-root"]
     assert _source_ids_in(query_filter) == [SOURCE_ID_NAS]
@@ -474,10 +474,10 @@ def test_source_term_is_anded_with_a_name_term(tmp_path):
 
 
 def test_source_term_is_anded_with_a_tag_term(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     query_filter, echo = resolve_scope(
-        ["tag:kind=customer", f"source:{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}"], registry_db,
+        ["tag:kind=customer", f"source:{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}"], store_db,
     )
 
     assert _project_ids_in(query_filter) == ["p-other", "p-root"]
@@ -486,9 +486,9 @@ def test_source_term_is_anded_with_a_tag_term(tmp_path):
 
 
 def test_source_term_is_anded_with_an_exact_path_term(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([_nas(ROOT_PATH), f"source:{SOURCE_ID_NAS}"], registry_db)
+    query_filter, echo = resolve_scope([_nas(ROOT_PATH), f"source:{SOURCE_ID_NAS}"], store_db)
 
     assert _project_ids_in(query_filter) == ["p-root"]
     assert _source_ids_in(query_filter) == [SOURCE_ID_NAS]
@@ -496,9 +496,9 @@ def test_source_term_is_anded_with_an_exact_path_term(tmp_path):
 
 
 def test_source_term_is_anded_with_a_subtree_path_term(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([f"{SOURCE_ID_NAS}:/mnt/nfs/x/", f"source:{SOURCE_ID_NAS}"], registry_db)
+    query_filter, echo = resolve_scope([f"{SOURCE_ID_NAS}:/mnt/nfs/x/", f"source:{SOURCE_ID_NAS}"], store_db)
 
     assert _project_ids_in(query_filter) == ["p-child", "p-root"]
     assert _source_ids_in(query_filter) == [SOURCE_ID_NAS]
@@ -506,10 +506,10 @@ def test_source_term_is_anded_with_a_subtree_path_term(tmp_path):
 
 
 def test_several_name_terms_union_under_a_source_term(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     query_filter, echo = resolve_scope(
-        ["name:Root", "name:Other", f"source:{SOURCE_ID_NAS}"], registry_db,
+        ["name:Root", "name:Other", f"source:{SOURCE_ID_NAS}"], store_db,
     )
 
     assert _project_ids_in(query_filter) == ["p-other", "p-root"]
@@ -518,10 +518,10 @@ def test_several_name_terms_union_under_a_source_term(tmp_path):
 
 
 def test_several_source_terms_are_ored_within_the_project_selection(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     query_filter, echo = resolve_scope(
-        ["name:Root", f"source:{SOURCE_ID_NAS}", f"source:{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}"], registry_db,
+        ["name:Root", f"source:{SOURCE_ID_NAS}", f"source:{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}"], store_db,
     )
 
     assert _project_ids_in(query_filter) == ["p-root"]
@@ -530,9 +530,9 @@ def test_several_source_terms_are_ored_within_the_project_selection(tmp_path):
 
 
 def test_all_with_a_source_term_means_every_item_of_that_source(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["all", f"source:{SOURCE_ID_NAS}"], registry_db)
+    query_filter, echo = resolve_scope(["all", f"source:{SOURCE_ID_NAS}"], store_db)
 
     # No project restriction: the filter is the source condition alone.
     assert _project_ids_in(query_filter) is None
@@ -545,27 +545,27 @@ def test_all_with_a_source_term_means_every_item_of_that_source(tmp_path):
 
 
 def test_all_alone_still_has_no_filter_and_no_sources(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["all"], registry_db)
+    query_filter, echo = resolve_scope(["all"], store_db)
 
     assert query_filter is None
     assert echo["sources"] == []
 
 
 def test_a_bad_term_beside_a_source_term_still_fails_the_request(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="no ragnart project has this name"):
-        resolve_scope(["name:NoSuchProject", f"source:{SOURCE_ID_NAS}"], registry_db)
+        resolve_scope(["name:NoSuchProject", f"source:{SOURCE_ID_NAS}"], store_db)
     with pytest.raises(ScopeError, match="unknown source"):
-        resolve_scope(["all", "source:nope"], registry_db)
+        resolve_scope(["all", "source:nope"], store_db)
 
 
 def test_project_terms_without_a_source_term_echo_no_sources(tmp_path):
-    registry_db = _new_db(tmp_path)
+    store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope(["name:Root"], registry_db)
+    query_filter, echo = resolve_scope(["name:Root"], store_db)
 
     assert _source_ids_in(query_filter) is None
     assert echo["sources"] == []

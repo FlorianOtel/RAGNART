@@ -4,8 +4,8 @@ Tests for GET /v1/info on the search service (v0.4b S3, ragnart/service.py).
 The route answers the registrar's identity, pipeline and models, the retrieval version, the relevance
 threshold and the source catalogue. It needs the Bearer secret like /v1/search and /v1/projects.
 
-No live Qdrant is used: get_client() is replaced, as in test_service_refusals.py. The registry is a real
-RegistryDB in tmp_path (service_registry_db fixture), where the test client is registered.
+No live Qdrant is used: get_client() is replaced, as in test_service_refusals.py. The store is a real
+StoreDB in tmp_path (service_store_db fixture), where the test client is registered.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ EXPECTED_SOURCES = sorted(
 
 
 @pytest.fixture
-def served(service_state_db, service_registry_db, monkeypatch):
+def served(service_state_db, service_store_db, monkeypatch):
     """Stub the Qdrant client and the alias check, so the lifespan starts without a live Qdrant."""
     client = answer_alias(MagicMock(name="qdrant_client"))
     monkeypatch.setattr(service, "get_client", lambda url, timeout=60: client)

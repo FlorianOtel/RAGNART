@@ -121,7 +121,7 @@ def answer_alias(client):
     return client
 
 
-# The search API client every service test registers (service_registry_db) and presents (authed_client).
+# The search API client every service test registers (service_store_db) and presents (authed_client).
 # The secret is a fixed placeholder; it names no real deployment.
 TEST_CLIENT_ID = "test-client"
 TEST_CLIENT_SECRET = "test-client-secret-placeholder"
@@ -132,7 +132,7 @@ def authed_client(app):
     Return a TestClient for the app that presents the test client's secret on every request.
 
     The service tests use it wherever they used TestClient(service.app). The client is registered by the
-    service_registry_db fixture, so a test that calls it must request that fixture.
+    service_store_db fixture, so a test that calls it must request that fixture.
     """
     from fastapi.testclient import TestClient
 
@@ -192,32 +192,32 @@ def service_state_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def service_registry_db(tmp_path, monkeypatch):
+def service_store_db(tmp_path, monkeypatch):
     """
-    Give the search service a real, tmp registry.
+    Give the search service a real, tmp store.
 
-    The service's lifespan opens the registry read-only through
-    ragnart.service.open_registry_read_only. This fixture creates a writable RegistryDB
+    The service's lifespan opens the store read-only through
+    ragnart.service.open_store_read_only. This fixture creates a writable StoreDB
     at tmp_path (migrations applied: the three sources and the global row present, and the test client
     of TEST_CLIENT_ID registered), and
     replaces the opener so the lifespan opens that same file read-only.
 
-    Returns the writable RegistryDB so a test can seed projects and tags through the
-    public RegistryDB methods, before it enters the TestClient.
+    Returns the writable StoreDB so a test can seed projects and tags through the
+    public StoreDB methods, before it enters the TestClient.
     """
     # Imported here, not at module level, so that loading conftest does not import the service.
     import ragnart.service as service
-    from ragnart.registry import RegistryDB
+    from ragnart.store import StoreDB
 
-    db_path = str(tmp_path / "registry.db")
-    writable = RegistryDB(db_path)
+    db_path = str(tmp_path / "store.db")
+    writable = StoreDB(db_path)
     writable.check_or_set_identity(TEST_REGISTRAR_NAME)
     # One search API client, so the authenticated requests of the service tests are accepted (ragnart/auth.py).
     writable.register_client(TEST_CLIENT_ID, hashlib.sha256(TEST_CLIENT_SECRET.encode("utf-8")).hexdigest())
     monkeypatch.setattr(
         service,
-        "open_registry_read_only",
-        lambda config, registrar_name: RegistryDB(db_path, read_only=True),
+        "open_store_read_only",
+        lambda config, registrar_name: StoreDB(db_path, read_only=True),
     )
     yield writable
     writable.close()

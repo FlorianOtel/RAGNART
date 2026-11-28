@@ -1,7 +1,7 @@
 """
-Tests for the registrar identity (ragnart/identity.py) as the queue (StateDB) and the registry
-(RegistryDB) expose it: the meta table, the writer check that stores the name on first use, and the
-reader check that refuses a mismatch or a store with no name, and never writes.
+Tests for the registrar identity (ragnart/identity.py) as the queue (StateDB) and the store
+(StoreDB) expose it: the meta table, the writer check that stores the name on first use, and the
+reader check that refuses a mismatch or a database with no name, and never writes.
 
 Every test runs on files under tmp_path. The live databases are never opened.
 """
@@ -13,7 +13,7 @@ import sqlite3
 import pytest
 
 from ragnart.identity import REGISTRAR_NAME_KEY, RegistrarIdentityError
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 from ragnart.state import StateDB
 
 
@@ -95,7 +95,7 @@ def test_read_only_reader_with_another_name_is_refused(tmp_path):
         reader.close()
 
 
-def test_read_only_reader_refuses_a_store_with_no_name_and_never_writes(tmp_path):
+def test_read_only_reader_refuses_a_database_with_no_name_and_never_writes(tmp_path):
     # The meta table exists (migration 6 created it) but holds no name yet.
     path = str(tmp_path / "rag_state.db")
     StateDB(path).close()
@@ -109,7 +109,7 @@ def test_read_only_reader_refuses_a_store_with_no_name_and_never_writes(tmp_path
     assert _stored_rows(path) == []  # the reader wrote nothing
 
 
-def test_read_only_reader_refuses_a_store_with_no_meta_table(tmp_path):
+def test_read_only_reader_refuses_a_database_with_no_meta_table(tmp_path):
     # A file that never went through the migrations: no meta table at all.
     path = str(tmp_path / "bare.db")
     raw = sqlite3.connect(path)
@@ -126,20 +126,20 @@ def test_read_only_reader_refuses_a_store_with_no_meta_table(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The registry (RegistryDB)
+# The store (StoreDB)
 # ---------------------------------------------------------------------------
 
-def test_registry_writer_stores_then_refuses_another_name(tmp_path):
-    path = str(tmp_path / "sqlite" / "registry.db")
-    registry = RegistryDB(path)
+def test_store_writer_stores_then_refuses_another_name(tmp_path):
+    path = str(tmp_path / "sqlite" / "store.db")
+    store = StoreDB(path)
     try:
-        registry.check_or_set_identity("home")
-        registry.check_or_set_identity("home")  # the same name passes again
+        store.check_or_set_identity("home")
+        store.check_or_set_identity("home")  # the same name passes again
     finally:
-        registry.close()
+        store.close()
     assert _stored_rows(path) == [(REGISTRAR_NAME_KEY, "home")]
 
-    other = RegistryDB(path)
+    other = StoreDB(path)
     try:
         with pytest.raises(RegistrarIdentityError):
             other.check_or_set_identity("elsewhere")
@@ -147,11 +147,11 @@ def test_registry_writer_stores_then_refuses_another_name(tmp_path):
         other.close()
 
 
-def test_registry_read_only_reader_refuses_a_store_with_no_name(tmp_path):
-    path = str(tmp_path / "registry.db")
-    RegistryDB(path).close()
+def test_store_read_only_reader_refuses_a_store_with_no_name(tmp_path):
+    path = str(tmp_path / "store.db")
+    StoreDB(path).close()
 
-    reader = RegistryDB(path, read_only=True)
+    reader = StoreDB(path, read_only=True)
     try:
         with pytest.raises(RegistrarIdentityError, match="start a writer first"):
             reader.check_identity_read_only("home")

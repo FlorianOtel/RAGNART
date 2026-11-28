@@ -1,7 +1,7 @@
 """
 RAGNART ingestion API (v0.3 sessions B1 and B2): the registrar's write endpoints for every source.
 
-An endpoint source is a store that a host submits to (the operator's Mac, for example). The API
+An endpoint source is an input that a host submits to (the operator's Mac, for example). The API
 is served by its own uvicorn process on port 8101. The search
 service on port 8100 stays read-only and does not import this module.
 
@@ -11,8 +11,8 @@ see example/registrar/ for the unit template):
 
 What the API does, and what it never does:
   - Every request carries `Authorization: Bearer <secret>`. The secret identifies one endpoint
-    source. The registry stores only the SHA-256 of each secret.
-  - A request writes one row to the intake table of the registry, with status 'received'.
+    source. The store stores only the SHA-256 of each secret.
+  - A request writes one row to the intake table of the store, with status 'received'.
     The registrar's intake worker applies the row later, under the ingestion lock. A bytes upload is
     first written to the spool directory, <db_base_path>/spool/<request id>.
   - The API never touches Qdrant for a write. The only Qdrant access is the read in GET /v1/items.
@@ -41,8 +41,8 @@ from qdrant_client.models import FieldCondition, Filter, MatchValue
 
 from ragnart.catalogue import has_projects
 from ragnart.collection import alias_name, check_alias, get_client
-from ragnart.config import load_config, registry_db_path
-from ragnart.registry import RegistryDB
+from ragnart.config import load_config, store_db_path
+from ragnart.store import StoreDB
 from ragnart.schema import check_pipeline_model
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
@@ -97,7 +97,7 @@ _NON_TEXT_FILE_TYPES = frozenset({"ipynb", "jsonl"})
 ALLOWED_UPSERT_METADATA = frozenset({FIELD_SESSION_ID, FIELD_PROJECT, FIELD_SESSION_TITLE})
 
 # The only metadata a change_metadata request may set. Anything else is refused with 422.
-# project_id must name a project in the registry (or 'global'); the owner is checked as a string only.
+# project_id must name a project in the store (or 'global'); the owner is checked as a string only.
 CHANGEABLE_METADATA = frozenset({"owner", "project_id"})
 
 # The intake row fields that GET /v1/status returns. The metadata and text of a request are not returned.
@@ -146,11 +146,11 @@ UPLOAD_CHUNK_BYTES = 1024 * 1024
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Load the config, open the registry for writing, and create the spool directory.
+    Load the config, open the store for writing, and create the spool directory.
 
-    The registry is opened once for the whole process. Every registry call runs on the event-loop
+    The store is opened once for the whole process. Every store call runs on the event-loop
     thread (the endpoints are async, and the Qdrant scroll runs in a worker thread that never
-    touches the registry), so the single connection is never used from two threads.
+    touches the store), so the single connection is never used from two threads.
     """
     # load_config() also validates the `sources` catalogue, so a bad catalogue refuses the start here.
     config = load_config()
@@ -160,9 +160,9 @@ async def lifespan(app: FastAPI):
     # Refuse a configuration naming another embedding pipeline, before anything is opened or written.
     check_pipeline_model(config)
     registrar_name = config["registrar"]["name"]
-    app.state.registry = RegistryDB(registry_db_path(config))
-    # Refuse a registry that belongs to another registrar; the first writer stores this name.
-    app.state.registry.check_or_set_identity(registrar_name)
+    app.state.store = StoreDB(store_db_path(config))
+    # Refuse a store that belongs to another registrar; the first writer stores this name.
+    app.state.store.check_or_set_identity(registrar_name)
 
     # The spool holds uploaded bytes until the intake worker ingests them. Owner-only access,
     # because the spool holds other people's files until they are deleted.
@@ -179,7 +179,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    app.state.registry.close()
+    app.state.store.close()
 
 
 app = FastAPI(
@@ -237,7 +237,7 @@ async def authenticated_source(
     presented = hashlib.sha256(token.encode("utf-8")).hexdigest()
 
     matched = None
-    for source in request.app.state.registry.sources_with_secret():
+    for source in request.app.state.store.sources_with_secret():
         if hmac.compare_digest(source["secret_hash"], presented):
             matched = source
     if matched is None:
@@ -383,7 +383,7 @@ def _checked_owner(config: dict, source: dict, owner: str | None) -> str | None:
     """
     Return the owner an upsert may carry for this source, or refuse it with 422.
 
-    A source with a fixed owner (its registry owner is set) takes no owner in the request: the worker
+    A source with a fixed owner (its store owner is set) takes no owner in the request: the worker
     writes that fixed owner. A source with no fixed owner (nas, whose items have several owners) must
     name the owner of each item, and the name must be one configured in ragnart.yaml. The owner is
     stored on the request row; None means the request did not carry one.
@@ -401,26 +401,26 @@ def _checked_owner(config: dict, source: dict, owner: str | None) -> str | None:
     return owner
 
 
-def _checked_project_id(registry: RegistryDB, project_id: str | None) -> str | None:
+def _checked_project_id(store: StoreDB, project_id: str | None) -> str | None:
     """
-    Return a project id that exists in the registry, or 'global'; refuse any other with 422.
+    Return a project id that exists in the store, or 'global'; refuse any other with 422.
 
     None means the request did not name a project, and passes through unchanged.
     """
     if project_id is None or project_id == GLOBAL_PROJECT_ID:
         return project_id
-    known = {project["id"] for project in registry.list_projects()}
+    known = {project["id"] for project in store.list_projects()}
     if project_id not in known:
-        raise HTTPException(422, f"project {project_id!r} does not exist in the registry")
+        raise HTTPException(422, f"project {project_id!r} does not exist in the store")
     return project_id
 
 
-def _check_ragnart_key(registry: RegistryDB, key: str, project_id: str | None) -> None:
+def _check_ragnart_key(store: StoreDB, key: str, project_id: str | None) -> None:
     """
     Refuse a ragnart:// key whose project is not the request's project, with 422.
 
     The key is 'ragnart://<project id>/<relative path>'. The request must name that same project in
-    project_id, and the project must exist in the registry. The reserved 'global' id is refused as the owner
+    project_id, and the project must exist in the store. The reserved 'global' id is refused as the owner
     of a managed file: a managed file always belongs to a notebook project. A key with any other prefix is
     not checked here.
     """
@@ -431,8 +431,8 @@ def _check_ragnart_key(registry: RegistryDB, key: str, project_id: str | None) -
         raise HTTPException(422, f"key {key!r}: a managed file may not belong to the reserved project {GLOBAL_PROJECT_ID!r}")
     if project_id != owning_id:
         raise HTTPException(422, f"key {key!r} names project {owning_id!r}, but the request names project {project_id!r}")
-    if _project_by_id(registry, owning_id) is None:
-        raise HTTPException(422, f"project {owning_id!r} does not exist in the registry")
+    if _project_by_id(store, owning_id) is None:
+        raise HTTPException(422, f"project {owning_id!r} does not exist in the store")
 
 
 def _accepted(request: Request, source: dict, request_id: str) -> JSONResponse:
@@ -490,7 +490,7 @@ class ProjectBody(BaseModel):
     id, name and path are the marker's fields. owner is the project's owner: it is required for a
     source with no fixed owner (nas) and must be configured in ragnart.yaml, and it may not be sent
     to a source with a fixed owner (checked by _checked_owner). tags is the marker's tag set, each
-    value a string; the registry replaces the project's whole tag set with it. A request from a
+    value a string; the store replaces the project's whole tag set with it. A request from a
     source whose project support is not built is refused before these fields are checked.
     """
     id: str
@@ -543,8 +543,8 @@ async def upsert_bytes(
 
     state = request.app.state
     checked_owner = _checked_owner(state.config, source, owner)
-    checked_project_id = _checked_project_id(state.registry, project_id)
-    _check_ragnart_key(state.registry, key, checked_project_id)
+    checked_project_id = _checked_project_id(state.store, project_id)
+    _check_ragnart_key(state.store, key, checked_project_id)
     # From here on the canonical type is used: the one stored on the row and the one the size rule sees.
     file_type = _checked_file_type(state.config, file_type)
     size_cap = None
@@ -567,14 +567,14 @@ async def upsert_bytes(
                         f"text-like file is larger than the {size_cap}-byte admission cap",
                     )
                 out.write(chunk)
-        state.registry.insert_intake(
+        state.store.insert_intake(
             source["id"], "upsert", key,
             file_type=file_type, metadata=parsed_metadata, modified_at=parsed_modified_at,
             spool_path=str(spool_path), request_id=request_id,
             owner=checked_owner, tag=tag, project_id=checked_project_id,
         )
     except BaseException:
-        # Any failure (the cap, a dropped connection, a registry error) leaves no spool file behind.
+        # Any failure (the cap, a dropped connection, a store error) leaves no spool file behind.
         if spool_path.exists():
             os.remove(spool_path)
         raise
@@ -596,9 +596,9 @@ async def upsert_text(
     parsed_modified_at = _checked_modified_at(body.modified_at)
     state = request.app.state
     checked_owner = _checked_owner(state.config, source, body.owner)
-    checked_project_id = _checked_project_id(state.registry, body.project_id)
-    _check_ragnart_key(state.registry, body.key, checked_project_id)
-    request_id = state.registry.insert_intake(
+    checked_project_id = _checked_project_id(state.store, body.project_id)
+    _check_ragnart_key(state.store, body.key, checked_project_id)
+    request_id = state.store.insert_intake(
         source["id"], "upsert", body.key, text=body.text, metadata=body.metadata,
         modified_at=parsed_modified_at,
         owner=checked_owner, tag=body.tag, project_id=checked_project_id,
@@ -614,7 +614,7 @@ async def delete_item(
 ):
     """Ask the registrar to remove one item of this source. The worker deletes its points."""
     _check_key(source, body.key, request.app.state.catalogue)
-    request_id = request.app.state.registry.insert_intake(source["id"], "delete", body.key)
+    request_id = request.app.state.store.insert_intake(source["id"], "delete", body.key)
     return _accepted(request, source, request_id)
 
 
@@ -631,7 +631,7 @@ async def change_key(
                                  "and never move")
     _check_key(source, body.key, request.app.state.catalogue)
     _check_key(source, body.new_key, request.app.state.catalogue)
-    request_id = request.app.state.registry.insert_intake(
+    request_id = request.app.state.store.insert_intake(
         source["id"], "change_key", body.key, new_key=body.new_key,
     )
     return _accepted(request, source, request_id)
@@ -660,8 +660,8 @@ async def change_metadata(
     if "project_id" in body.metadata:
         if not isinstance(body.metadata["project_id"], str):
             raise HTTPException(422, "project_id must be a string")
-        _checked_project_id(state.registry, body.metadata["project_id"])
-    request_id = state.registry.insert_intake(
+        _checked_project_id(state.store, body.metadata["project_id"])
+    request_id = state.store.insert_intake(
         source["id"], "change_metadata", body.key, metadata=stored_metadata,
     )
     return _accepted(request, source, request_id)
@@ -683,7 +683,7 @@ async def request_status(
     A request id that belongs to another source answers 404, the same as an unknown id, so a host
     cannot tell which request ids exist elsewhere.
     """
-    row = request.app.state.registry.intake_by_id(request_id)
+    row = request.app.state.store.intake_by_id(request_id)
     if row is None or row["source_id"].casefold() != source["id"].casefold():
         raise HTTPException(404, "no such request")
     return {field: row[field] for field in STATUS_FIELDS}
@@ -802,9 +802,9 @@ async def info(
 
 
 # ---------------------------------------------------------------------------
-# Projects (session B2): the registry is written here, synchronously
+# Projects (session B2): the store is written here, synchronously
 #
-# A project is not an item, so it does not go through the intake queue: the registry row and its
+# A project is not an item, so it does not go through the intake queue: the store row and its
 # tags are written when the request arrives. Two refusals, both 409, checked in this order:
 #   1. D21 (one home): a project id homed on another source is refused, so one source can never
 #      take over another source's project.
@@ -846,9 +846,9 @@ def _home_refusal(source: dict, project: dict) -> JSONResponse:
     )
 
 
-def _project_by_id(registry: RegistryDB, project_id: str) -> dict | None:
-    """Return the registry row of one project, or None. The id is compared exactly."""
-    return next((project for project in registry.list_projects() if project["id"] == project_id), None)
+def _project_by_id(store: StoreDB, project_id: str) -> dict | None:
+    """Return the store row of one project, or None. The id is compared exactly."""
+    return next((project for project in store.list_projects() if project["id"] == project_id), None)
 
 
 def _homed_on_another_source(project: dict, source: dict) -> bool:
@@ -869,20 +869,20 @@ async def publish_project(
     source: dict = Depends(authenticated_source),
 ):
     """
-    Publish one ragnart project from this source: write its registry row and replace its tags.
+    Publish one ragnart project from this source: write its store row and replace its tags.
 
     Refused with 409 when the project id is already homed on another source (D21, checked first),
     or when project support is not built for the source. Refused with 422 when the id is the
     reserved 'global', when the name contains '/' or ':' (design §14 D45), or when the owner does not pass
     _checked_owner. Refused with 409 when the name is already held by a different project id: names are
-    unique case-insensitively (migration 4 of ragnart/registry.py). On success the registry matches the request.
+    unique case-insensitively (migration 4 of ragnart/store.py). On success the store matches the request.
     Re-publishing the same project from the same source updates it (upsert, idempotent).
     """
     if body.id == GLOBAL_PROJECT_ID:
         raise HTTPException(422, f"project id {GLOBAL_PROJECT_ID!r} is reserved")
-    registry = request.app.state.registry
+    store = request.app.state.store
     # D21 first: a project homed elsewhere is refused whatever the source's project support.
-    existing = _project_by_id(registry, body.id)
+    existing = _project_by_id(store, body.id)
     if existing is not None and _homed_on_another_source(existing, source):
         return _home_refusal(source, existing)
     if not has_projects(request.app.state.catalogue, source["id"]):
@@ -891,7 +891,7 @@ async def publish_project(
     if not project_name_is_valid(body.name):
         raise HTTPException(422, f"project name {body.name!r} may not contain '/' or ':' (design §14 D45)")
     # A name held by another project is refused: two projects may not share one name, in any letter case.
-    holder = registry.project_by_name(body.name)
+    holder = store.project_by_name(body.name)
     if holder is not None and holder["id"] != body.id:
         return _project_refusal(
             source, body.id, body.name,
@@ -901,8 +901,8 @@ async def publish_project(
 
     # The project row and its tags are written in turn. Both writes are idempotent, so a failure
     # between them is repaired by the next publish of the same project.
-    registry.upsert_project(body.id, body.path, body.name, checked_owner, source["id"])
-    registry.replace_project_tags(body.id, body.tags)
+    store.upsert_project(body.id, body.path, body.name, checked_owner, source["id"])
+    store.replace_project_tags(body.id, body.tags)
     logger.info("published project %s from source %s", body.id, source["id"])
     return {"published": True, "id": body.id}
 
@@ -920,15 +920,15 @@ async def remove_project(
     reserved 'global' (D21, checked first), or when project support is not built for the source. Items attached to the project are not
     touched here; the sync re-attaches them in the same run.
     """
-    registry = request.app.state.registry
-    existing = _project_by_id(registry, body.id)
+    store = request.app.state.store
+    existing = _project_by_id(store, body.id)
     # D21 first, then project support, then existence.
     if existing is not None and _homed_on_another_source(existing, source):
         return _home_refusal(source, existing)
     if not has_projects(request.app.state.catalogue, source["id"]):
         return _unsupported_refusal(source, body.id, "")
     if existing is None:
-        raise HTTPException(404, f"no project {body.id!r} in the registry")
-    registry.remove_project(body.id)
+        raise HTTPException(404, f"no project {body.id!r} in the store")
+    store.remove_project(body.id)
     logger.info("removed project %s from source %s", body.id, source["id"])
     return {"removed": True, "id": body.id}

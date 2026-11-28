@@ -32,7 +32,7 @@ FIELD_INGESTED_AT = "ingested_at"   # time this point was ingested (datetime-ind
 FIELD_CONTENT_HASH = "content_hash" # MD5 of the source content; change/duplicate detection, not security
 SPARSE_VECTOR_NAME = "sparse_text"   # named sparse vector space in the Qdrant collection
 
-FIELD_SOURCE_ID = "source_id"               # the source (store) the point came from; its id is named by the catalogue (ragnart/catalogue.py)
+FIELD_SOURCE_ID = "source_id"               # the source the point came from; its id is named by the catalogue (ragnart/catalogue.py)
 FIELD_PIPELINE_VERSION = "pipeline_version" # version of the ingestion pipeline that produced the point
 FIELD_LABEL = "label"                       # a managed file's reference label, e.g. "Resource-3" (design §14 D47)
 
@@ -42,8 +42,8 @@ GLOBAL_PROJECT_ID = "global"
 
 
 # ---------------------------------------------------------------------------
-# Source ids (v0.3). A source id names a store, not a connector type: one per
-# configured source. Reserved words (tag, name, all, project, web, none, global)
+# Source ids (v0.3). A source id names a configured source, not a connector type.
+# Reserved words (tag, name, all, project, web, none, global)
 # can never be source ids; that rule is enforced when a source is registered.
 #
 # Which sources a registrar has, and which connector and project support each one has, is read from
@@ -51,7 +51,7 @@ GLOBAL_PROJECT_ID = "global"
 # from that catalogue and never from these constants.
 #
 # These SOURCE_ID_* constants are labels only. They are the home registrar's ids, used by the
-# historical registry migrations (ragnart/registry.py, which must not change) and by the tests.
+# historical store migrations (ragnart/store.py, which must not change) and by the tests.
 # ---------------------------------------------------------------------------
 
 SOURCE_ID_NAS = "nas"                                       # label: the home filesystem source
@@ -167,8 +167,8 @@ def project_name_is_valid(name: str) -> bool:
     True when name may name a project: it contains neither '/' nor ':'.
 
     Only these two characters are refused. Case, spaces and other characters are kept as the
-    operator typed them. Uniqueness of the name is a separate check, made by the registry
-    (ragnart/registry.py), not here.
+    operator typed them. Uniqueness of the name is a separate check, made by the store
+    (ragnart/store.py), not here.
 
     Args:
         name: The candidate project name, as the operator typed it.

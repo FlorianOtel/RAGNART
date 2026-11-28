@@ -157,22 +157,29 @@ def state_db_path(config: dict) -> str:
     return f"{config['db_base_path']}/sqlite/rag_state.db"
 
 
-def registry_db_path(config: dict) -> str:
+def store_db_path(config: dict) -> str:
     """
-    Return the registry database path: {db_base_path}/sqlite/registry.db.
+    Return the store database path: {db_base_path}/sqlite/store.db.
 
-    Every caller goes through this function, so the check against the old file name lives here too.
-    A deployment that still holds sqlite/hub_registry.db (the name before the v0.4b rename) must be
-    renamed by hand first. Refusing here stops any caller from creating an empty registry.db beside
-    the old file, which would silently start a registry with no sources.
+    Every caller goes through this function, so the checks against the old file names live here too.
+    A deployment that still holds sqlite/registry.db (the name before the store rename) or
+    sqlite/hub_registry.db (the file name used before v0.4b) must be renamed by hand first.
+    Refusing here stops any caller from creating an empty store.db beside the old file, which would
+    silently start a store with no sources.
     """
     base = config["db_base_path"]
-    path = f"{base}/sqlite/registry.db"
-    old_path = f"{base}/sqlite/hub_registry.db"
-    if not os.path.exists(path) and os.path.exists(old_path):
+    path = f"{base}/sqlite/store.db"
+    legacy_path = f"{base}/sqlite/registry.db"
+    hub_path = f"{base}/sqlite/hub_registry.db"
+    if not os.path.exists(path) and os.path.exists(legacy_path):
         raise ConfigError(
-            f"found {old_path} but no {path}: the registry was renamed in v0.4b. "
-            "Rename sqlite/hub_registry.db to sqlite/registry.db (and remove its -wal and -shm files), then start again."
+            f"found {legacy_path} but no {path}: the store file was renamed in v0.4b. "
+            "Rename sqlite/registry.db to sqlite/store.db (and remove/rename its -wal and -shm files), then start again."
+        )
+    if not os.path.exists(path) and not os.path.exists(legacy_path) and os.path.exists(hub_path):
+        raise ConfigError(
+            f"found {hub_path} but no {path}: the store was renamed in v0.4b. "
+            "Rename sqlite/hub_registry.db to sqlite/store.db (and remove its -wal and -shm files), then start again."
         )
     return path
 

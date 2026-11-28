@@ -3,7 +3,7 @@ Tests for utils/rag_client_register.py: the dry-run writes nothing, the apply st
 that sits in a 0600 file, an existing or case-only-duplicate id is refused with no file left behind, rotation
 replaces only the hash, --list never shows a hash, and the secret never reaches stdout or stderr.
 
-The registry and ragnart.yaml are tmp files. The ingestion lock is replaced by a recorder, so a test can
+The store and ragnart.yaml are tmp files. The ingestion lock is replaced by a recorder, so a test can
 assert that the lock is taken on --apply and never on the dry-run or --list.
 """
 
@@ -18,9 +18,9 @@ from pathlib import Path
 import pytest
 
 from conftest import TEST_REGISTRAR_NAME, write_test_config
-from ragnart.cli import registry_db_path
+from ragnart.cli import store_db_path
 from ragnart.config import load_config
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -55,8 +55,8 @@ def env(tmp_path, tool, monkeypatch, ragnart_config):
     return {"config": cfg, "lock_calls": lock_calls, "tmp": tmp_path}
 
 
-def _registry(env) -> RegistryDB:
-    return RegistryDB(registry_db_path(env["config"]))
+def _store(env) -> StoreDB:
+    return StoreDB(store_db_path(env["config"]))
 
 
 def _apply_args(env, client_id: str, secret_out: Path, principal: str | None = None) -> list[str]:
@@ -74,32 +74,32 @@ def _dry_args(client_id: str, principal: str | None = None) -> list[str]:
 
 
 def _client_row(env, client_id: str):
-    registry = _registry(env)
+    store = _store(env)
     try:
-        return registry.client_by_id(client_id)
+        return store.client_by_id(client_id)
     finally:
-        registry.close()
+        store.close()
 
 
 def _stored_hash(env, client_id: str):
-    registry = _registry(env)
+    store = _store(env)
     try:
-        cur = registry._conn.execute("SELECT secret_hash FROM clients WHERE id = ? COLLATE NOCASE", (client_id,))
+        cur = store._conn.execute("SELECT secret_hash FROM clients WHERE id = ? COLLATE NOCASE", (client_id,))
         row = cur.fetchone()
     finally:
-        registry.close()
+        store.close()
     return None if row is None else row[0]
 
 
 def _seed_client(env, client_id: str = "aws-mba", principal: str | None = None) -> str:
-    """Register a client directly in the registry, with a known hash and the test registrar identity. Returns the hash."""
+    """Register a client directly in the store, with a known hash and the test registrar identity. Returns the hash."""
     known_hash = "e" * 64
-    registry = _registry(env)
+    store = _store(env)
     try:
-        registry.check_or_set_identity(TEST_REGISTRAR_NAME)
-        registry.register_client(client_id, known_hash, principal)
+        store.check_or_set_identity(TEST_REGISTRAR_NAME)
+        store.register_client(client_id, known_hash, principal)
     finally:
-        registry.close()
+        store.close()
     return known_hash
 
 
@@ -108,12 +108,12 @@ def _seed_client(env, client_id: str = "aws-mba", principal: str | None = None) 
 # ---------------------------------------------------------------------------
 
 def test_dry_run_writes_nothing_and_takes_no_lock(tool, env, capsys):
-    """The default mode reports what would be registered, and creates no registry, secret or lock."""
+    """The default mode reports what would be registered, and creates no store, secret or lock."""
     rc = tool.main(_dry_args("aws-mba"))
 
     assert rc == 0
     assert "would register: id=aws-mba principal=none" in capsys.readouterr().out
-    assert not Path(registry_db_path(env["config"])).exists()
+    assert not Path(store_db_path(env["config"])).exists()
     assert list((env["tmp"] / "secrets").iterdir()) == []
     assert env["lock_calls"] == []
 
@@ -132,11 +132,11 @@ def test_dry_run_refuses_an_id_already_registered_in_another_case(tool, env, cap
 
     assert rc == 1
     assert "REFUSED" in capsys.readouterr().out
-    registry = _registry(env)
+    store = _store(env)
     try:
-        family = [c["id"] for c in registry.list_clients() if c["id"].casefold() == "mba"]
+        family = [c["id"] for c in store.list_clients() if c["id"].casefold() == "mba"]
     finally:
-        registry.close()
+        store.close()
     assert family == ["mba"]
 
 
@@ -158,7 +158,7 @@ def test_a_client_id_may_be_a_source_reserved_word(tool, env):
 # ---------------------------------------------------------------------------
 
 def test_apply_stores_the_hash_of_the_file_content(tool, env):
-    """The registry holds sha256 of the file's content, which is the secret, and the lock was taken."""
+    """The store holds sha256 of the file's content, which is the secret, and the lock was taken."""
     secret_file = env["tmp"] / "secrets" / "aws-mba"
 
     rc = tool.main(_apply_args(env, "aws-mba", secret_file))
@@ -226,11 +226,11 @@ def test_case_only_duplicate_is_refused_and_leaves_no_file(tool, env):
     assert rc == 1
     assert sorted(p.name for p in secrets_dir.iterdir()) == ["mba"]
     assert first.read_text(encoding="utf-8") == first_content
-    registry = _registry(env)
+    store = _store(env)
     try:
-        assert [c["id"] for c in registry.list_clients() if c["id"].casefold() == "mba"] == ["mba"]
+        assert [c["id"] for c in store.list_clients() if c["id"].casefold() == "mba"] == ["mba"]
     finally:
-        registry.close()
+        store.close()
 
 
 def test_failed_registration_removes_the_secret_file(tool, env, monkeypatch):
@@ -238,7 +238,7 @@ def test_failed_registration_removes_the_secret_file(tool, env, monkeypatch):
     def fail(self, *args, **kwargs):
         raise ValueError("simulated registration failure")
 
-    monkeypatch.setattr(tool.RegistryDB, "register_client", fail)
+    monkeypatch.setattr(tool.StoreDB, "register_client", fail)
     secret_file = env["tmp"] / "secrets" / "aws-mba"
 
     rc = tool.main(_apply_args(env, "aws-mba", secret_file))
@@ -292,13 +292,13 @@ def test_stdout_and_stderr_never_contain_the_secret(tool, env, capsys):
 # --list
 # ---------------------------------------------------------------------------
 
-def test_list_with_no_registry_says_so_and_takes_no_lock(tool, env, capsys):
-    """Before any registration the list reports no clients, creates no registry and takes no lock."""
+def test_list_with_no_store_says_so_and_takes_no_lock(tool, env, capsys):
+    """Before any registration the list reports no clients, creates no store and takes no lock."""
     rc = tool.main(["--list"])
 
     assert rc == 0
-    assert "no registry (registry.db) yet" in capsys.readouterr().out
-    assert not Path(registry_db_path(env["config"])).exists()
+    assert "no store (store.db) yet" in capsys.readouterr().out
+    assert not Path(store_db_path(env["config"])).exists()
     assert env["lock_calls"] == []
 
 
@@ -318,13 +318,13 @@ def test_list_shows_ids_and_created_at_but_never_a_hash(tool, env, capsys):
     assert env["lock_calls"] == []
 
 
-def test_list_refuses_a_registry_that_belongs_to_another_registrar(tool, env, capsys):
-    """The list reads the registry only when its stored registrar name is this one."""
-    registry = _registry(env)
+def test_list_refuses_a_store_that_belongs_to_another_registrar(tool, env, capsys):
+    """The list reads the store only when its stored registrar name is this one."""
+    store = _store(env)
     try:
-        registry.check_or_set_identity("other-registrar")
+        store.check_or_set_identity("other-registrar")
     finally:
-        registry.close()
+        store.close()
 
     rc = tool.main(["--list"])
 
@@ -436,7 +436,7 @@ def test_rotate_refuses_an_existing_secret_out_and_keeps_the_hash(tool, env):
 def test_rotate_removes_the_new_file_when_the_hash_is_not_replaced(tool, env, monkeypatch):
     """If the hash cannot be replaced after the file is written, the new file is removed and the refusal reported."""
     old_hash = _seed_client(env, "aws-mba")
-    monkeypatch.setattr(tool.RegistryDB, "set_client_secret_hash", lambda self, client_id, secret_hash: False)
+    monkeypatch.setattr(tool.StoreDB, "set_client_secret_hash", lambda self, client_id, secret_hash: False)
     secret_file = env["tmp"] / "secrets" / "aws-mba"
 
     rc = tool.main(_rotate_args("aws-mba", secret_file))

@@ -2,7 +2,7 @@
 Tests for ragnart/endpoint_client.py: the RegistrarClient that an endpoint host uses to talk to the ingestion API.
 
 The client is driven against the real ragnart.ingest_api app, through starlette's TestClient, which is
-an httpx.Client. So each call goes through the API's auth gate, its validation and its registry writes.
+an httpx.Client. So each call goes through the API's auth gate, its validation and its store writes.
 A request hook on that client records every request as it is sent, so the method, path, Authorization
 header and body of each call are asserted on the wire, not inferred.
 
@@ -26,11 +26,11 @@ from fastapi.testclient import TestClient
 import ragnart.endpoint_client as endpoint_client
 import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
-from ragnart.config import load_config, registry_db_path
+from ragnart.config import load_config, store_db_path
 from ragnart.endpoint_client import RegistrarClient, RegistrarError
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 
-# The secrets of the seeded endpoint sources. The registry stores only their SHA-256 hashes.
+# The secrets of the seeded endpoint sources. The store stores only their SHA-256 hashes.
 MBP_SECRET = "mbp-secret-for-client-tests"
 CLAUDE_SECRET = "claude-secret-for-client-tests"
 NAS_SECRET = "nas-secret-for-client-tests"
@@ -66,14 +66,14 @@ def config(ragnart_config) -> dict:
 @pytest.fixture
 def seeded(config):
     """
-    A registry with the sources the tests submit as: MBP and claude-MBP (fixed owners), and nas, which
+    A store with the sources the tests submit as: MBP and claude-MBP (fixed owners), and nas, which
     has no fixed owner (its migration row has a NULL owner), so it may name the owner of each item.
     """
-    registry = RegistryDB(registry_db_path(config))
-    registry.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
-    registry.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
-    registry.set_secret_hash("nas", _sha256(NAS_SECRET))
-    registry.close()
+    store = StoreDB(store_db_path(config))
+    store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
+    store.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
+    store.set_secret_hash("nas", _sha256(NAS_SECRET))
+    store.close()
     return config
 
 
@@ -120,12 +120,12 @@ def claude(registrar, tmp_path) -> RegistrarClient:
 
 
 def _row(config: dict, request_id: str) -> dict:
-    """The intake row of one request, read from the registry file the API wrote."""
-    registry = RegistryDB(registry_db_path(config), read_only=True)
+    """The intake row of one request, read from the store file the API wrote."""
+    store = StoreDB(store_db_path(config), read_only=True)
     try:
-        return registry.intake_by_id(request_id)
+        return store.intake_by_id(request_id)
     finally:
-        registry.close()
+        store.close()
 
 
 def _body(request: httpx.Request) -> dict:
@@ -322,13 +322,13 @@ def nas(registrar, tmp_path) -> RegistrarClient:
 
 
 def _seed_project(config: dict, project_id: str, home: str) -> None:
-    """Write one project row into the tmp registry, homed on `home`."""
-    registry = RegistryDB(registry_db_path(config))
+    """Write one project row into the tmp store, homed on `home`."""
+    store = StoreDB(store_db_path(config))
     try:
-        registry.upsert_project(project_id, "/mnt/nfs/Florian/proj", "My Project", "florian", home)
-        registry.replace_project_tags(project_id, {"kind": "repo"})
+        store.upsert_project(project_id, "/mnt/nfs/Florian/proj", "My Project", "florian", home)
+        store.replace_project_tags(project_id, {"kind": "repo"})
     finally:
-        registry.close()
+        store.close()
 
 
 def test_upsert_bytes_sends_owner_tag_and_project_id_when_given(nas, sent, config, tmp_path):
@@ -382,7 +382,7 @@ def test_upsert_text_sends_tag_and_project_id_when_given(claude, sent, config):
 
 
 def test_publish_project_from_nas_sends_owner_and_tags(nas, sent, config):
-    """A publish from nas sends the owner and the tag set, and the registry row and tags follow."""
+    """A publish from nas sends the owner and the tag set, and the store row and tags follow."""
     answer = nas.publish_project(
         "marker-proj", "Marker Project", path="/mnt/nfs/Florian/marker-proj",
         owner="florian", tags={"kind": "repo"},
@@ -394,11 +394,11 @@ def test_publish_project_from_nas_sends_owner_and_tags(nas, sent, config):
         "owner": "florian", "tags": {"kind": "repo"},
     }
     assert answer == {"published": True, "id": "marker-proj"}
-    registry = RegistryDB(registry_db_path(config), read_only=True)
+    store = StoreDB(store_db_path(config), read_only=True)
     try:
-        assert registry.project_tags("marker-proj") == {"kind": "repo"}
+        assert store.project_tags("marker-proj") == {"kind": "repo"}
     finally:
-        registry.close()
+        store.close()
 
 
 def test_publish_project_from_nas_refused_for_a_project_homed_elsewhere(nas, config):
@@ -412,7 +412,7 @@ def test_publish_project_from_nas_refused_for_a_project_homed_elsewhere(nas, con
 
 
 def test_remove_project_posts_the_id_and_removes_the_row(nas, sent, config):
-    """remove_project posts {id} to /v1/projects/remove and the project is gone from the registry."""
+    """remove_project posts {id} to /v1/projects/remove and the project is gone from the store."""
     _seed_project(config, "proj-1", home="nas")
 
     answer = nas.remove_project("proj-1")
@@ -420,11 +420,11 @@ def test_remove_project_posts_the_id_and_removes_the_row(nas, sent, config):
     assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/projects/remove")
     assert _body(sent[-1]) == {"id": "proj-1"}
     assert answer == {"removed": True, "id": "proj-1"}
-    registry = RegistryDB(registry_db_path(config), read_only=True)
+    store = StoreDB(store_db_path(config), read_only=True)
     try:
-        assert all(p["id"] != "proj-1" for p in registry.list_projects())
+        assert all(p["id"] != "proj-1" for p in store.list_projects())
     finally:
-        registry.close()
+        store.close()
 
 
 def test_remove_project_raises_registrar_error_for_404_and_409(nas, config):

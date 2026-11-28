@@ -5,9 +5,9 @@ No live Qdrant or model is used:
   - get_client() is replaced in the service module by a fake client that answers the alias check,
     so the lifespan does not contact Qdrant and does not load any model.
   - httpx.get() is replaced, so /health never makes a real HTTP call.
-  - The lifespan opens the queue database and the registry read-only; empty tmp
+  - The lifespan opens the queue database and the store read-only; empty tmp
     ones are used instead of the NAS databases (see `service_state_db` and
-    `service_registry_db` in tests/conftest.py).
+    `service_store_db` in tests/conftest.py).
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ def qdrant_client(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _queue_db(service_state_db, service_registry_db):
-    """Every test here starts the service, whose lifespan opens the queue DB and the registry; use tmp ones."""
+def _queue_db(service_state_db, service_store_db):
+    """Every test here starts the service, whose lifespan opens the queue DB and the store; use tmp ones."""
     return service_state_db
 
 

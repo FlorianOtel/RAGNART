@@ -31,7 +31,7 @@ import os
 
 from .schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX, validate_source_id
 
-# The connector types a catalogue entry may name. A connector is a type of store, not an instance.
+# The connector types a catalogue entry may name. A connector is a type of source, not an instance.
 CONNECTOR_FILESYSTEM = "filesystem"
 CONNECTOR_CLAUDE_CODE = "claude_code"
 CONNECTOR_OPENCODE = "opencode"

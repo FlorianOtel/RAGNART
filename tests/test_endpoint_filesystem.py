@@ -7,10 +7,10 @@ same TestClient. So every request the runner makes goes through the API's auth, 
 writes, and the intake table is read back to see what the registrar recorded.
 
 The registrar's worker is not run. Its outcome is simulated by writing the intake row's result through the
-registry (update_intake), and by making the Qdrant listing show the item, exactly as the worker would.
+store (update_intake), and by making the Qdrant listing show the item, exactly as the worker would.
 Qdrant is a MagicMock: GET /v1/items returns whatever a test puts in its scroll result.
 
-Nothing live is touched: tmp dirs, a tmp registry and a tmp spool only.
+Nothing live is touched: tmp dirs, a tmp store and a tmp spool only.
 """
 
 from __future__ import annotations
@@ -35,10 +35,10 @@ import ragnart.cli as cli
 import ragnart.endpoint as endpoint
 import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
-from ragnart.config import load_config, registry_db_path
+from ragnart.config import load_config, store_db_path
 from ragnart.endpoint_client import RegistrarClient, RegistrarError
 from ragnart.endpoint_state import EndpointState
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 
 MBP_SECRET = "mbp-secret-for-filesystem-tests"
 BASE_URL = "http://registrar.test:8101"
@@ -101,9 +101,9 @@ def qdrant(monkeypatch) -> MagicMock:
 @pytest.fixture
 def registrar(registrar_config, qdrant):
     """The ingestion API with the MBP filesystem source registered. The lifespan has run."""
-    registry = RegistryDB(registry_db_path(registrar_config))
-    registry.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
-    registry.close()
+    store = StoreDB(store_db_path(registrar_config))
+    store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
+    store.close()
     with TestClient(ingest_api.app) as client:
         yield client
 
@@ -184,7 +184,7 @@ def run(ws: SimpleNamespace, **kwargs) -> int:
 
 def intake_rows(registrar_config: dict) -> list[dict]:
     """Every intake row the registrar recorded, in insertion order. Read-only."""
-    conn = sqlite3.connect(f"file:{registry_db_path(registrar_config)}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{store_db_path(registrar_config)}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         return [dict(row) for row in conn.execute("SELECT * FROM intake ORDER BY rowid")]
@@ -227,11 +227,11 @@ def complete(registrar_config: dict, qdrant: MagicMock, request_id: str, key: st
     Simulate the registrar worker finishing one upsert: the intake row is completed with a chunk count,
     and the Qdrant listing shows the item, as it does once its points are written.
     """
-    registry = RegistryDB(registry_db_path(registrar_config))
+    store = StoreDB(store_db_path(registrar_config))
     try:
-        registry.update_intake(request_id, status="completed", chunk_count=chunk_count)
+        store.update_intake(request_id, status="completed", chunk_count=chunk_count)
     finally:
-        registry.close()
+        store.close()
     qdrant.scroll.return_value = ([point(key)], None)
 
 
@@ -291,10 +291,10 @@ def test_poll_records_an_ignored_outcome_with_its_admission_reason(ws, registrar
     key = str(ws.root / "notes.md")
     (ws.root / "notes.md").write_bytes(b"hello")
     assert run(ws, now=NOW) == 0
-    registry = RegistryDB(registry_db_path(registrar_config))
-    registry.update_intake(upserts_for(registrar_config, key)[0]["id"], status="ignored",
+    store = StoreDB(store_db_path(registrar_config))
+    store.update_intake(upserts_for(registrar_config, key)[0]["id"], status="ignored",
                            admission_reason="too many chunks")
-    registry.close()
+    store.close()
 
     assert run(ws, now=NOW) == 0
 
@@ -308,9 +308,9 @@ def test_failed_outcome_is_submitted_again(ws, registrar_config):
     key = str(ws.root / "notes.md")
     (ws.root / "notes.md").write_bytes(b"hello")
     assert run(ws, now=NOW) == 0
-    registry = RegistryDB(registry_db_path(registrar_config))
-    registry.update_intake(upserts_for(registrar_config, key)[0]["id"], status="failed", error="worker crashed (simulated)")
-    registry.close()
+    store = StoreDB(store_db_path(registrar_config))
+    store.update_intake(upserts_for(registrar_config, key)[0]["id"], status="failed", error="worker crashed (simulated)")
+    store.close()
 
     assert run(ws, now=NOW) == 0
 
@@ -327,7 +327,7 @@ def test_request_the_registrar_does_not_know_is_failed_and_submitted_again(ws, r
     assert run(ws, now=NOW) == 0
     first_request = upserts_for(registrar_config, key)[0]["id"]
     # Remove the intake row behind the registrar's back, so the status endpoint answers 404 for it.
-    conn = sqlite3.connect(registry_db_path(registrar_config))
+    conn = sqlite3.connect(store_db_path(registrar_config))
     with conn:
         conn.execute("DELETE FROM intake WHERE id = ?", (first_request,))
     conn.close()
@@ -781,12 +781,12 @@ def test_older_pipeline_resubmission_is_capped_per_run(ws, registrar_config, qdr
     for name in names:
         (ws.root / name).write_bytes(name.encode("utf-8"))
     assert run(ws, now=NOW) == 0
-    registry = RegistryDB(registry_db_path(registrar_config))
+    store = StoreDB(store_db_path(registrar_config))
     try:
         for key in keys:
-            registry.update_intake(upserts_for(registrar_config, key)[0]["id"], status="completed", chunk_count=2)
+            store.update_intake(upserts_for(registrar_config, key)[0]["id"], status="completed", chunk_count=2)
     finally:
-        registry.close()
+        store.close()
     qdrant.scroll.return_value = ([point(key) for key in keys], None)
     assert run(ws, now=NOW) == 0
     monkeypatch.setattr(ingest_api, "PIPELINE_VERSION_P1", "p2")

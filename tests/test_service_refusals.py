@@ -1,13 +1,13 @@
 """
 Start-up refusals (v0.4b, session S1).
 
-  - The search service refuses a queue database or a registry that belongs to another registrar
+  - The search service refuses a queue database or a store that belongs to another registrar
     (ragnart/identity.py), and refuses a Qdrant whose registrar alias is missing or aimed elsewhere
     (ragnart/collection.py check_alias). An unreachable Qdrant is tolerated, as before.
   - The writers refuse a configuration that names another embedding model (ragnart/schema.py
     check_pipeline_model), before they write anything.
 
-No live Qdrant, Ollama or service is used: get_client() is replaced, and the two stores are tmp files that the
+No live Qdrant, Ollama or service is used: get_client() is replaced, and the two databases are tmp files that the
 configuration named by RAGNART_CONFIG points at (tests/conftest.py).
 """
 
@@ -27,15 +27,15 @@ import ragnart.service as service
 from conftest import TEST_ALIAS, answer_alias, authed_client, write_test_config
 from ragnart.auth import AuthError
 from ragnart.collection import AliasError
-from ragnart.config import ConfigError, load_config, registry_db_path, state_db_path
+from ragnart.config import ConfigError, load_config, store_db_path, state_db_path
 from ragnart.identity import RegistrarIdentityError
-from ragnart.registry import RegistryDB, RegistryOutdatedError
+from ragnart.store import StoreDB, StoreOutdatedError
 from ragnart.schema import PipelineModelError
 from ragnart.state import StateDB
 
 
 def _sqlite_folder(config: dict) -> Path:
-    """Create the sqlite folder under db_base_path, where the two stores live, and return it."""
+    """Create the sqlite folder under db_base_path, where the two databases live, and return it."""
     folder = Path(config["db_base_path"]) / "sqlite"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -51,7 +51,7 @@ def qdrant(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# The search service: identity of the two stores
+# The search service: identity of the two databases
 # ---------------------------------------------------------------------------
 
 def test_service_refuses_a_queue_database_of_another_registrar(qdrant):
@@ -66,10 +66,10 @@ def test_service_refuses_a_queue_database_of_another_registrar(qdrant):
             pass
 
 
-def test_service_refuses_a_registry_of_another_registrar(qdrant):
+def test_service_refuses_a_store_of_another_registrar(qdrant):
     config = load_config()
     _sqlite_folder(config)
-    other = RegistryDB(registry_db_path(config))
+    other = StoreDB(store_db_path(config))
     other.check_or_set_identity("some-other-registrar")
     other.close()
 
@@ -78,22 +78,22 @@ def test_service_refuses_a_registry_of_another_registrar(qdrant):
             pass
 
 
-def test_service_refuses_a_registry_at_an_older_schema_version_at_start(qdrant):
-    # The search service opens the registry read-only and never migrates it. A registry at an older
+def test_service_refuses_a_store_at_an_older_schema_version_at_start(qdrant):
+    # The search service opens the store read-only and never migrates it. A store at an older
     # version is refused when the service starts, not at the first authenticated request.
     config = load_config()
     _sqlite_folder(config)
-    old = RegistryDB(registry_db_path(config))
+    old = StoreDB(store_db_path(config))
     old.check_or_set_identity(config["registrar"]["name"])
     old.close()
-    conn = sqlite3.connect(registry_db_path(config))
+    conn = sqlite3.connect(store_db_path(config))
     try:
         conn.execute("PRAGMA user_version = 6")
         conn.commit()
     finally:
         conn.close()
 
-    with pytest.raises(RegistryOutdatedError) as info:
+    with pytest.raises(StoreOutdatedError) as info:
         with authed_client(service.app):
             pass
 
@@ -160,7 +160,7 @@ AUTHED_ROUTES = [
 
 
 @pytest.mark.parametrize("path, params", AUTHED_ROUTES)
-def test_a_request_with_no_authorization_header_is_refused_with_401(service_state_db, service_registry_db, qdrant,
+def test_a_request_with_no_authorization_header_is_refused_with_401(service_state_db, service_store_db, qdrant,
                                                                    path, params):
     with TestClient(service.app) as client:
         response = client.get(path, params=params)
@@ -171,7 +171,7 @@ def test_a_request_with_no_authorization_header_is_refused_with_401(service_stat
 
 @pytest.mark.parametrize("path, params", AUTHED_ROUTES)
 @pytest.mark.parametrize("header", ["Bearer wrong-secret", "Basic dGVzdDp0ZXN0", "Bearer"])
-def test_a_wrong_or_malformed_secret_is_refused_with_401(service_state_db, service_registry_db, qdrant,
+def test_a_wrong_or_malformed_secret_is_refused_with_401(service_state_db, service_store_db, qdrant,
                                                         path, params, header):
     with TestClient(service.app) as client:
         response = client.get(path, params=params, headers={"Authorization": header})
@@ -181,16 +181,16 @@ def test_a_wrong_or_malformed_secret_is_refused_with_401(service_state_db, servi
 
 
 @pytest.mark.parametrize("path, params", AUTHED_ROUTES)
-def test_the_unauthenticated_answer_is_401_even_when_the_registry_is_unavailable(qdrant, path, params):
-    # No registry file exists here, so the registry is unavailable (503 for an authenticated request).
-    # A request with no secret is still refused as 401: the registry is not read for it.
+def test_the_unauthenticated_answer_is_401_even_when_the_store_is_unavailable(qdrant, path, params):
+    # No store file exists here, so the store is unavailable (503 for an authenticated request).
+    # A request with no secret is still refused as 401: the store is not read for it.
     with TestClient(service.app) as client:
         response = client.get(path, params=params)
 
     assert response.status_code == 401
 
 
-def test_health_stays_open_without_any_header(service_state_db, service_registry_db, qdrant):
+def test_health_stays_open_without_any_header(service_state_db, service_store_db, qdrant):
     with TestClient(service.app) as client:
         response = client.get("/health")
 

@@ -60,11 +60,11 @@ from . import notebook, search_client
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
 from .client_card import load_client_card
 from .collection import alias_name
-from .config import ConfigError, load_config, registry_db_path, state_db_path
+from .config import ConfigError, load_config, store_db_path, state_db_path
 from .endpoint_client import RegistrarClient, RegistrarError
 from .identity import RegistrarIdentityError
 from .ragignore import RagIgnoreMatcher, Verdict
-from .registry import RegistryDB
+from .store import StoreDB
 from .scanner import include_extensions_from_config, is_includable, nfs_roots_from_config
 from .state import StateDB
 from .status import print_status
@@ -111,18 +111,18 @@ def open_queue_read_only(config: dict, registrar_name: str) -> StateDB:
     return db
 
 
-def open_registry_read_only(config: dict, registrar_name: str) -> RegistryDB:
+def open_store_read_only(config: dict, registrar_name: str) -> StoreDB:
     """
-    Open the registry read-only, and refuse it unless it belongs to registrar_name.
+    Open the store read-only, and refuse it unless it belongs to registrar_name.
 
     A missing or unreadable file is fatal (FatalError). The file is never created here, unlike a normal
-    RegistryDB open. An identity mismatch propagates as RegistrarIdentityError, as for the queue database.
+    StoreDB open. An identity mismatch propagates as RegistrarIdentityError, as for the queue database.
     """
-    path = registry_db_path(config)
+    path = store_db_path(config)
     try:
-        db = RegistryDB(path, read_only=True)
+        db = StoreDB(path, read_only=True)
     except sqlite3.Error as exc:
-        raise FatalError(f"cannot open registry read-only: {path}: {exc}") from exc
+        raise FatalError(f"cannot open store read-only: {path}: {exc}") from exc
     try:
         db.check_identity_read_only(registrar_name)
     except BaseException:
@@ -132,13 +132,13 @@ def open_registry_read_only(config: dict, registrar_name: str) -> RegistryDB:
     return db
 
 
-def open_registry(config: dict) -> RegistryDB:
+def open_store(config: dict) -> StoreDB:
     """
-    Open the registry for writing. Creates the file and applies pending migrations.
+    Open the store for writing. Creates the file and applies pending migrations.
 
     Used by the sync and the migration tools. No read-only command calls it.
     """
-    return RegistryDB(registry_db_path(config))
+    return StoreDB(store_db_path(config))
 
 
 def build_matchers(config: dict) -> dict[str, RagIgnoreMatcher]:
@@ -1093,7 +1093,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ragnart: fatal: config: {exc}", file=sys.stderr)
         return EXIT_FATAL
     except RegistrarIdentityError as exc:
-        # A store (queue or registry) belongs to another registrar, or carries no identity yet. Refused, not read.
+        # A database (the queue or the store) belongs to another registrar, or carries no identity yet. Refused, not read.
         print(f"ragnart: fatal: identity: {exc}", file=sys.stderr)
         return EXIT_FATAL
     except sqlite3.Error as exc:

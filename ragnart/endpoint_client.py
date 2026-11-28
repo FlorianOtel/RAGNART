@@ -173,7 +173,7 @@ class RegistrarClient:
         into memory whole. file_type is the declared type (the API checks it against its include list).
         modified_at, when given, must be an ISO-8601 string with a UTC offset.
         owner, tag and project_id are optional and sent only when given: owner only to a source with
-        no fixed owner (the API refuses it otherwise), project_id must name a registry project or 'global'.
+        no fixed owner (the API refuses it otherwise), project_id must name a store project or 'global'.
         metadata, when given, is sent as the 'metadata' form field, JSON-encoded, as upsert_text sends it
         in its JSON body. For a ragnart:// key the API accepts the 'label' field only (a notebook item's
         reference label); any other field is refused with 422.
@@ -226,7 +226,7 @@ class RegistrarClient:
         Ask the registrar to change the owner and/or the project of one item of this source.
 
         Only the fields given are sent. At least one is required: a call with neither raises ValueError
-        before anything is sent. project_id must name a registry project or 'global' (the registrar refuses
+        before anything is sent. project_id must name a store project or 'global' (the registrar refuses
         any other with 422).
         """
         metadata = {}
@@ -249,7 +249,7 @@ class RegistrarClient:
         tags: dict[str, str] | None = None,
     ) -> dict:
         """
-        Ask the registrar to publish a ragnart project from this source (session B2: the registrar writes the registry).
+        Ask the registrar to publish a ragnart project from this source (session B2: the registrar writes the store).
 
         owner and tags are sent only when given: owner for a source with no fixed owner (nas), tags as the
         project's whole tag set. A project homed on another source is refused with 409 first (D21); then a source whose

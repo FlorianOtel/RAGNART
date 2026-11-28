@@ -2,9 +2,9 @@
 """
 Register an endpoint source on the registrar: one id, one connector, one owner, one secret.
 
-An endpoint source is a store that a host (for example the operator's Mac) submits to through
+An endpoint source is an input that a host (for example the operator's Mac) submits to through
 the ingestion API (ragnart/ingest_api.py). Its requests carry a Bearer secret. This tool creates
-the source in the registry (sqlite/registry.db, ragnart/registry.py) and writes the
+the source in the store (sqlite/store.db, ragnart/store.py) and writes the
 secret once, to a file the operator then copies to the host.
 
 The registrar keeps only the SHA-256 hex digest of the secret. The plaintext goes to --secret-out and
@@ -70,9 +70,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.config import load_config, registry_db_path  # noqa: E402
+from ragnart.config import load_config, store_db_path  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
-from ragnart.registry import RegistryDB, RegistryOutdatedError  # noqa: E402
+from ragnart.store import StoreDB, StoreOutdatedError  # noqa: E402
 from ragnart.schema import validate_source_id  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -107,22 +107,22 @@ def write_secret_file(path: str, secret: str) -> None:
         handle.write(secret)
 
 
-def existing_source(registry_path: str, source_id: str) -> dict | None:
+def existing_source(store_path: str, source_id: str) -> dict | None:
     """
     Return the registered source whose id matches source_id in any letter case, or None.
 
-    The registry file may be absent (a fresh registrar): then nothing is registered yet.
+    The store file may be absent (a fresh registrar): then nothing is registered yet.
     """
-    if not Path(registry_path).exists():
+    if not Path(store_path).exists():
         return None
-    registry = RegistryDB(registry_path, read_only=True)
+    store = StoreDB(store_path, read_only=True)
     try:
-        return registry.source_by_id(source_id)
+        return store.source_by_id(source_id)
     finally:
-        registry.close()
+        store.close()
 
 
-def run_dry_run(registry_path: str, source_id: str, connector: str, owner: str | None) -> int:
+def run_dry_run(store_path: str, source_id: str, connector: str, owner: str | None) -> int:
     """Report what --apply would do. Writes nothing. Returns the exit code."""
     print("=== rag_source_register (DRY-RUN) ===")
     try:
@@ -130,9 +130,9 @@ def run_dry_run(registry_path: str, source_id: str, connector: str, owner: str |
     except ValueError as exc:
         print(f"REFUSED: {exc}")
         return 1
-    if not Path(registry_path).exists():
-        print("registry (registry.db): absent; --apply would create it")
-    existing = existing_source(registry_path, source_id)
+    if not Path(store_path).exists():
+        print("store (store.db): absent; --apply would create it")
+    existing = existing_source(store_path, source_id)
     if existing is not None:
         print(f"REFUSED (would refuse on --apply): {source_id!r} is already registered as "
               f"{existing['id']!r} (ids are compared case-insensitively)")
@@ -143,7 +143,7 @@ def run_dry_run(registry_path: str, source_id: str, connector: str, owner: str |
 
 
 def run_apply(
-    registry_path: str, source_id: str, connector: str, owner: str, secret_out: str, registrar_name: str
+    store_path: str, source_id: str, connector: str, owner: str, secret_out: str, registrar_name: str
 ) -> int:
     """
     Register the source and write its secret. The caller already holds the ingestion lock.
@@ -155,14 +155,14 @@ def run_apply(
     except ValueError as exc:
         print(f"REFUSED: {exc}")
         return 1
-    # A writable open first: it migrates an older registry, which a read-only open would refuse.
-    registry = RegistryDB(registry_path)
+    # A writable open first: it migrates an older store, which a read-only open would refuse.
+    store = StoreDB(store_path)
     try:
-        # Refuse a registry that belongs to another registrar, before the source is written.
-        registry.check_or_set_identity(registrar_name)
-        already = registry.source_by_id(source_id)
+        # Refuse a store that belongs to another registrar, before the source is written.
+        store.check_or_set_identity(registrar_name)
+        already = store.source_by_id(source_id)
     finally:
-        registry.close()
+        store.close()
     if already is not None:
         print(f"REFUSED: {source_id!r} is already registered (ids are compared case-insensitively). "
               "Nothing was written.")
@@ -179,9 +179,9 @@ def run_apply(
         print(f"REFUSED: cannot write the secret file {secret_out}: {exc.strerror}. Nothing was registered.")
         return 1
 
-    registry = RegistryDB(registry_path)
+    store = StoreDB(store_path)
     try:
-        registry.register_source(source_id, connector, ENDPOINT_KIND, owner, secret_hash(secret))
+        store.register_source(source_id, connector, ENDPOINT_KIND, owner, secret_hash(secret))
     except ValueError as exc:
         # Registration failed (a race with another registration, say). Remove the secret file so
         # no secret is left without a registered hash.
@@ -189,17 +189,17 @@ def run_apply(
         print(f"REFUSED: {exc}. The secret file was removed; nothing was registered.")
         return 1
     finally:
-        registry.close()
+        store.close()
 
     print(f"registered: id={source_id} kind={ENDPOINT_KIND} connector={connector} owner={owner}")
     print(f"secret written to {secret_out}")
     return 0
 
 
-def run_rotate_dry_run(registry_path: str, source_id: str) -> int:
+def run_rotate_dry_run(store_path: str, source_id: str) -> int:
     """Report what --rotate-secret --apply would do. Writes nothing. Returns the exit code."""
     print("=== rag_source_register --rotate-secret (DRY-RUN) ===")
-    existing = existing_source(registry_path, source_id)
+    existing = existing_source(store_path, source_id)
     if existing is None:
         print(f"REFUSED (would refuse on --apply): {source_id!r} is not registered")
         return 1
@@ -209,21 +209,21 @@ def run_rotate_dry_run(registry_path: str, source_id: str) -> int:
     return 0
 
 
-def run_rotate_apply(registry_path: str, source_id: str, secret_out: str, registrar_name: str) -> int:
+def run_rotate_apply(store_path: str, source_id: str, secret_out: str, registrar_name: str) -> int:
     """
     Replace the stored secret hash of a registered source and write the new secret.
 
     The caller already holds the ingestion lock. Returns the exit code. The secret is never
     printed: only the path is reported.
     """
-    # A writable open first: it migrates an older registry, which a read-only open would refuse.
-    registry = RegistryDB(registry_path)
+    # A writable open first: it migrates an older store, which a read-only open would refuse.
+    store = StoreDB(store_path)
     try:
-        # Refuse a registry that belongs to another registrar, before the source is written.
-        registry.check_or_set_identity(registrar_name)
-        existing = registry.source_by_id(source_id)
+        # Refuse a store that belongs to another registrar, before the source is written.
+        store.check_or_set_identity(registrar_name)
+        existing = store.source_by_id(source_id)
     finally:
-        registry.close()
+        store.close()
     if existing is None:
         print(f"REFUSED: {source_id!r} is not registered. Nothing was written.")
         return 1
@@ -239,11 +239,11 @@ def run_rotate_apply(registry_path: str, source_id: str, secret_out: str, regist
         print(f"REFUSED: cannot write the secret file {secret_out}: {exc.strerror}. Nothing was rotated.")
         return 1
 
-    registry = RegistryDB(registry_path)
+    store = StoreDB(store_path)
     try:
-        updated = registry.set_secret_hash(existing["id"], secret_hash(secret))
+        updated = store.set_secret_hash(existing["id"], secret_hash(secret))
     finally:
-        registry.close()
+        store.close()
     if not updated:
         # The hash was not replaced, so the new file would be a secret the registrar does not accept. Remove it.
         os.remove(secret_out)
@@ -256,11 +256,11 @@ def run_rotate_apply(registry_path: str, source_id: str, secret_out: str, regist
     return 0
 
 
-def _refused_if_outdated(dry_run, registry_path: str, *args) -> int:
-    """Run a dry-run; a registry at the wrong schema version is reported as REFUSED, not raised."""
+def _refused_if_outdated(dry_run, store_path: str, *args) -> int:
+    """Run a dry-run; a store at the wrong schema version is reported as REFUSED, not raised."""
     try:
-        return dry_run(registry_path, *args)
-    except RegistryOutdatedError as exc:
+        return dry_run(store_path, *args)
+    except StoreOutdatedError as exc:
         print(f"REFUSED: {exc}")
         return 1
 
@@ -305,21 +305,21 @@ def main(argv: list[str] | None = None) -> int:
 
     config = load_config(args.config)
     registrar_name = config["registrar"]["name"]
-    registry_path = registry_db_path(config)
+    store_path = store_db_path(config)
     if args.rotate_secret:
         if not args.apply:
             # The dry-run takes no lock and writes nothing.
-            return _refused_if_outdated(run_rotate_dry_run, registry_path, args.id)
+            return _refused_if_outdated(run_rotate_dry_run, store_path, args.id)
         acquire_or_exit(lock_path_from_config(config))
-        return run_rotate_apply(registry_path, args.id, args.secret_out, registrar_name)
+        return run_rotate_apply(store_path, args.id, args.secret_out, registrar_name)
 
     if not args.apply:
         # The dry-run takes no lock and writes nothing.
-        return _refused_if_outdated(run_dry_run, registry_path, args.id, args.connector, args.owner)
+        return _refused_if_outdated(run_dry_run, store_path, args.id, args.connector, args.owner)
 
-    # Apply: take the single-writer ingestion lock before the registry is opened for writing.
+    # Apply: take the single-writer ingestion lock before the store is opened for writing.
     acquire_or_exit(lock_path_from_config(config))
-    return run_apply(registry_path, args.id, args.connector, args.owner, args.secret_out, registrar_name)
+    return run_apply(store_path, args.id, args.connector, args.owner, args.secret_out, registrar_name)
 
 
 if __name__ == "__main__":

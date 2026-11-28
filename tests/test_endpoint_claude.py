@@ -7,9 +7,9 @@ runner makes goes through the API's auth, validation and intake writes. The inta
 what the registrar recorded.
 
 The registrar's worker is not run. Its outcome is simulated by settle(): each received upsert is completed through the
-registry, and the Qdrant listing (a MagicMock) shows each item whose latest intake row is an upsert.
+store, and the Qdrant listing (a MagicMock) shows each item whose latest intake row is an upsert.
 
-Nothing live is touched: tmp dirs, a tmp registry and a tmp spool only.
+Nothing live is touched: tmp dirs, a tmp store and a tmp spool only.
 """
 
 from __future__ import annotations
@@ -32,12 +32,12 @@ from fastapi.testclient import TestClient
 import ragnart.endpoint as endpoint
 import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
-from ragnart.config import load_config, registry_db_path
+from ragnart.config import load_config, store_db_path
 from ragnart.endpoint_client import RegistrarClient
 from ragnart.chat_render import _parse_claude_chat
 from ragnart.endpoint_state import EndpointState
 from ragnart.hashing import hash_text
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 
 CLAUDE_SOURCE = "claude-MBP"
 CLAUDE_SECRET = "claude-secret-for-claude-code-tests"
@@ -101,9 +101,9 @@ def qdrant(monkeypatch) -> MagicMock:
 @pytest.fixture
 def registrar(registrar_config, qdrant):
     """The ingestion API with the claude_code source registered. The lifespan has run."""
-    registry = RegistryDB(registry_db_path(registrar_config))
-    registry.register_source(CLAUDE_SOURCE, "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
-    registry.close()
+    store = StoreDB(store_db_path(registrar_config))
+    store.register_source(CLAUDE_SOURCE, "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
+    store.close()
     with TestClient(ingest_api.app) as client:
         yield client
 
@@ -216,7 +216,7 @@ def append_turn(path: Path, session_id: str, text: str, mtime: float) -> None:
 
 def intake_rows(registrar_config: dict) -> list[dict]:
     """Every intake row of the claude_code source, in insertion order. Read-only."""
-    conn = sqlite3.connect(f"file:{registry_db_path(registrar_config)}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{store_db_path(registrar_config)}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         return [dict(row) for row in conn.execute(
@@ -249,13 +249,13 @@ def settle(registrar_config: dict, qdrant: MagicMock) -> None:
     Simulate the worker: complete every received upsert with two chunks, and list in Qdrant every key whose latest
     intake row is an upsert (a key whose latest row is a delete is not listed).
     """
-    registry = RegistryDB(registry_db_path(registrar_config))
+    store = StoreDB(store_db_path(registrar_config))
     try:
         for row in intake_rows(registrar_config):
             if row["kind"] == "upsert" and row["status"] == "received":
-                registry.update_intake(row["id"], status="completed", chunk_count=2)
+                store.update_intake(row["id"], status="completed", chunk_count=2)
     finally:
-        registry.close()
+        store.close()
     latest_kind: dict[str, str] = {}
     for row in intake_rows(registrar_config):
         latest_kind[row["key"]] = row["kind"]

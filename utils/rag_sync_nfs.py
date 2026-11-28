@@ -22,13 +22,13 @@ The lock is rag.nas_ingest.lock, not rag.ingest_lock (the index lock of the inta
 This script never resets 'processing' rows: each one means the registrar has the request and has not reported yet.
 
 --dry-run reads the live registrar and writes nothing. It takes no lock. The scan, the poll and the reconcile run on private
-copies of rag_state.db and registry.db, and the only registrar requests are GETs (status, listing, info). It prints the
+copies of rag_state.db and store.db, and the only registrar requests are GETs (status, listing, info). It prints the
 plan, and for each source the poll, reconcile and submit counts and the listing time. It sends no POST, DELETE or PATCH.
 
 --rebuild-from-registrar repopulates an EMPTY rag_state.db from the registrar's listings (ragnart/sync_reconcile.py
 rebuild_from_registrar), then stops. It sends nothing to the registrar. The next normal run scans against the rebuilt rows.
 --state-db <path> points the rebuild at another rag_state.db (a scratch copy to diff against the live one). It is
-accepted only together with --rebuild-from-registrar; any other use is a usage error (exit 2). A rebuild opens no registry.
+accepted only together with --rebuild-from-registrar; any other use is a usage error (exit 2). A rebuild opens no store.
 
 Refusals. The deletion phase is refused, and the run exits 1, when:
   - A source root could not be scanned this run (missing, or empty while the queue still holds rows under it).
@@ -73,11 +73,11 @@ from pathlib import Path
 # Project root is one directory up from utils/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.config import ConfigError, load_config, registry_db_path, state_db_path  # noqa: E402
+from ragnart.config import ConfigError, load_config, store_db_path, state_db_path  # noqa: E402
 from ragnart.endpoint_client import RegistrarClient  # noqa: E402
 from ragnart.lock import acquire_or_exit, nas_ingest_lock_path_from_config  # noqa: E402
 from ragnart.catalogue import CONNECTOR_FILESYSTEM, single_source_id, source_id_for_key, source_ids  # noqa: E402
-from ragnart.registry import RegistryDB  # noqa: E402
+from ragnart.store import StoreDB  # noqa: E402
 from ragnart.scanner import scan_claude_chats, scan_nfs_roots, scan_opencode_sessions  # noqa: E402
 from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE  # noqa: E402
 from ragnart.state import StateDB  # noqa: E402
@@ -195,17 +195,17 @@ def _counter_text(counts: Counter, keys: tuple[str, ...] = ()) -> str:
     return " ".join(shown) if shown else "none"
 
 
-def _nas_registered_projects(registry_db: RegistryDB, filesystem_id: str) -> dict[str, tuple[str, str]]:
+def _nas_registered_projects(store_db: StoreDB, filesystem_id: str) -> dict[str, tuple[str, str]]:
     """
-    The projects homed on the filesystem source, from the registry, as {project id: (registered path, owner)}.
+    The projects homed on the filesystem source, from the store, as {project id: (registered path, owner)}.
 
     The NAS scan reads each of these markers directly (ragnart/scanner.py scan_nfs_roots), so a project outside
-    the crawl roots is not seen as removed. home_source_id is compared case-insensitively, as the registry compares
+    the crawl roots is not seen as removed. home_source_id is compared case-insensitively, as the store compares
     source ids (ragnart/scope.py). A project with no recorded path is left out, because there is nothing to read.
     The reserved 'global' row has no path and no home, so it never enters the map.
     """
     registered: dict[str, tuple[str, str]] = {}
-    for project in registry_db.list_projects():
+    for project in store_db.list_projects():
         if (project["home_source_id"] or "").casefold() != filesystem_id.casefold():
             continue
         if not project["path"]:
@@ -317,7 +317,7 @@ def _dry_run_report(
 def sync(
     config: dict,
     state_db: StateDB,
-    registry_db: RegistryDB,
+    store_db: StoreDB,
     clients: dict[str, RegistrarClient],
     args: argparse.Namespace,
 ) -> int:
@@ -327,11 +327,11 @@ def sync(
     Args:
         config:      Full ragnart.yaml dict.
         state_db:    Open StateDB. The caller owns it and closes it. Poll, scan, reconcile and submit write to it.
-        registry_db: Open RegistryDB (the registry copy the plan reads). The caller owns it and closes it.
+        store_db: Open StoreDB (the store copy the plan reads). The caller owns it and closes it.
                      Submit reads it; nothing writes to it here.
         clients:     One RegistrarClient per source of config["sources"] (the catalogue).
         args:        Parsed arguments. Reads args.user (str or None), args.allow_mass_delete (bool) and
-                     args.dry_run (bool). With dry_run, state_db and registry_db must be private copies.
+                     args.dry_run (bool). With dry_run, state_db and store_db must be private copies.
 
     Returns:
         EXIT_OK, EXIT_DELETION_REFUSED, or (dry run only) EXIT_REGISTRAR_UNAVAILABLE when a source's listing or info failed.
@@ -342,7 +342,7 @@ def sync(
     """
     # Refuse first: a fixed owner on a NAS-side source would make every upload fail, so nothing is written.
     catalogue = config["sources"]
-    check_nas_sources_have_no_fixed_owner(registry_db, catalogue)
+    check_nas_sources_have_no_fixed_owner(store_db, catalogue)
     resubmit_batch_size(config)
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -350,12 +350,12 @@ def sync(
     # Phase 1. Poll the rows that earlier runs submitted, before the scan changes the queue.
     poll_counts = poll_outstanding(state_db, clients, catalogue)
 
-    # Phase 2. Scan. The NAS crawl also reads each registered filesystem project's marker directly, from the registry's
+    # Phase 2. Scan. The NAS crawl also reads each registered filesystem project's marker directly, from the store's
     # path (see _nas_registered_projects), so a project outside the crawl roots is not seen as removed.
     filesystem_id = single_source_id(catalogue, CONNECTOR_FILESYSTEM)
     result_nfs = scan_nfs_roots(
         state_db, config, user_filter=args.user,
-        registered_projects=_nas_registered_projects(registry_db, filesystem_id),
+        registered_projects=_nas_registered_projects(store_db, filesystem_id),
     )
     result_chats = scan_claude_chats(state_db, config, user_filter=args.user)
     result_opencode = scan_opencode_sessions(state_db, config, user_filter=args.user)
@@ -365,7 +365,7 @@ def sync(
     owners = [args.user] if args.user else None
     plan = build_sync_plan(
         state_db,
-        registry_db,
+        store_db,
         scan_result,
         config,
         now_iso,
@@ -386,7 +386,7 @@ def sync(
     logger.info("%s", format_plan(plan))
 
     # Phase 5. Submit. Every change goes to the registrar as a request. Local state changes only after the registrar accepts.
-    submit_counts = submit_plan(plan, state_db, registry_db, clients, config, now_iso)
+    submit_counts = submit_plan(plan, state_db, store_db, clients, config, now_iso)
 
     skipped_roots = result_nfs["skipped_roots"] + result_chats.get("skipped_roots", [])
     counts = state_db.get_counts()
@@ -469,16 +469,16 @@ def _copy_database(src_path: str, dst_path: str) -> None:
 def run_dry_run(
     config: dict,
     db_path: str,
-    registry_path: str,
+    store_path: str,
     clients: dict[str, RegistrarClient],
     args: argparse.Namespace,
 ) -> int:
     """
     Run the sync as a dry run: on private copies of both databases, with the registrar read but never written.
 
-    The live rag_state.db and registry.db are only read (copied with the backup API). The copies live in a
-    scratch directory, which is removed afterwards. The registry copy is taken from the live registry when that
-    exists. Otherwise RegistryDB creates an empty one in the scratch directory, so the dry run never creates the
+    The live rag_state.db and store.db are only read (copied with the backup API). The copies live in a
+    scratch directory, which is removed afterwards. The store copy is taken from the live store when that
+    exists. Otherwise StoreDB creates an empty one in the scratch directory, so the dry run never creates the
     live file. No lock is taken, because nothing is written to the live state.
 
     Returns:
@@ -488,21 +488,21 @@ def run_dry_run(
     try:
         copy_path = os.path.join(scratch_dir, "rag_state.db")
         _copy_database(db_path, copy_path)
-        registry_copy_path = os.path.join(scratch_dir, "registry.db")
-        if os.path.exists(registry_path):
-            _copy_database(registry_path, registry_copy_path)
+        store_copy_path = os.path.join(scratch_dir, "store.db")
+        if os.path.exists(store_path):
+            _copy_database(store_path, store_copy_path)
         state_db = StateDB(copy_path)
-        registry_db = RegistryDB(registry_copy_path)
+        store_db = StoreDB(store_copy_path)
         try:
-            return sync(config, state_db, registry_db, clients, args)
+            return sync(config, state_db, store_db, clients, args)
         finally:
-            registry_db.close()
+            store_db.close()
             state_db.close()
     finally:
         shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
-def _run_against_registrar(config: dict, db_path: str, registry_path: str, clients: dict[str, RegistrarClient], args: argparse.Namespace) -> int:
+def _run_against_registrar(config: dict, db_path: str, store_path: str, clients: dict[str, RegistrarClient], args: argparse.Namespace) -> int:
     """
     Startup check, then the requested mode. Nothing is written before the startup check passes.
 
@@ -517,23 +517,23 @@ def _run_against_registrar(config: dict, db_path: str, registry_path: str, clien
         return EXIT_REGISTRAR_UNAVAILABLE
 
     if args.dry_run:
-        return run_dry_run(config, db_path, registry_path, clients, args)
+        return run_dry_run(config, db_path, store_path, clients, args)
 
     state_db = StateDB(db_path)
     try:
         # Refuse a queue database that belongs to another registrar, before anything is written.
         state_db.check_or_set_identity(config["registrar"]["name"])
-        # A rebuild needs no registry: it reads the registrar listings and writes rag_state.db only. It does not open
-        # the live registry.db, so a rebuild into a scratch --state-db never touches the live registry.
+        # A rebuild needs no store: it reads the registrar listings and writes rag_state.db only. It does not open
+        # the live store.db, so a rebuild into a scratch --state-db never touches the live store.
         if args.rebuild_from_registrar:
             return run_rebuild(config, state_db, clients, args)
-        registry_db = RegistryDB(registry_path)
+        store_db = StoreDB(store_path)
         try:
-            # Refuse a registry that belongs to another registrar, the same as the queue database.
-            registry_db.check_or_set_identity(config["registrar"]["name"])
-            return sync(config, state_db, registry_db, clients, args)
+            # Refuse a store that belongs to another registrar, the same as the queue database.
+            store_db.check_or_set_identity(config["registrar"]["name"])
+            return sync(config, state_db, store_db, clients, args)
         finally:
-            registry_db.close()
+            store_db.close()
     finally:
         state_db.close()
 
@@ -578,9 +578,9 @@ def main() -> None:
         logger.error("refused, the configuration is unusable: %s", exc)
         sys.exit(EXIT_REFUSED)
 
-    # The queue and the registry sit side by side under db_base_path (ragnart/config.py builds both paths).
+    # The queue and the store sit side by side under db_base_path (ragnart/config.py builds both paths).
     db_path = args.state_db or state_db_path(config)
-    registry_path = registry_db_path(config)
+    store_path = store_db_path(config)
 
     # Take the NAS-ingestion lock before anything is written or any secret is read. Contention exits at once with
     # EXIT_LOCK_HELD (75) and names the holder; the run does not wait. A dry run takes no lock.
@@ -596,7 +596,7 @@ def main() -> None:
         sys.exit(EXIT_REFUSED)
 
     try:
-        exit_code = _run_against_registrar(config, db_path, registry_path, clients, args)
+        exit_code = _run_against_registrar(config, db_path, store_path, clients, args)
     except (RuntimeError, ValueError) as exc:
         logger.error("refused, nothing further done: %s", exc)
         exit_code = EXIT_REFUSED

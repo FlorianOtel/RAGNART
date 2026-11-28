@@ -10,7 +10,7 @@
 #   - The NAS keeps the newest KEEP restore pairs (default 7 = one week of daily pairs):
 #       ${DATA_ROOT}/qdrant-snapshots/<collection>/<name>.snapshot
 #       ${DATA_ROOT}/qdrant-snapshots/<collection>/rag_state-<timestamp>.db
-#       ${DATA_ROOT}/qdrant-snapshots/<collection>/registry-<timestamp>.db  (when the registry exists, v0.3)
+#       ${DATA_ROOT}/qdrant-snapshots/<collection>/store-<timestamp>.db  (when the store exists, v0.3)
 #   where <collection> is rag.qdrant_collection (the physical collection). The NAS run script
 #   (scripts/ragnart-ingest-run.sh) reads the same directory for its snapshot-age check.
 #
@@ -22,7 +22,7 @@
 #   4. On any failure after creation, an EXIT trap deletes the Qdrant-local snapshot and
 #      the partial download.
 #   5. Rotation keeps exactly KEEP pairs and removes orphan rag_state-*.db and
-#      registry-*.db copies.
+#      store-*.db copies.
 #
 # Usage: bash scripts/sqlite-qdrant-snapshot.sh [--keep N]   (default: keep 7)
 # Required environment (set by the invoking unit; there are no defaults for deployment values):
@@ -35,7 +35,7 @@ set -euo pipefail
 : "${RAGNART_PYTHON:?RAGNART_PYTHON must be set by the invoking unit}"
 
 # --- Single-writer guard: this script must run under BOTH locks -----------------------
-# Why: the SQLite WAL checkpoints, the Qdrant snapshot and the copies of rag_state.db and registry.db
+# Why: the SQLite WAL checkpoints, the Qdrant snapshot and the copies of rag_state.db and store.db
 # are one logical point-in-time pair. The index writers (the intake worker and registrar maintenance) hold the
 # index lock (rag.ingest_lock in ragnart.yaml), and the NAS ingestion run holds the NAS lock
 # (rag.nas_ingest.lock). The whole body runs with both held, so neither writer can change the state between
@@ -67,9 +67,9 @@ COLLECTION="$("$RAGNART_PYTHON" -m ragnart.config get rag.qdrant_collection)"
 DATA_ROOT="$("$RAGNART_PYTHON" -m ragnart.config get db_base_path)"
 SNAPSHOTS_NFS_DIR="${DATA_ROOT}/qdrant-snapshots/${COLLECTION}"
 SQLITE_DB="${DATA_ROOT}/sqlite/rag_state.db"
-# The registry (v0.3). It is copied with the pair when the file exists; before the v0.3
-# registry migration it does not, and the copy is skipped.
-REGISTRY_DB="${DATA_ROOT}/sqlite/registry.db"
+# The store (v0.3). It is copied with the pair when the file exists; before the v0.3
+# store migration it does not, and the copy is skipped.
+STORE_DB="${DATA_ROOT}/sqlite/store.db"
 KEEP=7
 MIN_FREE_GB=60           # ~3x one snapshot (~21 GB); abort below this
 
@@ -181,18 +181,18 @@ log "Copying rag_state.db -> $(basename "${SQLITE_DST}")..."
 cp "${SQLITE_DB}" "${SQLITE_DST}"
 log "SQLite copy complete ($(numfmt --to=iec-i --suffix=B "$(file_size "${SQLITE_DST}")" 2>/dev/null || echo "?"))"
 
-# The registry travels with the same pair, under the same timestamp. Its WAL is folded
+# The store travels with the same pair, under the same timestamp. Its WAL is folded
 # into the main file first, so the copy alone holds every committed change (the -wal file is
 # not copied). This script holds both locks, so nothing writes to it during the copy.
-if [[ -e "${REGISTRY_DB}" ]]; then
-    log "Checkpointing registry WAL..."
-    sqlite3 "${REGISTRY_DB}" "PRAGMA wal_checkpoint(TRUNCATE);"
-    REGISTRY_DST="${SNAPSHOTS_NFS_DIR}/registry-${SNAP_TS}.db"
-    log "Copying registry.db -> $(basename "${REGISTRY_DST}")..."
-    cp "${REGISTRY_DB}" "${REGISTRY_DST}"
-    log "Registry copy complete ($(numfmt --to=iec-i --suffix=B "$(file_size "${REGISTRY_DST}")" 2>/dev/null || echo "?"))"
+if [[ -e "${STORE_DB}" ]]; then
+    log "Checkpointing store WAL..."
+    sqlite3 "${STORE_DB}" "PRAGMA wal_checkpoint(TRUNCATE);"
+    STORE_DST="${SNAPSHOTS_NFS_DIR}/store-${SNAP_TS}.db"
+    log "Copying store.db -> $(basename "${STORE_DST}")..."
+    cp "${STORE_DB}" "${STORE_DST}"
+    log "Store copy complete ($(numfmt --to=iec-i --suffix=B "$(file_size "${STORE_DST}")" 2>/dev/null || echo "?"))"
 else
-    log "No registry.db at ${REGISTRY_DB}: registry not copied"
+    log "No store.db at ${STORE_DB}: store not copied"
 fi
 
 # --- Safety net 5: rotation. Keep the KEEP newest pairs, delete the rest. ------------
@@ -225,7 +225,7 @@ remove_unpaired_copies() {
     done
 }
 remove_unpaired_copies rag_state
-remove_unpaired_copies registry
+remove_unpaired_copies store
 
 log "Snapshot pairs in NFS: $(find "${SNAPSHOTS_NFS_DIR}" -maxdepth 1 -type f -name "*.snapshot" | wc -l)/${KEEP}"
 log "Snapshot complete"

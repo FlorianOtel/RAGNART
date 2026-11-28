@@ -309,7 +309,7 @@ def _take_marker(
       - a registered id found at its registered path is taken;
       - a registered id found at another path is a copy when the registered path still carries a
         marker with that id (an ERROR names both paths and the id, on every run until one of them is
-        removed); otherwise the project moved here, and it is taken so the registry takes the new path;
+        removed); otherwise the project moved here, and it is taken so the store takes the new path;
       - an unknown id is taken when the folder holds no indexed `global` item: a new project;
       - an unknown id over indexed `global` items is refused. An ERROR is logged on every run until
         the marker or the content is removed. Nothing is published or pruned, so nothing leaves the index.
@@ -395,9 +395,9 @@ def scan_nfs_roots(
         config:               Full config dict (reads 'users' + 'shared' sections).
         user_filter:          If set (e.g. "florian"), only scan that owner's NFS roots.
         registered_projects:  {project id: (registered path, owner)} for the projects homed on the
-                              nas source, read from the registry by the caller (utils/rag_sync_nfs.py).
+                              nas source, read from the store by the caller (utils/rag_sync_nfs.py).
                               The registered path is non-empty. None means no project is registered.
-                              The owner is the registry's owner: a marker found by the direct check
+                              The owner is the store's owner: a marker found by the direct check
                               below is published with it, and the registrar overwrites the owner with it.
 
     Project markers:

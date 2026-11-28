@@ -1,8 +1,8 @@
 """
-Registry: the ragnart project tables, kept apart from the ingestion queue (v0.3, session A).
+Store: the ragnart project tables, kept apart from the ingestion queue (v0.3, session A).
 
-The registry is one SQLite file, sqlite/registry.db, beside rag_state.db. It holds:
-  - sources:            the stores RAGNART ingests from: registrar sources (ingested by the registrar) and
+The store is one SQLite file, sqlite/store.db, beside rag_state.db. It holds:
+  - sources:            the sources RAGNART ingests from: registrar sources (ingested by the registrar) and
                         endpoint sources (submitted to by a host through the ingestion API);
   - intake:             requests received from endpoint sources, waiting for the registrar's intake
                         worker, and their results;
@@ -13,7 +13,7 @@ The registry is one SQLite file, sqlite/registry.db, beside rag_state.db. It hol
 
 The ingestion queue (ingestion_queue) stays in rag_state.db (ragnart/state.py). The two
 files are separate, so each has its own schema version (PRAGMA user_version). The
-registry's schema version is 7; its migrations are in _MIGRATIONS below. Migration 3 added the
+store's schema version is 7; its migrations are in _MIGRATIONS below. Migration 3 added the
 intake owner, tag and project_id columns, and migration 4 (v0.4a) the unique index on project names.
 Migration 5 adds the meta table (the registrar's name), and migration 6 renames sources.kind 'hub'
 to 'registrar' by rebuilding the sources table. Migration 7 (v0.4b, S3) adds the clients table: the
@@ -25,7 +25,7 @@ same source, so only one of them can be registered. Project names get the same r
 migration 4: a unique index on projects(name COLLATE NOCASE), so 'ACME' and 'acme' cannot both
 name a project (design §14 D45).
 
-Opening a RegistryDB with read_only=False creates the file if needed and applies any
+Opening a StoreDB with read_only=False creates the file if needed and applies any
 pending migration. Opening it with read_only=True never writes.
 """
 
@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 # crashed part-way can be re-run.
 _MIGRATIONS: list[tuple[int, list[str]]] = [
     (1, [
-        # The sources (stores). secret stays NULL until session B stores a source secret.
+        # The sources. secret stays NULL until session B stores a source secret.
         """
         CREATE TABLE IF NOT EXISTS sources (
             id             TEXT PRIMARY KEY,
@@ -113,7 +113,7 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         f"INSERT OR IGNORE INTO sources (id, connector, owner_binding) "
         f"VALUES ('{SOURCE_ID_OPENCODE_K11}', 'opencode', 'opencode.owner in ragnart.yaml')",
         # The reserved 'global' project: no path, no owner, no home source. The same values
-        # as the seed in ragnart/state.py migration 2, without the columns this registry drops.
+        # as the seed in ragnart/state.py migration 2, without the columns this store drops.
         "INSERT OR IGNORE INTO projects (id, path, name, owner, home_source_id) "
         "VALUES ('global', NULL, 'Global', NULL, NULL)",
     ]),
@@ -168,7 +168,7 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
     (3, [
         # Per-request fields that an upsert may carry (session B2). Each is nullable: NULL means the
         # request did not send it, and the intake worker falls back to the source's own setting.
-        # owner is the item's owner, sent only by a source whose registry owner is NULL (multi-owner
+        # owner is the item's owner, sent only by a source whose store owner is NULL (multi-owner
         # sources such as nas). tag is the item's tag. project_id is the ragnart project the item
         # belongs to, or 'global'.
         "ALTER TABLE intake ADD COLUMN owner TEXT",
@@ -181,7 +181,7 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         # because SQLite treats NULLs as distinct in a unique index.
         # Two existing projects with names that differ only in case make this statement raise
         # sqlite3.IntegrityError. That is not an OperationalError, so the loop below does not swallow it:
-        # RegistryDB() raises, and the registry stays at version 3 until the duplicate name is resolved.
+        # StoreDB() raises, and the store stays at version 3 until the duplicate name is resolved.
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_name_nocase ON projects(name COLLATE NOCASE)",
     ]),
     # Migration 5 (v0.4b, session S1): the meta table, which holds the registrar's name (ragnart/identity.py).
@@ -239,50 +239,50 @@ def _intake_row_to_dict(row: sqlite3.Row) -> dict:
     return data
 
 
-class RegistryOutdatedError(RuntimeError):
+class StoreOutdatedError(RuntimeError):
     """
-    A registry whose schema version is not the one this code expects, opened read-only.
+    A store whose schema version is not the one this code expects, opened read-only.
 
-    A read-only open never migrates, so a registry below the newest migration would fail later on a
-    missing table. A registry above it was written by newer code. Both are refused at open.
+    A read-only open never migrates, so a store below the newest migration would fail later on a
+    missing table. A store above it was written by newer code. Both are refused at open.
     """
 
 
-def latest_registry_version() -> int:
+def latest_store_version() -> int:
     """Return the newest schema version in _MIGRATIONS, the version this code expects."""
     return _MIGRATIONS[-1][0]
 
 
 def _outdated_message(db_path: str, found: int, latest: int) -> str:
-    """Return the refusal text for a read-only open of a registry at the wrong schema version."""
+    """Return the refusal text for a read-only open of a store at the wrong schema version."""
     if found < latest:
         return (
-            f"registry {db_path} is at schema version {found}, but this code needs version {latest}: "
+            f"store {db_path} is at schema version {found}, but this code needs version {latest}: "
             "open it writable once (run utils/rag_registrar_setup.py, or restart the ingest API), "
             "then start this again"
         )
     return (
-        f"registry {db_path} is at schema version {found}, newer than the {latest} this code knows: "
-        "run the newer RAGNART code that wrote it, or restore an older registry"
+        f"store {db_path} is at schema version {found}, newer than the {latest} this code knows: "
+        "run the newer RAGNART code that wrote it, or restore an older store"
     )
 
 
-class RegistryDB:
-    """The registry: sources, ragnart projects, their tags, references and grants."""
+class StoreDB:
+    """The store: sources, ragnart projects, their tags, references and grants."""
 
     def __init__(self, db_path: str, read_only: bool = False) -> None:
         """
-        Open the registry database.
+        Open the store.
 
         With ``read_only=True`` the file is opened through a ``mode=ro`` URI and nothing is
         written: no directory is created, WAL mode is not set and the migrations do not run.
-        A write on a read-only RegistryDB raises sqlite3.OperationalError. A missing file
+        A write on a read-only StoreDB raises sqlite3.OperationalError. A missing file
         raises sqlite3.OperationalError too; it is never created.
-        A read-only open also refuses, with RegistryOutdatedError, any registry whose
+        A read-only open also refuses, with StoreOutdatedError, any store whose
         PRAGMA user_version is not the latest migration version: below it, the schema is
-        missing tables this code reads; above it, the registry was written by newer code.
-        Only a writable open (which migrates) brings an older registry up to date. A writable open
-        refuses, with RegistryOutdatedError and no change to the file, a registry above the latest version.
+        missing tables this code reads; above it, the store was written by newer code.
+        Only a writable open (which migrates) brings an older store up to date. A writable open
+        refuses, with StoreOutdatedError and no change to the file, a store above the latest version.
         """
         self._db_path = db_path
         if read_only:
@@ -296,31 +296,31 @@ class RegistryDB:
                 # Not a readable SQLite file: do not leak the connection, let the caller see the error.
                 self._conn.close()
                 raise
-            latest = latest_registry_version()
+            latest = latest_store_version()
             if found != latest:
                 self._conn.close()
-                raise RegistryOutdatedError(_outdated_message(db_path, found, latest))
+                raise StoreOutdatedError(_outdated_message(db_path, found, latest))
             return
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        # A writable open refuses a registry newer than this code: migrating would not undo what
+        # A writable open refuses a store newer than this code: migrating would not undo what
         # the newer code wrote, and the older code must not run against it. Checked before WAL and
         # the migrations, so a refused open leaves the file as it was.
         found = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        latest = latest_registry_version()
+        latest = latest_store_version()
         if found > latest:
             self._conn.close()
-            raise RegistryOutdatedError(_outdated_message(db_path, found, latest))
+            raise StoreOutdatedError(_outdated_message(db_path, found, latest))
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._apply_migrations()
 
     def _apply_migrations(self) -> None:
         """
-        Bring the registry up to the newest version in _MIGRATIONS.
+        Bring the store up to the newest version in _MIGRATIONS.
 
         Reads PRAGMA user_version, runs every migration above it in order and records each
-        applied version. A registry already at the newest version runs nothing.
+        applied version. A store already at the newest version runs nothing.
         """
         current = self._conn.execute("PRAGMA user_version").fetchone()[0]
         for version, statements in _MIGRATIONS:
@@ -339,7 +339,7 @@ class RegistryDB:
             # user_version is set last, so a crash before this line re-runs the whole version.
             self._conn.execute(f"PRAGMA user_version = {int(version)}")
             self._conn.commit()
-            logger.info("Applied registry schema migration %d", version)
+            logger.info("Applied store schema migration %d", version)
 
     def _migrate_v6_sources_kind_rename(self) -> None:
         """
@@ -402,7 +402,7 @@ class RegistryDB:
 
     def check_or_set_identity(self, registrar_name: str) -> None:
         """
-        Writer check: store the registrar name on first use, refuse a registry that belongs to another name.
+        Writer check: store the registrar name on first use, refuse a store that belongs to another name.
 
         Called by every writable entry point after its configuration is loaded. Raises
         RegistrarIdentityError on a mismatch.
@@ -411,7 +411,7 @@ class RegistryDB:
 
     def check_identity_read_only(self, registrar_name: str) -> None:
         """
-        Reader check: refuse a registry whose stored registrar name differs, or that has no name yet.
+        Reader check: refuse a store whose stored registrar name differs, or that has no name yet.
 
         Never writes. Raises RegistrarIdentityError on a mismatch or when no name is stored.
         """
@@ -692,7 +692,7 @@ class RegistryDB:
         the item's keys. The claim is refused while an earlier request is 'received' or 'processing'
         and shares a key with it:
           - 'earlier' means an older created_at, with rowid breaking ties (insertion order);
-          - the source is compared case-insensitively, as everywhere in this registry (COLLATE NOCASE);
+          - the source is compared case-insensitively, as everywhere in this store (COLLATE NOCASE);
           - the keys are compared exactly as stored (case-sensitive, the default BINARY collation);
           - a request's key is matched against the other request's key AND new_key, and its new_key
             against the other's key AND new_key, so a change_key from A to B holds back a later
@@ -918,7 +918,7 @@ class RegistryDB:
         Insert a grant, or replace the grant that already exists for the same project and principal.
 
         Idempotent: copying the same grant twice leaves one row. Used by the one-off legacy
-        migration (utils/rag_registry_migrate.py), which copies grants verbatim.
+        migration (utils/rag_store_migrate.py), which copies grants verbatim.
         """
         self._conn.execute(
             "INSERT OR REPLACE INTO grants (project_id, principal, role, granted_by, granted_at) "

@@ -1,7 +1,7 @@
 """
 Authentication of the search API's callers (v0.4b, session S3; design §2.4.3, D46, D48, D54, D58).
 
-A caller presents `Authorization: Bearer <secret>`. The secret belongs to a client, a row of the registry's
+A caller presents `Authorization: Bearer <secret>`. The secret belongs to a client, a row of the store's
 `clients` table (migration 7), and that row holds only the SHA-256 hex digest of the secret. The presented
 secret is hashed the same way and compared with every stored digest, using hmac.compare_digest, with no
 early exit, so the time taken does not depend on which client matched. This is the same rule the ingestion
@@ -73,22 +73,22 @@ def bearer_token(authorization: str | None) -> str | None:
 
 
 class SharedSecretAuthenticator:
-    """Authenticate a bearer token against the registry's clients table."""
+    """Authenticate a bearer token against the store's clients table."""
 
     def __init__(self, registrar: str) -> None:
         self._registrar = registrar
 
-    def authenticate(self, token: str, registry_db: Any) -> Caller:
+    def authenticate(self, token: str, store_db: Any) -> Caller:
         """
         Return the Caller whose client holds the secret `token`.
 
         Raises AuthenticationFailed when no client's stored digest matches the digest of `token`.
-        `registry_db` is the RegistryDB the service opened at start (the clients table lives there).
+        `store_db` is the StoreDB the service opened at start (the clients table lives there).
         """
         presented = hashlib.sha256(token.encode("utf-8")).hexdigest()
 
         matched = None
-        for client in registry_db.clients_with_secret():
+        for client in store_db.clients_with_secret():
             if hmac.compare_digest(client["secret_hash"], presented):
                 matched = client
         if matched is None:

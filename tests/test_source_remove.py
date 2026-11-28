@@ -4,7 +4,7 @@ nothing; a source homing a ragnart project is refused without --allow-projects-s
 points (the delete filter is checked), its intake rows and its spool files, and keeps the source
 registered; the ingestion lock held means exit 75 and nothing removed.
 
-The registry and ragnart.yaml are tmp files. Qdrant is a small fake that stores (source_id,
+The store and ragnart.yaml are tmp files. Qdrant is a small fake that stores (source_id,
 source_path) pairs and honours the source_id filter of scroll and delete, so the tests check which
 points the tool selects, not just which filter it built. The ingestion lock is a recorder or a
 refusal, so the production lock file is never taken.
@@ -21,9 +21,9 @@ from types import SimpleNamespace
 import pytest
 from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, answer_alias, write_test_config
 
-from ragnart.config import load_config, registry_db_path
+from ragnart.config import load_config, store_db_path
 from ragnart.lock import EXIT_LOCK_HELD
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -93,7 +93,7 @@ def qdrant_points():
 @pytest.fixture
 def env(tmp_path, tool, monkeypatch, qdrant_points, ragnart_config):
     """
-    The fixture configuration pointed at tmp, a registry with MBP and claude-MBP (endpoint) plus the seeded
+    The fixture configuration pointed at tmp, a store with MBP and claude-MBP (endpoint) plus the seeded
     sources, intake rows and spool files for each, a fake Qdrant, and a recorder in place of the lock.
     """
     write_test_config(ragnart_config, {
@@ -108,10 +108,10 @@ def env(tmp_path, tool, monkeypatch, qdrant_points, ragnart_config):
     monkeypatch.setattr(tool, "get_client", lambda url: qdrant)
 
     cfg = load_config()
-    registry_path = registry_db_path(cfg)
-    registry = RegistryDB(registry_path)
-    registry.register_source("MBP", "filesystem", "endpoint", "florian", hashlib.sha256(b"s1").hexdigest())
-    registry.register_source("claude-MBP", "claude_code", "endpoint", "florian", hashlib.sha256(b"s2").hexdigest())
+    store_path = store_db_path(cfg)
+    store = StoreDB(store_path)
+    store.register_source("MBP", "filesystem", "endpoint", "florian", hashlib.sha256(b"s1").hexdigest())
+    store.register_source("claude-MBP", "claude_code", "endpoint", "florian", hashlib.sha256(b"s2").hexdigest())
 
     # Intake rows: MBP has a bytes upload (spooled) and a delete; claude-MBP has a bytes upload too.
     spool_dir = tmp_path / "db" / "spool"
@@ -120,16 +120,16 @@ def env(tmp_path, tool, monkeypatch, qdrant_points, ragnart_config):
     mbp_spool.write_bytes(b"mbp bytes")
     claude_spool = spool_dir / "req-claude-1"
     claude_spool.write_bytes(b"claude bytes")
-    registry.insert_intake("MBP", "upsert", "/Users/fotel/MBP/b.pdf", file_type="pdf",
+    store.insert_intake("MBP", "upsert", "/Users/fotel/MBP/b.pdf", file_type="pdf",
                            spool_path=str(mbp_spool), request_id="req-mbp-1")
-    registry.insert_intake("MBP", "delete", "/Users/fotel/MBP/old.md", request_id="req-mbp-2")
-    registry.insert_intake("claude-MBP", "upsert", "claude-session://s1", file_type="md",
+    store.insert_intake("MBP", "delete", "/Users/fotel/MBP/old.md", request_id="req-mbp-2")
+    store.insert_intake("claude-MBP", "upsert", "claude-session://s1", file_type="md",
                            spool_path=str(claude_spool), request_id="req-claude-1")
-    registry.close()
+    store.close()
 
     return {
         "config": cfg,
-        "registry_path": registry_path,
+        "store_path": store_path,
         "qdrant": qdrant,
         "lock_calls": lock_calls,
         "mbp_spool": mbp_spool,
@@ -138,16 +138,16 @@ def env(tmp_path, tool, monkeypatch, qdrant_points, ragnart_config):
 
 
 def _home_project(env, source_id: str) -> None:
-    """Give the registry one project homed on source_id."""
-    registry = RegistryDB(env["registry_path"])
+    """Give the store one project homed on source_id."""
+    store = StoreDB(env["store_path"])
     try:
-        registry.upsert_project("proj-1", "/some/path", "Project One", "florian", source_id)
+        store.upsert_project("proj-1", "/some/path", "Project One", "florian", source_id)
     finally:
-        registry.close()
+        store.close()
 
 
-def _registry(env) -> RegistryDB:
-    return RegistryDB(env["registry_path"])
+def _store(env) -> StoreDB:
+    return StoreDB(env["store_path"])
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +171,7 @@ def test_dry_run_lists_exactly_that_sources_items_and_writes_nothing(tool, env, 
     assert env["lock_calls"] == []
     assert len(env["qdrant"].points) == 5
     assert env["mbp_spool"].exists()
-    assert len(_registry(env).intake_for_source("MBP")) == 2
+    assert len(_store(env).intake_for_source("MBP")) == 2
 
 
 def test_lookup_is_case_insensitive_and_the_filter_uses_the_stored_id(tool, env, capsys):
@@ -222,7 +222,7 @@ def test_projects_source_is_listed_with_the_flag_and_applied_only_with_it(tool, 
 
 
 def test_a_source_homing_a_project_is_refused_whatever_its_name(tool, env, capsys):
-    """The gate reads the registry: MBP homes a project, so MBP is refused (home compared case-insensitively)."""
+    """The gate reads the store: MBP homes a project, so MBP is refused (home compared case-insensitively)."""
     _home_project(env, "MBP")
 
     assert tool.main(["--source", "mbp"]) == 1
@@ -230,7 +230,7 @@ def test_a_source_homing_a_project_is_refused_whatever_its_name(tool, env, capsy
     assert env["qdrant"].scroll_sources == []
 
 
-def test_nas_with_no_project_in_the_registry_is_not_refused(tool, env, capsys):
+def test_nas_with_no_project_in_the_store_is_not_refused(tool, env, capsys):
     """nas homes no project in this fixture, so the dry-run lists it with no flag."""
     assert tool.main(["--source", "nas"]) == 0
     assert "/mnt/nfs/Florian/x.md" in capsys.readouterr().out
@@ -238,7 +238,7 @@ def test_nas_with_no_project_in_the_registry_is_not_refused(tool, env, capsys):
 
 def test_a_registrar_kind_source_that_holds_no_projects_is_not_refused_without_the_flag(tool, env, capsys):
     """
-    The gate follows the projects homed in the registry, not the registry kind. claude-linux-shared-nfs is a
+    The gate follows the projects homed in the store, not the source kind. claude-linux-shared-nfs is a
     registrar-kind row (seeded by the migration) that holds no projects, so the dry-run lists it with no flag.
     """
     assert tool.main(["--source", "claude-linux-shared-nfs"]) == 0
@@ -254,10 +254,10 @@ def test_unregistered_source_is_refused(tool, env, capsys):
     assert env["qdrant"].scroll_sources == []
 
 
-def test_absent_registry_is_refused(tool, env, monkeypatch, tmp_path, capsys):
-    """With no registry file the tool refuses and creates nothing."""
-    missing = tmp_path / "absent" / "registry.db"
-    monkeypatch.setattr(tool, "registry_db_path", lambda config: str(missing))
+def test_absent_store_is_refused(tool, env, monkeypatch, tmp_path, capsys):
+    """With no store file the tool refuses and creates nothing."""
+    missing = tmp_path / "absent" / "store.db"
+    monkeypatch.setattr(tool, "store_db_path", lambda config: str(missing))
 
     rc = tool.main(["--source", "MBP", "--apply"])
 
@@ -290,14 +290,14 @@ def test_apply_deletes_only_that_sources_points_intake_rows_and_spool_files(tool
     assert "points 3 (items 2), intake rows 2, spool files 1" in out
     assert "stays registered" in out
 
-    registry = _registry(env)
+    store = _store(env)
     try:
-        assert registry.intake_for_source("MBP") == []
-        assert len(registry.intake_for_source("claude-MBP")) == 1
-        # The registry row and its secret hash stay: the source is removed from Qdrant, not from the registry.
-        assert registry.source_by_id("MBP") is not None
+        assert store.intake_for_source("MBP") == []
+        assert len(store.intake_for_source("claude-MBP")) == 1
+        # The store row and its secret hash stay: the source is removed from Qdrant, not from the store.
+        assert store.source_by_id("MBP") is not None
     finally:
-        registry.close()
+        store.close()
     assert not env["mbp_spool"].exists()
     assert env["claude_spool"].exists()
 
@@ -325,4 +325,4 @@ def test_lock_held_exits_75_and_nothing_is_removed(tool, env, monkeypatch):
     assert env["qdrant"].delete_sources == []
     assert env["qdrant"].points == points_before
     assert env["mbp_spool"].exists()
-    assert len(_registry(env).intake_for_source("MBP")) == 2
+    assert len(_store(env).intake_for_source("MBP")) == 2

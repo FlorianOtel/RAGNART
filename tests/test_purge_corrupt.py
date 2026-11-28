@@ -187,10 +187,10 @@ def test_the_retired_write_flags_are_refused_as_usage_errors(purge_corrupt, main
     assert exc_info.value.code == 2
 
 
-def test_the_tool_has_no_lock_and_no_registry_read(purge_corrupt):
-    """The read-only tool imports neither the single-writer lock nor the registry."""
+def test_the_tool_has_no_lock_and_no_store_read(purge_corrupt):
+    """The read-only tool imports neither the single-writer lock nor the store."""
     assert not hasattr(purge_corrupt, "acquire_or_exit")
-    assert not hasattr(purge_corrupt, "open_registry_read_only")
+    assert not hasattr(purge_corrupt, "open_store_read_only")
     assert not hasattr(purge_corrupt, "file_exists")
 
 

@@ -10,7 +10,7 @@ What is covered here, and not elsewhere:
   - the exit codes, the secret-file loading, and the no-Qdrant import of the script.
 
 Nothing live is touched. The registrar is a MagicMock RegistrarClient, or a real RegistrarClient over an httpx MockTransport. The
-state and registry are tmp files. Production paths (the config's db_base_path and lock path) are never opened: the
+state and store are tmp files. Production paths (the config's db_base_path and lock path) are never opened: the
 tests call the functions directly with tmp paths, and read only the fixture configuration (tests/conftest.py).
 """
 
@@ -34,7 +34,7 @@ from conftest import TEST_REGISTRAR_NAME, copy_test_catalogue
 from ragnart.config import load_config
 from ragnart.endpoint_client import RegistrarClient
 from ragnart.lock import EXIT_LOCK_HELD, nas_ingest_lock_path_from_config, lock_path_from_config
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 from ragnart.schema import (
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
@@ -68,8 +68,8 @@ def state_db(tmp_path):
 
 
 @pytest.fixture
-def registry_db(tmp_path):
-    db = RegistryDB(str(tmp_path / "registry" / "registry.db"))
+def store_db(tmp_path):
+    db = StoreDB(str(tmp_path / "store" / "store.db"))
     yield db
     db.close()
 
@@ -175,7 +175,7 @@ def test_the_nas_ingest_lock_file_is_in_the_data_root(sync_module):
 
 
 def test_phases_run_in_the_documented_order_poll_scan_plan_reconcile_then_submit(
-    sync_module, state_db, registry_db, monkeypatch, tmp_path,
+    sync_module, state_db, store_db, monkeypatch, tmp_path,
 ):
     """poll -> scan -> plan -> reconcile (each source, after the scan) -> submit. Reconcile comes before submit."""
     order: list[str] = []
@@ -218,7 +218,7 @@ def test_phases_run_in_the_documented_order_poll_scan_plan_reconcile_then_submit
     monkeypatch.setattr(sync_module, "reconcile_source", reconcile)
     monkeypatch.setattr(sync_module, "submit_plan", submit)
 
-    assert sync_module.sync(_config(), state_db, registry_db, _clients(_registrar()), _args()) == 0
+    assert sync_module.sync(_config(), state_db, store_db, _clients(_registrar()), _args()) == 0
 
     assert order == [
         "poll", "scan_nfs", "scan_claude", "scan_opencode", "plan",
@@ -228,7 +228,7 @@ def test_phases_run_in_the_documented_order_poll_scan_plan_reconcile_then_submit
 
 
 def test_reconcile_receives_the_presence_of_the_scan_and_the_configured_batch_size(
-    sync_module, state_db, registry_db, monkeypatch,
+    sync_module, state_db, store_db, monkeypatch,
 ):
     seen: list[dict] = []
     seen_present: list[set] = []
@@ -243,14 +243,14 @@ def test_reconcile_receives_the_presence_of_the_scan_and_the_configured_batch_si
     monkeypatch.setattr(sync_module, "submit_plan", lambda *a, **k: Counter())
     monkeypatch.setattr(sync_module, "build_sync_plan", lambda *a, **k: SyncPlan())
 
-    assert sync_module.sync(_config(batch=7), state_db, registry_db, _clients(_registrar()), _args()) == 0
+    assert sync_module.sync(_config(batch=7), state_db, store_db, _clients(_registrar()), _args()) == 0
 
     assert len(seen) == 3
     assert all(kwargs["resubmit_batch_size"] == 7 for kwargs in seen)
     assert all(kwargs["registrar_items"] == [] for kwargs in seen)
 
 
-def test_a_source_whose_listing_fails_is_skipped_and_the_others_still_reconcile(sync_module, state_db, registry_db, monkeypatch):
+def test_a_source_whose_listing_fails_is_skipped_and_the_others_still_reconcile(sync_module, state_db, store_db, monkeypatch):
     """A registrar that fails one listing decides nothing for that source; the run goes on to submit."""
     failing_nas = _registrar()
     failing_nas.items.side_effect = httpx.ConnectError("registrar down")
@@ -267,29 +267,29 @@ def test_a_source_whose_listing_fails_is_skipped_and_the_others_still_reconcile(
     monkeypatch.setattr(sync_module, "submit_plan", lambda *a, **k: submitted.append(True) or Counter())
     monkeypatch.setattr(sync_module, "build_sync_plan", lambda *a, **k: SyncPlan())
 
-    assert sync_module.sync(_config(), state_db, registry_db, clients, _args()) == 0
+    assert sync_module.sync(_config(), state_db, store_db, clients, _args()) == 0
 
     assert reconciled == [SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11]
     assert submitted == [True]
 
 
-def test_a_fixed_owner_refuses_the_run_before_any_scan_or_write(sync_module, state_db, registry_db, monkeypatch):
+def test_a_fixed_owner_refuses_the_run_before_any_scan_or_write(sync_module, state_db, store_db, monkeypatch):
     # The NAS source gets a fixed owner, which the registrar would refuse every per-item owner for.
-    registry_db._conn.execute("UPDATE sources SET owner = 'florian' WHERE id = ?", (SOURCE_ID_NAS,))
-    registry_db._conn.commit()
+    store_db._conn.execute("UPDATE sources SET owner = 'florian' WHERE id = ?", (SOURCE_ID_NAS,))
+    store_db._conn.commit()
     monkeypatch.setattr(sync_module, "scan_nfs_roots", lambda *a, **k: pytest.fail("scan ran before the refusal"))
 
     with pytest.raises(RuntimeError, match="fixed owner"):
-        sync_module.sync(_config(), state_db, registry_db, _clients(_registrar()), _args())
+        sync_module.sync(_config(), state_db, store_db, _clients(_registrar()), _args())
 
     assert state_db.get_counts()["total"] == 0
 
 
-def test_a_batch_size_below_one_is_refused_before_any_scan(sync_module, state_db, registry_db, monkeypatch):
+def test_a_batch_size_below_one_is_refused_before_any_scan(sync_module, state_db, store_db, monkeypatch):
     monkeypatch.setattr(sync_module, "scan_nfs_roots", lambda *a, **k: pytest.fail("scan ran with a bad batch size"))
 
     with pytest.raises(ValueError, match="resubmit_batch_size"):
-        sync_module.sync(_config(batch=0), state_db, registry_db, _clients(_registrar()), _args())
+        sync_module.sync(_config(batch=0), state_db, store_db, _clients(_registrar()), _args())
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +318,7 @@ def test_dry_run_reads_the_registrar_and_sends_no_write_request_and_changes_no_s
     The dry run must count what it would do (an orphan, a missing file) and call only read methods.
     """
     live_db = str(tmp_path / "state" / "rag_state.db")
-    live_registry = str(tmp_path / "state" / "registry.db")
+    live_store = str(tmp_path / "state" / "store.db")
     root = tmp_path / "nas"
     live = StateDB(live_db)
     paths = _seed_completed_nas_files(live, root, 20)
@@ -335,15 +335,15 @@ def test_dry_run_reads_the_registrar_and_sends_no_write_request_and_changes_no_s
          "owner": OWNER, "project_id": "global", "source_type": "file", "file_type": "md", "inconsistent": []},
     ]
 
-    assert sync_module.run_dry_run(_config(root), live_db, live_registry, _clients(registrar), _args(dry_run=True)) == 0
+    assert sync_module.run_dry_run(_config(root), live_db, live_store, _clients(registrar), _args(dry_run=True)) == 0
 
     # Only read methods were called on the registrar, for every source.
     called = {name for name, _args_, _kwargs in registrar.mock_calls}
     assert called <= {"info", "items", "status"}
     assert not any(name in WRITE_METHODS for name in called)
-    # Nothing changed in the live state, and the live registry was not created.
+    # Nothing changed in the live state, and the live store was not created.
     assert _snapshot(live_db) == before
-    assert not os.path.exists(live_registry)
+    assert not os.path.exists(live_store)
 
 
 def test_dry_run_output_reports_the_reconcile_counts_and_the_listing_time_per_source(sync_module, tmp_path, capsys):
@@ -354,7 +354,7 @@ def test_dry_run_output_reports_the_reconcile_counts_and_the_listing_time_per_so
     live.close()
     registrar = _registrar()
 
-    sync_module.run_dry_run(_config(root), live_db, str(tmp_path / "state" / "registry.db"), _clients(registrar), _args(dry_run=True))
+    sync_module.run_dry_run(_config(root), live_db, str(tmp_path / "state" / "store.db"), _clients(registrar), _args(dry_run=True))
 
     out = capsys.readouterr().out
     assert "Dry run: nothing was written" in out
@@ -377,7 +377,7 @@ def test_dry_run_output_reports_the_zero_chunks_skipped_count_of_its_source(sync
 
     monkeypatch.setattr(sync_module, "reconcile_source", reconcile)
 
-    code = sync_module.run_dry_run(_config(), live_db, str(tmp_path / "state" / "registry.db"), _clients(_registrar()), _args(dry_run=True))
+    code = sync_module.run_dry_run(_config(), live_db, str(tmp_path / "state" / "store.db"), _clients(_registrar()), _args(dry_run=True))
 
     assert code == 0
     lines = capsys.readouterr().out.splitlines()
@@ -391,7 +391,7 @@ def test_dry_run_exits_2_when_a_listing_cannot_be_read(sync_module, tmp_path):
     registrar = _registrar()
     registrar.items.side_effect = httpx.ConnectError("registrar down")
 
-    code = sync_module.run_dry_run(_config(), live_db, str(tmp_path / "state" / "registry.db"), _clients(registrar), _args(dry_run=True))
+    code = sync_module.run_dry_run(_config(), live_db, str(tmp_path / "state" / "store.db"), _clients(registrar), _args(dry_run=True))
 
     assert code == sync_module.EXIT_REGISTRAR_UNAVAILABLE
 
@@ -410,7 +410,7 @@ def _snapshot(db_path: str) -> list[tuple]:
 # ---------------------------------------------------------------------------
 
 
-def test_rebuild_flag_calls_rebuild_from_registrar_and_does_not_run_the_sync(sync_module, state_db, registry_db, monkeypatch, tmp_path):
+def test_rebuild_flag_calls_rebuild_from_registrar_and_does_not_run_the_sync(sync_module, state_db, store_db, monkeypatch, tmp_path):
     calls: list[tuple] = []
 
     def rebuild(state, clients, config, user_filter=None):
@@ -421,7 +421,7 @@ def test_rebuild_flag_calls_rebuild_from_registrar_and_does_not_run_the_sync(syn
     monkeypatch.setattr(sync_module, "sync", lambda *a, **k: pytest.fail("the sync ran with --rebuild-from-registrar"))
 
     code = sync_module._run_against_registrar(
-        _config(), str(tmp_path / "unused.db"), str(tmp_path / "unused-registry.db"), _clients(_registrar()),
+        _config(), str(tmp_path / "unused.db"), str(tmp_path / "unused-store.db"), _clients(_registrar()),
         _args(rebuild_from_registrar=True, user=OWNER),
     )
 
@@ -436,7 +436,7 @@ def test_a_registrar_failure_during_the_rebuild_listing_exits_2_and_writes_nothi
     registrar.items.side_effect = httpx.ConnectError("registrar down")
 
     code = sync_module._run_against_registrar(
-        _config(), db_path, str(tmp_path / "state" / "registry.db"), _clients(registrar),
+        _config(), db_path, str(tmp_path / "state" / "store.db"), _clients(registrar),
         _args(rebuild_from_registrar=True),
     )
 
@@ -473,7 +473,7 @@ def test_state_db_with_rebuild_from_registrar_points_the_rebuild_at_that_file(sy
     scratch = str(tmp_path / "scratch" / "rag_state.db")
     seen: list[str] = []
 
-    def run_against_registrar(config, db_path, registry_path, clients, args):
+    def run_against_registrar(config, db_path, store_path, clients, args):
         seen.append(db_path)
         return sync_module.EXIT_OK
 
@@ -490,19 +490,19 @@ def test_state_db_with_rebuild_from_registrar_points_the_rebuild_at_that_file(sy
     assert seen == [scratch]
 
 
-def test_rebuild_into_a_scratch_state_opens_no_registry(sync_module, tmp_path):
-    """A rebuild into a scratch rag_state.db writes that file only. The registry path is never created."""
+def test_rebuild_into_a_scratch_state_opens_no_store(sync_module, tmp_path):
+    """A rebuild into a scratch rag_state.db writes that file only. The store path is never created."""
     scratch = str(tmp_path / "scratch" / "rag_state.db")
-    live_registry = tmp_path / "live" / "registry.db"
+    live_store = tmp_path / "live" / "store.db"
 
     code = sync_module._run_against_registrar(
-        _config(), scratch, str(live_registry), _clients(_registrar()), _args(rebuild_from_registrar=True),
+        _config(), scratch, str(live_store), _clients(_registrar()), _args(rebuild_from_registrar=True),
     )
 
     assert code == sync_module.EXIT_OK
     assert os.path.exists(scratch)
-    assert not live_registry.exists()
-    assert not live_registry.parent.exists()
+    assert not live_store.exists()
+    assert not live_store.parent.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +513,7 @@ def test_rebuild_into_a_scratch_state_opens_no_registry(sync_module, tmp_path):
 def test_an_unreachable_registrar_at_startup_exits_2_with_nothing_written(sync_module, tmp_path, monkeypatch):
     """A real RegistrarClient whose transport raises ConnectError. Nothing is scanned, polled or written."""
     db_path = str(tmp_path / "state" / "rag_state.db")
-    registry_path = str(tmp_path / "state" / "registry.db")
+    store_path = str(tmp_path / "state" / "store.db")
     secret = _write_secret(tmp_path / "secrets" / "nas")
 
     def refuse(request):
@@ -524,11 +524,11 @@ def test_an_unreachable_registrar_at_startup_exits_2_with_nothing_written(sync_m
     for name in ("scan_nfs_roots", "scan_claude_chats", "scan_opencode_sessions", "poll_outstanding", "submit_plan"):
         monkeypatch.setattr(sync_module, name, lambda *a, **k: pytest.fail(f"{name} ran with the registrar down"))
 
-    code = sync_module._run_against_registrar(_config(), db_path, registry_path, clients, _args())
+    code = sync_module._run_against_registrar(_config(), db_path, store_path, clients, _args())
 
     assert code == sync_module.EXIT_REGISTRAR_UNAVAILABLE
     assert not os.path.exists(db_path)
-    assert not os.path.exists(registry_path)
+    assert not os.path.exists(store_path)
 
 
 def test_a_startup_answer_of_401_is_a_registrar_refusal_and_exits_2(sync_module, tmp_path, monkeypatch):
@@ -542,7 +542,7 @@ def test_a_startup_answer_of_401_is_a_registrar_refusal_and_exits_2(sync_module,
     http = httpx.Client(base_url="http://registrar.invalid:8101", transport=httpx.MockTransport(reject))
     clients = {source: RegistrarClient("http://registrar.invalid:8101", secret, http_client=http) for source in SOURCES}
 
-    code = sync_module._run_against_registrar(_config(), db_path, str(tmp_path / "state" / "registry.db"), clients, _args())
+    code = sync_module._run_against_registrar(_config(), db_path, str(tmp_path / "state" / "store.db"), clients, _args())
 
     assert code == sync_module.EXIT_REGISTRAR_UNAVAILABLE
     assert not os.path.exists(db_path)
@@ -639,16 +639,16 @@ def test_the_script_loads_no_qdrant_client_and_has_no_apply_step(sync_module):
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {"heavy": [], "apply": False, "get_client": False}
 
 
-def test_nas_registered_projects_maps_only_nas_homed_projects_that_have_a_path(sync_module, registry_db):
+def test_nas_registered_projects_maps_only_nas_homed_projects_that_have_a_path(sync_module, store_db):
     # The map handed to scan_nfs_roots: {id: (path, owner)} for nas-homed projects with a path. The
     # reserved 'global' row (no path, no home) and projects homed elsewhere are left out.
-    registry_db.upsert_project("nas-proj", "/mnt/nfs/Florian/nb", "NB", "florian", SOURCE_ID_NAS)
-    # home_source_id is compared case-insensitively, as the registry compares source ids.
-    registry_db.upsert_project("upper-proj", "/mnt/nfs/Florian/up", "Up", "florian", "NAS")
-    registry_db.upsert_project("elsewhere-proj", "/Users/x/p", "MBP", "florian", "MBP")
-    registry_db.upsert_project("no-path-proj", None, "NoPath", "florian", SOURCE_ID_NAS)
+    store_db.upsert_project("nas-proj", "/mnt/nfs/Florian/nb", "NB", "florian", SOURCE_ID_NAS)
+    # home_source_id is compared case-insensitively, as the store compares source ids.
+    store_db.upsert_project("upper-proj", "/mnt/nfs/Florian/up", "Up", "florian", "NAS")
+    store_db.upsert_project("elsewhere-proj", "/Users/x/p", "MBP", "florian", "MBP")
+    store_db.upsert_project("no-path-proj", None, "NoPath", "florian", SOURCE_ID_NAS)
 
-    assert sync_module._nas_registered_projects(registry_db, SOURCE_ID_NAS) == {
+    assert sync_module._nas_registered_projects(store_db, SOURCE_ID_NAS) == {
         "nas-proj": ("/mnt/nfs/Florian/nb", "florian"),
         "upper-proj": ("/mnt/nfs/Florian/up", "florian"),
     }

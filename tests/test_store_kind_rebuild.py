@@ -1,14 +1,14 @@
 """
-Tests for registry migrations 5 and 6 (v0.4b, session S1) in ragnart/registry.py.
+Tests for store migrations 5 and 6 (v0.4b, session S1) in ragnart/store.py.
 
   - Migration 5 adds the meta table that holds the registrar's name.
   - Migration 6 renames sources.kind 'hub' to 'registrar' by rebuilding the sources table, in one
-    transaction (RegistryDB._migrate_v6_sources_kind_rename). The tests check:
-      * a registry at version 4 with 'hub' and 'endpoint' rows ends at version 7, with every row,
+    transaction (StoreDB._migrate_v6_sources_kind_rename). The tests check:
+      * a store at version 4 with 'hub' and 'endpoint' rows ends at version 7, with every row,
         column, default, CHECK and the unique NOCASE index preserved;
       * a failure part-way through the rebuild rolls back, so the original table is left intact.
 
-Every test runs on a temporary file under tmp_path. The production registry is never opened.
+Every test runs on a temporary file under tmp_path. The production store is never opened.
 """
 
 from __future__ import annotations
@@ -17,23 +17,23 @@ import sqlite3
 
 import pytest
 
-from ragnart import registry as registry_module
-from ragnart.registry import RegistryDB
+from ragnart import store as store_module
+from ragnart.store import StoreDB
 from ragnart.schema import SOURCE_ID_NAS
 
 
-def _open_at_version(path: str, version: int, monkeypatch) -> RegistryDB:
+def _open_at_version(path: str, version: int, monkeypatch) -> StoreDB:
     """
-    Open a registry that stops at `version`: only the migrations up to that version run.
+    Open a store that stops at `version`: only the migrations up to that version run.
 
-    registry_module reads _MIGRATIONS when a RegistryDB is opened, so the patch is in force only for
+    store_module reads _MIGRATIONS when a StoreDB is opened, so the patch is in force only for
     this open. Versions are contiguous from 1, so a prefix of the list is exactly the migrations up
-    to that version. The returned RegistryDB stays open for the caller.
+    to that version. The returned StoreDB stays open for the caller.
     """
     with monkeypatch.context() as patch:
-        upto = [m for m in registry_module._MIGRATIONS if m[0] <= version]
-        patch.setattr(registry_module, "_MIGRATIONS", upto)
-        return RegistryDB(path)
+        upto = [m for m in store_module._MIGRATIONS if m[0] <= version]
+        patch.setattr(store_module, "_MIGRATIONS", upto)
+        return StoreDB(path)
 
 
 def _user_version(path: str) -> int:
@@ -60,7 +60,7 @@ def _kind_of(path: str) -> dict[str, str]:
 
 class _FailingRename:
     """
-    Stands in for the registry's connection, and fails the RENAME step of the rebuild.
+    Stands in for the store's connection, and fails the RENAME step of the rebuild.
 
     The RENAME comes after the DROP of the old sources table, so this forces a failure with the
     original table already dropped: the case the rollback must undo. Every other statement goes to
@@ -94,11 +94,11 @@ def _table_names(path: str) -> set[str]:
 
 
 def test_migration_five_adds_the_meta_table(tmp_path, monkeypatch) -> None:
-    path = str(tmp_path / "registry.db")
+    path = str(tmp_path / "store.db")
     _open_at_version(path, 4, monkeypatch).close()
     assert "meta" not in _table_names(path)
 
-    RegistryDB(path).close()
+    StoreDB(path).close()
     assert "meta" in _table_names(path)
 
 
@@ -106,8 +106,8 @@ def test_migration_five_adds_the_meta_table(tmp_path, monkeypatch) -> None:
 # Migration 6: the kind rename
 # ---------------------------------------------------------------------------
 
-def test_version_four_registry_with_registrar_and_endpoint_rows_ends_at_version_six(tmp_path, monkeypatch) -> None:
-    path = str(tmp_path / "registry.db")
+def test_version_four_store_with_registrar_and_endpoint_rows_ends_at_version_six(tmp_path, monkeypatch) -> None:
+    path = str(tmp_path / "store.db")
     seed = _open_at_version(path, 4, monkeypatch)
     # One old 'hub' source, one 'endpoint' source with an owner and a secret hash.
     seed._conn.execute(
@@ -122,8 +122,8 @@ def test_version_four_registry_with_registrar_and_endpoint_rows_ends_at_version_
     seed.close()
     assert _user_version(path) == 4
 
-    upgraded = RegistryDB(path)
-    fresh = RegistryDB(str(tmp_path / "fresh" / "registry.db"))
+    upgraded = StoreDB(path)
+    fresh = StoreDB(str(tmp_path / "fresh" / "store.db"))
     try:
         assert _user_version(path) == 7
 
@@ -138,7 +138,7 @@ def test_version_four_registry_with_registrar_and_endpoint_rows_ends_at_version_
         ).fetchone()
         assert tuple(row) == ("filesystem", "old binding", "hash-h", None)
 
-        # The columns match a fresh registry exactly, including order, types and the NOT NULL rules.
+        # The columns match a fresh store exactly, including order, types and the NOT NULL rules.
         assert _table_columns(upgraded._conn, "sources") == _table_columns(fresh._conn, "sources")
         kind_column = next(c for c in _table_columns(upgraded._conn, "sources") if c[1] == "kind")
         assert kind_column[3] == 1                  # NOT NULL
@@ -170,21 +170,21 @@ def test_version_four_registry_with_registrar_and_endpoint_rows_ends_at_version_
 
 
 def test_a_failure_part_way_through_the_rebuild_rolls_back(tmp_path, monkeypatch) -> None:
-    path = str(tmp_path / "registry.db")
-    registry = _open_at_version(path, 5, monkeypatch)
-    registry._conn.execute(
+    path = str(tmp_path / "store.db")
+    store = _open_at_version(path, 5, monkeypatch)
+    store._conn.execute(
         "INSERT INTO sources (id, connector, owner_binding, secret_hash, kind, owner) "
         "VALUES ('legacy-src', 'filesystem', 'old binding', 'hash-h', 'hub', NULL)"
     )
-    registry._conn.commit()
+    store._conn.commit()
     assert _user_version(path) == 5
 
     # Swap in the failing connection, then run the rebuild directly. The failure comes after the DROP.
-    real_connection = registry._conn
-    registry._conn = _FailingRename(real_connection)
+    real_connection = store._conn
+    store._conn = _FailingRename(real_connection)
     try:
         with pytest.raises(sqlite3.OperationalError, match="forced failure"):
-            registry._migrate_v6_sources_kind_rename()
+            store._migrate_v6_sources_kind_rename()
     finally:
         real_connection.close()
 
@@ -206,14 +206,14 @@ def test_a_failure_part_way_through_the_rebuild_rolls_back(tmp_path, monkeypatch
         raw.close()
 
 
-def test_a_rebuilt_registry_reopens_without_changes(tmp_path, monkeypatch) -> None:
-    # Re-running the migration on a finished registry is harmless: the version is 7, so nothing runs.
-    path = str(tmp_path / "registry.db")
+def test_a_rebuilt_store_reopens_without_changes(tmp_path, monkeypatch) -> None:
+    # Re-running the migration on a finished store is harmless: the version is 7, so nothing runs.
+    path = str(tmp_path / "store.db")
     _open_at_version(path, 4, monkeypatch).close()
-    RegistryDB(path).close()
+    StoreDB(path).close()
     before = _kind_of(path)
 
-    RegistryDB(path).close()
+    StoreDB(path).close()
 
     assert _user_version(path) == 7
     assert _kind_of(path) == before

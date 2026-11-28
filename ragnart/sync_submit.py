@@ -9,7 +9,7 @@ submit_plan() sends every change instead. It keeps the same order and the same c
 rewritten for requests. Each step is safe to repeat after a crash, and the state changes only once the
 registrar has accepted the request the change depends on:
 
-1. Projects. Each marker is published, then each removal is sent. The registrar writes its registry row
+1. Projects. Each marker is published, then each removal is sent. The registrar writes its store row
    synchronously, so the project exists when its answer comes back. A project the registrar refuses or cannot
    be reached for is logged and skipped. Its items are unaffected: every item is 'global'.
    A removal first deletes the project's managed items (its ragnart:// keys, found with
@@ -61,11 +61,11 @@ Outcomes of one project removal (step 1):
     project_failed, as before. The managed items already deleted stay deleted.
 
 Source of each request: the source the row's key belongs to (ragnart/catalogue.py source_id_for_key). The
-owner is the row's owner, which the scanner set from the configured root. It is always sent, because the three NAS-side sources must have no fixed owner in the registry.
+owner is the row's owner, which the scanner set from the configured root. It is always sent, because the three NAS-side sources must have no fixed owner in the store.
 check_nas_sources_have_no_fixed_owner() refuses to run when one has, before anything is sent.
 
 Dependencies: httpx (through ragnart.endpoint_client), the chat renderers (ragnart.chat_render, docling-free),
-and the state and registry modules. No qdrant_client, docling or embedder is loaded. The import contract is
+and the state and store modules. No qdrant_client, docling or embedder is loaded. The import contract is
 enforced by tests/test_ingestion_side_imports.py.
 """
 
@@ -82,7 +82,7 @@ from .catalogue import CONNECTOR_FILESYSTEM, single_source_id, source_id_for_key
 from .chat_render import _parse_claude_chat, _parse_opencode_session
 from .endpoint_client import RegistrarClient, RegistrarError
 from .hashing import hash_file
-from .registry import RegistryDB
+from .store import StoreDB
 from .schema import (
     GLOBAL_PROJECT_ID,
     OPENCODE_KEY_PREFIX,
@@ -121,15 +121,15 @@ def _iso_utc(last_modified: float) -> str:
     return datetime.fromtimestamp(last_modified, tz=timezone.utc).isoformat()
 
 
-def check_nas_sources_have_no_fixed_owner(registry_db: RegistryDB, catalogue: dict) -> None:
+def check_nas_sources_have_no_fixed_owner(store_db: StoreDB, catalogue: dict) -> None:
     """
-    Refuse to submit when a NAS-side source has a fixed owner in the registry.
+    Refuse to submit when a NAS-side source has a fixed owner in the store.
 
     submit_plan() sends each item with its own owner. The registrar accepts an owner only for a source with
     no fixed owner (ragnart/ingest_api.py _checked_owner) and answers 422 otherwise. With a fixed owner
     set, every upload would be refused, so the run is stopped here instead, before any request is sent.
 
-    The sources checked are those of the catalogue. A source that is not in the registry is not checked here,
+    The sources checked are those of the catalogue. A source that is not in the store is not checked here,
     because the registrar refuses a request from an unknown source on its own.
 
     Raises:
@@ -137,14 +137,14 @@ def check_nas_sources_have_no_fixed_owner(registry_db: RegistryDB, catalogue: di
     """
     fixed = []
     for source_id in source_ids(catalogue):
-        source = registry_db.source_by_id(source_id)
+        source = store_db.source_by_id(source_id)
         if source is not None and source["owner"] is not None:
             fixed.append(f"{source['id']} (fixed owner {source['owner']!r})")
     if fixed:
         raise RuntimeError(
-            "refusing to submit: the NAS-side source(s) have a fixed owner in the registry, so the registrar "
+            "refusing to submit: the NAS-side source(s) have a fixed owner in the store, so the registrar "
             "would refuse every per-item owner: " + ", ".join(fixed)
-            + ". Correct the registry so that these sources have no fixed owner, then run again."
+            + ". Correct the store so that these sources have no fixed owner, then run again."
         )
 
 
@@ -474,7 +474,7 @@ def _submit_upserts(state_db: StateDB, clients: dict[str, RegistrarClient], conf
 def submit_plan(
     plan: SyncPlan,
     state_db: StateDB,
-    registry_db: RegistryDB,
+    store_db: StoreDB,
     clients: dict[str, RegistrarClient],
     config: dict,
     now_iso: str,
@@ -485,7 +485,7 @@ def submit_plan(
     Args:
         plan:        The SyncPlan from build_sync_plan(). Read only.
         state_db:    The NAS side's rag_state.db. Written after each accepted request.
-        registry_db: The registry, opened for reading. It is read only by check_nas_sources_have_no_fixed_owner.
+        store_db: The store, opened for reading. It is read only by check_nas_sources_have_no_fixed_owner.
                      Nothing is written to it here.
         clients:     One RegistrarClient per source id of config["sources"] (the catalogue).
         config:      The full ragnart.yaml dict. Reads sources (the catalogue), rag.opencode_api_url and
@@ -494,7 +494,7 @@ def submit_plan(
 
     Raises:
         ValueError:   a source has no client. Nothing is sent.
-        RuntimeError: a NAS-side source has a fixed owner in the registry (see
+        RuntimeError: a NAS-side source has a fixed owner in the store (see
                       check_nas_sources_have_no_fixed_owner). Nothing is sent.
         RuntimeError: a move's target has no pending row. Nothing is sent for that move, and the steps
                       before it have already run.
@@ -504,7 +504,7 @@ def submit_plan(
     if missing:
         raise ValueError(f"no RegistrarClient for source(s): {', '.join(missing)}")
     # Checked before any request, because every upload carries an owner that a fixed-owner source refuses.
-    check_nas_sources_have_no_fixed_owner(registry_db, catalogue)
+    check_nas_sources_have_no_fixed_owner(store_db, catalogue)
 
     # Projects are submitted through the filesystem source, the only one whose catalogue entry can hold them.
     filesystem_id = single_source_id(catalogue, CONNECTOR_FILESYSTEM)

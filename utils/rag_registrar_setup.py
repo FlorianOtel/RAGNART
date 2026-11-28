@@ -13,11 +13,11 @@ Behaviour, by what already exists in Qdrant:
   - the physical collection is missing: it is created with the documents schema, then the alias;
   - the physical collection exists: only the alias is created. Its payload indexes are not touched.
 
-It then writes the registrar's name into the meta table of the queue database and of the registry
-(ragnart/identity.py). A store already carrying another name is refused, and nothing is overwritten.
+It then writes the registrar's name into the meta table of the queue database and of the store
+(ragnart/identity.py). A database already carrying another name is refused, and nothing is overwritten.
 
-Then it reconciles the registry's source rows with the configured catalogue (the `sources` mapping):
-  - registers every catalogue source that is not yet in the registry, as a kind='registrar' row, and
+Then it reconciles the store's source rows with the configured catalogue (the `sources` mapping):
+  - registers every catalogue source that is not yet in the store, as a kind='registrar' row, and
     prints one line per source registered;
   - prunes each registrar seed row that the catalogue no longer names and that is unused, and prints
     one line per source pruned. A seed row is pruned only when ALL of these hold: it is not in the
@@ -42,9 +42,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from qdrant_client.models import CreateAlias, CreateAliasOperation
 
 from ragnart.collection import alias_name, create_physical_collection, ensure_payload_indexes, get_client
-from ragnart.config import ConfigError, load_config, registry_db_path, state_db_path
+from ragnart.config import ConfigError, load_config, store_db_path, state_db_path
 from ragnart.identity import RegistrarIdentityError
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 from ragnart.state import StateDB
 
 logger = logging.getLogger(__name__)
@@ -100,18 +100,18 @@ def setup_alias(client, alias: str, physical: str) -> str:
     return "created collection and alias" if created_collection else "created alias"
 
 
-def register_catalogue_sources(registry: RegistryDB, sources: dict) -> list[str]:
+def register_catalogue_sources(store: StoreDB, sources: dict) -> list[str]:
     """
-    Register every catalogue source the registry does not hold yet, as a kind='registrar' row.
+    Register every catalogue source the store does not hold yet, as a kind='registrar' row.
 
     An id already present, in any kind and any letter case, is left untouched, so a second run registers
     nothing. Prints one line per source registered and returns the ids registered, in catalogue order.
     """
     registered: list[str] = []
     for source_id, entry in sources.items():
-        if registry.source_by_id(source_id) is not None:
+        if store.source_by_id(source_id) is not None:
             continue
-        registry.register_source(
+        store.register_source(
             source_id,
             entry["connector"],
             kind="registrar",
@@ -124,7 +124,7 @@ def register_catalogue_sources(registry: RegistryDB, sources: dict) -> list[str]
     return registered
 
 
-def prune_unused_seed_sources(registry: RegistryDB, state: StateDB, sources: dict) -> list[str]:
+def prune_unused_seed_sources(store: StoreDB, state: StateDB, sources: dict) -> list[str]:
     """
     Remove each registrar source row that the catalogue does not name and that no data refers to.
 
@@ -132,9 +132,9 @@ def prune_unused_seed_sources(registry: RegistryDB, state: StateDB, sources: dic
       - kind is 'registrar' (an endpoint row is never touched here);
       - its id is not in the catalogue, compared case-insensitively (the ids just registered by
         register_catalogue_sources() count as wanted);
-      - it holds no secret hash (defence in depth: the registry's own guard refuses that too);
-      - it has no intake rows (registry.intake_for_source), i.e. no endpoint-style request;
-      - no project names it as home source (registry.project_count_for_home_source);
+      - it holds no secret hash (defence in depth: the store's own guard refuses that too);
+      - it has no intake rows (store.intake_for_source), i.e. no endpoint-style request;
+      - no project names it as home source (store.project_count_for_home_source);
       - no ingestion_queue row carries its id (state.count_rows_for_source).
 
     Qdrant points are not queried, and that is sound here. Every point this registrar writes to Qdrant
@@ -147,7 +147,7 @@ def prune_unused_seed_sources(registry: RegistryDB, state: StateDB, sources: dic
     """
     wanted = {source_id.casefold() for source_id in sources}
     pruned: list[str] = []
-    for row in registry.sources_full():
+    for row in store.sources_full():
         source_id = row["id"]
         if row["kind"] != "registrar":
             continue
@@ -155,13 +155,13 @@ def prune_unused_seed_sources(registry: RegistryDB, state: StateDB, sources: dic
             continue
         if row["secret_hash"] is not None:
             continue
-        if len(registry.intake_for_source(source_id)) > 0:
+        if len(store.intake_for_source(source_id)) > 0:
             continue
-        if registry.project_count_for_home_source(source_id) > 0:
+        if store.project_count_for_home_source(source_id) > 0:
             continue
         if state.count_rows_for_source(source_id) > 0:
             continue
-        if registry.remove_registrar_source(source_id):
+        if store.remove_registrar_source(source_id):
             print(f"pruned unused seed source {source_id}")
             pruned.append(source_id)
     return pruned
@@ -169,28 +169,28 @@ def prune_unused_seed_sources(registry: RegistryDB, state: StateDB, sources: dic
 
 def reconcile_sources(config: dict) -> None:
     """
-    Register the catalogue's sources and prune the unused seed rows, in the registry and the queue database.
+    Register the catalogue's sources and prune the unused seed rows, in the store and the queue database.
 
-    Both stores are opened writable, as in stamp_identity(), which runs first and has already checked the
+    Both databases are opened writable, as in stamp_identity(), which runs first and has already checked the
     registrar's name. Registration runs before pruning, so a catalogue source is never pruned.
     """
-    registry = RegistryDB(registry_db_path(config))
+    store = StoreDB(store_db_path(config))
     state = StateDB(state_db_path(config))
     try:
-        register_catalogue_sources(registry, config["sources"])
-        prune_unused_seed_sources(registry, state, config["sources"])
+        register_catalogue_sources(store, config["sources"])
+        prune_unused_seed_sources(store, state, config["sources"])
     finally:
         state.close()
-        registry.close()
+        store.close()
 
 
 def stamp_identity(config: dict) -> None:
     """
-    Write the registrar's name into the meta table of both local stores, the queue and the registry.
+    Write the registrar's name into the meta table of both local databases, the queue and the store.
 
     This is the one-time setup's share of the identity (ragnart/identity.py): after it, every start
-    finds the name it expects. A store that already carries a different name raises
-    RegistrarIdentityError, and nothing is overwritten. Both stores are opened writable here, which
+    finds the name it expects. A database that already carries a different name raises
+    RegistrarIdentityError, and nothing is overwritten. Both databases are opened writable here, which
     also applies their pending migrations, so this tool is run before the first service start.
     """
     registrar_name = config["registrar"]["name"]
@@ -199,11 +199,11 @@ def stamp_identity(config: dict) -> None:
         state.check_or_set_identity(registrar_name)
     finally:
         state.close()
-    registry = RegistryDB(registry_db_path(config))
+    store = StoreDB(store_db_path(config))
     try:
-        registry.check_or_set_identity(registrar_name)
+        store.check_or_set_identity(registrar_name)
     finally:
-        registry.close()
+        store.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -224,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, SetupError, RegistrarIdentityError, ValueError) as exc:
         print(f"rag_registrar_setup: {exc}", file=sys.stderr)
         return 1
-    print(f"{alias} -> {physical}: {outcome}; identity stored in the queue and the registry")
+    print(f"{alias} -> {physical}: {outcome}; identity stored in the queue and the store")
     return 0
 
 

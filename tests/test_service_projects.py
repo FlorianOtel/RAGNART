@@ -4,7 +4,7 @@ Tests for GET /v1/projects (ragnart/service.py).
 No live Qdrant or NAS database is used:
   - get_client() and ensure_collection() are replaced, as in test_service_health.py.
     The Qdrant client is a MagicMock whose facet() answers from a stub (see _facet_answers).
-  - The registry is a real RegistryDB in tmp_path (service_registry_db fixture in
+  - The store is a real StoreDB in tmp_path (service_store_db fixture in
     tests/conftest.py). The projects and tags come from it.
   - The queue database is a real StateDB in tmp_path (service_state_db fixture). It gives
     the global item count only. Notebook counts come from the Qdrant facet stub, never from
@@ -84,14 +84,14 @@ def _seed_completed(db, file_path: str, owner: str, project_id: str) -> None:
 
 
 @pytest.fixture
-def seeded(service_state_db, service_registry_db):
+def seeded(service_state_db, service_store_db):
     """Projects owned by florian, eva and la-familia, with completed rag_state rows in some of them."""
-    registry = service_registry_db
-    registry.upsert_project("proj-ragnart", FLORIAN_RAGNART, "RAGNART", "florian", SOURCE_ID_NAS)
-    registry.replace_project_tags("proj-ragnart", {"kind": "code", "lang": "python"})
-    registry.upsert_project("proj-other", FLORIAN_OTHER, "Other", "florian", SOURCE_ID_NAS)
-    registry.upsert_project("proj-eva", EVA_PROJECT, "Notes", "eva", SOURCE_ID_NAS)
-    registry.upsert_project("proj-shared", SHARED_PROJECT, "Shared", "la-familia", SOURCE_ID_NAS)
+    store = service_store_db
+    store.upsert_project("proj-ragnart", FLORIAN_RAGNART, "RAGNART", "florian", SOURCE_ID_NAS)
+    store.replace_project_tags("proj-ragnart", {"kind": "code", "lang": "python"})
+    store.upsert_project("proj-other", FLORIAN_OTHER, "Other", "florian", SOURCE_ID_NAS)
+    store.upsert_project("proj-eva", EVA_PROJECT, "Notes", "eva", SOURCE_ID_NAS)
+    store.upsert_project("proj-shared", SHARED_PROJECT, "Shared", "la-familia", SOURCE_ID_NAS)
 
     # rag_state rows for the notebooks differ from the Qdrant facet on purpose: the notebook
     # counts must come from the facet, so these rows show as 1 and 1 but the counts are 2 and 2.
@@ -101,7 +101,7 @@ def seeded(service_state_db, service_registry_db):
     _seed_completed(db, "/mnt/nfs/Eva/projects/Notes/c.md", "eva", "proj-eva")
     _seed_completed(db, "/mnt/nfs/Florian/Gin-AI/projects/global.md", "florian", GLOBAL_PROJECT_ID)
     db.discover_or_update("/mnt/nfs/Florian/Gin-AI/projects/RAGNART/pending.md", "florian", 1000.0)
-    return registry
+    return store
 
 
 def test_projects_endpoint_lists_global_and_discovered_projects(seeded, served):
@@ -250,16 +250,16 @@ def test_projects_endpoint_filters_by_user_with_counts(seeded, served):
     assert counts == {GLOBAL_PROJECT_ID: 1, "proj-eva": 2, "proj-shared": 0}
 
 
-def test_projects_endpoint_returns_503_when_registry_is_missing(seeded, served, monkeypatch):
+def test_projects_endpoint_returns_503_when_store_is_missing(seeded, served, monkeypatch):
     def unavailable(config, registrar_name):
-        raise FatalError("cannot open registry read-only")
+        raise FatalError("cannot open store read-only")
 
-    monkeypatch.setattr(service, "open_registry_read_only", unavailable)
+    monkeypatch.setattr(service, "open_store_read_only", unavailable)
     with authed_client(service.app) as client:
         response = client.get("/v1/projects")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Registry unavailable"}
+    assert response.json() == {"detail": "Store unavailable"}
 
 
 def test_projects_endpoint_returns_503_when_queue_is_missing(seeded, served, monkeypatch):

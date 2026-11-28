@@ -1,7 +1,7 @@
 """
 Connectors: the one-directional interface over the three built source types (v0.3, session A).
 
-A connector is a type: the code that knows one kind of store. A source is one
+A connector is a type: the code that knows one kind of source. A source is one
 configured instance of a connector (docs/RAGNART-design.md §4.7). This module
 describes the seven contract elements of §4.7 for each built connector, and
 points at the existing scanner and parser functions by reference. No logic

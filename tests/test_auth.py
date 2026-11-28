@@ -1,8 +1,8 @@
 """
-Tests for the search API's authentication core (v0.4b S3, ragnart/auth.py) and the registry's clients table
-(migration 7, ragnart/registry.py).
+Tests for the search API's authentication core (v0.4b S3, ragnart/auth.py) and the store's clients table
+(migration 7, ragnart/store.py).
 
-No service, Qdrant or network is used. The registry is a real RegistryDB in tmp_path. The HTTP behaviour
+No service, Qdrant or network is used. The store is a real StoreDB in tmp_path. The HTTP behaviour
 (401 answers, the routes) is tested in test_service_refusals.py and test_service_info.py.
 """
 
@@ -23,7 +23,7 @@ from ragnart.auth import (
     build_authenticator,
 )
 from ragnart.config import ConfigError
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 
 REGISTRAR = "testregistrar"
 CLIENT_ID = "aws-mba"
@@ -35,8 +35,8 @@ def _digest(secret: str) -> str:
 
 
 @pytest.fixture
-def registry_db(tmp_path):
-    db = RegistryDB(str(tmp_path / "registry.db"))
+def store_db(tmp_path):
+    db = StoreDB(str(tmp_path / "store.db"))
     db.register_client(CLIENT_ID, _digest(CLIENT_SECRET))
     yield db
     db.close()
@@ -99,30 +99,30 @@ def _authenticator():
     return build_authenticator({"registrar": {"name": REGISTRAR}, "auth": {"mode": AUTH_MODE_SHARED_SECRET}})
 
 
-def test_a_valid_secret_authenticates_its_client(registry_db):
-    caller = _authenticator().authenticate(CLIENT_SECRET, registry_db)
+def test_a_valid_secret_authenticates_its_client(store_db):
+    caller = _authenticator().authenticate(CLIENT_SECRET, store_db)
 
     assert caller == Caller(registrar=REGISTRAR, client_id=CLIENT_ID, principal=None, groups=[])
 
 
-def test_the_principal_and_groups_are_empty_under_shared_secret(registry_db):
+def test_the_principal_and_groups_are_empty_under_shared_secret(store_db):
     # A client is not a principal (design D48), even when the row names one.
-    registry_db.register_client("with-principal", _digest("other-secret"), principal="florian")
+    store_db.register_client("with-principal", _digest("other-secret"), principal="florian")
 
-    caller = _authenticator().authenticate("other-secret", registry_db)
+    caller = _authenticator().authenticate("other-secret", store_db)
 
     assert caller.principal is None
     assert caller.groups == []
 
 
 @pytest.mark.parametrize("wrong", ["wrong-secret", CLIENT_SECRET + "x", CLIENT_SECRET.upper(), ""])
-def test_a_wrong_secret_is_refused(registry_db, wrong):
+def test_a_wrong_secret_is_refused(store_db, wrong):
     with pytest.raises(AuthenticationFailed):
-        _authenticator().authenticate(wrong, registry_db)
+        _authenticator().authenticate(wrong, store_db)
 
 
 def test_no_client_registered_refuses_every_secret(tmp_path):
-    empty = RegistryDB(str(tmp_path / "empty.db"))
+    empty = StoreDB(str(tmp_path / "empty.db"))
     try:
         with pytest.raises(AuthenticationFailed):
             _authenticator().authenticate(CLIENT_SECRET, empty)
@@ -140,8 +140,8 @@ def test_authorize_is_a_no_op_seam():
 # ---------------------------------------------------------------------------
 
 def test_migration_seven_creates_the_clients_table(tmp_path):
-    path = str(tmp_path / "registry.db")
-    RegistryDB(path).close()
+    path = str(tmp_path / "store.db")
+    StoreDB(path).close()
     raw = sqlite3.connect(path)
     try:
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 7
@@ -151,21 +151,21 @@ def test_migration_seven_creates_the_clients_table(tmp_path):
     assert columns == {"id", "secret_hash", "principal", "created_at"}
 
 
-def test_reopening_the_registry_keeps_its_clients(tmp_path):
-    path = str(tmp_path / "registry.db")
-    first = RegistryDB(path)
+def test_reopening_the_store_keeps_its_clients(tmp_path):
+    path = str(tmp_path / "store.db")
+    first = StoreDB(path)
     first.register_client(CLIENT_ID, _digest(CLIENT_SECRET))
     first.close()
 
-    second = RegistryDB(path)
+    second = StoreDB(path)
     try:
         assert [row["id"] for row in second.clients_with_secret()] == [CLIENT_ID]
     finally:
         second.close()
 
 
-def test_only_the_digest_is_stored_never_the_secret(registry_db, tmp_path):
-    raw = sqlite3.connect(str(tmp_path / "registry.db"))
+def test_only_the_digest_is_stored_never_the_secret(store_db, tmp_path):
+    raw = sqlite3.connect(str(tmp_path / "store.db"))
     try:
         stored = [row[0] for row in raw.execute("SELECT secret_hash FROM clients").fetchall()]
         dump = "\n".join(str(row) for row in raw.iterdump())
@@ -175,20 +175,20 @@ def test_only_the_digest_is_stored_never_the_secret(registry_db, tmp_path):
     assert CLIENT_SECRET not in dump
 
 
-def test_client_ids_are_unique_case_insensitively(registry_db):
+def test_client_ids_are_unique_case_insensitively(store_db):
     with pytest.raises(ValueError, match="already registered"):
-        registry_db.register_client("AWS-MBA", _digest("another-secret"))
+        store_db.register_client("AWS-MBA", _digest("another-secret"))
 
-    assert [row["id"] for row in registry_db.clients_with_secret()] == [CLIENT_ID]
+    assert [row["id"] for row in store_db.clients_with_secret()] == [CLIENT_ID]
 
 
 @pytest.mark.parametrize("bad_id", ["", "   "])
-def test_an_empty_client_id_is_refused(registry_db, bad_id):
+def test_an_empty_client_id_is_refused(store_db, bad_id):
     with pytest.raises(ValueError, match="must not be empty"):
-        registry_db.register_client(bad_id, _digest("s"))
+        store_db.register_client(bad_id, _digest("s"))
 
 
-def test_clients_with_secret_lists_id_hash_and_principal_only(registry_db):
-    rows = registry_db.clients_with_secret()
+def test_clients_with_secret_lists_id_hash_and_principal_only(store_db):
+    rows = store_db.clients_with_secret()
 
     assert rows == [{"id": CLIENT_ID, "secret_hash": _digest(CLIENT_SECRET), "principal": None}]

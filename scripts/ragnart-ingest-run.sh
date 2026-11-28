@@ -3,7 +3,7 @@
 # Run by systemd ragnart-ingest.service or directly for manual/debug use.
 #
 # This script holds the NAS-ingestion lock (rag.nas_ingest.lock in ragnart.yaml) for the WHOLE run:
-# sync -> rag_state.db WAL checkpoint -> registry WAL checkpoint -> snapshot. It does not hold the
+# sync -> rag_state.db WAL checkpoint -> store WAL checkpoint -> snapshot. It does not hold the
 # index lock (rag.ingest_lock): the sync submits to the ingestion API, and only the intake worker and registrar
 # maintenance write the index. The snapshot takes both locks itself (index first, then NAS, see
 # scripts/sqlite-qdrant-snapshot.sh), so the restore triple is taken while neither writer runs.
@@ -95,17 +95,17 @@ DB_PATH="${DATA_ROOT}/sqlite/rag_state.db"
 sqlite3 "$DB_PATH" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1 | tee -a "$LOGFILE" || \
   log "WARN: WAL checkpoint failed (non-fatal)"
 
-# The registry gets the same checkpoint when it exists. Before the registry migration the file is
-# absent, and that is not an error. The intake worker may write the registry at the same time, under the
+# The store gets the same checkpoint when it exists. Before the store migration the file is
+# absent, and that is not an error. The intake worker may write the store at the same time, under the
 # index lock this run does not hold. A checkpoint that cannot finish then is not an error either: the
-# snapshot checkpoints the registry again under both locks.
-REGISTRY_PATH="${DATA_ROOT}/sqlite/registry.db"
-if [[ -e "$REGISTRY_PATH" ]]; then
-    log "--- registry WAL checkpoint ---"
-    sqlite3 "$REGISTRY_PATH" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1 | tee -a "$LOGFILE" || \
-      log "WARN: registry WAL checkpoint failed (non-fatal)"
+# snapshot checkpoints the store again under both locks.
+STORE_PATH="${DATA_ROOT}/sqlite/store.db"
+if [[ -e "$STORE_PATH" ]]; then
+    log "--- store WAL checkpoint ---"
+    sqlite3 "$STORE_PATH" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1 | tee -a "$LOGFILE" || \
+      log "WARN: store WAL checkpoint failed (non-fatal)"
 else
-    log "--- registry WAL checkpoint skipped: no registry.db ---"
+    log "--- store WAL checkpoint skipped: no store.db ---"
 fi
 
 # Snapshot policy: at most one restore pair per day. Ingestion itself runs 4x/day and

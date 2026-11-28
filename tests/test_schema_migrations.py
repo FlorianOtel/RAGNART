@@ -103,7 +103,7 @@ def test_fresh_db_ends_at_the_latest_schema_version(db, db_path):
 
 def test_migration_4_is_empty_so_legacy_tables_survive_a_fresh_db(db, db_path):
     # Migration 4 only reserves the version number: the legacy project tables are dropped by
-    # utils/rag_registry_migrate.py --drop-legacy-tables, never by StateDB on open.
+    # utils/rag_store_migrate.py --drop-legacy-tables, never by StateDB on open.
     conn = sqlite3.connect(db_path)
     try:
         table_names = {

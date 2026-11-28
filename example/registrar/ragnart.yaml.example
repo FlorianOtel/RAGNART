@@ -9,7 +9,7 @@
 # comment saying "optional" is required. A tuning knob (top_k, a rerank weight, a threshold)
 # keeps its default in the code and is not listed here.
 
-# The registrar's identity. Written once into the state database and the registry (the `meta`
+# The registrar's identity. Written once into the state database and the store (the `meta`
 # table) and checked on every start: a database that names another registrar is refused.
 registrar:
   name: "your-registrar-name"          # a short name for this registrar, e.g. the host's role: lowercase, digits, hyphens
@@ -19,7 +19,7 @@ db_base_path: "/path/to/your/RAGNART--databases"
 
 # The search API's authentication (v0.4b S3). Every search, projects and info request must carry
 # `Authorization: Bearer <client secret>`, where the secret belongs to a client registered in this
-# registrar's registry (ragnart/auth.py). The mode has no default: a missing or unknown value refuses the start.
+# registrar's store (ragnart/auth.py). The mode has no default: a missing or unknown value refuses the start.
 auth:
   mode: shared-secret                  # the only mode this build implements
 

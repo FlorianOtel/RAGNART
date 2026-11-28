@@ -18,7 +18,7 @@ from ragnart.config import (
     ConfigError,
     _REQUIRED_KEYS,
     load_config,
-    registry_db_path,
+    store_db_path,
     resolve_config_path,
     state_db_path,
 )
@@ -158,8 +158,8 @@ def test_state_db_path_is_under_db_base_path():
     assert state_db_path(_complete_config()) == "/data/example-databases/sqlite/rag_state.db"
 
 
-def test_registry_db_path_is_under_db_base_path():
-    assert registry_db_path(_complete_config()) == "/data/example-databases/sqlite/registry.db"
+def test_store_db_path_is_under_db_base_path():
+    assert store_db_path(_complete_config()) == "/data/example-databases/sqlite/store.db"
 
 
 def test_old_hub_url_key_is_refused_naming_registrar_url(tmp_path):
@@ -170,8 +170,24 @@ def test_old_hub_url_key_is_refused_naming_registrar_url(tmp_path):
         load_config(_write(tmp_path / "ragnart.yaml", data))
 
 
-def test_registry_db_path_refuses_when_only_the_old_file_exists(tmp_path):
-    # Only sqlite/hub_registry.db on disk: the start is refused, naming both files, and no registry.db is created.
+def test_store_db_path_refuses_when_only_registry_db_exists(tmp_path):
+    # Only sqlite/registry.db on disk (the name before the store rename): the start is refused, naming the
+    # fix, and no store.db is created.
+    sqlite_dir = tmp_path / "sqlite"
+    sqlite_dir.mkdir()
+    (sqlite_dir / "registry.db").write_bytes(b"")
+    data = _complete_config()
+    data["db_base_path"] = str(tmp_path)
+
+    with pytest.raises(ConfigError, match="Rename sqlite/registry.db to sqlite/store.db") as excinfo:
+        store_db_path(data)
+    assert "-wal and -shm" in str(excinfo.value)
+    assert not (sqlite_dir / "store.db").exists()
+
+
+def test_store_db_path_refuses_when_only_hub_registry_db_exists(tmp_path):
+    # Only sqlite/hub_registry.db on disk: the start is refused, naming both files with store.db as the final
+    # target, and no store.db is created.
     sqlite_dir = tmp_path / "sqlite"
     sqlite_dir.mkdir()
     (sqlite_dir / "hub_registry.db").write_bytes(b"")
@@ -179,21 +195,23 @@ def test_registry_db_path_refuses_when_only_the_old_file_exists(tmp_path):
     data["db_base_path"] = str(tmp_path)
 
     with pytest.raises(ConfigError, match="hub_registry.db") as excinfo:
-        registry_db_path(data)
-    assert "registry.db" in str(excinfo.value)
+        store_db_path(data)
+    assert "sqlite/hub_registry.db to sqlite/store.db" in str(excinfo.value)
+    assert not (sqlite_dir / "store.db").exists()
     assert not (sqlite_dir / "registry.db").exists()
 
 
-def test_registry_db_path_uses_registry_db_once_it_exists(tmp_path):
-    # With the renamed file in place, the old file beside it no longer blocks the start.
+def test_store_db_path_uses_store_db_once_it_exists(tmp_path):
+    # With the store file in place, the old files beside it no longer block the start.
     sqlite_dir = tmp_path / "sqlite"
     sqlite_dir.mkdir()
     (sqlite_dir / "hub_registry.db").write_bytes(b"")
     (sqlite_dir / "registry.db").write_bytes(b"")
+    (sqlite_dir / "store.db").write_bytes(b"")
     data = _complete_config()
     data["db_base_path"] = str(tmp_path)
 
-    assert registry_db_path(data) == f"{tmp_path}/sqlite/registry.db"
+    assert store_db_path(data) == f"{tmp_path}/sqlite/store.db"
 
 
 # ---------------------------------------------------------------------------

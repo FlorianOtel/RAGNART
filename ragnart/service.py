@@ -22,10 +22,9 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
 from ragnart.auth import AuthenticationFailed, Caller, authorize, bearer_token, build_authenticator
-from ragnart.cli import FatalError, open_queue_read_only, open_registry_read_only
+from ragnart.cli import FatalError, open_queue_read_only, open_store_read_only
 from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.config import load_config
-from ragnart.registry import RegistryDB
 from ragnart.schema import (
     FIELD_PROJECT_ID,
     FIELD_SOURCE_PATH,
@@ -36,6 +35,7 @@ from ragnart.schema import (
 from ragnart.scope import ScopeError, resolve_scope
 from ragnart.search import resolve_max_hits_per_source, search_rag
 from ragnart.state import StateDB
+from ragnart.store import StoreDB
 
 logging.basicConfig(
     level=logging.INFO,
@@ -93,28 +93,28 @@ def _require_state_db() -> StateDB:
     return state_db
 
 
-def _open_registry_db() -> RegistryDB | None:
+def _open_store_db() -> StoreDB | None:
     """
-    Open the registry read-only for scope resolution and /v1/projects.
+    Open the store read-only for scope resolution and /v1/projects.
 
-    A missing or unreadable registry is logged loudly and returns None, the same
+    A missing or unreadable store is logged loudly and returns None, the same
     tolerance as the queue database. The endpoints that need it then answer 503. An identity
-    mismatch is refused inside open_registry_read_only, as for the queue database.
+    mismatch is refused inside open_store_read_only, as for the queue database.
     """
     try:
-        registry_db = open_registry_read_only(_config, _config["registrar"]["name"])
+        store_db = open_store_read_only(_config, _config["registrar"]["name"])
     except FatalError as exc:
-        logger.warning("Registry unavailable at startup — scope endpoints will answer 503: %s", exc)
+        logger.warning("Store unavailable at startup — scope endpoints will answer 503: %s", exc)
         return None
-    return registry_db
+    return store_db
 
 
-def _require_registry_db() -> RegistryDB:
-    """Return the startup-opened RegistryDB, or answer 503 when it could not be opened."""
-    registry_db = app.state.registry_db
-    if registry_db is None:
-        raise HTTPException(status_code=503, detail="Registry unavailable")
-    return registry_db
+def _require_store_db() -> StoreDB:
+    """Return the startup-opened StoreDB, or answer 503 when it could not be opened."""
+    store_db = app.state.store_db
+    if store_db is None:
+        raise HTTPException(status_code=503, detail="Store unavailable")
+    return store_db
 
 
 @asynccontextmanager
@@ -156,15 +156,15 @@ async def lifespan(app: FastAPI):
     # the latest committed data, so changes the sync process commits show up
     # on the next request.
     app.state.state_db = _open_state_db()
-    # The registry (projects, tags, sources) is opened with the same lifecycle.
-    app.state.registry_db = _open_registry_db()
+    # The store (projects, tags, sources) is opened with the same lifecycle.
+    app.state.store_db = _open_store_db()
 
     yield
 
     if app.state.state_db is not None:
         app.state.state_db.close()
-    if app.state.registry_db is not None:
-        app.state.registry_db.close()
+    if app.state.store_db is not None:
+        app.state.store_db.close()
     logger.info("RAGNART search service shut down cleanly.")
 
 
@@ -200,15 +200,15 @@ async def authenticated_caller(
     """
     FastAPI dependency for /v1/search, /v1/projects and /v1/info: return the Caller the Bearer secret belongs to.
 
-    A request with no Bearer token is answered 401 before the registry is touched. The clients table is then
-    read from the registry opened at start (503 when that registry is unavailable).
+    A request with no Bearer token is answered 401 before the store is touched. The clients table is then
+    read from the store opened at start (503 when that store is unavailable).
     """
     token = bearer_token(authorization)
     if token is None:
         raise _unauthorized()
-    registry_db = _require_registry_db()
+    store_db = _require_store_db()
     try:
-        return request.app.state.authenticator.authenticate(token, registry_db)
+        return request.app.state.authenticator.authenticate(token, store_db)
     except AuthenticationFailed as exc:
         raise _unauthorized() from exc
 
@@ -250,7 +250,7 @@ async def search(
     # authorize() is the v0.4b seam between authenticate and resolve_scope; it enforces nothing yet.
     authorize(caller)
     try:
-        project_filter, scope_echo = resolve_scope(scope, _require_registry_db(), app.state.catalogue, caller.principal)
+        project_filter, scope_echo = resolve_scope(scope, _require_store_db(), app.state.catalogue, caller.principal)
     except ScopeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -337,8 +337,8 @@ async def projects(caller: Caller = Depends(authenticated_caller), user: str | N
     List the RAGNART projects plus the reserved `global` row.
 
     Each entry has id, path, name, owner, source_id (the project's home source), tags
-    and item_count. The projects and tags come from the registry. Both the registrar
-    registry and the queue database must be open, or the endpoint answers 503.
+    and item_count. The projects and tags come from the store. Both the registrar
+    store and the queue database must be open, or the endpoint answers 503.
 
     item_count of `global` is the number of completed items in the queue database
     (rag_state.db). item_count of every other project is the number of distinct items
@@ -353,13 +353,13 @@ async def projects(caller: Caller = Depends(authenticated_caller), user: str | N
     Plain `async def` on purpose: the Qdrant calls are blocking, so each one runs in a
     worker thread via asyncio.to_thread. The SQLite reads stay on the event loop thread.
     """
-    registry_db = _require_registry_db()
+    store_db = _require_store_db()
     state_db = _require_state_db()
     # Since v0.4a every rag_state row is `global`, so this is the global count only.
     global_item_count = state_db.item_counts_by_project().get(GLOBAL_PROJECT_ID, 0)
 
     visible = [
-        p for p in registry_db.list_projects()
+        p for p in store_db.list_projects()
         if user is None
         or p["id"] == GLOBAL_PROJECT_ID
         or p["owner"] in (user, _SHARED_OWNER)
@@ -380,7 +380,7 @@ async def projects(caller: Caller = Depends(authenticated_caller), user: str | N
             "name": p["name"],
             "owner": p["owner"],
             "source_id": p["home_source_id"],
-            "tags": registry_db.project_tags(p["id"]),
+            "tags": store_db.project_tags(p["id"]),
             "item_count": item_count,
         })
     return {"projects": entries}

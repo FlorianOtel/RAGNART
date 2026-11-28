@@ -2,7 +2,7 @@
 Re-queue behaviour after a NAS-side submission (session B2, follow-up to step A.8).
 
 These tests run the real scanners (ragnart/scanner.py), the submit (ragnart/sync_submit.py) and the
-status poll (ragnart/sync_poll.py) over tmp_path, with a real StateDB and RegistryDB. Each registrar source is
+status poll (ragnart/sync_poll.py) over tmp_path, with a real StateDB and StoreDB. Each registrar source is
 a mock. No live NFS, registrar, OpenCode server or Qdrant is contacted.
 
 What they pin down:
@@ -24,7 +24,7 @@ from unittest.mock import MagicMock
 
 from conftest import TEST_CATALOGUE, copy_test_catalogue
 from ragnart.endpoint_client import RegistrarClient
-from ragnart.registry import RegistryDB
+from ragnart.store import StoreDB
 from ragnart.scanner import scan_claude_chats, scan_nfs_roots
 from ragnart.schema import (
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
@@ -113,11 +113,11 @@ def test_a_completed_file_is_not_queued_again_while_unchanged_and_is_after_a_cha
     path = str(root / "doc.md")
     _write(path, "hello world")
     state = StateDB(str(tmp_path / "state" / "rag_state.db"))
-    registry = RegistryDB(str(tmp_path / "registry.db"))
+    store = StoreDB(str(tmp_path / "store.db"))
     clients = _clients(nas_hash=_md5("hello world"), claude_hash="unused")
     try:
         scan_nfs_roots(state, _nfs_config(root), user_filter=OWNER)
-        submit_plan(SyncPlan(), state, registry, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
+        submit_plan(SyncPlan(), state, store, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
         assert _status(state, path) == "processing"
         poll_outstanding(state, clients, TEST_CATALOGUE)
         assert _status(state, path) == "completed"
@@ -126,7 +126,7 @@ def test_a_completed_file_is_not_queued_again_while_unchanged_and_is_after_a_cha
         scan_nfs_roots(state, _nfs_config(root), user_filter=OWNER)
         assert _status(state, path) == "completed"
         assert state.fetch_pending() == []
-        submit_plan(SyncPlan(), state, registry, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
+        submit_plan(SyncPlan(), state, store, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
         assert clients[SOURCE_ID_NAS].upsert_bytes.call_count == 1
 
         # Changed on disk: the scan queues it again, and the next submit sends it.
@@ -134,11 +134,11 @@ def test_a_completed_file_is_not_queued_again_while_unchanged_and_is_after_a_cha
         _later(path)
         scan_nfs_roots(state, _nfs_config(root), user_filter=OWNER)
         assert _status(state, path) == "pending"
-        submit_plan(SyncPlan(), state, registry, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
+        submit_plan(SyncPlan(), state, store, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
         assert clients[SOURCE_ID_NAS].upsert_bytes.call_count == 2
     finally:
         state.close()
-        registry.close()
+        store.close()
 
 
 def test_a_file_still_in_flight_at_the_registrar_is_not_queued_again_by_the_scan(tmp_path):
@@ -147,11 +147,11 @@ def test_a_file_still_in_flight_at_the_registrar_is_not_queued_again_by_the_scan
     path = str(root / "doc.md")
     _write(path, "waiting")
     state = StateDB(str(tmp_path / "state" / "rag_state.db"))
-    registry = RegistryDB(str(tmp_path / "registry.db"))
+    store = StoreDB(str(tmp_path / "store.db"))
     clients = _clients(nas_hash=_md5("waiting"), claude_hash="unused")
     try:
         scan_nfs_roots(state, _nfs_config(root), user_filter=OWNER)
-        submit_plan(SyncPlan(), state, registry, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
+        submit_plan(SyncPlan(), state, store, clients, {"sources": copy_test_catalogue()}, NOW_ISO)
         assert _status(state, path) == "processing"
 
         scan_nfs_roots(state, _nfs_config(root), user_filter=OWNER)
@@ -160,7 +160,7 @@ def test_a_file_still_in_flight_at_the_registrar_is_not_queued_again_by_the_scan
         assert state.fetch_pending() == []
     finally:
         state.close()
-        registry.close()
+        store.close()
 
 
 def test_a_completed_claude_session_is_not_queued_again_after_the_registrar_reports_its_text_hash(tmp_path):

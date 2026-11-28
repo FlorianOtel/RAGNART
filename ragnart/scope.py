@@ -18,7 +18,7 @@ CCC that come from that source. A bare `source:<id>` (with no other project term
 
 A path term names its source first. The text before the first ':' is the source id
 (for example `nas`), and the rest is the path. A path term with no ':' is refused: a
-bare path does not say which store it is in. The source must be registered, and its
+bare path does not say which source it is in. The source must be registered, and its
 project support must be built for it (only `nas`, in v0.3).
 
 A name term is matched against the names of the ragnart projects only, never against
@@ -31,8 +31,8 @@ because that row has no path.
 
 resolve_scope() returns the Qdrant filter to apply (None means unrestricted) and an
 echo dict that the API returns so the caller can see what was actually searched.
-The registry is needed for every term, `all` included, because the echo of `all`
-lists every project. A caller whose registry is missing therefore gets no scope at all.
+The store is needed for every term, `all` included, because the echo of `all`
+lists every project. A caller whose store is missing therefore gets no scope at all.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from __future__ import annotations
 from qdrant_client.models import FieldCondition, Filter, MatchAny
 
 from .catalogue import has_projects
-from .registry import RegistryDB
+from .store import StoreDB
 from .schema import FIELD_PROJECT_ID, FIELD_SOURCE_ID, GLOBAL_PROJECT_ID
 
 # The single term that selects everything (global items plus all ragnart projects).
@@ -66,7 +66,7 @@ class ScopeError(ValueError):
 
 def resolve_scope(
     scope_terms: list[str],
-    registry_db: RegistryDB,
+    store_db: StoreDB,
     catalogue: dict,
     principal: str | None = None,
 ) -> tuple[Filter | None, dict]:
@@ -78,7 +78,7 @@ def resolve_scope(
 
     Args:
         scope_terms: The raw `scope` values, in request order. Must not be empty.
-        registry_db: The RegistryDB holding the projects and the tags.
+        store_db: The StoreDB holding the projects and the tags.
         catalogue:   The `sources` catalogue of the loaded configuration. It names the sources a path
                      term may use, and says which of them can hold projects (ragnart/catalogue.py).
         principal:   The authenticated caller's principal (design D46), or None. Under shared-secret it is
@@ -105,7 +105,7 @@ def resolve_scope(
         )
 
     # Every ragnart project, in a stable order. The reserved global row is excluded.
-    projects = [p for p in registry_db.list_projects() if p["id"] != GLOBAL_PROJECT_ID]
+    projects = [p for p in store_db.list_projects() if p["id"] != GLOBAL_PROJECT_ID]
     # Maps the casefolded id of each configured source to its stored id. A term's source is
     # looked up through this map, so 'NAS:' finds the source whose id is 'nas'. The catalogue is the
     # list of sources, so a source the registrar does not configure is an unknown source here.
@@ -124,7 +124,7 @@ def resolve_scope(
         if term == ALL_TERM:
             select_all = True
         elif term.startswith(TAG_PREFIX):
-            matched_ids |= _ids_for_tag_term(term, registry_db)
+            matched_ids |= _ids_for_tag_term(term, store_db)
         elif term.startswith(NAME_PREFIX):
             matched_ids |= _ids_for_name_term(term, projects)
         elif term.startswith(SOURCE_PREFIX):
@@ -259,13 +259,13 @@ def _ids_for_name_term(term: str, projects: list[dict]) -> set[str]:
     return ids
 
 
-def _ids_for_tag_term(term: str, registry_db: RegistryDB) -> set[str]:
+def _ids_for_tag_term(term: str, store_db: StoreDB) -> set[str]:
     """Return the ids of every ragnart project carrying the tag named by `tag:<key>=<value>`."""
     body = term[len(TAG_PREFIX):]
     key, separator, value = body.partition("=")
     if not separator or not key or not value:
         raise ScopeError(f"{term}: tag scope must be tag:<key>=<value> with a non-empty key and value")
-    ids = registry_db.project_ids_by_tag(key, value)
+    ids = store_db.project_ids_by_tag(key, value)
     if not ids:
         raise ScopeError(f"{term}: no ragnart project carries this tag")
     return set(ids)

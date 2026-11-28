@@ -3,7 +3,7 @@ The endpoint host's own state database (v0.3 session B1).
 
 Each ingestion host (the operator's Mac, in B1) keeps its own state database. It holds one row per
 item that the host has submitted to the registrar, per endpoint source: what was sent, the request id the registrar
-returned, and the outcome the host last saw. It is NOT the registrar's registry, its queue or its StateDB:
+returned, and the outcome the host last saw. It is NOT the registrar's store, its queue or its StateDB:
 the registrar never reads this file, and this module shares no code with ragnart/state.py.
 
 The file is a plain SQLite database, opened with the stdlib sqlite3 module only. This module loads no

@@ -208,12 +208,12 @@ def test_main_runs_the_setup_against_the_configured_qdrant(setup_tool, monkeypat
     assert "home--documents -> documents: created collection and alias" in capsys.readouterr().out
 
 
-def test_setup_stamps_the_identity_into_both_stores(setup_tool, tmp_path):
-    # The one-time setup writes the registrar name into the meta table of the queue and of the registry,
+def test_setup_stamps_the_identity_into_both_databases(setup_tool, tmp_path):
+    # The one-time setup writes the registrar name into the meta table of the queue and of the store,
     # so every later start finds the name it expects.
-    from ragnart.config import registry_db_path, state_db_path
+    from ragnart.config import store_db_path, state_db_path
     from ragnart.identity import RegistrarIdentityError
-    from ragnart.registry import RegistryDB
+    from ragnart.store import StoreDB
     from ragnart.state import StateDB
 
     config = {"registrar": {"name": "home"}, "db_base_path": str(tmp_path)}
@@ -226,12 +226,12 @@ def test_setup_stamps_the_identity_into_both_stores(setup_tool, tmp_path):
         state.check_identity_read_only("home")
     finally:
         state.close()
-    registry = RegistryDB(registry_db_path(config), read_only=True)
+    store = StoreDB(store_db_path(config), read_only=True)
     try:
-        registry.check_identity_read_only("home")
+        store.check_identity_read_only("home")
     finally:
-        registry.close()
+        store.close()
 
-    # A second registrar pointed at the same stores is refused, and nothing is overwritten.
+    # A second registrar pointed at the same databases is refused, and nothing is overwritten.
     with pytest.raises(RegistrarIdentityError, match="home"):
         setup_tool.stamp_identity({**config, "registrar": {"name": "other"}})

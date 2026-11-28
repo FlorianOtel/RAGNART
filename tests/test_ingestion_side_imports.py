@@ -31,7 +31,7 @@ INGESTION_SIDE_MODULES = [
     "ragnart.sync_plan_core",
     "ragnart.scanner",
     "ragnart.state",
-    "ragnart.registry",
+    "ragnart.store",
     "ragnart.schema",
     "ragnart.hashing",
     "ragnart.moves",
