@@ -178,7 +178,7 @@ async def search_rag(
         limit:           Max number of results to return.
         qdrant_client:   Shared Qdrant client (created once at app startup).
         rag_cfg:         config["rag"] dict — embedding_model, ollama_url, rerank, hybrid.
-        collection_name: The Qdrant name the points are read from: the registrar's alias
+        collection_name: The Qdrant name the points are read from: the registry's alias
                          (ragnart/collection.py alias_name), passed in from the configuration.
         file_types:      Optional list of file types to filter by.
         score_threshold: Minimum cosine score; 0.0 = no filter (only for dense-only path).
@@ -264,7 +264,7 @@ async def search_rag(
 
     # -- 3. Search ---------------------------------------------------------
     # The collection is not created here. Its alias is checked once at service start (ragnart/service.py),
-    # and creating it is the job of utils/rag_registrar_setup.py alone.
+    # and creating it is the job of utils/rag_registry_setup.py alone.
 
     # Determine fetch limit based on reranking
     if effective_rerank:

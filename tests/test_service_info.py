@@ -1,7 +1,7 @@
 """
 Tests for GET /v1/info on the search service (v0.4b S3, ragnart/service.py).
 
-The route answers the registrar's identity, pipeline and models, the retrieval version, the relevance
+The route answers the registry's identity, pipeline and models, the retrieval version, the relevance
 threshold and the source catalogue. It needs the Bearer secret like /v1/search and /v1/projects.
 
 No live Qdrant is used: get_client() is replaced, as in test_service_refusals.py. The store is a real
@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from conftest import TEST_REGISTRAR_NAME, answer_alias, authed_client, write_test_config
+from conftest import TEST_REGISTRY_NAME, answer_alias, authed_client, write_test_config
 import ragnart.service as service
 from ragnart.schema import (
     PIPELINE_VERSION_P1,
@@ -42,17 +42,17 @@ def served(service_state_db, service_store_db, monkeypatch):
     return client
 
 
-def test_info_answers_the_registrar_pipeline_and_retrieval_fields(served):
+def test_info_answers_the_registry_pipeline_and_retrieval_fields(served):
     with authed_client(service.app) as client:
         response = client.get("/v1/info")
 
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {
-        "registrar", "pipeline_version", "embedding_model", "reranker_model",
+        "registry", "pipeline_version", "embedding_model", "reranker_model",
         "retrieval_version", "min_relevance", "sources",
     }
-    assert body["registrar"] == TEST_REGISTRAR_NAME
+    assert body["registry"] == TEST_REGISTRY_NAME
     assert body["pipeline_version"] == PIPELINE_VERSION_P1
     assert body["embedding_model"] == "bge-m3"
     assert body["retrieval_version"] == RETRIEVAL_VERSION_R1 == "r1"

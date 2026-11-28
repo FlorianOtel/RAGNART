@@ -2,7 +2,7 @@
 # TEMPLATE. A placeholder unit: replace every YOUR_* and /path/to/... value before use.
 # A real instance's full set of units lives in its own private repository, named RAGNART-<role>-<name>
 # (see README.md in this folder).
-Description=RAGNART search service (GET /v1/search, GET /health), YOUR_REGISTRAR_NAME
+Description=RAGNART search service (GET /v1/search, GET /health), YOUR_REGISTRY_NAME
 After=network.target network-online.target
 Wants=network-online.target
 
@@ -12,7 +12,7 @@ User=YOUR_USERNAME
 # The checkout of the public RAGNART code.
 WorkingDirectory=/path/to/your/RAGNART
 Environment=HOME=/path/to/your/home
-# The registrar's configuration file. The service reads it from here and from nowhere else.
+# The registry's configuration file. The service reads it from here and from nowhere else.
 Environment=RAGNART_CONFIG=/path/to/your/instance/ragnart.yaml
 # The python of the venv the code runs in. Set it here so every script the unit starts uses the same venv.
 Environment=RAGNART_PYTHON=/path/to/your/venv/bin/python

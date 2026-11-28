@@ -27,7 +27,7 @@ from ragnart.config import (
 def _complete_config() -> dict:
     """A configuration with every required key set to a placeholder value."""
     return {
-        "registrar": {"name": "example"},
+        "registry": {"name": "example"},
         "db_base_path": "/data/example-databases",
         "rag": {
             "qdrant_url": "http://qdrant.example.invalid:6333",
@@ -39,7 +39,7 @@ def _complete_config() -> dict:
             "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
             "nas_ingest": {
                 "lock": "/data/example-databases/rag-nas-ingest.lock",
-                "registrar_url": "http://registrar.example.invalid:8101",
+                "registry_url": "http://registry.example.invalid:8101",
             },
         },
         "auth": {"mode": "shared-secret"},
@@ -88,7 +88,7 @@ def test_neither_explicit_nor_environment_refuses(tmp_path):
 
 def test_complete_configuration_loads(tmp_path):
     data = load_config(_write(tmp_path / "ragnart.yaml", _complete_config()))
-    assert data["registrar"]["name"] == "example"
+    assert data["registry"]["name"] == "example"
 
 
 def test_load_config_reads_the_environment_path(monkeypatch, tmp_path):
@@ -122,25 +122,25 @@ def test_empty_sources_catalogue_is_refused(tmp_path):
         load_config(_write(tmp_path / "ragnart.yaml", data))
 
 
-def test_empty_registrar_name_is_refused(tmp_path):
+def test_empty_registry_name_is_refused(tmp_path):
     data = _complete_config()
-    data["registrar"]["name"] = ""
-    with pytest.raises(ConfigError, match="'registrar.name' must not be empty"):
+    data["registry"]["name"] = ""
+    with pytest.raises(ConfigError, match="'registry.name' must not be empty"):
         load_config(_write(tmp_path / "ragnart.yaml", data))
 
 
 @pytest.mark.parametrize("name", ["all", "local", "Home", "has_underscore"])
-def test_reserved_or_malformed_registrar_name_is_refused(tmp_path, name):
+def test_reserved_or_malformed_registry_name_is_refused(tmp_path, name):
     data = _complete_config()
-    data["registrar"]["name"] = name
-    with pytest.raises(ConfigError, match="'registrar.name' is refused"):
+    data["registry"]["name"] = name
+    with pytest.raises(ConfigError, match="'registry.name' is refused"):
         load_config(_write(tmp_path / "ragnart.yaml", data))
 
 
-def test_a_valid_registrar_name_is_accepted(tmp_path):
+def test_a_valid_registry_name_is_accepted(tmp_path):
     data = _complete_config()
-    data["registrar"]["name"] = "home-2"
-    assert load_config(_write(tmp_path / "ragnart.yaml", data))["registrar"]["name"] == "home-2"
+    data["registry"]["name"] = "home-2"
+    assert load_config(_write(tmp_path / "ragnart.yaml", data))["registry"]["name"] == "home-2"
 
 
 def test_a_tuning_key_is_not_required(tmp_path):
@@ -162,12 +162,34 @@ def test_store_db_path_is_under_db_base_path():
     assert store_db_path(_complete_config()) == "/data/example-databases/sqlite/store.db"
 
 
-def test_old_hub_url_key_is_refused_naming_registrar_url(tmp_path):
+def test_old_hub_url_key_is_refused_naming_registry_url(tmp_path):
     # A configuration still holding the pre-rename key is refused by name, not as a generic missing key.
     data = copy.deepcopy(_complete_config())
-    data["rag"]["nas_ingest"]["hub_url"] = data["rag"]["nas_ingest"].pop("registrar_url")
-    with pytest.raises(ConfigError, match="'rag.nas_ingest.hub_url' was renamed to 'rag.nas_ingest.registrar_url'"):
-        load_config(_write(tmp_path / "ragnart.yaml", data))
+    data["rag"]["nas_ingest"]["hub_url"] = data["rag"]["nas_ingest"].pop("registry_url")
+    path = _write(tmp_path / "ragnart.yaml", data)
+    with pytest.raises(ConfigError, match="'rag.nas_ingest.hub_url' was renamed to 'rag.nas_ingest.registry_url'") as info:
+        load_config(path)
+    assert path in str(info.value)
+
+
+def test_old_registry_url_key_is_refused_naming_registry_url(tmp_path):
+    # rag.nas_ingest.registrar_url was renamed to rag.nas_ingest.registry_url: refused by name, with the file.
+    data = copy.deepcopy(_complete_config())
+    data["rag"]["nas_ingest"]["registrar_url"] = data["rag"]["nas_ingest"].pop("registry_url")
+    path = _write(tmp_path / "ragnart.yaml", data)
+    with pytest.raises(ConfigError, match="'rag.nas_ingest.registrar_url' was renamed to 'rag.nas_ingest.registry_url'") as info:
+        load_config(path)
+    assert path in str(info.value)
+
+
+def test_old_registrar_block_is_refused_naming_registry(tmp_path):
+    # The top-level registrar: block was renamed to registry:. Refused by name, with the file, before any other check.
+    data = copy.deepcopy(_complete_config())
+    data["registrar"] = data.pop("registry")
+    path = _write(tmp_path / "ragnart.yaml", data)
+    with pytest.raises(ConfigError, match="the key 'registrar' was renamed to 'registry'") as info:
+        load_config(path)
+    assert path in str(info.value)
 
 
 def test_store_db_path_refuses_when_only_registry_db_exists(tmp_path):
@@ -246,12 +268,12 @@ def test_get_refuses_with_neither_config_source(capsys):
 # ---------------------------------------------------------------------------
 
 def _opencode_catalogue() -> dict:
-    """A catalogue with one opencode source, as the home registrar holds."""
+    """A catalogue with one opencode source, as the home registry holds."""
     return {"opencode-k11": {"connector": "opencode", "projects": False, "owner_binding": "opencode.owner text"}}
 
 
 def test_configuration_without_an_opencode_source_loads_without_the_opencode_url(tmp_path):
-    # The shape the aws registrar uses: filesystem and claude_code sources only, and no opencode_api_url key.
+    # The shape the aws registry uses: filesystem and claude_code sources only, and no opencode_api_url key.
     data = _complete_config()
     del data["rag"]["opencode_api_url"]
     data["sources"] = {

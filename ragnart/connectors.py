@@ -41,7 +41,7 @@ class Connector:
     locator (see each field below).
 
     A connector is a type, not a source. It carries no source id: the sources built on it
-    are named in the registrar's `sources` catalogue (ragnart/catalogue.py).
+    are named in the registry's `sources` catalogue (ragnart/catalogue.py).
     """
 
     # The connector's type name. It is the key of BY_CONNECTOR_TYPE and the value a catalogue entry names.
@@ -83,7 +83,7 @@ FILESYSTEM = Connector(
         "Incomplete when a crawl root is not a directory, or yields no file while "
         "queue rows exist under it"
     ),
-    # Submits bytes: the registrar parses them by file type (_parse_to_text).
+    # Submits bytes: the registry parses them by file type (_parse_to_text).
     fetch=_parse_to_text,
     capabilities=frozenset({
         "exclusion",                    # .ragignore files (design §1.2)

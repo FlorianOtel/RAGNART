@@ -1,5 +1,5 @@
 """
-The hybrid search path reads the registrar's alias for both the sparse check and the query.
+The hybrid search path reads the registry's alias for both the sparse check and the query.
 
 Regression for the S1 change: search.py called collection_has_sparse(qdrant_client) with one argument, but
 collection_has_sparse(client, collection_name) takes the alias too, so every hybrid search failed with a
@@ -43,7 +43,7 @@ class RecordingQdrant:
         return SimpleNamespace(points=[SimpleNamespace(payload=payload, score=1.0)])
 
 
-def test_hybrid_search_checks_and_queries_the_registrar_alias(monkeypatch):
+def test_hybrid_search_checks_and_queries_the_registry_alias(monkeypatch):
     async def fake_embed_text(text, model, ollama_url):
         return [0.1, 0.2]
 

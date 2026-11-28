@@ -2,7 +2,7 @@
 Sync plan computation for the NFS, Claude Code and OpenCode scans (RESEARCH C3, C4, C6, C10; design §4.5, §10.3).
 
 This module computes the plan and renders it; it writes nothing. It imports no qdrant_client, so the
-ingestion side (endpoint hosts included) can plan a sync without the registrar Qdrant stack. Carrying the plan
+ingestion side (endpoint hosts included) can plan a sync without the registry Qdrant stack. Carrying the plan
 out is ragnart/sync_submit.py submit_plan(), which sends each change through the ingestion API.
 
 build_sync_plan()   reads the scan result and the queue, and works out every change

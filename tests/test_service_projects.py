@@ -251,7 +251,7 @@ def test_projects_endpoint_filters_by_user_with_counts(seeded, served):
 
 
 def test_projects_endpoint_returns_503_when_store_is_missing(seeded, served, monkeypatch):
-    def unavailable(config, registrar_name):
+    def unavailable(config, registry_name):
         raise FatalError("cannot open store read-only")
 
     monkeypatch.setattr(service, "open_store_read_only", unavailable)
@@ -264,7 +264,7 @@ def test_projects_endpoint_returns_503_when_store_is_missing(seeded, served, mon
 
 def test_projects_endpoint_returns_503_when_queue_is_missing(seeded, served, monkeypatch):
     # The global count comes from the queue, so a missing queue still answers 503.
-    def unavailable(config, registrar_name):
+    def unavailable(config, registry_name):
         raise FatalError("cannot open queue database read-only")
 
     monkeypatch.setattr(service, "open_queue_read_only", unavailable)

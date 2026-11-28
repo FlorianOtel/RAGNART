@@ -1,5 +1,5 @@
 """
-The registrar template under example/registrar/ must stay in step with the loader.
+The registry template under example/registry/ must stay in step with the loader.
 
 ragnart.yaml.example is the template an operator copies into a private instance repository. It must pass
 load_config() with the loader's current required keys, so a copy with its placeholders filled in is never
@@ -12,21 +12,21 @@ from pathlib import Path
 from ragnart.config import load_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE_REGISTRAR = REPO_ROOT / "example" / "registrar"
+EXAMPLE_REGISTRY = REPO_ROOT / "example" / "registry"
 
 
-def test_registrar_template_loads_with_the_current_required_keys():
+def test_registry_template_loads_with_the_current_required_keys():
     # load_config() raises ConfigError naming the key when a required one is missing or empty.
-    config = load_config(str(EXAMPLE_REGISTRAR / "ragnart.yaml.example"))
+    config = load_config(str(EXAMPLE_REGISTRY / "ragnart.yaml.example"))
 
     # The placeholder name stays a placeholder: nothing in the template is a real deployment value.
-    assert config["registrar"]["name"] == "your-registrar-name"
+    assert config["registry"]["name"] == "your-registry-name"
     # The sources catalogue holds at least one entry, as the loader requires.
     assert config["sources"]
 
 
 def test_unit_template_sets_both_required_environment_variables():
-    unit_text = (EXAMPLE_REGISTRAR / "ragnart-example.service").read_text(encoding="utf-8")
+    unit_text = (EXAMPLE_REGISTRY / "ragnart-example.service").read_text(encoding="utf-8")
 
     # Each variable appears as its own Environment= line, so systemd sets it for the unit and its children.
     assert "Environment=RAGNART_CONFIG=" in unit_text

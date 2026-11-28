@@ -28,7 +28,7 @@
 
     <key>EnvironmentVariables</key>
     <dict>
-        <!-- The registrar's configuration file, read by the run script through ragnart.config. -->
+        <!-- The registry's configuration file, read by the run script through ragnart.config. -->
         <key>RAGNART_CONFIG</key>
         <string>/path/to/your/instance/ragnart.yaml</string>
         <!-- The python of the venv the run script uses. -->

@@ -46,11 +46,11 @@ GLOBAL_PROJECT_ID = "global"
 # Reserved words (tag, name, all, project, web, none, global)
 # can never be source ids; that rule is enforced when a source is registered.
 #
-# Which sources a registrar has, and which connector and project support each one has, is read from
+# Which sources a registry has, and which connector and project support each one has, is read from
 # the `sources` catalogue of its ragnart.yaml (ragnart/catalogue.py). Production code takes source ids
 # from that catalogue and never from these constants.
 #
-# These SOURCE_ID_* constants are labels only. They are the home registrar's ids, used by the
+# These SOURCE_ID_* constants are labels only. They are the home registry's ids, used by the
 # historical store migrations (ragnart/store.py, which must not change) and by the tests.
 # ---------------------------------------------------------------------------
 
@@ -92,27 +92,27 @@ def validate_source_id(source_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Registrar names and client ids (v0.4b, S3). A registrar name is a namespace of its own: it names a
+# Registry names and client ids (v0.4b, S3). A registry name is a namespace of its own: it names a
 # deployment, appears as an `@name` token in the client command, and builds the alias '<name>--documents'.
 # A client id names a caller of the search API. Neither is a scope term, so neither shares the source
 # reserved list above.
 # ---------------------------------------------------------------------------
 
-# Words that can never be a registrar name: @all selects every registrar on the card, and the others are kept
+# Words that can never be a registry name: @all selects every registry on the card, and the others are kept
 # free so that they cannot collide with a keyword of the client command. Compared exactly: names are
-# lowercase by rule (validate_registrar_name), so there is no case to fold.
-RESERVED_REGISTRAR_NAMES = frozenset({"all", "any", "none", "default", "local"})
+# lowercase by rule (validate_registry_name), so there is no case to fold.
+RESERVED_REGISTRY_NAMES = frozenset({"all", "any", "none", "default", "local"})
 
-# A registrar name: lowercase letters and digits, with hyphens allowed after the first character.
-_REGISTRAR_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+# A registry name: lowercase letters and digits, with hyphens allowed after the first character.
+_REGISTRY_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
-def validate_registrar_name(name: str) -> None:
+def validate_registry_name(name: str) -> None:
     """
-    Raise ValueError unless name is a valid registrar name.
+    Raise ValueError unless name is a valid registry name.
 
     A valid name matches [a-z0-9][a-z0-9-]* as a whole string (fullmatch, so a trailing newline is refused),
-    and it is not in RESERVED_REGISTRAR_NAMES. Uppercase is refused rather than folded, so the name in the
+    and it is not in RESERVED_REGISTRY_NAMES. Uppercase is refused rather than folded, so the name in the
     configuration, the card and the alias is always the same string.
 
     Args:
@@ -122,14 +122,14 @@ def validate_registrar_name(name: str) -> None:
         ValueError: if the name is not a string, has a character outside the allowed shape, or is reserved.
     """
     if not isinstance(name, str):
-        raise ValueError(f"invalid registrar name {name!r}: it must be a string")
-    if not _REGISTRAR_NAME_PATTERN.fullmatch(name):
+        raise ValueError(f"invalid registry name {name!r}: it must be a string")
+    if not _REGISTRY_NAME_PATTERN.fullmatch(name):
         raise ValueError(
-            f"invalid registrar name {name!r}: use lowercase letters, digits and '-' only, "
+            f"invalid registry name {name!r}: use lowercase letters, digits and '-' only, "
             "starting with a letter or a digit"
         )
-    if name in RESERVED_REGISTRAR_NAMES:
-        raise ValueError(f"registrar name {name!r} is reserved")
+    if name in RESERVED_REGISTRY_NAMES:
+        raise ValueError(f"registry name {name!r} is reserved")
 
 
 def validate_client_id(client_id: str) -> None:
@@ -233,11 +233,11 @@ def pipeline_version_is_older(version: str | None, current: str) -> bool:
     """
     if version is None:
         return True
-    registrar_match = _PIPELINE_VERSION_PATTERN.fullmatch(version)
+    registry_match = _PIPELINE_VERSION_PATTERN.fullmatch(version)
     current_match = _PIPELINE_VERSION_PATTERN.fullmatch(current)
-    if registrar_match is None or current_match is None:
+    if registry_match is None or current_match is None:
         return False
-    return int(registrar_match.group(1)) < int(current_match.group(1))
+    return int(registry_match.group(1)) < int(current_match.group(1))
 
 # Key prefixes of the non-filesystem sources. The key-to-source rule itself is in ragnart/catalogue.py
 # source_id_for_key(); a key with neither prefix is a filesystem path. OPENCODE_KEY_PREFIX is public because

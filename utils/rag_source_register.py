@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Register an endpoint source on the registrar: one id, one connector, one owner, one secret.
+Register an endpoint source on the registry: one id, one connector, one owner, one secret.
 
 An endpoint source is an input that a host (for example the operator's Mac) submits to through
 the ingestion API (ragnart/ingest_api.py). Its requests carry a Bearer secret. This tool creates
 the source in the store (sqlite/store.db, ragnart/store.py) and writes the
 secret once, to a file the operator then copies to the host.
 
-The registrar keeps only the SHA-256 hex digest of the secret. The plaintext goes to --secret-out and
+The registry keeps only the SHA-256 hex digest of the secret. The plaintext goes to --secret-out and
 nowhere else. It is never printed, logged or returned: stdout and stderr carry the id, the kind,
 the connector, the owner and the path of the secret file, and nothing else.
 
@@ -39,7 +39,7 @@ given with it. The same rules apply:
                                                       new secret. If step 2 fails, the new secret
                                                       file is removed; the old secret stays valid.
                                                    The old secret stops working as soon as the hash
-                                                   is replaced (the registrar reads the hash on every
+                                                   is replaced (the registry reads the hash on every
                                                    request), so the new file must reach the host
                                                    in the same operation.
 
@@ -80,7 +80,7 @@ logger = logging.getLogger(__name__)
 
 
 
-# The kind every source registered by this tool gets. Registrar sources are created by the migrations.
+# The kind every source registered by this tool gets. Registry sources are created by the migrations.
 ENDPOINT_KIND = "endpoint"
 
 # The connectors an endpoint source may use in B1. Matches the connector names in ragnart/connectors.py.
@@ -111,7 +111,7 @@ def existing_source(store_path: str, source_id: str) -> dict | None:
     """
     Return the registered source whose id matches source_id in any letter case, or None.
 
-    The store file may be absent (a fresh registrar): then nothing is registered yet.
+    The store file may be absent (a fresh registry): then nothing is registered yet.
     """
     if not Path(store_path).exists():
         return None
@@ -143,7 +143,7 @@ def run_dry_run(store_path: str, source_id: str, connector: str, owner: str | No
 
 
 def run_apply(
-    store_path: str, source_id: str, connector: str, owner: str, secret_out: str, registrar_name: str
+    store_path: str, source_id: str, connector: str, owner: str, secret_out: str, registry_name: str
 ) -> int:
     """
     Register the source and write its secret. The caller already holds the ingestion lock.
@@ -158,8 +158,8 @@ def run_apply(
     # A writable open first: it migrates an older store, which a read-only open would refuse.
     store = StoreDB(store_path)
     try:
-        # Refuse a store that belongs to another registrar, before the source is written.
-        store.check_or_set_identity(registrar_name)
+        # Refuse a store that belongs to another registry, before the source is written.
+        store.check_or_set_identity(registry_name)
         already = store.source_by_id(source_id)
     finally:
         store.close()
@@ -209,7 +209,7 @@ def run_rotate_dry_run(store_path: str, source_id: str) -> int:
     return 0
 
 
-def run_rotate_apply(store_path: str, source_id: str, secret_out: str, registrar_name: str) -> int:
+def run_rotate_apply(store_path: str, source_id: str, secret_out: str, registry_name: str) -> int:
     """
     Replace the stored secret hash of a registered source and write the new secret.
 
@@ -219,8 +219,8 @@ def run_rotate_apply(store_path: str, source_id: str, secret_out: str, registrar
     # A writable open first: it migrates an older store, which a read-only open would refuse.
     store = StoreDB(store_path)
     try:
-        # Refuse a store that belongs to another registrar, before the source is written.
-        store.check_or_set_identity(registrar_name)
+        # Refuse a store that belongs to another registry, before the source is written.
+        store.check_or_set_identity(registry_name)
         existing = store.source_by_id(source_id)
     finally:
         store.close()
@@ -245,7 +245,7 @@ def run_rotate_apply(store_path: str, source_id: str, secret_out: str, registrar
     finally:
         store.close()
     if not updated:
-        # The hash was not replaced, so the new file would be a secret the registrar does not accept. Remove it.
+        # The hash was not replaced, so the new file would be a secret the registry does not accept. Remove it.
         os.remove(secret_out)
         print(f"REFUSED: the hash of {existing['id']!r} was not replaced. The secret file was removed.")
         return 1
@@ -268,7 +268,7 @@ def _refused_if_outdated(dry_run, store_path: str, *args) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point. Returns the process exit code (see the module docstring)."""
     parser = argparse.ArgumentParser(
-        description="Register an endpoint source on the registrar and write its secret to a file, "
+        description="Register an endpoint source on the registry and write its secret to a file, "
                     "or rotate the secret of an existing source."
     )
     parser.add_argument("--id", required=True, help="The source id, e.g. MBP. Case is kept; comparisons ignore it.")
@@ -304,14 +304,14 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     config = load_config(args.config)
-    registrar_name = config["registrar"]["name"]
+    registry_name = config["registry"]["name"]
     store_path = store_db_path(config)
     if args.rotate_secret:
         if not args.apply:
             # The dry-run takes no lock and writes nothing.
             return _refused_if_outdated(run_rotate_dry_run, store_path, args.id)
         acquire_or_exit(lock_path_from_config(config))
-        return run_rotate_apply(store_path, args.id, args.secret_out, registrar_name)
+        return run_rotate_apply(store_path, args.id, args.secret_out, registry_name)
 
     if not args.apply:
         # The dry-run takes no lock and writes nothing.
@@ -319,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Apply: take the single-writer ingestion lock before the store is opened for writing.
     acquire_or_exit(lock_path_from_config(config))
-    return run_apply(store_path, args.id, args.connector, args.owner, args.secret_out, registrar_name)
+    return run_apply(store_path, args.id, args.connector, args.owner, args.secret_out, registry_name)
 
 
 if __name__ == "__main__":

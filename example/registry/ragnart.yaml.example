@@ -1,5 +1,5 @@
 # =============================================================================
-# RAGNART registrar configuration: TEMPLATE
+# RAGNART registry configuration: TEMPLATE
 # =============================================================================
 # This is a placeholder. Copy it into your own private instance repository (named
 # RAGNART-<role>-<name>), replace every YOUR_* value and every <...> placeholder with
@@ -9,17 +9,17 @@
 # comment saying "optional" is required. A tuning knob (top_k, a rerank weight, a threshold)
 # keeps its default in the code and is not listed here.
 
-# The registrar's identity. Written once into the state database and the store (the `meta`
-# table) and checked on every start: a database that names another registrar is refused.
-registrar:
-  name: "your-registrar-name"          # a short name for this registrar, e.g. the host's role: lowercase, digits, hyphens
+# The registry's identity. Written once into the state database and the store (the `meta`
+# table) and checked on every start: a database that names another registry is refused.
+registry:
+  name: "your-registry-name"          # a short name for this registry, e.g. the host's role: lowercase, digits, hyphens
 
-# The folder that holds every database of this registrar: {db_base_path}/sqlite/rag_state.db.
+# The folder that holds every database of this registry: {db_base_path}/sqlite/rag_state.db.
 db_base_path: "/path/to/your/RAGNART--databases"
 
 # The search API's authentication (v0.4b S3). Every search, projects and info request must carry
 # `Authorization: Bearer <client secret>`, where the secret belongs to a client registered in this
-# registrar's store (ragnart/auth.py). The mode has no default: a missing or unknown value refuses the start.
+# registry's store (ragnart/auth.py). The mode has no default: a missing or unknown value refuses the start.
 auth:
   mode: shared-secret                  # the only mode this build implements
 
@@ -35,7 +35,7 @@ rag:
   # to the same address as opencode.api_url below.
 
   # Qdrant: where the vector index lives, and the physical collection name. The search alias
-  # <registrar>--documents points at this collection and is created by the setup tool, not here.
+  # <registry>--documents points at this collection and is created by the setup tool, not here.
   qdrant_url: "http://YOUR_HOST:6333"
   qdrant_collection: "documents"
 
@@ -50,8 +50,8 @@ rag:
   nas_ingest:
     # Lock of the NAS ingestion run. Separate from rag.ingest_lock.
     lock: "/path/to/your/RAGNART--databases/rag-nas-ingest.lock"
-    # The URL of this registrar's ingestion API, as the NAS-side scripts and the notebook commands reach it.
-    registrar_url: "http://YOUR_HOST:8101"
+    # The URL of this registry's ingestion API, as the NAS-side scripts and the notebook commands reach it.
+    registry_url: "http://YOUR_HOST:8101"
     # The most rule-(c) resubmissions per run, so a pipeline version change does not spool everything at once.
     resubmit_batch_size: 200            # optional; must be at least 1
     # One secret file per source id: the source's Bearer secret, read once when the run starts.
@@ -65,7 +65,7 @@ rag:
     server_url: "http://YOUR_HOST:8000/v1/rerank"
     model: "bge-reranker-v2-m3"         # optional; the reranker's model key on that server
 
-# -- Sources: the catalogue of what this registrar ingests -------------------------
+# -- Sources: the catalogue of what this registry ingests -------------------------
 # One entry per source, keyed by the source id (letters, digits and hyphens; ids compare
 # case-insensitively). Each entry has three required keys:
 #   connector:      the connector type: filesystem, claude_code or opencode

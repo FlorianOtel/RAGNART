@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Register a client of the search API on the registrar: one id, one shared secret, one file for the host.
+Register a client of the search API on the registry: one id, one shared secret, one file for the host.
 
 A client is a caller of the search API (ragnart/service.py, /v1/search, /v1/projects, /v1/info). It presents
-`Authorization: Bearer <secret>`, and the registrar checks the secret against the `clients` table of the
+`Authorization: Bearer <secret>`, and the registry checks the secret against the `clients` table of the
 store (sqlite/store.db, migration 7, ragnart/store.py). This tool creates the client and writes the
 secret once, to a file the operator then copies to the host's client card (~/.ragnart/client.yaml, ragnart/client_card.py).
 
-The registrar keeps only the SHA-256 hex digest of the secret. The plaintext goes to --secret-out and nowhere
+The registry keeps only the SHA-256 hex digest of the secret. The plaintext goes to --secret-out and nowhere
 else. It is never printed, logged or returned: stdout and stderr carry the id, the principal (if any) and the path
 of the secret file, and nothing else.
 
@@ -48,7 +48,7 @@ kept, so --principal must not be given with it. The same rules apply:
                                                     so the new file must reach the host in the same operation.
 
 Lock: --apply and --rotate-secret --apply take the ingestion lock (rag.ingest_lock), as utils/rag_source_register.py
-does. Every writer of the store's rows takes that lock (the ingest API, the intake worker, the registrar setup
+does. Every writer of the store's rows takes that lock (the ingest API, the intake worker, the registry setup
 and the source register), so a client write cannot interleave with them. The search service takes no lock: it only
 reads. The dry-run and --list write nothing, so they take none.
 
@@ -61,7 +61,7 @@ Usage (run from project root):
 
 Exit codes: 0 when the run registered, rotated or listed (apply) or would do so (dry-run). 1 when refused: an
 invalid id, an id already registered (register) or not registered (rotate), an existing --secret-out,
-an unreadable store identity, or a write that failed. 2 for a usage error (argparse), including --apply without
+an unreadable database identity, or a write that failed. 2 for a usage error (argparse), including --apply without
 --secret-out, an empty --principal, --principal with --rotate-secret, and --list combined with a registration option.
 """
 
@@ -79,7 +79,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.config import load_config, store_db_path  # noqa: E402
-from ragnart.identity import RegistrarIdentityError  # noqa: E402
+from ragnart.identity import RegistryIdentityError  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
 from ragnart.store import StoreDB, StoreOutdatedError  # noqa: E402
 from ragnart.schema import validate_client_id  # noqa: E402
@@ -132,7 +132,7 @@ def existing_client(store_path: str, client_id: str) -> dict | None:
     """
     Return the registered client whose id matches client_id in any letter case, or None.
 
-    The store file may be absent (a fresh registrar): then nothing is registered yet.
+    The store file may be absent (a fresh registry): then nothing is registered yet.
     """
     if not Path(store_path).exists():
         return None
@@ -148,7 +148,7 @@ def _principal_text(principal: str | None) -> str:
     return "none" if principal is None else principal
 
 
-def run_list(store_path: str, registrar_name: str) -> int:
+def run_list(store_path: str, registry_name: str) -> int:
     """Print every registered client's id and created_at. Read-only. Never prints a secret or a hash."""
     print("=== rag_client_register --list ===")
     if not Path(store_path).exists():
@@ -160,10 +160,10 @@ def run_list(store_path: str, registrar_name: str) -> int:
         print(f"REFUSED: {exc}")
         return 1
     try:
-        # The store must belong to this registrar, as for every other tool that reads it.
-        store.check_identity_read_only(registrar_name)
+        # The store must belong to this registry, as for every other tool that reads it.
+        store.check_identity_read_only(registry_name)
         clients = store.list_clients()
-    except RegistrarIdentityError as exc:
+    except RegistryIdentityError as exc:
         print(f"REFUSED: {exc}")
         return 1
     finally:
@@ -197,7 +197,7 @@ def run_dry_run(store_path: str, client_id: str, principal: str | None) -> int:
 
 
 def run_apply(
-    store_path: str, client_id: str, principal: str | None, secret_out: str, registrar_name: str
+    store_path: str, client_id: str, principal: str | None, secret_out: str, registry_name: str
 ) -> int:
     """
     Register the client and write its secret. The caller already holds the ingestion lock.
@@ -212,8 +212,8 @@ def run_apply(
     # A writable open first: it migrates an older store, which a read-only open would refuse.
     store = StoreDB(store_path)
     try:
-        # Refuse a store that belongs to another registrar, before the client is written.
-        store.check_or_set_identity(registrar_name)
+        # Refuse a store that belongs to another registry, before the client is written.
+        store.check_or_set_identity(registry_name)
         already = store.client_by_id(client_id)
     finally:
         store.close()
@@ -262,7 +262,7 @@ def run_rotate_dry_run(store_path: str, client_id: str) -> int:
     return 0
 
 
-def run_rotate_apply(store_path: str, client_id: str, secret_out: str, registrar_name: str) -> int:
+def run_rotate_apply(store_path: str, client_id: str, secret_out: str, registry_name: str) -> int:
     """
     Replace the stored secret hash of a registered client and write the new secret.
 
@@ -272,8 +272,8 @@ def run_rotate_apply(store_path: str, client_id: str, secret_out: str, registrar
     # A writable open first: it migrates an older store, which a read-only open would refuse.
     store = StoreDB(store_path)
     try:
-        # Refuse a store that belongs to another registrar, before the client is written.
-        store.check_or_set_identity(registrar_name)
+        # Refuse a store that belongs to another registry, before the client is written.
+        store.check_or_set_identity(registry_name)
         existing = store.client_by_id(client_id)
     finally:
         store.close()
@@ -298,7 +298,7 @@ def run_rotate_apply(store_path: str, client_id: str, secret_out: str, registrar
     finally:
         store.close()
     if not updated:
-        # The hash was not replaced, so the new file would be a secret the registrar does not accept. Remove it.
+        # The hash was not replaced, so the new file would be a secret the registry does not accept. Remove it.
         os.remove(secret_out)
         print(f"REFUSED: the hash of {existing['id']!r} was not replaced. The secret file was removed.")
         return 1
@@ -364,17 +364,17 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     config = load_config(args.config)
-    registrar_name = config["registrar"]["name"]
+    registry_name = config["registry"]["name"]
     store_path = store_db_path(config)
 
     if args.list:
-        return run_list(store_path, registrar_name)
+        return run_list(store_path, registry_name)
     if args.rotate_secret:
         if not args.apply:
             # The dry-run takes no lock and writes nothing.
             return _refused_if_outdated(run_rotate_dry_run, store_path, args.id)
         acquire_or_exit(lock_path_from_config(config))
-        return run_rotate_apply(store_path, args.id, args.secret_out, registrar_name)
+        return run_rotate_apply(store_path, args.id, args.secret_out, registry_name)
 
     if not args.apply:
         # The dry-run takes no lock and writes nothing.
@@ -382,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Apply: take the single-writer ingestion lock before the store is opened for writing.
     acquire_or_exit(lock_path_from_config(config))
-    return run_apply(store_path, args.id, args.principal, args.secret_out, registrar_name)
+    return run_apply(store_path, args.id, args.principal, args.secret_out, registry_name)
 
 
 if __name__ == "__main__":

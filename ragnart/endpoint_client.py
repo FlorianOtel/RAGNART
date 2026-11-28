@@ -1,15 +1,15 @@
 """
 Client for the RAGNART ingestion API (v0.3 session B1): the endpoint host's side of ragnart/ingest_api.py.
 
-An endpoint host (the operator's Mac, in B1) submits its items to the registrar through the ingestion API.
-RegistrarClient has one method per API endpoint. Each method sends the request the API expects and returns
-the answer as a dict (or a list, for items). Every failure the registrar reports, except the 409 refusal of a
-project publish, raises RegistrarError.
+An endpoint host (the operator's Mac, in B1) submits its items to the registry through the ingestion API.
+RegistryClient has one method per API endpoint. Each method sends the request the API expects and returns
+the answer as a dict (or a list, for items). Every failure the registry reports, except the 409 refusal of a
+project publish, raises RegistryError.
 
 Dependencies: httpx only. This module loads no docling, qdrant_client or embedder. The import contract
 is enforced by tests/test_ingestion_side_imports.py.
 
-The secret: RegistrarClient reads it once, from a file, when it is made. The secret is sent only as the Bearer
+The secret: RegistryClient reads it once, from a file, when it is made. The secret is sent only as the Bearer
 header of each request. It is never logged, and it is not part of repr() or of any exception message.
 """
 
@@ -25,23 +25,23 @@ from urllib.parse import quote
 import httpx
 
 # The statuses after which a request will not change again. `wait()` stops polling on any of them.
-# Anything else ('received', 'processing') means the registrar has not finished with the request yet.
+# Anything else ('received', 'processing') means the registry has not finished with the request yet.
 TERMINAL_STATUSES = ("completed", "ignored", "failed")
 
 
-class RegistrarError(Exception):
+class RegistryError(Exception):
     """
-    The registrar answered with a failure status.
+    The registry answered with a failure status.
 
-    status_code: the HTTP status the registrar returned.
-    detail:      the registrar's error detail (the 'detail' field of its JSON answer, or the raw body text).
-                 The registrar never echoes a source secret, so neither field can carry one.
+    status_code: the HTTP status the registry returned.
+    detail:      the registry's error detail (the 'detail' field of its JSON answer, or the raw body text).
+                 The registry never echoes a source secret, so neither field can carry one.
     """
 
     def __init__(self, status_code: int, detail: Any) -> None:
         self.status_code = status_code
         self.detail = detail
-        super().__init__(f"registrar answered HTTP {status_code}: {detail}")
+        super().__init__(f"registry answered HTTP {status_code}: {detail}")
 
 
 def _error_detail(response: httpx.Response) -> Any:
@@ -61,17 +61,17 @@ def _error_detail(response: httpx.Response) -> Any:
 
 
 def _json_or_raise(response: httpx.Response) -> Any:
-    """Return the JSON body of a successful answer, or raise RegistrarError for any other status."""
+    """Return the JSON body of a successful answer, or raise RegistryError for any other status."""
     if response.is_success:
         return response.json()
-    raise RegistrarError(response.status_code, _error_detail(response))
+    raise RegistryError(response.status_code, _error_detail(response))
 
 
 def _item_fields(owner: str | None, tag: str | None, project_id: str | None) -> dict:
     """
     The per-item fields of an upsert, as they go on the wire: each one only when it was given.
 
-    A field left out is absent from the request, so the registrar applies its own default for it (the
+    A field left out is absent from the request, so the registry applies its own default for it (the
     source's owner, an empty tag, the 'global' project). An endpoint that never sends these fields
     therefore sends the same request as before session B2.
     """
@@ -93,16 +93,16 @@ def _package_version() -> str:
         return "unknown"
 
 
-class RegistrarClient:
+class RegistryClient:
     """
-    One endpoint source's connection to the registrar's ingestion API.
+    One endpoint source's connection to the registry's ingestion API.
 
     Args:
-        base_url:    The API's base URL, e.g. 'http://<registrar>:8101'.
+        base_url:    The API's base URL, e.g. 'http://<registry>:8101'.
         secret_file: A file holding the source's secret. Surrounding whitespace is stripped.
         timeout:     Seconds to wait for one request.
         source_id:   The id of the source this client submits for; it goes in the User-Agent header only.
-        agent:       The program name sent in the User-Agent header, so the registrar's log shows who submitted:
+        agent:       The program name sent in the User-Agent header, so the registry's log shows who submitted:
                      'ragnart-endpoint' (the Mac runner) or 'ragnart-nas-ingest' (the NAS ingestion run).
                      The header reads '<agent>/<package version> (source <source id>)'.
         http_client: Optional httpx.Client to send through instead of a new one. Tests pass a client
@@ -128,7 +128,7 @@ class RegistrarClient:
             raise ValueError(f"secret file {secret_file} is empty")
         self._secret = secret
         self._base_url = base_url
-        # Identifies the caller in the registrar's log. Built once: it holds no secret.
+        # Identifies the caller in the registry's log. Built once: it holds no secret.
         self._user_agent = f"{agent}/{_package_version()} (source {source_id})"
         if http_client is not None:
             self._http = http_client
@@ -136,8 +136,8 @@ class RegistrarClient:
             self._http = httpx.Client(base_url=base_url, timeout=timeout)
 
     def __repr__(self) -> str:
-        """Name the registrar only. The secret is never shown."""
-        return f"RegistrarClient(base_url={self._base_url!r})"
+        """Name the registry only. The secret is never shown."""
+        return f"RegistryClient(base_url={self._base_url!r})"
 
     def close(self) -> None:
         """Close the underlying HTTP connection pool."""
@@ -214,19 +214,19 @@ class RegistrarClient:
         return _json_or_raise(self._send("POST", "/v1/upsert/text", json=body))
 
     def delete(self, key: str) -> dict:
-        """Ask the registrar to remove one item of this source."""
+        """Ask the registry to remove one item of this source."""
         return _json_or_raise(self._send("POST", "/v1/delete", json={"key": key}))
 
     def change_key(self, key: str, new_key: str) -> dict:
-        """Ask the registrar to move one item to a new key. Its points are kept, nothing is re-embedded."""
+        """Ask the registry to move one item to a new key. Its points are kept, nothing is re-embedded."""
         return _json_or_raise(self._send("POST", "/v1/change-key", json={"key": key, "new_key": new_key}))
 
     def change_metadata(self, key: str, owner: str | None = None, project_id: str | None = None) -> dict:
         """
-        Ask the registrar to change the owner and/or the project of one item of this source.
+        Ask the registry to change the owner and/or the project of one item of this source.
 
         Only the fields given are sent. At least one is required: a call with neither raises ValueError
-        before anything is sent. project_id must name a store project or 'global' (the registrar refuses
+        before anything is sent. project_id must name a store project or 'global' (the registry refuses
         any other with 422).
         """
         metadata = {}
@@ -249,7 +249,7 @@ class RegistrarClient:
         tags: dict[str, str] | None = None,
     ) -> dict:
         """
-        Ask the registrar to publish a ragnart project from this source (session B2: the registrar writes the store).
+        Ask the registry to publish a ragnart project from this source (session B2: the registry writes the store).
 
         owner and tags are sent only when given: owner for a source with no fixed owner (nas), tags as the
         project's whole tag set. A project homed on another source is refused with 409 first (D21); then a source whose
@@ -268,10 +268,10 @@ class RegistrarClient:
 
     def remove_project(self, project_id: str) -> dict:
         """
-        Ask the registrar to remove a ragnart project that this source homes.
+        Ask the registry to remove a ragnart project that this source homes.
 
         Unlike publish_project, a refusal is raised: 404 (no such project) and 409 (homed on another source,
-        or project support is not built for the source) come back as RegistrarError, so the caller decides what they mean.
+        or project support is not built for the source) come back as RegistryError, so the caller decides what they mean.
         """
         return _json_or_raise(self._send("POST", "/v1/projects/remove", json={"id": project_id}))
 
@@ -289,8 +289,8 @@ class RegistrarClient:
         The terminal statuses are 'completed', 'ignored' (refused at admission, with admission_reason) and
         'failed' (with error). The status is read at once, then again every poll_interval_seconds, until
         it is terminal or timeout_seconds have passed since the first read. A request still not terminal
-        then raises TimeoutError, naming the request and its last status. The registrar's own answer for a
-        status read (RegistrarError) is not caught here.
+        then raises TimeoutError, naming the request and its last status. The registry's own answer for a
+        status read (RegistryError) is not caught here.
 
         `add` and `commit` use this to wait on each item they submitted; no other caller is expected.
         """
@@ -307,7 +307,7 @@ class RegistrarClient:
 
     def items(self, project_id: str | None = None) -> list[dict]:
         """
-        Return this source's items as the registrar sees them: key, chunk_count, content_hash, pipeline_version.
+        Return this source's items as the registry sees them: key, chunk_count, content_hash, pipeline_version.
 
         project_id, when given, narrows the listing to the items of that project (GET /v1/items?project_id=...).
         Without it, every item of the source is listed. The query parameter is sent only when given.

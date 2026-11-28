@@ -1,5 +1,5 @@
 """
-Tests for the registrar identity (ragnart/identity.py) as the queue (StateDB) and the store
+Tests for the registry identity (ragnart/identity.py) as the queue (StateDB) and the store
 (StoreDB) expose it: the meta table, the writer check that stores the name on first use, and the
 reader check that refuses a mismatch or a database with no name, and never writes.
 
@@ -12,7 +12,7 @@ import sqlite3
 
 import pytest
 
-from ragnart.identity import REGISTRAR_NAME_KEY, RegistrarIdentityError
+from ragnart.identity import REGISTRY_NAME_KEY, RegistryIdentityError
 from ragnart.store import StoreDB
 from ragnart.state import StateDB
 
@@ -37,7 +37,7 @@ def test_first_writer_stores_the_name_in_the_queue(tmp_path):
         state.check_or_set_identity("home")
     finally:
         state.close()
-    assert _stored_rows(path) == [(REGISTRAR_NAME_KEY, "home")]
+    assert _stored_rows(path) == [(REGISTRY_NAME_KEY, "home")]
 
 
 def test_writer_with_the_same_name_passes_again(tmp_path):
@@ -51,7 +51,7 @@ def test_writer_with_the_same_name_passes_again(tmp_path):
         second.check_or_set_identity("home")  # no error, and no second row
     finally:
         second.close()
-    assert _stored_rows(path) == [(REGISTRAR_NAME_KEY, "home")]
+    assert _stored_rows(path) == [(REGISTRY_NAME_KEY, "home")]
 
 
 def test_writer_with_another_name_is_refused(tmp_path):
@@ -62,7 +62,7 @@ def test_writer_with_another_name_is_refused(tmp_path):
 
     other = StateDB(path)
     try:
-        with pytest.raises(RegistrarIdentityError, match="'home'.*'elsewhere'"):
+        with pytest.raises(RegistryIdentityError, match="'home'.*'elsewhere'"):
             other.check_or_set_identity("elsewhere")
     finally:
         other.close()
@@ -89,7 +89,7 @@ def test_read_only_reader_with_another_name_is_refused(tmp_path):
 
     reader = StateDB(path, read_only=True)
     try:
-        with pytest.raises(RegistrarIdentityError, match="'home'"):
+        with pytest.raises(RegistryIdentityError, match="'home'"):
             reader.check_identity_read_only("elsewhere")
     finally:
         reader.close()
@@ -102,7 +102,7 @@ def test_read_only_reader_refuses_a_database_with_no_name_and_never_writes(tmp_p
 
     reader = StateDB(path, read_only=True)
     try:
-        with pytest.raises(RegistrarIdentityError, match="start a writer first"):
+        with pytest.raises(RegistryIdentityError, match="start a writer first"):
             reader.check_identity_read_only("home")
     finally:
         reader.close()
@@ -119,7 +119,7 @@ def test_read_only_reader_refuses_a_database_with_no_meta_table(tmp_path):
 
     reader = StateDB(path, read_only=True)
     try:
-        with pytest.raises(RegistrarIdentityError, match="no meta table"):
+        with pytest.raises(RegistryIdentityError, match="no meta table"):
             reader.check_identity_read_only("home")
     finally:
         reader.close()
@@ -137,11 +137,11 @@ def test_store_writer_stores_then_refuses_another_name(tmp_path):
         store.check_or_set_identity("home")  # the same name passes again
     finally:
         store.close()
-    assert _stored_rows(path) == [(REGISTRAR_NAME_KEY, "home")]
+    assert _stored_rows(path) == [(REGISTRY_NAME_KEY, "home")]
 
     other = StoreDB(path)
     try:
-        with pytest.raises(RegistrarIdentityError):
+        with pytest.raises(RegistryIdentityError):
             other.check_or_set_identity("elsewhere")
     finally:
         other.close()
@@ -153,7 +153,7 @@ def test_store_read_only_reader_refuses_a_store_with_no_name(tmp_path):
 
     reader = StoreDB(path, read_only=True)
     try:
-        with pytest.raises(RegistrarIdentityError, match="start a writer first"):
+        with pytest.raises(RegistryIdentityError, match="start a writer first"):
             reader.check_identity_read_only("home")
     finally:
         reader.close()

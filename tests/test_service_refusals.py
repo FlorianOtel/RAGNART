@@ -1,8 +1,8 @@
 """
 Start-up refusals (v0.4b, session S1).
 
-  - The search service refuses a queue database or a store that belongs to another registrar
-    (ragnart/identity.py), and refuses a Qdrant whose registrar alias is missing or aimed elsewhere
+  - The search service refuses a queue database or a store that belongs to another registry
+    (ragnart/identity.py), and refuses a Qdrant whose registry alias is missing or aimed elsewhere
     (ragnart/collection.py check_alias). An unreachable Qdrant is tolerated, as before.
   - The writers refuse a configuration that names another embedding model (ragnart/schema.py
     check_pipeline_model), before they write anything.
@@ -28,7 +28,7 @@ from conftest import TEST_ALIAS, answer_alias, authed_client, write_test_config
 from ragnart.auth import AuthError
 from ragnart.collection import AliasError
 from ragnart.config import ConfigError, load_config, store_db_path, state_db_path
-from ragnart.identity import RegistrarIdentityError
+from ragnart.identity import RegistryIdentityError
 from ragnart.store import StoreDB, StoreOutdatedError
 from ragnart.schema import PipelineModelError
 from ragnart.state import StateDB
@@ -43,7 +43,7 @@ def _sqlite_folder(config: dict) -> Path:
 
 @pytest.fixture
 def qdrant(monkeypatch):
-    """A fake Qdrant client that answers the registrar alias, for every module that opens one."""
+    """A fake Qdrant client that answers the registry alias, for every module that opens one."""
     client = answer_alias(MagicMock(name="qdrant_client"))
     monkeypatch.setattr(service, "get_client", lambda url, timeout=60: client)
     monkeypatch.setattr(ingest_api, "get_client", lambda url, timeout=60: client)
@@ -54,26 +54,26 @@ def qdrant(monkeypatch):
 # The search service: identity of the two databases
 # ---------------------------------------------------------------------------
 
-def test_service_refuses_a_queue_database_of_another_registrar(qdrant):
+def test_service_refuses_a_queue_database_of_another_registry(qdrant):
     config = load_config()
     _sqlite_folder(config)
     other = StateDB(state_db_path(config))
-    other.check_or_set_identity("some-other-registrar")
+    other.check_or_set_identity("some-other-registry")
     other.close()
 
-    with pytest.raises(RegistrarIdentityError, match="some-other-registrar"):
+    with pytest.raises(RegistryIdentityError, match="some-other-registry"):
         with authed_client(service.app):
             pass
 
 
-def test_service_refuses_a_store_of_another_registrar(qdrant):
+def test_service_refuses_a_store_of_another_registry(qdrant):
     config = load_config()
     _sqlite_folder(config)
     other = StoreDB(store_db_path(config))
-    other.check_or_set_identity("some-other-registrar")
+    other.check_or_set_identity("some-other-registry")
     other.close()
 
-    with pytest.raises(RegistrarIdentityError, match="some-other-registrar"):
+    with pytest.raises(RegistryIdentityError, match="some-other-registry"):
         with authed_client(service.app):
             pass
 
@@ -84,7 +84,7 @@ def test_service_refuses_a_store_at_an_older_schema_version_at_start(qdrant):
     config = load_config()
     _sqlite_folder(config)
     old = StoreDB(store_db_path(config))
-    old.check_or_set_identity(config["registrar"]["name"])
+    old.check_or_set_identity(config["registry"]["name"])
     old.close()
     conn = sqlite3.connect(store_db_path(config))
     try:
@@ -98,11 +98,11 @@ def test_service_refuses_a_store_at_an_older_schema_version_at_start(qdrant):
             pass
 
     assert "schema version 6" in str(info.value)
-    assert "utils/rag_registrar_setup.py" in str(info.value)
+    assert "utils/rag_registry_setup.py" in str(info.value)
 
 
 # ---------------------------------------------------------------------------
-# The search service: the registrar alias
+# The search service: the registry alias
 # ---------------------------------------------------------------------------
 
 def test_service_refuses_when_the_alias_is_missing(monkeypatch):

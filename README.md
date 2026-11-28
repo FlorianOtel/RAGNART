@@ -94,11 +94,11 @@ planned, so multi-tenancy does not depend on filesystem permissions.
 | Path | What's there |
 | --- | --- |
 | `ragnart/` | The Python package: scanner, chunking/ingestion, embeddings, Qdrant collection, hybrid search, reranking, state DB, OpenCode client, and the FastAPI service (`ragnart/service.py`) |
-| `ragnart.yaml` | Not in this repository. An instance's configuration (model and service URLs, source catalogue, scanner include rules, admission caps, sync guard, rerank and hybrid parameters, users and shared spaces) lives in the registrar's own private instance repository, `RAGNART-<role>-<name>`; see `example/registrar/` |
+| `ragnart.yaml` | Not in this repository. An instance's configuration (model and service URLs, source catalogue, scanner include rules, admission caps, sync guard, rerank and hybrid parameters, users and shared spaces) lives in the registry's own private instance repository, `RAGNART-<role>-<name>`; see `example/registry/` |
 | `config/ragignore` | Global exclusion rules for the NAS crawl (gitignore syntax), applied under every root; per-directory `.ragignore` files add to them |
-| `utils/` | Operator tools: ingestion daemon, NFS sync, search CLI, status, registrar setup, corpus maintenance (purge, reset, backfill), smoke and benchmark scripts, endpoint comparison |
-| `scripts/` | Generic scripts only: the ingestion wrapper and the Qdrant + SQLite snapshot script. Both read every value through `RAGNART_CONFIG` and `RAGNART_PYTHON`. An instance's deployment-specific files (systemd units and their installers, Qdrant's installer, logrotate config, OpenCode backup) live in its own private repository; see `example/registrar/` and `example/source/` |
-| `example/` | Templates with placeholder values, not read at run time: `example/registrar/` (a registrar's configuration, service unit and README) and `example/source/` (a source's endpoint configuration and macOS launcher). An instance's private repository starts from these |
+| `utils/` | Operator tools: ingestion daemon, NFS sync, search CLI, status, registry setup, corpus maintenance (purge, reset, backfill), smoke and benchmark scripts, endpoint comparison |
+| `scripts/` | Generic scripts only: the ingestion wrapper and the Qdrant + SQLite snapshot script. Both read every value through `RAGNART_CONFIG` and `RAGNART_PYTHON`. An instance's deployment-specific files (systemd units and their installers, Qdrant's installer, logrotate config, OpenCode backup) live in its own private repository; see `example/registry/` and `example/source/` |
+| `example/` | Templates with placeholder values, not read at run time: `example/registry/` (a registry's configuration, service unit and README) and `example/source/` (a source's endpoint configuration and macOS launcher). An instance's private repository starts from these |
 | `docs/` | Design and operations docs (see below) |
 | `assets/` | Logo / avatar images |
 
@@ -138,7 +138,7 @@ ragnart check-ignore -v <path>            # the .ragignore or config/ragignore l
 
 The systemd units, their installer, Qdrant's installer and the log rotation config are not in this
 repository. Each instance keeps its own in its private repository (`RAGNART-<role>-<name>`), whose units set
-`RAGNART_CONFIG` to that instance's `ragnart.yaml`. `example/registrar/` and `example/source/` hold the templates.
+`RAGNART_CONFIG` to that instance's `ragnart.yaml`. `example/registry/` and `example/source/` hold the templates.
 
 ## Roadmap
 
@@ -146,8 +146,8 @@ repository. Each instance keeps its own in its private repository (`RAGNART-<rol
 | --- | --- |
 | **v0.1 — Spin-off** (done) | Standalone repo, search service and ingestion timer |
 | **v0.2 — Nested** (done) | Project tree, data model and access model in the state DB and Qdrant payload (payload-only backfill, no re-embedding); scoped search |
-| **v0.3 — Sources** | Multi-point ingestion: connectors and sources, an index at the registrar, fed by ingestion hosts through an ingestion API, a store of sources and projects, source-qualified search scope |
-| **v0.4 — Project mode** | In three parts. **v0.4a**, the notebook loop: `ragnart init`, `add` and `commit`, the `name:` scope term, the relevance verdict in the search response, `/ragnart ask`. **v0.4b**, registrars: a second, fully local registrar from the same code base, client authentication, notebooks across registrars, OCR and images. **v0.4c**, the rest: sessions in a notebook by reference, the session-start hook and the status line, capture into the Transient cache, collateral, `drop`, `rm`, `mv` and `repair`, references between ragnart projects |
+| **v0.3 — Sources** | Multi-point ingestion: connectors and sources, an index at the registry, fed by ingestion hosts through an ingestion API, a store of sources and projects, source-qualified search scope |
+| **v0.4 — Project mode** | In three parts. **v0.4a**, the notebook loop: `ragnart init`, `add` and `commit`, the `name:` scope term, the relevance verdict in the search response, `/ragnart ask`. **v0.4b**, registries: a second, fully local registry from the same code base, client authentication, notebooks across registries, OCR and images. **v0.4c**, the rest: sessions in a notebook by reference, the session-start hook and the status line, capture into the Transient cache, collateral, `drop`, `rm`, `mv` and `repair`, references between ragnart projects |
 | **v0.5 — Kotaemon** | Browser notebook UI via a [Kotaemon](https://github.com/Cinnamon/kotaemon) index plugin: project picker as scope, cited answers, uploads as resources |
 | **v0.6 — Tenancy & auth** | Authentication (per-client tokens, optional OAuth with group claims), enforced grants, grant management |
 

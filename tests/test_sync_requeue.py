@@ -2,15 +2,15 @@
 Re-queue behaviour after a NAS-side submission (session B2, follow-up to step A.8).
 
 These tests run the real scanners (ragnart/scanner.py), the submit (ragnart/sync_submit.py) and the
-status poll (ragnart/sync_poll.py) over tmp_path, with a real StateDB and StoreDB. Each registrar source is
-a mock. No live NFS, registrar, OpenCode server or Qdrant is contacted.
+status poll (ragnart/sync_poll.py) over tmp_path, with a real StateDB and StoreDB. Each registry source is
+a mock. No live NFS, registry, OpenCode server or Qdrant is contacted.
 
 What they pin down:
-  - an item the registrar has taken, and that has completed, is not queued again by the next scan while the file
+  - an item the registry has taken, and that has completed, is not queued again by the next scan while the file
     is unchanged, so nothing is submitted again;
   - the same item is queued again once it changes on disk;
-  - a claude session whose completed row holds the registrar's text MD5 is not queued again either. The scanner
-    does not compare that column, so the registrar's value cannot start a re-queue loop.
+  - a claude session whose completed row holds the registry's text MD5 is not queued again either. The scanner
+    does not compare that column, so the registry's value cannot start a re-queue loop.
 
 The scanner decides "changed" from the mtime alone (ragnart/state.py discover_or_update, the rule
 `last_modified > stored`). The size and MD5 recorded at acceptance do not decide it.
@@ -23,7 +23,7 @@ import os
 from unittest.mock import MagicMock
 
 from conftest import TEST_CATALOGUE, copy_test_catalogue
-from ragnart.endpoint_client import RegistrarClient
+from ragnart.endpoint_client import RegistryClient
 from ragnart.store import StoreDB
 from ragnart.scanner import scan_claude_chats, scan_nfs_roots
 from ragnart.schema import (
@@ -41,7 +41,7 @@ OWNER = "tester"
 NOW_ISO = "2026-11-19T10:00:00+00:00"
 CLAUDE_UUID = "11111111-2222-3333-4444-555555555555"
 CLAUDE_KEY = f"claude-session://{CLAUDE_UUID}"
-CLAUDE_TEXT_HASH = "registrar-text-md5-of-the-rendered-session"
+CLAUDE_TEXT_HASH = "registry-text-md5-of-the-rendered-session"
 
 
 def _write(path: str, text: str = "") -> None:
@@ -69,12 +69,12 @@ def _claude_config(root) -> dict:
     return {"sources": copy_test_catalogue(), "claude_chats": {"roots": [{"path": str(root), "owner": OWNER}]}}
 
 
-def _registrar(content_hash: str) -> MagicMock:
+def _registry(content_hash: str) -> MagicMock:
     """
-    A registrar client for one source. Uploads and marks are accepted with a request id. A status poll
+    A registry client for one source. Uploads and marks are accepted with a request id. A status poll
     reports the request completed, with the given content hash.
     """
-    client = MagicMock(spec=RegistrarClient)
+    client = MagicMock(spec=RegistryClient)
     client.upsert_bytes.return_value = {"request_id": "req-file", "status": "received"}
     client.upsert_text.return_value = {"request_id": "req-session", "status": "received"}
     client.status.return_value = {
@@ -87,11 +87,11 @@ def _registrar(content_hash: str) -> MagicMock:
 
 
 def _clients(nas_hash: str, claude_hash: str) -> dict:
-    """One registrar client per NAS-side source id."""
+    """One registry client per NAS-side source id."""
     return {
-        SOURCE_ID_NAS: _registrar(nas_hash),
-        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: _registrar(claude_hash),
-        SOURCE_ID_OPENCODE_K11: _registrar("unused"),
+        SOURCE_ID_NAS: _registry(nas_hash),
+        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: _registry(claude_hash),
+        SOURCE_ID_OPENCODE_K11: _registry("unused"),
     }
 
 
@@ -108,7 +108,7 @@ def _later(path: str, seconds: int = 10) -> None:
 
 
 def test_a_completed_file_is_not_queued_again_while_unchanged_and_is_after_a_change(tmp_path):
-    """A file the registrar completed is not submitted again by the next scan. Once it is edited, it is queued and submitted."""
+    """A file the registry completed is not submitted again by the next scan. Once it is edited, it is queued and submitted."""
     root = tmp_path / "nas"
     path = str(root / "doc.md")
     _write(path, "hello world")
@@ -141,8 +141,8 @@ def test_a_completed_file_is_not_queued_again_while_unchanged_and_is_after_a_cha
         store.close()
 
 
-def test_a_file_still_in_flight_at_the_registrar_is_not_queued_again_by_the_scan(tmp_path):
-    """A processing row waits for the registrar. An unchanged scan leaves it processing, so it is not submitted twice."""
+def test_a_file_still_in_flight_at_the_registry_is_not_queued_again_by_the_scan(tmp_path):
+    """A processing row waits for the registry. An unchanged scan leaves it processing, so it is not submitted twice."""
     root = tmp_path / "nas"
     path = str(root / "doc.md")
     _write(path, "waiting")
@@ -163,10 +163,10 @@ def test_a_file_still_in_flight_at_the_registrar_is_not_queued_again_by_the_scan
         store.close()
 
 
-def test_a_completed_claude_session_is_not_queued_again_after_the_registrar_reports_its_text_hash(tmp_path):
+def test_a_completed_claude_session_is_not_queued_again_after_the_registry_reports_its_text_hash(tmp_path):
     """
-    A claude session completed with the registrar's text MD5 is not queued again while its transcript is unchanged.
-    The scanner compares the transcript's mtime, not the content_hash column, so the registrar's value is harmless.
+    A claude session completed with the registry's text MD5 is not queued again while its transcript is unchanged.
+    The scanner compares the transcript's mtime, not the content_hash column, so the registry's value is harmless.
     The session is marked processing directly, since rendering is covered by test_sync_submit.py.
     """
     claude_root = tmp_path / "claude"

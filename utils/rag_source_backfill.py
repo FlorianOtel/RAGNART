@@ -10,7 +10,7 @@ leaves the vectors alone.
 
 The source of every point comes from its `source_type`, which the earlier v0.2 backfill
 already set. Each source_type names a connector type, and the one source of that connector in
-the registrar's `sources` catalogue is the source_id (ragnart/catalogue.py single_source_id):
+the registry's `sources` catalogue is the source_id (ragnart/catalogue.py single_source_id):
 
     source_type         connector type
     file                filesystem
@@ -364,8 +364,8 @@ def main(argv: list[str] | None = None) -> int:
 
     config = load_config(args.config)
     db_path = state_db_path(config)
-    # The alias the points are counted and re-labelled through, from the configured registrar name.
-    alias = alias_name(config["registrar"]["name"])
+    # The alias the points are counted and re-labelled through, from the configured registry name.
+    alias = alias_name(config["registry"]["name"])
 
     if dry_run:
         # The dry-run never takes the lock and never writes. SQLite is opened read-only (no
@@ -386,8 +386,8 @@ def main(argv: list[str] | None = None) -> int:
     acquire_or_exit(nas_ingest_lock_path_from_config(config))
 
     state_db = StateDB(db_path)
-    # Refuse a queue database that belongs to another registrar, before anything is written.
-    state_db.check_or_set_identity(config["registrar"]["name"])
+    # Refuse a queue database that belongs to another registry, before anything is written.
+    state_db.check_or_set_identity(config["registry"]["name"])
     qdrant_client = get_client(config["rag"]["qdrant_url"], timeout=120)
     try:
         summary = run_backfill(state_db, qdrant_client, False, alias, config["sources"])

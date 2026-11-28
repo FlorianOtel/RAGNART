@@ -1,5 +1,5 @@
 """
-Tests for ragnart/intake_worker.py, the registrar's intake worker (v0.3 B1).
+Tests for ragnart/intake_worker.py, the registry's intake worker (v0.3 B1).
 
 The store is a real StoreDB in a temporary directory, so the intake rows, the spool files and
 the status transitions are the real ones. Qdrant is a MagicMock, and the embedder is an AsyncMock:
@@ -24,14 +24,14 @@ from ragnart.lock import EXIT_LOCK_HELD
 from ragnart.store import StoreDB
 from ragnart.schema import FIELD_FILE_NAME, FIELD_SOURCE_PATH
 
-# A complete configuration for main(): the registrar name, the lock and the Qdrant the writer checks.
+# A complete configuration for main(): the registry name, the lock and the Qdrant the writer checks.
 _INTAKE_TEST_CONFIG = {
-    "registrar": {"name": "testregistrar"},
+    "registry": {"name": "testregistry"},
     "db_base_path": "/unused",
     "rag": {
         "ingest_lock": "/unused",
         "qdrant_url": "u",
-        "qdrant_collection": "testregistrar-physical",
+        "qdrant_collection": "testregistry-physical",
         "embedding_model": "bge-m3",
         "ollama_url": TEST_RAG_MODEL["ollama_url"],
     },

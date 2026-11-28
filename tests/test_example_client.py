@@ -30,8 +30,8 @@ def test_client_template_loads_with_the_card_loader(tmp_path):
     # load_client_card() raises ClientCardError naming the problem when the card is malformed or not private.
     card = load_client_card(str(_private_copy_of_template(tmp_path)))
 
-    # Two placeholder registrars, in the template's order.
-    assert list(card) == ["your-registrar-one", "your-registrar-two"]
+    # Two placeholder registries, in the template's order.
+    assert list(card) == ["your-registry-one", "your-registry-two"]
     for entry in card.values():
         assert set(entry) == {"url", "secret_file"}
 

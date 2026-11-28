@@ -440,9 +440,9 @@ def main(argv: list[str] | None = None) -> int:
     state_db = StateDB(state_path)
     store = StoreDB(store_path)
     try:
-        # Refuse stores that belong to another registrar before any migration row is written.
-        state_db.check_or_set_identity(config["registrar"]["name"])
-        store.check_or_set_identity(config["registrar"]["name"])
+        # Refuse stores that belong to another registry before any migration row is written.
+        state_db.check_or_set_identity(config["registry"]["name"])
+        store.check_or_set_identity(config["registry"]["name"])
         report = run_apply(
             state_db, store, args.drop_legacy_tables,
             filesystem_id=single_source_id(config["sources"], CONNECTOR_FILESYSTEM),

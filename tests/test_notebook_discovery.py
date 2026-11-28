@@ -1,7 +1,7 @@
 """
 Tests for ragnart/notebook.py find_project_root (C.1): the nearest notebook at or above a directory.
 
-Every folder is made under pytest's tmp_path. No registrar, no service and no live path is touched.
+Every folder is made under pytest's tmp_path. No registry, no service and no live path is touched.
 """
 
 from __future__ import annotations

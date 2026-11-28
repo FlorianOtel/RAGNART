@@ -4,9 +4,9 @@ Single-writer ingestion lock for every process that writes the RAG index.
 Two locks, each one exclusive, each named in ragnart.yaml:
 
 - `rag.ingest_lock` (the index lock, `--which index`, the default). Every writer of the index takes
-  it: the intake worker and registrar maintenance. The snapshot script takes it too.
+  it: the intake worker and registry maintenance. The snapshot script takes it too.
 - `rag.nas_ingest.lock` (the NAS-ingestion lock, `--which nas`). The NAS ingestion run takes it. It
-  writes only its own state DB and submits to the registrar, so it does not exclude the intake worker.
+  writes only its own state DB and submits to the registry, so it does not exclude the intake worker.
 
 The snapshot takes both (index first, then NAS), so the restore triple is taken while neither writer runs.
 
@@ -98,7 +98,7 @@ def lock_path_from_config(config: dict) -> str:
     """
     Return the index-writer lock file path (`rag.ingest_lock`) from a loaded ragnart.yaml dict.
 
-    This is the lock every writer of the index takes: the intake worker, registrar maintenance and the
+    This is the lock every writer of the index takes: the intake worker, registry maintenance and the
     snapshot. The NAS ingestion run takes its own lock instead (nas_ingest_lock_path_from_config).
 
     Raises ValueError if the key is missing or empty.
@@ -111,7 +111,7 @@ def nas_ingest_lock_path_from_config(config: dict) -> str:
     Return the NAS ingestion run's lock file path (`rag.nas_ingest.lock`) from a loaded ragnart.yaml dict.
 
     The NAS ingestion run (utils/rag_sync_nfs.py) takes this lock, not rag.ingest_lock. It writes only its
-    own state DB and submits to the registrar, so it does not need to exclude the intake worker. The snapshot takes
+    own state DB and submits to the registry, so it does not need to exclude the intake worker. The snapshot takes
     both locks, so the restore triple stays consistent.
 
     Raises ValueError if the key is missing or empty.

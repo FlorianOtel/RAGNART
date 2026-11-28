@@ -1,28 +1,29 @@
 """
-The client card: which registrars this host may call, where each one is, and the file that holds its secret (v0.4b, S3).
+The client card: which registries this host may call, where each one is, and the file that holds its secret (v0.4b, S3).
 
-A host that calls a registrar's search API (the `ragnart search` and `ragnart registrars` commands, session A7)
-keeps a card at ~/.ragnart/client.yaml. The card names each registrar, its URL, and the path of a secret file
-that holds the shared secret for that registrar. The card itself holds no secret:
+A host that calls a registry's search API (the `ragnart search` and `ragnart registries` commands, session A7)
+keeps a card at ~/.ragnart/client.yaml. The card names each registry, its URL, and the path of a secret file
+that holds the shared secret for that registry. The card itself holds no secret:
 
-    registrars:
+    registries:
       home:
-        url: http://registrar.example.invalid:8100
+        url: http://registry.example.invalid:8100
         secret_file: ~/.ragnart/secrets/home
       aws:
         url: http://127.0.0.1:8100
         secret_file: ~/.ragnart/secrets/aws
 
 Rules, fail-closed (design D57):
-  - The card is a mapping with exactly one key, `registrars`, which maps each registrar name to an entry.
-  - Each registrar name follows the registrar-name rule (ragnart/schema.py): lowercase letters, digits, hyphens,
+  - The card is a mapping with exactly one key, `registries`, which maps each registry name to an entry.
+    The key was `registrars` before the rename; a card that still has it is refused, naming the fix.
+  - Each registry name follows the registry-name rule (ragnart/schema.py): lowercase letters, digits, hyphens,
     and not reserved.
   - Each entry has exactly the keys `url` and `secret_file`. A missing or unknown key is refused, so a typo is
     reported rather than ignored.
   - `url` must be an http or https URL with a host.
   - A card or a secret file that is readable by its group or by others is refused (mode & 0o077). The check reads
     the mode of the open file descriptor, so it is not a race with a later chmod.
-  - `~` in a path is expanded. The order of the registrars in the card is kept: the client command prints them in it.
+  - `~` in a path is expanded. The order of the registries in the card is kept: the client command prints them in it.
 
 The loader never reads a secret file: load_client_card() only names them. read_secret() reads one, strips it and
 returns it, and is the one place a secret enters the process. Nothing here logs or prints a secret, and every error
@@ -43,7 +44,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from ragnart.config import ConfigError
-from ragnart.schema import validate_registrar_name
+from ragnart.schema import validate_registry_name
 
 # The environment variable that names the card when no path is given. Tests use it; production does not set it.
 CLIENT_CARD_ENV = "RAGNART_CLIENT_CARD"
@@ -51,11 +52,11 @@ CLIENT_CARD_ENV = "RAGNART_CLIENT_CARD"
 # The default card path, before ~ is expanded.
 DEFAULT_CLIENT_CARD = "~/.ragnart/client.yaml"
 
-# The keys of the card's top level and of each registrar entry. Nothing else is accepted.
-_CARD_KEYS = frozenset({"registrars"})
+# The keys of the card's top level and of each registry entry. Nothing else is accepted.
+_CARD_KEYS = frozenset({"registries"})
 _ENTRY_KEYS = frozenset({"url", "secret_file"})
 
-# The URL schemes a registrar may be reached on. TLS is out of scope for v0.4b (D58), so http is allowed.
+# The URL schemes a registry may be reached on. TLS is out of scope for v0.4b (D58), so http is allowed.
 _URL_SCHEMES = frozenset({"http", "https"})
 
 
@@ -111,13 +112,13 @@ def _read_private_file(path: Path, what: str) -> str:
 
 
 def _check_url(name: str, url: object) -> str:
-    """Return url when it is an http or https URL with a host. Refuse anything else, naming the registrar."""
+    """Return url when it is an http or https URL with a host. Refuse anything else, naming the registry."""
     if not isinstance(url, str) or not url.strip():
-        raise ClientCardError(f"registrar {name!r}: 'url' must be a non-empty string")
+        raise ClientCardError(f"registry {name!r}: 'url' must be a non-empty string")
     parts = urlsplit(url.strip())
     if parts.scheme not in _URL_SCHEMES or not parts.netloc:
         raise ClientCardError(
-            f"registrar {name!r}: 'url' must be an http or https URL with a host, not {url!r}"
+            f"registry {name!r}: 'url' must be an http or https URL with a host, not {url!r}"
         )
     return url.strip()
 
@@ -125,30 +126,30 @@ def _check_url(name: str, url: object) -> str:
 def _check_entry(name: str, entry: object) -> dict[str, str]:
     """Return the checked entry {url, secret_file}, with secret_file expanded. Refuse a malformed entry."""
     if not isinstance(entry, dict):
-        raise ClientCardError(f"registrar {name!r}: its entry must be a mapping with 'url' and 'secret_file'")
+        raise ClientCardError(f"registry {name!r}: its entry must be a mapping with 'url' and 'secret_file'")
     missing = sorted(_ENTRY_KEYS - entry.keys())
     if missing:
-        raise ClientCardError(f"registrar {name!r}: missing key(s) {', '.join(missing)}")
+        raise ClientCardError(f"registry {name!r}: missing key(s) {', '.join(missing)}")
     unknown = sorted(str(key) for key in entry.keys() - _ENTRY_KEYS)
     if unknown:
-        raise ClientCardError(f"registrar {name!r}: unknown key(s) {', '.join(unknown)}")
+        raise ClientCardError(f"registry {name!r}: unknown key(s) {', '.join(unknown)}")
     url = _check_url(name, entry["url"])
     secret_file = entry["secret_file"]
     if not isinstance(secret_file, str) or not secret_file.strip():
-        raise ClientCardError(f"registrar {name!r}: 'secret_file' must be a non-empty path")
+        raise ClientCardError(f"registry {name!r}: 'secret_file' must be a non-empty path")
     return {"url": url, "secret_file": str(Path(secret_file.strip()).expanduser())}
 
 
 def load_client_card(path: str | None = None) -> dict[str, dict[str, str]]:
     """
-    Load and validate the client card, and return {registrar name: {url, secret_file}} in the card's order.
+    Load and validate the client card, and return {registry name: {url, secret_file}} in the card's order.
 
     The path comes from resolve_client_card_path(path). The card must be private (no group or other bits),
-    must hold only the `registrars` key, and every registrar entry must pass _check_entry. secret_file is
+    must hold only the `registries` key, and every registry entry must pass _check_entry. secret_file is
     returned expanded but not read: read_secret() reads it.
 
     Raises:
-        ClientCardError: the card is missing, unreadable, not private, malformed, or names a bad registrar.
+        ClientCardError: the card is missing, unreadable, not private, malformed, or names a bad registry.
     """
     card_path = resolve_client_card_path(path)
     text = _read_private_file(card_path, "client card")
@@ -156,19 +157,24 @@ def load_client_card(path: str | None = None) -> dict[str, dict[str, str]]:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ClientCardError(f"the client card {card_path} is not valid YAML") from exc
-    if not isinstance(data, dict) or "registrars" not in data:
-        raise ClientCardError(f"the client card {card_path} must be a mapping with a 'registrars' key")
+    # The key was called registrars before the rename. Refuse it by name, so the operator is told what to rename.
+    if isinstance(data, dict) and "registrars" in data:
+        raise ClientCardError(
+            f"the client card {card_path}: the key 'registrars' was renamed to 'registries'; rename it in this file"
+        )
+    if not isinstance(data, dict) or "registries" not in data:
+        raise ClientCardError(f"the client card {card_path} must be a mapping with a 'registries' key")
     unknown = sorted(str(key) for key in data.keys() - _CARD_KEYS)
     if unknown:
         raise ClientCardError(f"the client card {card_path} has unknown top-level key(s) {', '.join(unknown)}")
-    registrars = data["registrars"]
-    if not isinstance(registrars, dict) or not registrars:
-        raise ClientCardError(f"the client card {card_path}: 'registrars' must be a non-empty mapping")
+    registries = data["registries"]
+    if not isinstance(registries, dict) or not registries:
+        raise ClientCardError(f"the client card {card_path}: 'registries' must be a non-empty mapping")
 
     card: dict[str, dict[str, str]] = {}
-    for name, entry in registrars.items():
+    for name, entry in registries.items():
         try:
-            validate_registrar_name(name)
+            validate_registry_name(name)
         except ValueError as exc:
             raise ClientCardError(f"the client card {card_path}: {exc}") from exc
         card[name] = _check_entry(name, entry)

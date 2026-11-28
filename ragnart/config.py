@@ -1,5 +1,5 @@
 """
-The configuration loader: the one place that finds and validates a registrar's ragnart.yaml (v0.4b, S1).
+The configuration loader: the one place that finds and validates a registry's ragnart.yaml (v0.4b, S1).
 
 A deployment has no default configuration path. Every entry point names its configuration in one of
 two ways:
@@ -11,10 +11,10 @@ With neither set, resolve_config_path() refuses. Nothing falls back to a built-i
 Run as `python -m ragnart.config get <dotted.key> [--config PATH]` to print one value, for the
 generic shell scripts under scripts/, which read every deployment value through this command.
 
-Required-key audit (v0.4b S2). Every key in _REQUIRED_KEYS is registrar-level infrastructure that a
-registrar needs whichever connectors its catalogue uses: registrar.name, db_base_path, the rag.qdrant_*
+Required-key audit (v0.4b S2). Every key in _REQUIRED_KEYS is registry-level infrastructure that a
+registry needs whichever connectors its catalogue uses: registry.name, db_base_path, the rag.qdrant_*
 and rag.embedding_model and rag.ollama_url keys, rag.rerank.server_url, rag.ingest_lock,
-rag.nas_ingest.lock and rag.nas_ingest.registrar_url, auth.mode (v0.4b S3: the search API's
+rag.nas_ingest.lock and rag.nas_ingest.registry_url, auth.mode (v0.4b S3: the search API's
 authentication mode, with no default, D54), and sources. rag.opencode_api_url is the one
 connector-specific key, so load_config() requires it only when the catalogue has an opencode source.
 claude_chats.roots and the users/shared blocks are not in _REQUIRED_KEYS: scan_claude_chats degrades
@@ -32,19 +32,20 @@ from typing import Any
 import yaml
 
 from .catalogue import CONNECTOR_OPENCODE, CatalogueError, ids_for_connector, validate_catalogue
-from .schema import validate_registrar_name
+from .schema import validate_registry_name
 
 # The environment variable that names the configuration file when --config is not given.
 RAGNART_CONFIG_ENV = "RAGNART_CONFIG"
 
 # The keys every configuration must contain, as dotted paths. These are host and identity values
 # only: a tuning knob (top_k, a rerank weight, a threshold) keeps its default in the code and is
-# never listed here. rag.nas_ingest.registrar_url is the URL of the registrar's ingestion API, which
-# the NAS-side scripts and the notebook commands call; it replaces the former rag.nas_ingest.hub_url key.
+# never listed here. rag.nas_ingest.registry_url is the URL of the registry's ingestion API, which
+# the NAS-side scripts and the notebook commands call; it replaces the former rag.nas_ingest.registrar_url key
+# (and, before that, rag.nas_ingest.hub_url).
 # A connector-specific key is NOT listed here: rag.opencode_api_url is required only when the catalogue
 # holds an opencode source (see load_config). The audit of the other keys is in the module docstring.
 _REQUIRED_KEYS: tuple[str, ...] = (
-    "registrar.name",
+    "registry.name",
     "db_base_path",
     "rag.qdrant_url",
     "rag.qdrant_collection",
@@ -53,7 +54,7 @@ _REQUIRED_KEYS: tuple[str, ...] = (
     "rag.rerank.server_url",
     "rag.ingest_lock",
     "rag.nas_ingest.lock",
-    "rag.nas_ingest.registrar_url",
+    "rag.nas_ingest.registry_url",
     # The search API's authentication mode. There is no default: a configuration must name it (D54).
     # ragnart/auth.py accepts only 'shared-secret' and refuses any other value when the service starts.
     "auth.mode",
@@ -112,26 +113,36 @@ def load_config(path: str | None = None) -> dict:
         raise ConfigError(f"cannot read configuration {config_path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"configuration {config_path} is not a YAML mapping")
-    # The key was called rag.nas_ingest.hub_url before the v0.4b rename. Refuse it by name, so the
-    # operator is told exactly what to rename, rather than getting a generic missing-key message.
+    # The keys were called rag.nas_ingest.hub_url, then rag.nas_ingest.registrar_url, and the registrar block
+    # registrar:, before the renames. Refuse each one by name, so the operator is told exactly what to rename,
+    # rather than getting a generic missing-key message.
     rag_block = data.get("rag")
     nas_ingest = rag_block.get("nas_ingest") if isinstance(rag_block, dict) else None
     if isinstance(nas_ingest, dict) and "hub_url" in nas_ingest:
         raise ConfigError(
             f"configuration {config_path}: the key 'rag.nas_ingest.hub_url' was renamed to "
-            "'rag.nas_ingest.registrar_url'; rename it in this file"
+            f"'rag.nas_ingest.registry_url'; rename it in {config_path}"
+        )
+    if isinstance(nas_ingest, dict) and "registrar_url" in nas_ingest:
+        raise ConfigError(
+            f"configuration {config_path}: the key 'rag.nas_ingest.registrar_url' was renamed to "
+            f"'rag.nas_ingest.registry_url'; rename it in {config_path}"
+        )
+    if "registrar" in data:
+        raise ConfigError(
+            f"configuration {config_path}: the key 'registrar' was renamed to 'registry'; rename it in {config_path}"
         )
     for dotted in _REQUIRED_KEYS:
         value = _lookup(data, dotted)
         # None, an empty string, an empty list or an empty mapping all count as not set.
         if value in (None, "", [], {}):
             raise ConfigError(f"configuration key '{dotted}' must not be empty")
-    # The registrar name has its own rule (v0.4b S3, ragnart/schema.py): lowercase letters, digits and hyphens,
+    # The registry name has its own rule (v0.4b S3, ragnart/schema.py): lowercase letters, digits and hyphens,
     # and not a reserved word. A name that fails it is refused here, with the key and the reason named.
     try:
-        validate_registrar_name(data["registrar"]["name"])
+        validate_registry_name(data["registry"]["name"])
     except ValueError as exc:
-        raise ConfigError(f"configuration {config_path}: the key 'registrar.name' is refused: {exc}") from exc
+        raise ConfigError(f"configuration {config_path}: the key 'registry.name' is refused: {exc}") from exc
     # The source catalogue has its own rules (connector, projects, owner_binding, ids). A bad catalogue
     # refuses the start, and the message names every bad entry. CatalogueError is re-raised as ConfigError
     # so that every caller handles one exception type for a bad configuration.
@@ -140,7 +151,7 @@ def load_config(path: str | None = None) -> dict:
     except CatalogueError as exc:
         raise ConfigError(f"configuration {config_path}: {exc}") from exc
     # rag.opencode_api_url is needed only when a catalogue source is read through the opencode connector.
-    # A registrar without one (the aws registrar, for example) may omit the key. When an opencode source
+    # A registry without one (the aws registry, for example) may omit the key. When an opencode source
     # is present, the key must be set: a missing or empty value is refused, and the message names the key
     # and the source ids. data["rag"] is a mapping here, because the required-key loop above read rag.*.
     opencode_ids = ids_for_connector(data["sources"], CONNECTOR_OPENCODE)

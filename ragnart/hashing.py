@@ -37,7 +37,7 @@ def hash_text(text: str) -> str:
     Return the MD5 hex digest of `text` encoded as UTF-8.
 
     Used for endpoint items that arrive as text (rendered by the endpoint), where there is no
-    file on the registrar to hash. The digest is of the text the registrar ingests, so an edit to the
+    file on the registry to hash. The digest is of the text the registry ingests, so an edit to the
     rendered text changes it.
     """
     return hashlib.md5(text.encode("utf-8")).hexdigest()

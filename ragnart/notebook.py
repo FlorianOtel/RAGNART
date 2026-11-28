@@ -5,19 +5,19 @@ A notebook is a folder holding `.ragnart/project.toml`, the marker that ragnart/
 holds the folder-level operations the notebook commands build on:
 
 - find_project_root: the nearest notebook at or above a directory.
-- init: create a new notebook folder and publish its record to the registrar.
+- init: create a new notebook folder and publish its record to the registry.
 - read_index, write_index, next_label: `.ragnart/index.json`, the notebook reference index (design §4.5).
 - acquire_commit_lock: `.ragnart/commit.lock`, which serialises the commands that change one notebook (§10.6).
 - write_provenance and its origin helpers: one JSON file per copy RAGNART placed, keyed by the copy's label (§4.5).
-- commit: submits the notebook's managed files to the registrar under `ragnart://<id>/...` keys, records each outcome in
+- commit: submits the notebook's managed files to the registry under `ragnart://<id>/...` keys, records each outcome in
   the index, and deletes the managed items of files that are gone (§7.3, §10.6).
 - add: copies files or folders into resources/ without ever replacing a file, gives each copy its label, records
   its provenance, and then (unless asked not to) runs commit (§7.3, §10.6 R3).
 - where and project_status: the project-scoped views that `ragnart where`, `status` and `ls-files` show inside a
   notebook (§7.3). Both only read.
 
-Dependencies are injected. The registrar is reached only through a RegistrarClient the caller passes in, and ragnart.yaml
-is passed in as a dict, so tests use fakes and never contact a live registrar. No service imports this module: the
+Dependencies are injected. The registry is reached only through a RegistryClient the caller passes in, and ragnart.yaml
+is passed in as a dict, so tests use fakes and never contact a live registry. No service imports this module: the
 ingestion API, the search service and the NAS run do not use it.
 """
 
@@ -38,7 +38,7 @@ from typing import Literal
 import httpx
 
 from .config import state_db_path
-from .endpoint_client import RegistrarError
+from .endpoint_client import RegistryError
 from .hashing import hash_file
 from .lock import acquire_or_exit
 from .projects import parse_project_toml
@@ -122,13 +122,13 @@ def find_project_root(start: Path) -> Path | None:
 # init (C.2)
 # ---------------------------------------------------------------------------
 
-def init(name: str, cwd: Path, registrar_client, config: dict) -> dict:
+def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
     """
-    Create the notebook folder `<cwd>/<name>` and publish its record to the registrar.
+    Create the notebook folder `<cwd>/<name>` and publish its record to the registry.
 
     The order is fixed. The name is checked first, then the folder is checked for existence and for a place under a
-    nas crawl root, then the record is published with the planned path, and only after the registrar accepts it is the
-    folder created. So a name the registrar already holds (409) creates nothing. When the registrar cannot be reached (a
+    nas crawl root, then the record is published with the planned path, and only after the registry accepts it is the
+    folder created. So a name the registry already holds (409) creates nothing. When the registry cannot be reached (a
     transport error, or a 5xx answer) the folder is created anyway and the result says the record is not published.
     The next commit publishes it (design §4.5).
 
@@ -138,16 +138,16 @@ def init(name: str, cwd: Path, registrar_client, config: dict) -> dict:
     Args:
         name: The notebook's name. It may not be empty and may not hold '/' or ':' (design §14 D45).
         cwd: The directory the folder is created in. Only where the folder goes; the folder has no other relation to it.
-        registrar_client: A RegistrarClient, or a fake with publish_project(project_id, name, path=, owner=, tags=).
+        registry_client: A RegistryClient, or a fake with publish_project(project_id, name, path=, owner=, tags=).
         config: The loaded ragnart.yaml. Its crawl roots decide where the folder may go and who owns it.
 
     Returns:
         A dict with name, id, path (absolute), owner, published (bool) and message (a line for the operator).
 
     Raises:
-        NotebookError: the name is invalid, the folder exists, the folder is not under a nas crawl root, or the registrar
+        NotebookError: the name is invalid, the folder exists, the folder is not under a nas crawl root, or the registry
             refused the name (409). Nothing is created in these cases.
-        RegistrarError: the registrar answered with a 4xx other than the 409 refusal, which is not an unreachable registrar.
+        RegistryError: the registry answered with a 4xx other than the 409 refusal, which is not an unreachable registry.
     """
     _check_name(name)
     folder = Path(os.path.abspath(Path(cwd) / name))
@@ -156,20 +156,20 @@ def init(name: str, cwd: Path, registrar_client, config: dict) -> dict:
     owner = _owner_of_crawl_root(folder, config)
 
     project_id = str(uuid.uuid4())
-    published = _publish_before_create(registrar_client, project_id, name, folder, owner)
+    published = _publish_before_create(registry_client, project_id, name, folder, owner)
     try:
         _create_folder(folder, name, project_id)
     except BaseException:
-        # The registrar holds a record with no folder behind it, so the record is removed again before the error goes up.
+        # The registry holds a record with no folder behind it, so the record is removed again before the error goes up.
         if published:
-            _remove_record_best_effort(registrar_client, project_id)
+            _remove_record_best_effort(registry_client, project_id)
         raise
 
     if published:
-        message = f"notebook {name} created at {folder} and published to the registrar"
+        message = f"notebook {name} created at {folder} and published to the registry"
     else:
         message = (
-            f"notebook {name} created at {folder}; record not published (the registrar was unreachable), "
+            f"notebook {name} created at {folder}; record not published (the registry was unreachable), "
             "the next commit publishes it"
         )
     return {
@@ -215,36 +215,36 @@ def _owner_of_crawl_root(folder: Path, config: dict) -> str:
     return best_owner
 
 
-def _publish_before_create(registrar_client, project_id: str, name: str, folder: Path, owner: str) -> bool:
+def _publish_before_create(registry_client, project_id: str, name: str, folder: Path, owner: str) -> bool:
     """
     Publish the notebook's record before its folder exists.
 
-    Returns True when the registrar accepted the record, and False when the registrar could not be reached (a transport error,
-    or a 5xx answer). Raises NotebookError when the registrar refused the name (its 409 answer, returned as a dict by
-    RegistrarClient.publish_project). Any other 4xx answer is raised as RegistrarError, since retrying later cannot fix it.
+    Returns True when the registry accepted the record, and False when the registry could not be reached (a transport error,
+    or a 5xx answer). Raises NotebookError when the registry refused the name (its 409 answer, returned as a dict by
+    RegistryClient.publish_project). Any other 4xx answer is raised as RegistryError, since retrying later cannot fix it.
     """
     try:
-        answer = registrar_client.publish_project(project_id, name, path=str(folder), owner=owner, tags={})
+        answer = registry_client.publish_project(project_id, name, path=str(folder), owner=owner, tags={})
     except httpx.TransportError:
         return False
-    except RegistrarError as exc:
+    except RegistryError as exc:
         if exc.status_code >= 500:
             return False
         raise
     if answer.get("refused"):
-        raise NotebookError(f"the registrar refused the notebook name {name!r}: {answer.get('reason')}")
+        raise NotebookError(f"the registry refused the notebook name {name!r}: {answer.get('reason')}")
     return True
 
 
-def _remove_record_best_effort(registrar_client, project_id: str) -> None:
+def _remove_record_best_effort(registry_client, project_id: str) -> None:
     """
-    Remove the registrar record of a notebook whose folder could not be created (follow-up 1 of session 2).
+    Remove the registry record of a notebook whose folder could not be created (follow-up 1 of session 2).
 
     Best effort: a failure to remove the record is ignored, because the error that stopped `init` is the one the
     operator must see. A record left behind can still be removed later with ragnart's project removal.
     """
-    with contextlib.suppress(RegistrarError, httpx.HTTPError):
-        registrar_client.remove_project(project_id)
+    with contextlib.suppress(RegistryError, httpx.HTTPError):
+        registry_client.remove_project(project_id)
 
 
 def _create_folder(folder: Path, name: str, project_id: str) -> None:
@@ -523,36 +523,36 @@ class _Candidate:
     item: dict | None
 
 
-def commit(project_root: Path, registrar_client, config: dict) -> dict:
+def commit(project_root: Path, registry_client, config: dict) -> dict:
     """
-    Make the registrar's copy of the notebook's managed files match the folder, and report what was done.
+    Make the registry's copy of the notebook's managed files match the folder, and report what was done.
 
     The steps, in order (docs/RAGNART-design.md §10.6, §7.3):
       1. R14: refuse a commit that is not run on the ingestion host.
       2. Read the marker, then take .ragnart/commit.lock. A second commit, or the NAS run, is refused at once (exit 75).
       3. Publish the project record. Publishing is idempotent; a refusal (for example the name is taken) aborts here,
          before any file is submitted.
-      4. Walk resources/ and collateral/ and hash each file (R1, R2). Read the registrar's items of this project.
-      5. Plan: a file is submitted when it is new to the index, changed, or missing from the registrar (see _needs_submit).
-      6. Submit every planned file first, then wait for each request, so the registrar works on them in parallel.
+      4. Walk resources/ and collateral/ and hash each file (R1, R2). Read the registry's items of this project.
+      5. Plan: a file is submitted when it is new to the index, changed, or missing from the registry (see _needs_submit).
+      6. Submit every planned file first, then wait for each request, so the registry works on them in parallel.
       7. Delete the managed items of files that are gone, when the marker still names this project (R13).
 
     The index is written after each phase. A label therefore reaches the disk before its file is submitted.
 
     Args:
         project_root: The notebook folder.
-        registrar_client: A RegistrarClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
+        registry_client: A RegistryClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
         config: The loaded ragnart.yaml. rag.nas_ingest.secrets.nas proves the host; the crawl roots give the owner.
 
     Returns:
         A dict with name, id, path; files (one row per file submitted this run: path, label, outcome, reason);
-        unchanged (a count); skipped (paths changed while they were hashed, not submitted); deleted (paths whose registrar
+        unchanged (a count); skipped (paths changed while they were hashed, not submitted); deleted (paths whose registry
         item was deleted); delete_failed ([{path, error}]); deletion_skipped (None, or why the deletion phase did not
         run); and counts (the number of rows per outcome, plus unchanged, skipped, deleted and delete_failed).
 
     Raises:
         NotebookError: this is not the ingestion host, the folder has no readable marker, the folder is not under a
-            nas crawl root, or the registrar refused the project record.
+            nas crawl root, or the registry refused the project record.
         SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
     """
     root = Path(os.path.abspath(project_root))
@@ -565,16 +565,16 @@ def commit(project_root: Path, registrar_client, config: dict) -> dict:
 
     lock_fd = acquire_commit_lock(root)
     try:
-        _publish_record_for_commit(registrar_client, marker, root, owner)
+        _publish_record_for_commit(registry_client, marker, root, owner)
         index = read_index(root)
-        registrar_hashes = _registrar_hashes(registrar_client, project_id)
+        registry_hashes = _registry_hashes(registry_client, project_id)
         files, walk_errors = _list_content_files(root)
         result = _new_result(marker, root)
-        candidates = _plan_submissions(files, index, registrar_hashes, project_id, result)
-        submissions = _submit_candidates(registrar_client, root, index, candidates, project_id, owner)
-        _settle_submissions(registrar_client, root, index, submissions)
+        candidates = _plan_submissions(files, index, registry_hashes, project_id, result)
+        submissions = _submit_candidates(registry_client, root, index, candidates, project_id, owner)
+        _settle_submissions(registry_client, root, index, submissions)
         result["files"] = _file_rows([item for item, _request_id in submissions])
-        _delete_phase(registrar_client, root, index, files, registrar_hashes, project_id, walk_errors, result)
+        _delete_phase(registry_client, root, index, files, registry_hashes, project_id, walk_errors, result)
     finally:
         # Closing the descriptor releases the lock. A commit started under a `run` wrapper holds no fd (None).
         if lock_fd is not None:
@@ -611,23 +611,23 @@ def _read_marker_or_none(root: Path) -> dict | None:
         return None
 
 
-def _publish_record_for_commit(registrar_client, marker: dict, root: Path, owner: str) -> None:
+def _publish_record_for_commit(registry_client, marker: dict, root: Path, owner: str) -> None:
     """
     Publish the project record on every commit, so a record that `init` could not publish appears now.
 
     The publish is idempotent. A refusal (409: the name is held by another project, or the project is homed on
     another source) raises NotebookError before any file is submitted.
     """
-    answer = registrar_client.publish_project(marker["id"], marker["name"], path=str(root), owner=owner, tags=marker["tags"])
+    answer = registry_client.publish_project(marker["id"], marker["name"], path=str(root), owner=owner, tags=marker["tags"])
     if answer.get("refused"):
         raise NotebookError(
-            f"the registrar refused the record of notebook {marker['name']!r}: {answer.get('reason')}; nothing was submitted"
+            f"the registry refused the record of notebook {marker['name']!r}: {answer.get('reason')}; nothing was submitted"
         )
 
 
-def _registrar_hashes(registrar_client, project_id: str) -> dict[str, str | None]:
-    """Return {key: content_hash} for every managed item the registrar holds for this project."""
-    return {item["key"]: item.get("content_hash") for item in registrar_client.items(project_id=project_id)}
+def _registry_hashes(registry_client, project_id: str) -> dict[str, str | None]:
+    """Return {key: content_hash} for every managed item the registry holds for this project."""
+    return {item["key"]: item.get("content_hash") for item in registry_client.items(project_id=project_id)}
 
 
 def _list_content_files(root: Path) -> tuple[dict[str, Path], list[str]]:
@@ -676,7 +676,7 @@ def _hash_if_unchanged(path: Path) -> tuple[str, str] | None:
     return digest, modified_at
 
 
-def _needs_submit(item: dict | None, digest: str, registrar_hash: str | None) -> bool:
+def _needs_submit(item: dict | None, digest: str, registry_hash: str | None) -> bool:
     """
     Decide whether a file with this digest must be submitted this run.
 
@@ -684,8 +684,8 @@ def _needs_submit(item: dict | None, digest: str, registrar_hash: str | None) ->
     - A file whose recorded hash differs from the digest is changed: submit it under its existing label.
     - A file the index recorded as refused, with the same hash, is not resubmitted. It is resubmitted once its
       content changes (design C3).
-    - A file the index recorded as indexed, with the same hash, is submitted only when the registrar does not hold it with
-      that hash (the registrar lost it, or holds another version).
+    - A file the index recorded as indexed, with the same hash, is submitted only when the registry does not hold it with
+      that hash (the registry lost it, or holds another version).
     - Any other outcome (pending, failed) with the same hash is submitted again.
     """
     if item is None:
@@ -696,7 +696,7 @@ def _needs_submit(item: dict | None, digest: str, registrar_hash: str | None) ->
     if outcome == "refused":
         return False
     if outcome == "indexed":
-        return registrar_hash != digest
+        return registry_hash != digest
     return True
 
 
@@ -706,13 +706,13 @@ def _key_prefix(project_id: str) -> str:
 
 
 def _key_for(project_id: str, rel: str) -> str:
-    """The registrar key of the managed file at `rel`: 'ragnart://<id>/<rel>'."""
+    """The registry key of the managed file at `rel`: 'ragnart://<id>/<rel>'."""
     return _key_prefix(project_id) + rel
 
 
 def _managed_rel(key: str, project_id: str) -> str | None:
     """
-    Return the relative path of a registrar key of this notebook when it names a managed folder, else None.
+    Return the relative path of a registry key of this notebook when it names a managed folder, else None.
 
     A key of this notebook under inbox/, or any key of another project, is not a managed item and returns None.
     """
@@ -726,7 +726,7 @@ def _managed_rel(key: str, project_id: str) -> str | None:
 def _plan_submissions(
     files: dict[str, Path],
     index: dict,
-    registrar_hashes: dict[str, str | None],
+    registry_hashes: dict[str, str | None],
     project_id: str,
     result: dict,
 ) -> list[_Candidate]:
@@ -744,7 +744,7 @@ def _plan_submissions(
             continue
         digest, modified_at = stable
         item = items_by_path.get(rel)
-        if _needs_submit(item, digest, registrar_hashes.get(_key_for(project_id, rel))):
+        if _needs_submit(item, digest, registry_hashes.get(_key_for(project_id, rel))):
             candidates.append(_Candidate(rel, files[rel], digest, modified_at, item))
         else:
             result["unchanged"] += 1
@@ -779,12 +779,12 @@ def _set_fields(item: dict, **fields) -> None:
 
 
 def _file_type(rel: str) -> str:
-    """The declared file type the registrar checks against its include list: the suffix without the dot, lower-cased."""
+    """The declared file type the registry checks against its include list: the suffix without the dot, lower-cased."""
     return Path(rel).suffix.lstrip(".").lower()
 
 
 def _submit_candidates(
-    registrar_client,
+    registry_client,
     root: Path,
     index: dict,
     candidates: list[_Candidate],
@@ -795,8 +795,8 @@ def _submit_candidates(
     Submit each planned file and return (item, request id) for each, the request id being None when it was refused.
 
     For each file the item is first set to outcome `pending` with the new hash and key, and the index is written. Only
-    then is the file uploaded. So a label is on disk before its file reaches the registrar. An upload that the registrar refuses
-    as a request (RegistrarError, for example a file type it does not take) sets the item to `failed` with the registrar's
+    then is the file uploaded. So a label is on disk before its file reaches the registry. An upload that the registry refuses
+    as a request (RegistryError, for example a file type it does not take) sets the item to `failed` with the registry's
     message. A transport error is not caught: the commit stops, and the items left pending are settled by a later
     commit, which resubmits them.
     """
@@ -807,7 +807,7 @@ def _submit_candidates(
         _set_fields(item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None)
         write_index(root, index)
         try:
-            answer = registrar_client.upsert_bytes(
+            answer = registry_client.upsert_bytes(
                 str(cand.path),
                 key,
                 _file_type(cand.rel),
@@ -816,7 +816,7 @@ def _submit_candidates(
                 project_id=project_id,
                 metadata={"label": item["label"]},
             )
-        except RegistrarError as exc:
+        except RegistryError as exc:
             _set_fields(item, outcome="failed", reason=str(exc))
             submissions.append((item, None))
             continue
@@ -827,11 +827,11 @@ def _submit_candidates(
 
 def _record_status(item: dict, status: dict) -> None:
     """
-    Record one terminal registrar status on its item (design C3: the outcome mapping).
+    Record one terminal registry status on its item (design C3: the outcome mapping).
 
-    completed → indexed. The item keeps the hash the registrar reports for the bytes it received, which is the hash of
-    the bytes this commit submitted (R2); the locally read hash is kept when the registrar reports none.
-    ignored → refused, with the registrar's admission_reason. failed → failed, with the registrar's error.
+    completed → indexed. The item keeps the hash the registry reports for the bytes it received, which is the hash of
+    the bytes this commit submitted (R2); the locally read hash is kept when the registry reports none.
+    ignored → refused, with the registry's admission_reason. failed → failed, with the registry's error.
     Any other status (not reached: wait() returns only terminal statuses) is recorded as pending.
     """
     state = status["status"]
@@ -847,21 +847,21 @@ def _record_status(item: dict, status: dict) -> None:
     elif state == "failed":
         _set_fields(item, outcome="failed", reason=status.get("error"))
     else:
-        _set_fields(item, outcome="pending", reason=f"the registrar reports status {state!r}")
+        _set_fields(item, outcome="pending", reason=f"the registry reports status {state!r}")
 
 
-def _settle_submissions(registrar_client, root: Path, index: dict, submissions: list[tuple[dict, str | None]]) -> None:
+def _settle_submissions(registry_client, root: Path, index: dict, submissions: list[tuple[dict, str | None]]) -> None:
     """
     Wait for each submitted request and record its outcome. A request whose wait times out stays `pending`.
 
-    Waiting is done after every upload is submitted, so the registrar works on the files in parallel. The index is written
+    Waiting is done after every upload is submitted, so the registry works on the files in parallel. The index is written
     once, after the last wait. An item whose upload already failed (request id None) is left as it is.
     """
     for item, request_id in submissions:
         if request_id is None:
             continue
         try:
-            status = registrar_client.wait(request_id)
+            status = registry_client.wait(request_id)
         except TimeoutError as exc:
             _set_fields(item, outcome="pending", reason=str(exc))
             continue
@@ -922,13 +922,13 @@ def _deletion_refusal(root: Path, project_id: str, walk_errors: list[str]) -> st
     return None
 
 
-def _doomed_keys(index: dict, files: dict[str, Path], registrar_hashes: dict[str, str | None], project_id: str) -> list[str]:
+def _doomed_keys(index: dict, files: dict[str, Path], registry_hashes: dict[str, str | None], project_id: str) -> list[str]:
     """
-    Return the registrar keys whose files are gone: the keys of index items with no file on disk, and the managed keys the
-    registrar holds with no file on disk (an item the index never recorded). Sorted, so the run is repeatable.
+    Return the registry keys whose files are gone: the keys of index items with no file on disk, and the managed keys the
+    registry holds with no file on disk (an item the index never recorded). Sorted, so the run is repeatable.
     """
     keys = {item["key"] for item in index["items"] if item["path"] not in files}
-    for key in registrar_hashes:
+    for key in registry_hashes:
         rel = _managed_rel(key, project_id)
         if rel is not None and rel not in files:
             keys.add(key)
@@ -936,17 +936,17 @@ def _doomed_keys(index: dict, files: dict[str, Path], registrar_hashes: dict[str
 
 
 def _delete_phase(
-    registrar_client,
+    registry_client,
     root: Path,
     index: dict,
     files: dict[str, Path],
-    registrar_hashes: dict[str, str | None],
+    registry_hashes: dict[str, str | None],
     project_id: str,
     walk_errors: list[str],
     result: dict,
 ) -> None:
     """
-    Delete the registrar item of each gone file and drop its index item (design §10.6 R13).
+    Delete the registry item of each gone file and drop its index item (design §10.6 R13).
 
     Nothing is tombstoned: the delete is sent at once. The index item is removed, and its label is retired, never
     reused, because the counter lives in index["next"]. A failed delete keeps its index item, so the next commit
@@ -958,11 +958,11 @@ def _delete_phase(
         result["deletion_skipped"] = reason
         return
     prefix = _key_prefix(project_id)
-    for key in _doomed_keys(index, files, registrar_hashes, project_id):
+    for key in _doomed_keys(index, files, registry_hashes, project_id):
         rel = key[len(prefix):]
         try:
-            registrar_client.delete(key)
-        except RegistrarError as exc:
+            registry_client.delete(key)
+        except RegistryError as exc:
             result["delete_failed"].append({"path": rel, "error": str(exc)})
             continue
         index["items"] = [item for item in index["items"] if item["key"] != key]
@@ -1120,7 +1120,7 @@ def _add_one(
 def add(
     paths: list[str],
     project_root: Path,
-    registrar_client,
+    registry_client,
     config: dict,
     no_commit: bool = False,
     page_url: str | None = None,
@@ -1139,9 +1139,9 @@ def add(
     Args:
         paths: The files or folders to add, as typed (relative paths are taken from the process's directory).
         project_root: The notebook folder.
-        registrar_client: A RegistrarClient, or a fake for commit.
+        registry_client: A RegistryClient, or a fake for commit.
         config: The loaded ragnart.yaml. The ingestion-host check and the queue database path come from it.
-        no_commit: When True, the copies are indexed as `pending` but nothing is submitted to the registrar.
+        no_commit: When True, the copies are indexed as `pending` but nothing is submitted to the registry.
         page_url: The URL of a web page that was saved to the one file in `paths`.
         fetched_at: When that page was fetched, as an ISO-8601 string. Given with page_url, and only then.
 
@@ -1179,7 +1179,7 @@ def add(
 
     result = {"copies": rows, "commit": None}
     if not no_commit:
-        result["commit"] = commit(root, registrar_client, config)
+        result["commit"] = commit(root, registry_client, config)
     return result
 
 
@@ -1214,7 +1214,7 @@ def project_status(project_root: Path) -> dict:
 
     Each file on disk gets its index item's label, outcome and reason. A file on disk with no index item is 'not
     indexed (not committed)', which includes a file placed by hand. An index item whose file is gone is 'removed,
-    pending commit': the next commit deletes its registrar item. Rows are sorted by path.
+    pending commit': the next commit deletes its registry item. Rows are sorted by path.
 
     Exclusion rules do not apply here: a file a rule would skip is still listed, as it is a member of the notebook
     (design D35).

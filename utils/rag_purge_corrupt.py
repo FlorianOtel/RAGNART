@@ -63,7 +63,7 @@ def scan_qdrant_for_corrupt(
     """
     Scroll Qdrant points, identify corrupt ones, and return metadata. Reads only.
 
-    collection_name is the registrar's alias the points are read through (from the configuration).
+    collection_name is the registry's alias the points are read through (from the configuration).
 
     The scroll filter holds the conditions that were given: the source (when source_filter is set) and the
     owner (when user_filter is set), ANDed together. With neither, every point is scrolled.
@@ -190,7 +190,7 @@ def main() -> None:
     db_path = state_db_path(config)
     qdrant_url = config["rag"]["qdrant_url"]
     # The alias the points are read through. Read-only: a missing alias is refused, never created.
-    collection_name = alias_name(config["registrar"]["name"])
+    collection_name = alias_name(config["registry"]["name"])
 
     # Open Qdrant client and a read-only SQLite connection.
     # Use read-only URI to avoid any WAL writes on NFS — this utility never

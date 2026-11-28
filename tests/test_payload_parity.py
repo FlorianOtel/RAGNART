@@ -86,7 +86,7 @@ FILE_PAYLOAD_KEYS = frozenset({
 # this list cannot go stale silently.
 #
 # claude_session, content_hash: the stored point carries the .jsonl file's MD5 (what ingest_file hashed).
-# ingest_content hashes the rendered text, because the registrar stores the hash of what it received (operator
+# ingest_content hashes the rendered text, because the registry stores the hash of what it received (operator
 # decision, 2026-11-19). Session points stored before B2 keep the file's MD5 until they are re-submitted.
 EXPECTED_DIFFERENCES: dict[str, frozenset[str]] = {
     "plain_md": frozenset(),

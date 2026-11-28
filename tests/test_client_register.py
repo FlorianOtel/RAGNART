@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import TEST_REGISTRAR_NAME, write_test_config
+from conftest import TEST_REGISTRY_NAME, write_test_config
 from ragnart.cli import store_db_path
 from ragnart.config import load_config
 from ragnart.store import StoreDB
@@ -92,11 +92,11 @@ def _stored_hash(env, client_id: str):
 
 
 def _seed_client(env, client_id: str = "aws-mba", principal: str | None = None) -> str:
-    """Register a client directly in the store, with a known hash and the test registrar identity. Returns the hash."""
+    """Register a client directly in the store, with a known hash and the test registry identity. Returns the hash."""
     known_hash = "e" * 64
     store = _store(env)
     try:
-        store.check_or_set_identity(TEST_REGISTRAR_NAME)
+        store.check_or_set_identity(TEST_REGISTRY_NAME)
         store.register_client(client_id, known_hash, principal)
     finally:
         store.close()
@@ -318,11 +318,11 @@ def test_list_shows_ids_and_created_at_but_never_a_hash(tool, env, capsys):
     assert env["lock_calls"] == []
 
 
-def test_list_refuses_a_store_that_belongs_to_another_registrar(tool, env, capsys):
-    """The list reads the store only when its stored registrar name is this one."""
+def test_list_refuses_a_store_that_belongs_to_another_registry(tool, env, capsys):
+    """The list reads the store only when its stored registry name is this one."""
     store = _store(env)
     try:
-        store.check_or_set_identity("other-registrar")
+        store.check_or_set_identity("other-registry")
     finally:
         store.close()
 

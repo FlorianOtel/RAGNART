@@ -3,9 +3,9 @@ Tests for the store schema in ragnart/store.py: migration 1, the seeds and the o
 
 Covers:
   - a fresh store reaching the latest user_version with the seven tables;
-  - the three seeded sources (secret_hash NULL, kind 'registrar' once migration 6 has run) and the
+  - the three seeded sources (secret_hash NULL, kind 'registry' once migrations 6 and 8 have run) and the
     reserved 'global' project row;
-  - migration 2 on a store at version 1: the rename, the new columns, the registrar kinds, the
+  - migration 2 on a store at version 1: the rename, the new columns, the registry kinds, the
     case-insensitive unique index, and the same schema as a fresh store;
   - migration 4: a unique index on projects.name, case-insensitive, and its refusal on existing duplicates;
   - the project_references kind CHECK;
@@ -25,14 +25,14 @@ from ragnart import store as store_module
 from ragnart.store import StoreDB
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
-# The schema version that the newest store migration produces (migration 7: the clients table, v0.4b S3).
-LATEST_VERSION = 7
+# The schema version that the newest store migration produces (migration 8: the registry rename, v0.4b pass 2).
+LATEST_VERSION = 8
 
 # The eight tables: five from migration 1, intake from migration 2, meta from migration 5, and clients from migration 7.
 TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake", "meta", "clients"}
 
-# The three registrar sources that migration 1 seeds.
-REGISTRAR_SOURCE_IDS = {SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11}
+# The three registry sources that migration 1 seeds.
+REGISTRY_SOURCE_IDS = {SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11}
 
 
 def _user_tables(db: StoreDB) -> set[str]:
@@ -77,7 +77,7 @@ def test_three_sources_are_seeded_with_no_secret_hash(tmp_path) -> None:
     db = StoreDB(str(tmp_path / "store.db"))
     try:
         sources = {row["id"]: row for row in db.list_sources()}
-        assert set(sources) == REGISTRAR_SOURCE_IDS
+        assert set(sources) == REGISTRY_SOURCE_IDS
         assert sources[SOURCE_ID_NAS]["connector"] == "filesystem"
         assert sources[SOURCE_ID_CLAUDE_LINUX_SHARED_NFS]["connector"] == "claude_code"
         assert sources[SOURCE_ID_OPENCODE_K11]["connector"] == "opencode"
@@ -100,12 +100,12 @@ def test_secret_column_is_renamed_to_secret_hash(tmp_path) -> None:
         db.close()
 
 
-def test_seeded_sources_are_registrar_kind(tmp_path) -> None:
-    # Migration 1 seeds them as 'hub'; migration 6 renames that kind to 'registrar'.
+def test_seeded_sources_are_registry_kind(tmp_path) -> None:
+    # Migration 1 seeds them as 'hub'; migration 6 renames that kind to 'registrar', and migration 8 to 'registry'.
     db = StoreDB(str(tmp_path / "store.db"))
     try:
         kinds = {row["id"]: row["kind"] for row in db._conn.execute("SELECT id, kind FROM sources")}
-        assert kinds == {source_id: "registrar" for source_id in REGISTRAR_SOURCE_IDS}
+        assert kinds == {source_id: "registry" for source_id in REGISTRY_SOURCE_IDS}
     finally:
         db.close()
 
@@ -158,8 +158,8 @@ def test_migration_two_adds_owner_and_kind_and_the_case_insensitive_index(tmp_pa
         db.close()
 
 
-def test_sources_kind_is_checked_to_registrar_or_endpoint(tmp_path) -> None:
-    """A kind other than 'registrar' or 'endpoint' is refused by the table itself, not only by register_source."""
+def test_sources_kind_is_checked_to_registry_or_endpoint(tmp_path) -> None:
+    """A kind other than 'registry' or 'endpoint' is refused by the table itself, not only by register_source."""
     db = StoreDB(str(tmp_path / "store.db"))
     try:
         # 'endpoint' is an allowed value, so the CHECK must accept it.
@@ -325,7 +325,7 @@ def test_read_only_open_of_a_v6_store_refuses_with_the_fix_named(tmp_path) -> No
     message = str(info.value)
     assert "schema version 6" in message
     assert f"needs version {LATEST_VERSION}" in message
-    assert "utils/rag_registrar_setup.py" in message
+    assert "utils/rag_registry_setup.py" in message
     assert "restart the ingest API" in message
     # The refusal never migrates: the file is still at version 6.
     conn = sqlite3.connect(path)
@@ -423,3 +423,153 @@ def test_migration_three_adds_the_columns_and_keeps_existing_rows(tmp_path, monk
         assert [row[name] for name in INTAKE_B2_COLUMNS] == [None, None, None]
     finally:
         upgraded.close()
+
+
+# ---------------------------------------------------------------------------
+# Migration 8 (v0.4b, pass 2 of the rename): sources.kind 'registrar' becomes 'registry', and the meta key
+# 'registrar_name' becomes 'registry_name'. Both happen in one transaction (StoreDB._migrate_v8_registry_rename).
+# ---------------------------------------------------------------------------
+
+def _open_at_version(path: str, version: int, monkeypatch) -> StoreDB:
+    """
+    Open a store that stops at `version`: only the migrations up to that version run.
+
+    store_module reads _MIGRATIONS when a StoreDB is opened, so the patch is in force only for this open.
+    The returned StoreDB stays open for the caller.
+    """
+    with monkeypatch.context() as patch:
+        upto = [m for m in store_module._MIGRATIONS if m[0] <= version]
+        patch.setattr(store_module, "_MIGRATIONS", upto)
+        return StoreDB(path)
+
+
+def _raw_kinds(path: str) -> dict[str, str]:
+    raw = sqlite3.connect(path)
+    try:
+        return {row[0]: row[1] for row in raw.execute("SELECT id, kind FROM sources")}
+    finally:
+        raw.close()
+
+
+def _raw_meta(path: str) -> dict[str, str]:
+    raw = sqlite3.connect(path)
+    try:
+        return {row[0]: row[1] for row in raw.execute("SELECT key, value FROM meta")}
+    finally:
+        raw.close()
+
+
+def test_v7_store_with_registry_and_endpoint_rows_and_name_ends_at_v8(tmp_path, monkeypatch) -> None:
+    path = str(tmp_path / "store.db")
+    seed = _open_at_version(path, 7, monkeypatch)
+    seed._conn.execute(
+        "INSERT INTO sources (id, connector, owner_binding, secret_hash, kind, owner) "
+        "VALUES ('old-registry', 'filesystem', NULL, 'hash-r', 'registrar', NULL)"
+    )
+    seed._conn.execute(
+        "INSERT INTO sources (id, connector, owner_binding, secret_hash, kind, owner) "
+        "VALUES ('MBP', 'filesystem', NULL, 'hash-m', 'endpoint', 'florian')"
+    )
+    seed._conn.execute("INSERT INTO meta (key, value) VALUES ('registrar_name', 'X')")
+    seed._conn.commit()
+    seed.close()
+    assert _user_version_of_path(path) == 7
+
+    upgraded = StoreDB(path)
+    try:
+        assert _user_version(upgraded) == LATEST_VERSION
+    finally:
+        upgraded.close()
+
+    kinds = _raw_kinds(path)
+    assert kinds["old-registry"] == "registry"
+    assert kinds["MBP"] == "endpoint"
+    assert all(kinds[source_id] == "registry" for source_id in REGISTRY_SOURCE_IDS)
+    assert _raw_meta(path) == {"registry_name": "X"}
+
+    # Re-opening changes nothing.
+    StoreDB(path).close()
+    assert _raw_kinds(path) == kinds
+    assert _raw_meta(path) == {"registry_name": "X"}
+    assert _user_version_of_path(path) == LATEST_VERSION
+
+    # The CHECK refuses the old kind after the migration.
+    refusing = sqlite3.connect(path)
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            refusing.execute(
+                "INSERT INTO sources (id, connector, kind) VALUES ('late-registry', 'filesystem', 'registrar')"
+            )
+    finally:
+        refusing.close()
+
+
+@pytest.mark.parametrize("version", [5, 6, 7])
+def test_older_store_with_a_registry_name_reaches_v8(tmp_path, monkeypatch, version) -> None:
+    path = str(tmp_path / "store.db")
+    seed = _open_at_version(path, version, monkeypatch)
+    # Version 5 knows the kind 'hub'; versions 6 and 7 know 'registrar'.
+    old_kind = "hub" if version == 5 else "registrar"
+    seed._conn.execute(
+        "INSERT INTO sources (id, connector, owner_binding, secret_hash, kind, owner) "
+        "VALUES ('legacy-src', 'filesystem', NULL, 'hash-h', ?, NULL)",
+        (old_kind,),
+    )
+    seed._conn.execute("INSERT INTO meta (key, value) VALUES ('registrar_name', 'X')")
+    seed._conn.commit()
+    seed.close()
+
+    StoreDB(path).close()
+
+    assert _user_version_of_path(path) == LATEST_VERSION
+    assert _raw_kinds(path)["legacy-src"] == "registry"
+    assert _raw_meta(path) == {"registry_name": "X"}
+
+
+def test_migration_eight_is_all_or_nothing_when_the_meta_rename_fails(tmp_path, monkeypatch) -> None:
+    # A failure in the meta rename rolls back the sources rebuild too: the store stays at version 7 with
+    # its old kinds and its old meta key.
+    path = str(tmp_path / "store.db")
+    seed = _open_at_version(path, 7, monkeypatch)
+    seed._conn.execute("INSERT INTO meta (key, value) VALUES ('registrar_name', 'X')")
+    seed._conn.commit()
+    seed.close()
+
+    failing = _open_at_version(path, 7, monkeypatch)
+    real_connection = failing._conn
+    failing._conn = _FailingOnMetaUpdate(real_connection)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="forced failure"):
+            failing._migrate_v8_registry_rename()
+    finally:
+        real_connection.close()
+
+    assert _user_version_of_path(path) == 7
+    assert _raw_meta(path) == {"registrar_name": "X"}
+    assert all(kind == "registrar" for source_id, kind in _raw_kinds(path).items() if source_id in REGISTRY_SOURCE_IDS)
+
+
+class _FailingOnMetaUpdate:
+    """Wraps a connection and fails the meta key UPDATE, after the sources rebuild has run."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def execute(self, sql, *args):
+        if sql.startswith("UPDATE meta"):
+            raise sqlite3.OperationalError("forced failure")
+        return self._conn.execute(sql, *args)
+
+    def commit(self):
+        return self._conn.commit()
+
+    def rollback(self):
+        return self._conn.rollback()
+
+
+def _user_version_of_path(path: str) -> int:
+    raw = sqlite3.connect(path)
+    try:
+        return raw.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        raw.close()

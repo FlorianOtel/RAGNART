@@ -87,8 +87,8 @@ def test_client_created_even_when_qdrant_is_unreachable_at_startup(qdrant_client
     assert any("Qdrant not reachable" in r.getMessage() for r in caplog.records)
 
 
-def test_startup_checks_the_registrar_alias_on_success(qdrant_client, monkeypatch, healthz):
-    # The service reads through the registrar's alias, and the start checks that the alias exists.
+def test_startup_checks_the_registry_alias_on_success(qdrant_client, monkeypatch, healthz):
+    # The service reads through the registry's alias, and the start checks that the alias exists.
     with authed_client(service.app):
         assert service.app.state.collection_name == TEST_ALIAS
 

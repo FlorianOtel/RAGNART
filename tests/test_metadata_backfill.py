@@ -19,7 +19,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from conftest import TEST_ALIAS, TEST_REGISTRAR_NAME, write_test_config
+from conftest import TEST_ALIAS, TEST_REGISTRY_NAME, write_test_config
 from ragnart.config import load_config
 from qdrant_client.models import FilterSelector
 
@@ -67,7 +67,7 @@ def claude_root(tmp_path):
 @pytest.fixture
 def config(claude_root):
     return {
-        "registrar": {"name": TEST_REGISTRAR_NAME},
+        "registry": {"name": TEST_REGISTRY_NAME},
         "claude_chats": {"roots": [{"path": str(claude_root), "owner": OWNER}]},
         "opencode": {"api_url": "http://oc.invalid:4096", "owner": OWNER},
     }

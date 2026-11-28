@@ -4,7 +4,7 @@
 #
 # This script holds the NAS-ingestion lock (rag.nas_ingest.lock in ragnart.yaml) for the WHOLE run:
 # sync -> rag_state.db WAL checkpoint -> store WAL checkpoint -> snapshot. It does not hold the
-# index lock (rag.ingest_lock): the sync submits to the ingestion API, and only the intake worker and registrar
+# index lock (rag.ingest_lock): the sync submits to the ingestion API, and only the intake worker and registry
 # maintenance write the index. The snapshot takes both locks itself (index first, then NAS, see
 # scripts/sqlite-qdrant-snapshot.sh), so the restore triple is taken while neither writer runs.
 #
@@ -15,7 +15,7 @@
 #
 # Required environment (set by the invoking systemd unit; there are no defaults for deployment values):
 #   RAGNART_PYTHON           the venv's python. Its activate script sits beside it, so it is sourced from there.
-#   RAGNART_CONFIG           the registrar's ragnart.yaml. The data root (db_base_path) and every other
+#   RAGNART_CONFIG           the registry's ragnart.yaml. The data root (db_base_path) and every other
 #                            deployment value are read from it through `python -m ragnart.config get`.
 #
 # Optional environment:
@@ -42,7 +42,7 @@ SNAPSHOT_KEEP=7   # NAS retention: 7 daily restore pairs (~150 GB)
 source "$(dirname "$RAGNART_PYTHON")/activate"
 cd "$PROJECT"
 
-# The data root (db_base_path) comes from the registrar's configuration, read through the same loader the services use.
+# The data root (db_base_path) comes from the registry's configuration, read through the same loader the services use.
 # RAGNART_CONFIG must name that configuration; the invoking unit sets it. A failure here stops the run (set -e).
 DATA_ROOT="$("$RAGNART_PYTHON" -m ragnart.config get db_base_path)"
 # The snapshot directory is the one scripts/sqlite-qdrant-snapshot.sh writes to: the same two keys, the same derivation.
@@ -57,7 +57,7 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ)  $*" | tee -a "$LOGFILE"; }
 file_mtime() { stat -c%Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null || echo 0; }
 
 # --- Single-writer guard: hold the NAS-ingestion lock for the whole run -------------
-# Why: the sync and the rag_state.db checkpoint write the NAS side's state database and submit to the registrar.
+# Why: the sync and the rag_state.db checkpoint write the NAS side's state database and submit to the registry.
 # Two NAS runs must not overlap, so the whole run is one lock-holding unit.
 #
 # How: when this process is not already under the NAS lock holder, `held --which nas` fails and `exec`
@@ -129,7 +129,7 @@ if [[ "${RAG_FORCE_SNAPSHOT:-0}" == "1" ]] || [[ -z "$NEWEST_SNAP" ]] \
     snap_rc=0
     bash scripts/sqlite-qdrant-snapshot.sh --keep "$SNAPSHOT_KEEP" 2>&1 | tee -a "$LOGFILE" || snap_rc=$?
     if (( snap_rc == 75 )); then
-        # Exit 75 is EXIT_LOCK_HELD: the intake worker or registrar maintenance holds the index lock. This is a skipped
+        # Exit 75 is EXIT_LOCK_HELD: the intake worker or registry maintenance holds the index lock. This is a skipped
         # snapshot, not a failure. The next run takes the next daily pair.
         log "--- snapshot skipped: the index lock is held by another writer (exit 75) ---"
     elif (( snap_rc != 0 )); then

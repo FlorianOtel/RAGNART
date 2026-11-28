@@ -108,7 +108,7 @@ def resolve_scope(
     projects = [p for p in store_db.list_projects() if p["id"] != GLOBAL_PROJECT_ID]
     # Maps the casefolded id of each configured source to its stored id. A term's source is
     # looked up through this map, so 'NAS:' finds the source whose id is 'nas'. The catalogue is the
-    # list of sources, so a source the registrar does not configure is an unknown source here.
+    # list of sources, so a source the registry does not configure is an unknown source here.
     source_ids = {source_id.casefold(): source_id for source_id in catalogue}
 
     select_all = False

@@ -114,7 +114,7 @@ def _is_sparse_ready(qdrant_client: QdrantClient, collection_name: str) -> bool:
 
     Args:
         qdrant_client: Qdrant client instance.
-        collection_name: The alias the points are written through (the registrar's alias).
+        collection_name: The alias the points are written through (the registry's alias).
 
     Returns:
         True if sparse vectors are supported, False otherwise.
@@ -178,15 +178,15 @@ def _build_converter() -> DocumentConverter:
 
     Thread count is left at docling's default. Only the device is pinned here.
 
-    OCR engine is pinned to RapidOCR (onnxruntime) on every registrar. Docling's default is
+    OCR engine is pinned to RapidOCR (onnxruntime) on every registry. Docling's default is
     OcrAutoOptions, which picks whatever engine the host has: ocrmac on macOS, RapidOCR on Linux.
-    The same PDF then gave different text on each registrar. RapidOcrOptions below is exactly what
+    The same PDF then gave different text on each registry. RapidOcrOptions below is exactly what
     docling's OcrAutoModel builds when it picks RapidOCR on Linux (docling 2.89.0,
     docling/models/stages/ocr/auto_ocr_model.py: RapidOcrOptions(backend="onnxruntime",
     bitmap_area_threshold=..., force_full_page_ocr=...), with lang at RapidOcrOptions' default
     ["chinese"], which is written out below), so Linux output is unchanged. The models ship inside
     the rapidocr wheel (rapidocr/models/ in site-packages).
-    Changing the engine here changes it for every registrar at once.
+    Changing the engine here changes it for every registry at once.
     Only the PDF pipeline runs OCR. DOCX and PPTX get no OCR options.
     """
     cpu_accelerator = AcceleratorOptions(device=AcceleratorDevice.CPU)

@@ -1,6 +1,6 @@
 """
-Shared helpers for the client-side tests (ragnart search, ragnart registrars): a client card and secret files in a
-tmp folder, and a fake registrar behind httpx.MockTransport.
+Shared helpers for the client-side tests (ragnart search, ragnart registries): a client card and secret files in a
+tmp folder, and a fake registry behind httpx.MockTransport.
 
 Every host is a placeholder under the .invalid domain, and every secret is a placeholder. No test reaches the network:
 search_client.TRANSPORT_FOR_TESTS is replaced by the MockTransport that make_transport() builds.
@@ -21,8 +21,8 @@ from ragnart import search_client
 SECRET_HOME = "placeholder-secret-home-0123456789abcdef"
 SECRET_AWS = "placeholder-secret-aws-fedcba9876543210"
 
-HOME_URL = "http://registrar-home.example.invalid:8100"
-AWS_URL = "http://registrar-aws.example.invalid:8100"
+HOME_URL = "http://registry-home.example.invalid:8100"
+AWS_URL = "http://registry-aws.example.invalid:8100"
 
 
 def write_private(path: Path, text: str) -> str:
@@ -33,20 +33,20 @@ def write_private(path: Path, text: str) -> str:
     return str(path)
 
 
-def make_card(tmp_path: Path, registrars: dict[str, dict[str, str]] | None = None) -> str:
+def make_card(tmp_path: Path, registries: dict[str, dict[str, str]] | None = None) -> str:
     """
-    Write a client card with the given registrars (name -> {url, secret_file}) and return its path.
+    Write a client card with the given registries (name -> {url, secret_file}) and return its path.
 
-    The default card names two registrars in this order: home, then aws. Their secret files hold SECRET_HOME and
+    The default card names two registries in this order: home, then aws. Their secret files hold SECRET_HOME and
     SECRET_AWS, with a trailing newline, which read_secret strips.
     """
-    if registrars is None:
-        registrars = {
+    if registries is None:
+        registries = {
             "home": {"url": HOME_URL, "secret_file": str(tmp_path / "secrets" / "home")},
             "aws": {"url": AWS_URL, "secret_file": str(tmp_path / "secrets" / "aws")},
         }
     card_path = tmp_path / "client.yaml"
-    write_private(card_path, yaml.safe_dump({"registrars": registrars}, sort_keys=False))
+    write_private(card_path, yaml.safe_dump({"registries": registries}, sort_keys=False))
     write_private(tmp_path / "secrets" / "home", SECRET_HOME + "\n")
     write_private(tmp_path / "secrets" / "aws", SECRET_AWS + "\n")
     return str(card_path)
@@ -58,7 +58,7 @@ def search_body(
     labels: tuple[str, ...] = ("Resource-3", "Resource-7"),
     scope_all: bool = True,
 ) -> dict[str, Any]:
-    """A /v1/search response shaped as the registrar returns it, with one hit per label."""
+    """A /v1/search response shaped as the registry returns it, with one hit per label."""
     results = []
     for index, label in enumerate(labels, start=1):
         results.append({
@@ -89,9 +89,9 @@ def search_body(
     }
 
 
-def info_body(registrar: str = "home") -> dict[str, Any]:
+def info_body(registry: str = "home") -> dict[str, Any]:
     return {
-        "registrar": registrar,
+        "registry": registry,
         "pipeline_version": "P1-test",
         "embedding_model": "embed-test-model",
         "reranker_model": "rerank-test-model",
@@ -113,9 +113,9 @@ def projects_body() -> dict[str, Any]:
     ]}
 
 
-class FakeRegistrars:
+class FakeRegistries:
     """
-    A table of fake registrars behind one MockTransport, keyed by host.
+    A table of fake registries behind one MockTransport, keyed by host.
 
     Each entry: {"secret": str, "unreachable": bool, "search": dict|None, "info": dict|None, "projects": dict|None,
     "status": int|None}. A `status` overrides every answer with that HTTP status (for example 401 or 503). A missing
@@ -149,8 +149,8 @@ class FakeRegistrars:
         return [r for r in self.requests if r.url.path == "/v1/search"]
 
 
-def install(monkeypatch, fake: FakeRegistrars) -> None:
-    """Route search_client's requests to the fake registrars for the rest of the test."""
+def install(monkeypatch, fake: FakeRegistries) -> None:
+    """Route search_client's requests to the fake registries for the rest of the test."""
     monkeypatch.setattr(search_client, "TRANSPORT_FOR_TESTS", fake.transport())
 
 
@@ -159,16 +159,16 @@ def standard_table(
     aws: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """
-    The usual two registrars: home at HOME_URL, aws at AWS_URL, each answering with the usual bodies. Any key of
-    `home` or `aws` overrides the default for that registrar.
+    The usual two registries: home at HOME_URL, aws at AWS_URL, each answering with the usual bodies. Any key of
+    `home` or `aws` overrides the default for that registry.
     """
-    def entry(secret: str, overrides: dict[str, Any] | None, registrar: str) -> dict[str, Any]:
+    def entry(secret: str, overrides: dict[str, Any] | None, registry: str) -> dict[str, Any]:
         base = {"secret": secret, "unreachable": False, "search": search_body(),
-                "info": info_body(registrar), "projects": projects_body()}
+                "info": info_body(registry), "projects": projects_body()}
         base.update(overrides or {})
         return base
 
     return {
-        "registrar-home.example.invalid": entry(SECRET_HOME, home, "home"),
-        "registrar-aws.example.invalid": entry(SECRET_AWS, aws, "aws"),
+        "registry-home.example.invalid": entry(SECRET_HOME, home, "home"),
+        "registry-aws.example.invalid": entry(SECRET_AWS, aws, "aws"),
     }

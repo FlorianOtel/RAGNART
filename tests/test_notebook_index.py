@@ -1,7 +1,7 @@
 """
 Tests for ragnart/notebook.py index.json (C.3): the round trip, the atomic write and the label counters.
 
-Each test works on a notebook folder under pytest's tmp_path. No registrar and no live path is touched.
+Each test works on a notebook folder under pytest's tmp_path. No registry and no live path is touched.
 """
 
 from __future__ import annotations

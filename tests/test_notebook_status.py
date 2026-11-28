@@ -2,8 +2,8 @@
 Tests for ragnart/notebook.py where and project_status (C.8): the notebook a directory lies in, and the per-file
 rows of the project view (label, outcome, reason) built from index.json and the folders on disk.
 
-Every notebook is made under pytest's tmp_path with init and a fake registrar that only accepts the publish. Nothing here
-contacts a registrar, and the view only reads.
+Every notebook is made under pytest's tmp_path with init and a fake registry that only accepts the publish. Nothing here
+contacts a registry, and the view only reads.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pytest
 from ragnart.notebook import NotebookError, init, project_status, read_index, where, write_index
 
 
-class FakeRegistrar:
+class FakeRegistry:
     """Accepts the publish that init makes, and nothing else is needed by the view."""
 
     def publish_project(self, project_id, name, path=None, *, owner=None, tags=None):
@@ -35,7 +35,7 @@ def config(tmp_path) -> dict:
 def root(tmp_path, config) -> Path:
     """A freshly initialised notebook ACME-Q2 under the crawl root, with an empty index."""
     crawl = Path(config["shared"]["nfs_roots"][0])
-    init("ACME-Q2", crawl, FakeRegistrar(), config)
+    init("ACME-Q2", crawl, FakeRegistry(), config)
     return crawl / "ACME-Q2"
 
 

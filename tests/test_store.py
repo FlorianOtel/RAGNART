@@ -197,11 +197,11 @@ def test_source_by_id_is_case_insensitive_and_returns_the_stored_id(store) -> No
     }
 
 
-def test_source_by_id_finds_a_seeded_registrar_source_in_any_case(store) -> None:
+def test_source_by_id_finds_a_seeded_registry_source_in_any_case(store) -> None:
     found = store.source_by_id("NAS")
 
     assert found["id"] == SOURCE_ID_NAS
-    assert found["kind"] == "registrar"
+    assert found["kind"] == "registry"
     assert found["owner"] is None
     assert found["secret_hash"] is None
 
@@ -359,9 +359,9 @@ def test_insert_intake_stores_owner_tag_and_project_id(store) -> None:
 
 
 def test_sources_with_secret_lists_every_kind_that_holds_a_hash(store) -> None:
-    """sources_with_secret covers registrar and endpoint sources alike, and leaves out rows without a hash."""
+    """sources_with_secret covers registry and endpoint sources alike, and leaves out rows without a hash."""
     store.register_source("MBP", "filesystem", "endpoint", "florian", "f" * 64)
-    # The seeded registrar sources have no secret, so they are not listed until one is stored.
+    # The seeded registry sources have no secret, so they are not listed until one is stored.
     assert [row["id"] for row in store.sources_with_secret()] == ["MBP"]
 
     store._conn.execute("UPDATE sources SET secret_hash = ? WHERE id = ?", ("h" * 64, SOURCE_ID_NAS))
@@ -373,7 +373,7 @@ def test_sources_with_secret_lists_every_kind_that_holds_a_hash(store) -> None:
     assert set(rows[SOURCE_ID_NAS]) == {"id", "connector", "owner", "secret_hash"}
 
 
-def test_set_secret_hash_replaces_the_hash_of_a_registrar_source_in_any_case(store) -> None:
+def test_set_secret_hash_replaces_the_hash_of_a_registry_source_in_any_case(store) -> None:
     """set_secret_hash stores the new hash on the row whatever its kind, and matches the id case-insensitively."""
     assert store.set_secret_hash("nas", "a" * 64) is True
 
@@ -391,7 +391,7 @@ def test_set_secret_hash_for_an_unknown_id_changes_nothing(store) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Registrar bookkeeping (v0.4b S2): owner_binding, sources_full, the home-source count, and removal
+# Registry bookkeeping (v0.4b S2): owner_binding, sources_full, the home-source count, and removal
 # ---------------------------------------------------------------------------
 
 def test_register_source_without_owner_binding_stores_none(store) -> None:
@@ -403,9 +403,9 @@ def test_register_source_without_owner_binding_stores_none(store) -> None:
 
 
 def test_register_source_stores_owner_binding_and_no_secret(store) -> None:
-    """A catalogue registrar source: kind registrar, no owner, no secret hash, the binding text kept."""
+    """A catalogue registry source: kind registry, no owner, no secret hash, the binding text kept."""
     store.register_source(
-        "example-reg", "filesystem", kind="registrar", owner=None, secret_hash=None,
+        "example-reg", "filesystem", kind="registry", owner=None, secret_hash=None,
         owner_binding="crawl roots mapping in ragnart.yaml",
     )
 
@@ -413,7 +413,7 @@ def test_register_source_stores_owner_binding_and_no_secret(store) -> None:
     assert row == {
         "id": "example-reg",
         "connector": "filesystem",
-        "kind": "registrar",
+        "kind": "registry",
         "owner": None,
         "secret_hash": None,
     }
@@ -444,34 +444,34 @@ def test_project_count_for_home_source_counts_homed_projects(store) -> None:
     assert store.project_count_for_home_source("no-such-source") == 0
 
 
-def test_remove_registrar_source_deletes_an_unused_registrar_row(store) -> None:
-    store.register_source("example-reg", "filesystem", "registrar", None, None)
+def test_remove_registry_source_deletes_an_unused_registry_row(store) -> None:
+    store.register_source("example-reg", "filesystem", "registry", None, None)
 
-    assert store.remove_registrar_source("EXAMPLE-REG") is True
+    assert store.remove_registry_source("EXAMPLE-REG") is True
     assert store.source_by_id("example-reg") is None
 
 
-def test_remove_registrar_source_removes_a_seeded_registrar_row(store) -> None:
-    # The seeded 'nas' row is a registrar source with no secret: the guard lets it go.
-    assert store.remove_registrar_source(SOURCE_ID_NAS) is True
+def test_remove_registry_source_removes_a_seeded_registry_row(store) -> None:
+    # The seeded 'nas' row is a registry source with no secret: the guard lets it go.
+    assert store.remove_registry_source(SOURCE_ID_NAS) is True
     assert store.source_by_id(SOURCE_ID_NAS) is None
 
 
-def test_remove_registrar_source_returns_false_for_an_unknown_id(store) -> None:
-    assert store.remove_registrar_source("no-such-source") is False
+def test_remove_registry_source_returns_false_for_an_unknown_id(store) -> None:
+    assert store.remove_registry_source("no-such-source") is False
 
 
-def test_remove_registrar_source_refuses_an_endpoint_row(store) -> None:
+def test_remove_registry_source_refuses_an_endpoint_row(store) -> None:
     _register_mbp(store)
 
     with pytest.raises(ValueError, match="kind"):
-        store.remove_registrar_source("MBP")
+        store.remove_registry_source("MBP")
     assert store.source_by_id("MBP") is not None
 
 
-def test_remove_registrar_source_refuses_a_registrar_row_holding_a_secret_hash(store) -> None:
-    store.register_source("hashed-reg", "filesystem", "registrar", None, "h" * 64)
+def test_remove_registry_source_refuses_a_registry_row_holding_a_secret_hash(store) -> None:
+    store.register_source("hashed-reg", "filesystem", "registry", None, "h" * 64)
 
     with pytest.raises(ValueError, match="secret"):
-        store.remove_registrar_source("hashed-reg")
+        store.remove_registry_source("hashed-reg")
     assert store.source_by_id("hashed-reg")["secret_hash"] == "h" * 64

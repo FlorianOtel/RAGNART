@@ -236,10 +236,10 @@ def test_nas_with_no_project_in_the_store_is_not_refused(tool, env, capsys):
     assert "/mnt/nfs/Florian/x.md" in capsys.readouterr().out
 
 
-def test_a_registrar_kind_source_that_holds_no_projects_is_not_refused_without_the_flag(tool, env, capsys):
+def test_a_registry_kind_source_that_holds_no_projects_is_not_refused_without_the_flag(tool, env, capsys):
     """
     The gate follows the projects homed in the store, not the source kind. claude-linux-shared-nfs is a
-    registrar-kind row (seeded by the migration) that holds no projects, so the dry-run lists it with no flag.
+    registry-kind row (seeded by the migration) that holds no projects, so the dry-run lists it with no flag.
     """
     assert tool.main(["--source", "claude-linux-shared-nfs"]) == 0
     assert "items: 0" in capsys.readouterr().out

@@ -355,8 +355,8 @@ def main() -> None:
     rag_cfg = config["rag"]
     db_path = state_db_path(config)
     state_db = StateDB(db_path)
-    # A display tool never writes: refuse a queue database that does not carry this registrar's identity.
-    state_db.check_identity_read_only(config["registrar"]["name"])
+    # A display tool never writes: refuse a queue database that does not carry this registry's identity.
+    state_db.check_identity_read_only(config["registry"]["name"])
 
     # --watch mode: live monitor from a log file
     if args.watch is not None:
@@ -376,7 +376,7 @@ def main() -> None:
     print_status(
         state_db,
         qdrant_url=rag_cfg["qdrant_url"],
-        collection_name=alias_name(config["registrar"]["name"]),
+        collection_name=alias_name(config["registry"]["name"]),
         user=args.user,
         show_ignored=args.ignored,
     )

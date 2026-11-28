@@ -7,14 +7,14 @@ package is installed, `ragnart <command>` runs the same code (pyproject.toml
 
 There are two kinds of command, and they must not be confused.
 
-- Read-only commands: check-ignore, where, search, registrars, and ls-files and status when they are run outside a
+- Read-only commands: check-ignore, where, search, registries, and ls-files and status when they are run outside a
   notebook. None of them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro`
-  URI (StateDB(read_only=True)), and the NAS is only listed and read for its metadata. search and registrars call a
-  registrar's search API with GET requests only; they read the client card (ragnart/client_card.py), never ragnart.yaml.
+  URI (StateDB(read_only=True)), and the NAS is only listed and read for its metadata. search and registries call a
+  registry's search API with GET requests only; they read the client card (ragnart/client_card.py), never ragnart.yaml.
 - Notebook commands: init, add and commit. They write. init creates a notebook folder and publishes its record to
-  the registrar. add copies files into a notebook's resources/ folder and records their labels and provenance. commit
-  submits the notebook's managed files to the registrar and records each outcome in the notebook's index. Their folder
-  logic lives in ragnart/notebook.py, and the registrar is reached through RegistrarClient (ragnart/endpoint_client.py).
+  the registry. add copies files into a notebook's resources/ folder and records their labels and provenance. commit
+  submits the notebook's managed files to the registry and records each outcome in the notebook's index. Their folder
+  logic lives in ragnart/notebook.py, and the registry is reached through RegistryClient (ragnart/endpoint_client.py).
 
 ls-files and status look at the notebook they are run in when the working directory is inside one (design
 docs/RAGNART-design.md §7.3). The plain command then lists the notebook's files and their outcomes. Outside a
@@ -26,19 +26,19 @@ Commands, each named after the git command it mirrors:
   status        queue counts and Qdrant point counts               (git status)         read-only
   init <name>   create a notebook folder here and publish it       (git init)           writes
   add <path>    copy files or folders into the notebook            (git add)            writes
-  commit        submit the notebook's files to the registrar       (git commit)         writes
+  commit        submit the notebook's files to the registry       (git commit)         writes
   where         name the notebook the working directory is in      (no git analogue)    read-only
-  search        ask the registrars named with @ (client card)      (no git analogue)    read-only
-  registrars    check each registrar on the client card, live      (no git analogue)    read-only
+  search        ask the registries named with @ (client card)      (no git analogue)    read-only
+  registries    check each registry on the client card, live      (no git analogue)    read-only
 
 Exit codes follow git's conventions:
-  0    success. For check-ignore: at least one path matched a rule. For search and registrars: every named registrar
-       answered (for search, a registrar with no good hits still answered).
+  0    success. For check-ignore: at least one path matched a rule. For search and registries: every named registry
+       answered (for search, a registry with no good hits still answered).
   1    check-ignore only: no path matched a rule. For the notebook commands: a refusal, a file refused or failed by
-       the registrar, or a notebook command that could not run (for example, not inside a notebook). For search: a
-       refusal (no @ word, an unknown registrar, an empty query).
-  3    search and registrars only: some named registrar did not answer (unreachable, secret refused, or an error,
-       including a response missing a field the client needs). The other registrars' blocks are still printed.
+       the registry, or a notebook command that could not run (for example, not inside a notebook). For search: a
+       refusal (no @ word, an unknown registry, an empty query).
+  3    search and registries only: some named registry did not answer (unreachable, secret refused, or an error,
+       including a response missing a field the client needs). The other registries' blocks are still printed.
   75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py).
   128  fatal error: unreadable config, path outside every root, unopenable database, or an unusable client card.
   2    usage error, reported by argparse. Git uses 129 here; this CLI does not.
@@ -61,8 +61,8 @@ from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
 from .client_card import load_client_card
 from .collection import alias_name
 from .config import ConfigError, load_config, store_db_path, state_db_path
-from .endpoint_client import RegistrarClient, RegistrarError
-from .identity import RegistrarIdentityError
+from .endpoint_client import RegistryClient, RegistryError
+from .identity import RegistryIdentityError
 from .ragignore import RagIgnoreMatcher, Verdict
 from .store import StoreDB
 from .scanner import include_extensions_from_config, is_includable, nfs_roots_from_config
@@ -73,11 +73,11 @@ EXIT_OK = 0
 EXIT_NO_MATCH = 1
 EXIT_FATAL = 128
 
-# The exit code of a notebook command that was refused, or whose files were refused or failed by the registrar. check-ignore
+# The exit code of a notebook command that was refused, or whose files were refused or failed by the registry. check-ignore
 # also uses 1, for "no path matched", which has a different meaning there.
 EXIT_NOTEBOOK_REFUSED = 1
 
-# The exit code of search and registrars when some named registrar did not answer (unreachable, refused, or an error).
+# The exit code of search and registries when some named registry did not answer (unreachable, refused, or an error).
 EXIT_SOME_UNANSWERED = 3
 
 
@@ -89,12 +89,12 @@ class FatalError(Exception):
 # Config, database and root helpers
 # ---------------------------------------------------------------------------
 
-def open_queue_read_only(config: dict, registrar_name: str) -> StateDB:
+def open_queue_read_only(config: dict, registry_name: str) -> StateDB:
     """
-    Open the queue database read-only, and refuse it unless it belongs to registrar_name.
+    Open the queue database read-only, and refuse it unless it belongs to registry_name.
 
     A missing or unreadable file is fatal (FatalError). The file is never created here, unlike a normal
-    StateDB open. An identity mismatch is NOT turned into FatalError: RegistrarIdentityError propagates,
+    StateDB open. An identity mismatch is NOT turned into FatalError: RegistryIdentityError propagates,
     so a service start does not tolerate it either. Every read-only caller goes through this check.
     """
     path = state_db_path(config)
@@ -103,7 +103,7 @@ def open_queue_read_only(config: dict, registrar_name: str) -> StateDB:
     except sqlite3.Error as exc:
         raise FatalError(f"cannot open queue database read-only: {path}: {exc}") from exc
     try:
-        db.check_identity_read_only(registrar_name)
+        db.check_identity_read_only(registry_name)
     except BaseException:
         # Do not leak the read-only connection when the store is refused.
         db.close()
@@ -111,12 +111,12 @@ def open_queue_read_only(config: dict, registrar_name: str) -> StateDB:
     return db
 
 
-def open_store_read_only(config: dict, registrar_name: str) -> StoreDB:
+def open_store_read_only(config: dict, registry_name: str) -> StoreDB:
     """
-    Open the store read-only, and refuse it unless it belongs to registrar_name.
+    Open the store read-only, and refuse it unless it belongs to registry_name.
 
     A missing or unreadable file is fatal (FatalError). The file is never created here, unlike a normal
-    StoreDB open. An identity mismatch propagates as RegistrarIdentityError, as for the queue database.
+    StoreDB open. An identity mismatch propagates as RegistryIdentityError, as for the queue database.
     """
     path = store_db_path(config)
     try:
@@ -124,7 +124,7 @@ def open_store_read_only(config: dict, registrar_name: str) -> StoreDB:
     except sqlite3.Error as exc:
         raise FatalError(f"cannot open store read-only: {path}: {exc}") from exc
     try:
-        db.check_identity_read_only(registrar_name)
+        db.check_identity_read_only(registry_name)
     except BaseException:
         # Do not leak the read-only connection when the store is refused.
         db.close()
@@ -360,26 +360,26 @@ def in_scope(file_path: str, targets: list[str] | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Notebook helpers: the registrar client, the notebook the working directory is in, and the printed outcomes
+# Notebook helpers: the registry client, the notebook the working directory is in, and the printed outcomes
 # ---------------------------------------------------------------------------
 
-def build_registrar_client(config: dict) -> RegistrarClient:
+def build_registry_client(config: dict) -> RegistryClient:
     """
-    Make the RegistrarClient the notebook commands use: the nas source's client, built as utils/rag_sync_nfs.py builds it.
+    Make the RegistryClient the notebook commands use: the nas source's client, built as utils/rag_sync_nfs.py builds it.
 
-    The registrar URL is rag.nas_ingest.registrar_url and the secret is rag.nas_ingest.secrets.nas. The client is named
-    'ragnart-cli' in the registrar's log. utils/rag_sync_nfs.py cannot be imported here: it changes sys.path and configures
+    The registry URL is rag.nas_ingest.registry_url and the secret is rag.nas_ingest.secrets.nas. The client is named
+    'ragnart-cli' in the registry's log. utils/rag_sync_nfs.py cannot be imported here: it changes sys.path and configures
     logging when it is loaded. So the few lines are repeated, and they read the same config keys.
 
     Raises:
-        FatalError: the config lacks the registrar URL or the nas secret path, or the secret file cannot be read.
+        FatalError: the config lacks the registry URL or the nas secret path, or the secret file cannot be read.
     """
     block = (config.get("rag") or {}).get("nas_ingest")
     if not isinstance(block, dict):
         raise FatalError("ragnart.yaml is missing the 'rag.nas_ingest' block")
-    registrar_url = block.get("registrar_url")
-    if not isinstance(registrar_url, str) or not registrar_url:
-        raise FatalError("ragnart.yaml rag.nas_ingest.registrar_url must be a non-empty URL string")
+    registry_url = block.get("registry_url")
+    if not isinstance(registry_url, str) or not registry_url:
+        raise FatalError("ragnart.yaml rag.nas_ingest.registry_url must be a non-empty URL string")
     # The filesystem source's id comes from the catalogue, not from a constant. The secret is keyed by that id.
     try:
         filesystem_id = single_source_id(config["sources"], CONNECTOR_FILESYSTEM)
@@ -389,9 +389,9 @@ def build_registrar_client(config: dict) -> RegistrarClient:
     if not secret_path:
         raise FatalError(f"ragnart.yaml rag.nas_ingest.secrets has no path for source '{filesystem_id}'")
     try:
-        return RegistrarClient(registrar_url, secret_path, source_id=filesystem_id, agent="ragnart-cli")
+        return RegistryClient(registry_url, secret_path, source_id=filesystem_id, agent="ragnart-cli")
     except (OSError, ValueError) as exc:
-        raise FatalError(f"cannot build the registrar client: {exc}") from exc
+        raise FatalError(f"cannot build the registry client: {exc}") from exc
 
 
 def _notebook_here() -> Path:
@@ -431,7 +431,7 @@ def _print_commit_result(result: dict) -> bool:
     """
     Print a commit's result: one line per file it submitted, the deletions, and a summary.
 
-    Returns True when the commit did not complete cleanly: a file was refused or failed, a registrar item could not be
+    Returns True when the commit did not complete cleanly: a file was refused or failed, a registry item could not be
     deleted, or the deletion phase was skipped (its reason is printed). Changed-while-read files are not a failure:
     the next commit submits them.
     """
@@ -553,7 +553,7 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
             print(path)
         return EXIT_OK
 
-    db = open_queue_read_only(config, config["registrar"]["name"])
+    db = open_queue_read_only(config, config["registry"]["name"])
     try:
         if args.others:
             # Includable, not excluded, on disk, and absent from the queue entirely.
@@ -594,8 +594,8 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     config = load_config(args.config)
     qdrant_url = config["rag"]["qdrant_url"]
-    collection_name = alias_name(config["registrar"]["name"])
-    db = open_queue_read_only(config, config["registrar"]["name"])
+    collection_name = alias_name(config["registry"]["name"])
+    db = open_queue_read_only(config, config["registry"]["name"])
     try:
         print_status(
             db, qdrant_url=qdrant_url, collection_name=collection_name, user=args.user, show_ignored=args.ignored,
@@ -612,8 +612,8 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_init(args: argparse.Namespace) -> int:
     """Create the notebook folder <name> in the working directory and publish it (ragnart/notebook.py init)."""
     config = load_config(args.config)
-    registrar = build_registrar_client(config)
-    result = notebook.init(args.name, Path(logical_cwd()), registrar, config)
+    registry = build_registry_client(config)
+    result = notebook.init(args.name, Path(logical_cwd()), registry, config)
     print(result["message"])
     return EXIT_OK
 
@@ -622,17 +622,17 @@ def cmd_add(args: argparse.Namespace) -> int:
     """
     Copy files or folders into the notebook the working directory is in, and by default commit them.
 
-    The paths are taken relative to the working directory. With --no-commit no registrar client is needed, so none is built.
+    The paths are taken relative to the working directory. With --no-commit no registry client is needed, so none is built.
     """
     config = load_config(args.config)
     root = _notebook_here()
-    registrar = None if args.no_commit else build_registrar_client(config)
+    registry = None if args.no_commit else build_registry_client(config)
     cwd = Path(logical_cwd())
     paths = [str(cwd / given) for given in args.paths]
     result = notebook.add(
         paths,
         root,
-        registrar,
+        registry,
         config,
         no_commit=args.no_commit,
         page_url=args.page_url,
@@ -662,11 +662,11 @@ def _print_add_result(result: dict) -> int:
 
 
 def cmd_commit(args: argparse.Namespace) -> int:
-    """Submit the notebook's managed files to the registrar and record each outcome (ragnart/notebook.py commit)."""
+    """Submit the notebook's managed files to the registry and record each outcome (ragnart/notebook.py commit)."""
     config = load_config(args.config)
     root = _notebook_here()
-    registrar = build_registrar_client(config)
-    result = notebook.commit(root, registrar, config)
+    registry = build_registry_client(config)
+    result = notebook.commit(root, registry, config)
     return EXIT_NOTEBOOK_REFUSED if _print_commit_result(result) else EXIT_OK
 
 
@@ -681,7 +681,7 @@ def cmd_where(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Client commands: search and registrars (v0.4b S3). Card only, no ragnart.yaml.
+# Client commands: search and registries (v0.4b S3). Card only, no ragnart.yaml.
 # ---------------------------------------------------------------------------
 
 # Preview length of a hit's content in the text output. The full content is in --json.
@@ -689,7 +689,7 @@ PREVIEW_CHARS = 160
 
 
 def _scope_text(echo: object) -> str:
-    """The scope the registrar applied, as the status line shows it, built from its echo."""
+    """The scope the registry applied, as the status line shows it, built from its echo."""
     if not isinstance(echo, dict):
         return "?"
     parts: list[str] = []
@@ -721,7 +721,7 @@ def _order_figure(hit: dict, reranked: bool) -> str:
 
 
 def _search_block(answer: dict) -> list[str]:
-    """The lines of one registrar's block in `ragnart search`: a status line, then its hits or its refusal."""
+    """The lines of one registry's block in `ragnart search`: a status line, then its hits or its refusal."""
     name = answer["name"]
     status = answer["status"]
     if status == search_client.STATUS_UNAUTHORIZED:
@@ -746,8 +746,8 @@ def _search_block(answer: dict) -> list[str]:
     return lines
 
 
-def _registrar_block(answer: dict) -> list[str]:
-    """The lines of one registrar's block in `ragnart registrars`."""
+def _registry_block(answer: dict) -> list[str]:
+    """The lines of one registry's block in `ragnart registries`."""
     name, url = answer["name"], answer["url"]
     status = answer["status"]
     if status == search_client.STATUS_UNREACHABLE:
@@ -758,9 +758,9 @@ def _registrar_block(answer: dict) -> list[str]:
         return [f"[ragnart · {name} · {url} · error ({answer['reason']})]"]
     lines = [f"[ragnart · {name} · {url} · reachable, secret accepted]"]
     if answer["name_matches"]:
-        lines.append(f"  registrar name: {answer['registrar_reported']} (matches the card)")
+        lines.append(f"  registry name: {answer['registry_reported']} (matches the card)")
     else:
-        lines.append(f"  WARNING: the registrar calls itself {answer['registrar_reported']!r}, "
+        lines.append(f"  WARNING: the registry calls itself {answer['registry_reported']!r}, "
                      f"but the card names it {name!r}")
     lines.append(f"  pipeline {answer['pipeline_version']} · embedding {answer['embedding_model']} · "
                  f"reranker {answer['reranker_model'] or 'none'}")
@@ -773,7 +773,7 @@ def _registrar_block(answer: dict) -> list[str]:
 
 
 def _exit_for_answers(answers: list[dict]) -> int:
-    """EXIT_OK when every named registrar answered; EXIT_SOME_UNANSWERED when one did not."""
+    """EXIT_OK when every named registry answered; EXIT_SOME_UNANSWERED when one did not."""
     if all(answer["status"] == search_client.STATUS_OK for answer in answers):
         return EXIT_OK
     return EXIT_SOME_UNANSWERED
@@ -790,9 +790,9 @@ def _print_blocks(blocks: list[list[str]]) -> None:
 
 def cmd_search(args: argparse.Namespace) -> int:
     """
-    Ask the registrars named with @ words, in parallel, and print one block per registrar.
+    Ask the registries named with @ words, in parallel, and print one block per registry.
 
-    The card is the only configuration this reads. Refused (exit 1) with no @ word, an unknown or empty registrar,
+    The card is the only configuration this reads. Refused (exit 1) with no @ word, an unknown or empty registry,
     or an empty query. The scope defaults to `all`, applied when no --scope is given.
     """
     card = load_client_card()
@@ -809,15 +809,15 @@ def cmd_search(args: argparse.Namespace) -> int:
         selection.names, card, params, connect_timeout=args.timeout_connect, read_timeout=args.timeout,
     )
     if args.json:
-        print(json.dumps({"registrars": answers}, ensure_ascii=False, indent=2))
+        print(json.dumps({"registries": answers}, ensure_ascii=False, indent=2))
     else:
         _print_blocks([_search_block(answer) for answer in answers])
     return _exit_for_answers(answers)
 
 
-def cmd_registrars(args: argparse.Namespace) -> int:
+def cmd_registries(args: argparse.Namespace) -> int:
     """
-    For each registrar on the card, check it live (/v1/info and /v1/projects) and print one block per registrar.
+    For each registry on the card, check it live (/v1/info and /v1/projects) and print one block per registry.
 
     With --names, only the card is read: no request is made and no secret is read. The names come one per line, in
     card order (with --json, each name with its url).
@@ -826,16 +826,16 @@ def cmd_registrars(args: argparse.Namespace) -> int:
     if args.names:
         if args.json:
             listing = [{"name": name, "url": entry["url"]} for name, entry in card.items()]
-            print(json.dumps({"registrars": listing}, ensure_ascii=False, indent=2))
+            print(json.dumps({"registries": listing}, ensure_ascii=False, indent=2))
         else:
             for name in card:
                 print(name)
         return EXIT_OK
-    answers = search_client.run_registrars(list(card), card)
+    answers = search_client.run_registries(list(card), card)
     if args.json:
-        print(json.dumps({"registrars": answers}, ensure_ascii=False, indent=2))
+        print(json.dumps({"registries": answers}, ensure_ascii=False, indent=2))
     else:
-        _print_blocks([_registrar_block(answer) for answer in answers])
+        _print_blocks([_registry_block(answer) for answer in answers])
     return _exit_for_answers(answers)
 
 
@@ -860,7 +860,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ragnart",
         description=(
             "RAGNART notebooks and the NAS corpus. check-ignore, ls-files, status and where only read; "
-            "init, add and commit create and index a notebook through the registrar."
+            "init, add and commit create and index a notebook through the registry."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
@@ -921,10 +921,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     init_cmd = sub.add_parser(
         "init",
-        help="create a notebook folder here and publish it to the registrar",
+        help="create a notebook folder here and publish it to the registry",
         description=(
             "Create the notebook folder <name> in the working directory, with .ragnart/project.toml, resources/, "
-            "collateral/ and inbox/, and publish its record to the registrar. The folder must lie under a nas crawl root of "
+            "collateral/ and inbox/, and publish its record to the registry. The folder must lie under a nas crawl root of "
             "ragnart.yaml. Nothing is indexed: use `ragnart add` and then `ragnart commit`."
         ),
     )
@@ -944,7 +944,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd.add_argument("paths", nargs="+", metavar="<path>", help="files or folders to copy into the notebook")
     add_cmd.add_argument(
         "--no-commit", action="store_true",
-        help="copy and record the files, but do not submit them to the registrar (run `ragnart commit` later)",
+        help="copy and record the files, but do not submit them to the registry (run `ragnart commit` later)",
     )
     add_cmd.add_argument("--page-url", metavar="URL", help="the URL of the web page the one saved file came from")
     add_cmd.add_argument(
@@ -954,10 +954,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     commit_cmd = sub.add_parser(
         "commit",
-        help="submit the notebook's files to the registrar and record each outcome",
+        help="submit the notebook's files to the registry and record each outcome",
         description=(
-            "Submit the notebook's new, changed and missing files to the registrar under ragnart:// keys, wait for each "
-            "outcome, record it in .ragnart/index.json, and delete the registrar items of files that are gone. Exit 1 when "
+            "Submit the notebook's new, changed and missing files to the registry under ragnart:// keys, wait for each "
+            "outcome, record it in .ragnart/index.json, and delete the registry items of files that are gone. Exit 1 when "
             "a file was refused or failed. Exit 75 when another commit of this notebook holds its lock "
             "(.ragnart/commit.lock); a commit never waits for the scheduled NAS run."
         ),
@@ -973,29 +973,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     search_cmd = sub.add_parser(
         "search",
-        help="ask the registrars named with @ (from the client card), one block per registrar",
+        help="ask the registries named with @ (from the client card), one block per registry",
         description=(
-            "Search the registrars named with @ words: @<name> for one registrar on the client card, @all for every "
-            "registrar on it. Each @ word is read literally; several are allowed. Options may come before, between or "
+            "Search the registries named with @ words: @<name> for one registry on the client card, @all for every "
+            "registry on it. Each @ word is read literally; several are allowed. Options may come before, between or "
             "after the words. A search with no @ word is refused, "
-            "and the refusal lists the card's registrars: there is no default registrar. The other words, joined, are "
-            "the query. The scope defaults to `all` when no --scope is given. Each registrar is asked in parallel: "
-            "one block per registrar, in the order named (@all in card order), with a status line that shows the "
-            "scope the registrar applied and its good_hits count. Only the first good_hits hits are evidence; the "
-            "rest are marked. Exit 0 when every named registrar answered, 3 when one did not. Reads only the client "
+            "and the refusal lists the card's registries: there is no default registry. The other words, joined, are "
+            "the query. The scope defaults to `all` when no --scope is given. Each registry is asked in parallel: "
+            "one block per registry, in the order named (@all in card order), with a status line that shows the "
+            "scope the registry applied and its good_hits count. Only the first good_hits hits are evidence; the "
+            "rest are marked. Exit 0 when every named registry answered, 3 when one did not. Reads only the client "
             "card (RAGNART_CLIENT_CARD, or ~/.ragnart/client.yaml); needs no ragnart.yaml."
         ),
     )
     search_cmd.add_argument(
-        "words", nargs="*", metavar="@registrar|word",
-        help="@<name> or @all names the registrars; the other words are the query",
+        "words", nargs="*", metavar="@registry|word",
+        help="@<name> or @all names the registries; the other words are the query",
     )
     search_cmd.add_argument(
         "--scope", action="append", metavar="TERM",
         help="a scope term: all, name:<notebook>, source:<id>, tag:<key>=<value>, or <source>:<path>; repeatable. "
              "Default: all, when no --scope is given",
     )
-    search_cmd.add_argument("--top-k", type=int, default=5, metavar="N", help="hits per registrar (default 5)")
+    search_cmd.add_argument("--top-k", type=int, default=5, metavar="N", help="hits per registry (default 5)")
     search_cmd.add_argument(
         "--file-types", action="append", metavar="TYPE", help="restrict to a file type; repeatable",
     )
@@ -1009,43 +1009,43 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_cmd.add_argument(
         "--max-hits-per-source", type=int, default=None, metavar="N",
-        help="cap the hits from any one source (default: the registrar's configured cap)",
+        help="cap the hits from any one source (default: the registry's configured cap)",
     )
     search_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the blocks")
     search_cmd.add_argument(
         "--timeout-connect", type=_positive_seconds, default=search_client.CONNECT_TIMEOUT_S, metavar="SECONDS",
-        help="connect timeout per registrar (default 3)",
+        help="connect timeout per registry (default 3)",
     )
     search_cmd.add_argument(
         "--timeout", type=_positive_seconds, default=search_client.READ_TIMEOUT_S, metavar="SECONDS",
-        help="read timeout per registrar (default 30)",
+        help="read timeout per registry (default 30)",
     )
     search_cmd.set_defaults(handler=cmd_search)
     # main() parses `search` through this parser alone, so its options may sit before, between or after the words.
     parser.intermixed_parsers = {"search": search_cmd}
 
-    registrars_cmd = sub.add_parser(
-        "registrars",
-        help="check each registrar on the client card: reachable, secret accepted, name, models, sources, notebooks",
+    registries_cmd = sub.add_parser(
+        "registries",
+        help="check each registry on the client card: reachable, secret accepted, name, models, sources, notebooks",
         description=(
-            "For each registrar on the client card, GET /v1/info and /v1/projects live: reachable or not, whether its "
+            "For each registry on the client card, GET /v1/info and /v1/projects live: reachable or not, whether its "
             "secret is accepted (401 otherwise), whether the name it reports matches the card's key (a mismatch is a "
-            "warning), its pipeline and models, its sources and its notebooks. Exit 0 when every registrar answered, "
+            "warning), its pipeline and models, its sources and its notebooks. Exit 0 when every registry answered, "
             "3 when one did not. Reads only the client card."
         ),
     )
-    registrars_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the blocks")
-    registrars_cmd.add_argument(
+    registries_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the blocks")
+    registries_cmd.add_argument(
         "--names", action="store_true",
-        help="print only the card's registrar names, one per line, with no request made (offline; --json adds urls)",
+        help="print only the card's registry names, one per line, with no request made (offline; --json adds urls)",
     )
-    registrars_cmd.set_defaults(handler=cmd_registrars)
+    registries_cmd.set_defaults(handler=cmd_registries)
 
-    # Every command except `where`, `search` and `registrars` reads the configuration, so each of them takes --config.
-    # `where` stays config-free: it works with neither --config nor RAGNART_CONFIG set. `search` and `registrars`
+    # Every command except `where`, `search` and `registries` reads the configuration, so each of them takes --config.
+    # `where` stays config-free: it works with neither --config nor RAGNART_CONFIG set. `search` and `registries`
     # read only the client card, so they take no --config either.
     for name, subparser in sub.choices.items():
-        if name in ("where", "search", "registrars"):
+        if name in ("where", "search", "registries"):
             continue
         subparser.add_argument(
             "--config",
@@ -1092,8 +1092,8 @@ def main(argv: list[str] | None = None) -> int:
         # Raised by scanner.include_extensions_from_config for a stale or missing key.
         print(f"ragnart: fatal: config: {exc}", file=sys.stderr)
         return EXIT_FATAL
-    except RegistrarIdentityError as exc:
-        # A database (the queue or the store) belongs to another registrar, or carries no identity yet. Refused, not read.
+    except RegistryIdentityError as exc:
+        # A database (the queue or the store) belongs to another registry, or carries no identity yet. Refused, not read.
         print(f"ragnart: fatal: identity: {exc}", file=sys.stderr)
         return EXIT_FATAL
     except sqlite3.Error as exc:
@@ -1103,11 +1103,11 @@ def main(argv: list[str] | None = None) -> int:
         # A notebook command that could not run, or a folder the notebook logic refused. Nothing was left half-done.
         print(f"ragnart: refused: {exc}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
-    except RegistrarError as exc:
-        print(f"ragnart: refused: the registrar answered: {exc}", file=sys.stderr)
+    except RegistryError as exc:
+        print(f"ragnart: refused: the registry answered: {exc}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
     except httpx.TransportError as exc:
-        print(f"ragnart: refused: the registrar could not be reached: {exc}", file=sys.stderr)
+        print(f"ragnart: refused: the registry could not be reached: {exc}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
     except BrokenPipeError:
         # The reader went away, as with `ragnart ls-files | head`. Point stdout at

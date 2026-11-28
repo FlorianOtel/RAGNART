@@ -2,7 +2,7 @@
 NFS filesystem scanner — discovers files and populates the ingestion queue.
 
 Used by:
-  - utils/rag_sync_nfs.py  (CLI invocation; run by the instance's ingestion wrapper, see example/registrar/)
+  - utils/rag_sync_nfs.py  (CLI invocation; run by the instance's ingestion wrapper, see example/registry/)
   (The orchestrator's POST /v1/rag/ingest/sync was removed 2026-11-04: the RAG
   state DB must only be opened from one host. See main.py's RAG SEARCH ENDPOINT note.)
 
@@ -398,7 +398,7 @@ def scan_nfs_roots(
                               nas source, read from the store by the caller (utils/rag_sync_nfs.py).
                               The registered path is non-empty. None means no project is registered.
                               The owner is the store's owner: a marker found by the direct check
-                              below is published with it, and the registrar overwrites the owner with it.
+                              below is published with it, and the registry overwrites the owner with it.
 
     Project markers:
         A directory holding `.ragnart/project.toml` is a ragnart project. The marker is
@@ -701,7 +701,7 @@ def collect_claude_session_winners(
             continue
         walkable.append((root, owner))
 
-    # The policy is read only when there is something to walk, so a registrar without a claude_code source
+    # The policy is read only when there is something to walk, so a registry without a claude_code source
     # and without claude_chats roots is not refused here. The real roots are every configured root that is a
     # directory, the user filter aside: a link under one owner's root may lead into another owner's root.
     if walkable:

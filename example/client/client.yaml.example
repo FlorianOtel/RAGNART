@@ -1,23 +1,23 @@
 # =============================================================================
 # RAGNART client card: TEMPLATE
 # =============================================================================
-# This is a placeholder. A real card lives on the host that calls the registrars, at
+# This is a placeholder. A real card lives on the host that calls the registries, at
 # ~/.ragnart/client.yaml, and never in this repository. Copy this file there, replace every
 # your-* value with your own, and create each secret file the card names (see README.md).
 #
-# The card holds no secret. It names each registrar, its URL, and the file that holds that
-# registrar's shared secret for this host. The loader is ragnart/client_card.py's
+# The card holds no secret. It names each registry, its URL, and the file that holds that
+# registry's shared secret for this host. The loader is ragnart/client_card.py's
 # load_client_card(); it refuses a card or a secret file that is readable by its group or by others.
 
-registrars:
-  # One entry per registrar this host may query. A registrar that is not on the card is never queried.
-  # The name is the one `@name` token of `ragnart search`; it must match the registrar's own
-  # registrar.name (checked by `ragnart registrars`). Lowercase letters, digits and hyphens; the
+registries:
+  # One entry per registry this host may query. A registry that is not on the card is never queried.
+  # The name is the one `@name` token of `ragnart search`; it must match the registry's own
+  # registry.name (checked by `ragnart registries`). Lowercase letters, digits and hyphens; the
   # names all, any, none, default and local are reserved.
-  your-registrar-one:
-    url: "http://registrar-one.example.invalid:8100"   # the registrar's search API
-    secret_file: "~/.ragnart/secrets/your-registrar-one"  # 0600, one line, the secret only
+  your-registry-one:
+    url: "http://registry-one.example.invalid:8100"   # the registry's search API
+    secret_file: "~/.ragnart/secrets/your-registry-one"  # 0600, one line, the secret only
 
-  your-registrar-two:
-    url: "http://registrar-two.example.invalid:8100"
-    secret_file: "~/.ragnart/secrets/your-registrar-two"
+  your-registry-two:
+    url: "http://registry-two.example.invalid:8100"
+    secret_file: "~/.ragnart/secrets/your-registry-two"

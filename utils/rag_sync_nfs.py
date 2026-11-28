@@ -2,33 +2,33 @@
 """
 NAS ingestion run: scan the NAS-side sources and submit their changes to the ingestion API.
 
-The NAS-side sources (nas, claude-linux-shared-nfs, opencode-k11) run on the registrar's host. Since v0.3 session B2 they
-write nothing to Qdrant. Every change goes to the registrar as an ingestion API request (ragnart/sync_submit.py), through
-one RegistrarClient per source with that source's own secret. This script keeps the NAS side's own state DB (rag_state.db)
+The NAS-side sources (nas, claude-linux-shared-nfs, opencode-k11) run on the registry's host. Since v0.3 session B2 they
+write nothing to Qdrant. Every change goes to the registry as an ingestion API request (ragnart/sync_submit.py), through
+one RegistryClient per source with that source's own secret. This script keeps the NAS side's own state DB (rag_state.db)
 as the record of what it has submitted.
 
 Phases, in this order, for every normal run:
 
-  0. Startup. Take the NAS-ingestion lock (rag.nas_ingest.lock). Read the secret files, then check the registrar: one
+  0. Startup. Take the NAS-ingestion lock (rag.nas_ingest.lock). Read the secret files, then check the registry: one
      authenticated GET per source. A failure here stops the run before anything is written (exit 2).
-  1. Poll (ragnart/sync_poll.py). Record the registrar's outcome for each row that an earlier run submitted.
+  1. Poll (ragnart/sync_poll.py). Record the registry's outcome for each row that an earlier run submitted.
   2. Scan. Every NFS root, the Claude Code transcripts and the OpenCode sessions. New and modified files are queued.
   3. Plan (ragnart/sync_plan_core.py build_sync_plan). Moves, tombstones, purges, projects and attachment.
-  4. Reconcile (ragnart/sync_reconcile.py), once per source, after the scan. It compares the registrar's listing with the
+  4. Reconcile (ragnart/sync_reconcile.py), once per source, after the scan. It compares the registry's listing with the
      local rows. Its resends are set pending here, so the submit below sends them in the same run.
   5. Submit (ragnart/sync_submit.py submit_plan). Projects, moves, purges, attachments, then every pending upsert.
 
-The lock is rag.nas_ingest.lock, not rag.ingest_lock (the index lock of the intake worker and registrar maintenance).
-This script never resets 'processing' rows: each one means the registrar has the request and has not reported yet.
+The lock is rag.nas_ingest.lock, not rag.ingest_lock (the index lock of the intake worker and registry maintenance).
+This script never resets 'processing' rows: each one means the registry has the request and has not reported yet.
 
---dry-run reads the live registrar and writes nothing. It takes no lock. The scan, the poll and the reconcile run on private
-copies of rag_state.db and store.db, and the only registrar requests are GETs (status, listing, info). It prints the
+--dry-run reads the live registry and writes nothing. It takes no lock. The scan, the poll and the reconcile run on private
+copies of rag_state.db and store.db, and the only registry requests are GETs (status, listing, info). It prints the
 plan, and for each source the poll, reconcile and submit counts and the listing time. It sends no POST, DELETE or PATCH.
 
---rebuild-from-registrar repopulates an EMPTY rag_state.db from the registrar's listings (ragnart/sync_reconcile.py
-rebuild_from_registrar), then stops. It sends nothing to the registrar. The next normal run scans against the rebuilt rows.
+--rebuild-from-registry repopulates an EMPTY rag_state.db from the registry's listings (ragnart/sync_reconcile.py
+rebuild_from_registry), then stops. It sends nothing to the registry. The next normal run scans against the rebuilt rows.
 --state-db <path> points the rebuild at another rag_state.db (a scratch copy to diff against the live one). It is
-accepted only together with --rebuild-from-registrar; any other use is a usage error (exit 2). A rebuild opens no store.
+accepted only together with --rebuild-from-registry; any other use is a usage error (exit 2). A rebuild opens no store.
 
 Refusals. The deletion phase is refused, and the run exits 1, when:
   - A source root could not be scanned this run (missing, or empty while the queue still holds rows under it).
@@ -39,9 +39,9 @@ Refusals. The deletion phase is refused, and the run exits 1, when:
   and it does not change the exit code. It is reported in the counts and the log.
 
 Exit codes:
-  0    success. A dry run exits 0 too, unless the registrar could not list a source (then 2).
+  0    success. A dry run exits 0 too, unless the registry could not list a source (then 2).
   1    deletion refused (skipped root or mass-delete guard). The scan's queue changes still stand.
-  2    the registrar could not be reached, or did not accept a source's secret, at startup. Nothing was written. Also a
+  2    the registry could not be reached, or did not accept a source's secret, at startup. Nothing was written. Also a
        dry run whose listing or info failed, and a rebuild whose listing failed (a rebuild reads before it writes).
   3    refused before any unsafe write: an unusable rag.nas_ingest config or secret file, a NAS-side source with a
        fixed owner, a rebuild refused (rag_state.db not empty, or a crawl root not readable), or a plan step that
@@ -53,7 +53,7 @@ Usage (run from project root):
     python utils/rag_sync_nfs.py --dry-run
     python utils/rag_sync_nfs.py --user florian
     python utils/rag_sync_nfs.py --allow-mass-delete
-    python utils/rag_sync_nfs.py --rebuild-from-registrar
+    python utils/rag_sync_nfs.py --rebuild-from-registry
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.config import ConfigError, load_config, store_db_path, state_db_path  # noqa: E402
-from ragnart.endpoint_client import RegistrarClient  # noqa: E402
+from ragnart.endpoint_client import RegistryClient  # noqa: E402
 from ragnart.lock import acquire_or_exit, nas_ingest_lock_path_from_config  # noqa: E402
 from ragnart.catalogue import CONNECTOR_FILESYSTEM, single_source_id, source_id_for_key, source_ids  # noqa: E402
 from ragnart.store import StoreDB  # noqa: E402
@@ -83,9 +83,9 @@ from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE  # noqa: E402
 from ragnart.state import StateDB  # noqa: E402
 from ragnart.sync_plan_core import SyncPlan, build_sync_plan, format_plan  # noqa: E402
 from ragnart.sync_poll import poll_outstanding  # noqa: E402
-from ragnart.sync_reconcile import present_keys, rebuild_from_registrar, reconcile_source  # noqa: E402
+from ragnart.sync_reconcile import present_keys, rebuild_from_registry, reconcile_source  # noqa: E402
 from ragnart.sync_submit import (  # noqa: E402
-    REGISTRAR_ERRORS,
+    REGISTRY_ERRORS,
     check_nas_sources_have_no_fixed_owner,
     submit_plan,
 )
@@ -96,13 +96,13 @@ logger = logging.getLogger(__name__)
 # Exit codes. See the module docstring for their meaning. EXIT_LOCK_HELD (75) is imported from ragnart/lock.py.
 EXIT_OK = 0
 EXIT_DELETION_REFUSED = 1
-EXIT_REGISTRAR_UNAVAILABLE = 2
+EXIT_REGISTRY_UNAVAILABLE = 2
 EXIT_REFUSED = 3
 
 # The reconcile counts a dry run reports, always shown even when zero. They are the four rules (orphan, missing,
 # version, drift) and the inconsistent-items count. The names are the dry-run ("would") keys of sync_reconcile.py,
 # except missing_zero_chunks_skipped: it has no "would" form, because a dry run and a real run count it the same way.
-# It counts completed rows with zero chunks that the registrar cannot list, which are left alone and not resubmitted.
+# It counts completed rows with zero chunks that the registry cannot list, which are left alone and not resubmitted.
 DRY_RUN_RECONCILE_KEYS = (
     "orphan_would_delete",
     "orphan_guard_tripped",
@@ -117,7 +117,7 @@ DRY_RUN_RECONCILE_KEYS = (
 
 
 # ---------------------------------------------------------------------------
-# Configuration and registrar clients
+# Configuration and registry clients
 # ---------------------------------------------------------------------------
 
 def _nas_ingest_block(config: dict) -> dict:
@@ -128,29 +128,29 @@ def _nas_ingest_block(config: dict) -> dict:
     return block
 
 
-def build_clients(config: dict) -> dict[str, RegistrarClient]:
+def build_clients(config: dict) -> dict[str, RegistryClient]:
     """
-    Make one RegistrarClient per NAS-side source, from rag.nas_ingest.
+    Make one RegistryClient per NAS-side source, from rag.nas_ingest.
 
     Each client reads its source's secret file once, here. The secret is never logged or printed. A missing or empty
     secret file raises, and its message names the file, never its content.
 
     Raises:
-        ValueError: registrar_url is missing or empty, or a source has no secret path.
+        ValueError: registry_url is missing or empty, or a source has no secret path.
         OSError:    a secret file cannot be read.
     """
     block = _nas_ingest_block(config)
-    registrar_url = block.get("registrar_url")
-    if not isinstance(registrar_url, str) or not registrar_url:
-        raise ValueError("ragnart.yaml rag.nas_ingest.registrar_url must be a non-empty URL string.")
+    registry_url = block.get("registry_url")
+    if not isinstance(registry_url, str) or not registry_url:
+        raise ValueError("ragnart.yaml rag.nas_ingest.registry_url must be a non-empty URL string.")
     secrets = block.get("secrets") or {}
-    clients: dict[str, RegistrarClient] = {}
+    clients: dict[str, RegistryClient] = {}
     # One client per source of the catalogue: every source of config["sources"] is submitted for.
     for source_id in source_ids(config["sources"]):
         secret_path = secrets.get(source_id)
         if not secret_path:
             raise ValueError(f"ragnart.yaml rag.nas_ingest.secrets has no path for source '{source_id}'.")
-        clients[source_id] = RegistrarClient(registrar_url, secret_path, source_id=source_id, agent="ragnart-nas-ingest")
+        clients[source_id] = RegistryClient(registry_url, secret_path, source_id=source_id, agent="ragnart-nas-ingest")
     return clients
 
 
@@ -163,11 +163,11 @@ def resubmit_batch_size(config: dict) -> int:
     return value
 
 
-def registrar_startup_failures(clients: dict[str, RegistrarClient]) -> dict[str, str]:
+def registry_startup_failures(clients: dict[str, RegistryClient]) -> dict[str, str]:
     """
-    Ask each source's registrar once, before anything is written. Returns {source_id: reason} for each source that failed.
+    Ask each source's registry once, before anything is written. Returns {source_id: reason} for each source that failed.
 
-    GET /v1/info is authenticated (every route is), so a passing answer shows two things: the registrar is reachable,
+    GET /v1/info is authenticated (every route is), so a passing answer shows two things: the registry is reachable,
     and the source's secret is accepted. An empty dict means every source passed. The reason is the error text,
     which never contains a secret (ragnart/endpoint_client.py).
     """
@@ -176,7 +176,7 @@ def registrar_startup_failures(clients: dict[str, RegistrarClient]) -> dict[str,
     for source_id, client in clients.items():
         try:
             client.info()
-        except REGISTRAR_ERRORS as exc:
+        except REGISTRY_ERRORS as exc:
             failures[source_id] = str(exc)
     return failures
 
@@ -244,13 +244,13 @@ def _would_submit(plan: SyncPlan, state_db: StateDB, catalogue: dict) -> dict[st
 
 def _reconcile_all(
     state_db: StateDB,
-    clients: dict[str, RegistrarClient],
+    clients: dict[str, RegistryClient],
     config: dict,
     scan_result: dict,
     dry_run: bool,
 ) -> tuple[dict[str, Counter], dict[str, tuple[float, int]]]:
     """
-    Phase 4. Reconcile each source against its registrar listing. Returns (counts per source, listing per source).
+    Phase 4. Reconcile each source against its registry listing. Returns (counts per source, listing per source).
 
     The listing is fetched here, not inside reconcile_source, so that its time can be reported. A source whose
     listing or info cannot be read is decided by nothing this run: no deletes and no resends for it. Its counts are
@@ -269,20 +269,20 @@ def _reconcile_all(
         started = time.monotonic()
         try:
             listing = client.items()
-        except REGISTRAR_ERRORS as exc:
+        except REGISTRY_ERRORS as exc:
             counts_by_source[source_id] = Counter({"listing_failed": 1})
-            logger.error("%s: the registrar listing could not be read; reconcile skipped this run: %s", source_id, exc)
+            logger.error("%s: the registry listing could not be read; reconcile skipped this run: %s", source_id, exc)
             continue
         listing_by_source[source_id] = (time.monotonic() - started, len(listing))
 
         try:
             counts_by_source[source_id] = reconcile_source(
                 state_db, client, source_id, present, max_fraction,
-                catalogue=config["sources"], resubmit_batch_size=batch, dry_run=dry_run, registrar_items=listing,
+                catalogue=config["sources"], resubmit_batch_size=batch, dry_run=dry_run, registry_items=listing,
             )
-        except REGISTRAR_ERRORS as exc:
+        except REGISTRY_ERRORS as exc:
             counts_by_source[source_id] = Counter({"info_failed": 1})
-            logger.error("%s: the registrar did not answer the reconcile info call; reconcile skipped: %s", source_id, exc)
+            logger.error("%s: the registry did not answer the reconcile info call; reconcile skipped: %s", source_id, exc)
     return counts_by_source, listing_by_source
 
 
@@ -297,7 +297,7 @@ def _dry_run_report(
     """The text a dry run prints after the plan: poll, reconcile and submit counts for each source, and the listing times."""
     lines = [
         "",
-        "Dry run: nothing was written and no request was sent. The registrar was only read (GET).",
+        "Dry run: nothing was written and no request was sent. The registry was only read (GET).",
         "Poll (status reads, on a copy of rag_state.db): " + _counter_text(poll_counts),
         "Per source (reconcile counts are what would happen; nothing was sent):",
     ]
@@ -318,7 +318,7 @@ def sync(
     config: dict,
     state_db: StateDB,
     store_db: StoreDB,
-    clients: dict[str, RegistrarClient],
+    clients: dict[str, RegistryClient],
     args: argparse.Namespace,
 ) -> int:
     """
@@ -329,12 +329,12 @@ def sync(
         state_db:    Open StateDB. The caller owns it and closes it. Poll, scan, reconcile and submit write to it.
         store_db: Open StoreDB (the store copy the plan reads). The caller owns it and closes it.
                      Submit reads it; nothing writes to it here.
-        clients:     One RegistrarClient per source of config["sources"] (the catalogue).
+        clients:     One RegistryClient per source of config["sources"] (the catalogue).
         args:        Parsed arguments. Reads args.user (str or None), args.allow_mass_delete (bool) and
                      args.dry_run (bool). With dry_run, state_db and store_db must be private copies.
 
     Returns:
-        EXIT_OK, EXIT_DELETION_REFUSED, or (dry run only) EXIT_REGISTRAR_UNAVAILABLE when a source's listing or info failed.
+        EXIT_OK, EXIT_DELETION_REFUSED, or (dry run only) EXIT_REGISTRY_UNAVAILABLE when a source's listing or info failed.
 
     Raises:
         RuntimeError: a NAS-side source has a fixed owner (before any write), or a move target has no pending row.
@@ -379,13 +379,13 @@ def sync(
     if args.dry_run:
         print(format_plan(plan))
         print(_dry_run_report(plan, state_db, poll_counts, reconcile_counts, listing, config["sources"]))
-        registrar_unread = any("listing_failed" in c or "info_failed" in c for c in reconcile_counts.values())
-        return EXIT_REGISTRAR_UNAVAILABLE if registrar_unread else EXIT_OK
+        registry_unread = any("listing_failed" in c or "info_failed" in c for c in reconcile_counts.values())
+        return EXIT_REGISTRY_UNAVAILABLE if registry_unread else EXIT_OK
 
     # The plan is logged before it is submitted, so the sync log shows what was intended.
     logger.info("%s", format_plan(plan))
 
-    # Phase 5. Submit. Every change goes to the registrar as a request. Local state changes only after the registrar accepts.
+    # Phase 5. Submit. Every change goes to the registry as a request. Local state changes only after the registry accepts.
     submit_counts = submit_plan(plan, state_db, store_db, clients, config, now_iso)
 
     skipped_roots = result_nfs["skipped_roots"] + result_chats.get("skipped_roots", [])
@@ -432,19 +432,19 @@ def sync(
     return EXIT_DELETION_REFUSED if refused else EXIT_OK
 
 
-def run_rebuild(config: dict, state_db: StateDB, clients: dict[str, RegistrarClient], args: argparse.Namespace) -> int:
+def run_rebuild(config: dict, state_db: StateDB, clients: dict[str, RegistryClient], args: argparse.Namespace) -> int:
     """
-    --rebuild-from-registrar: repopulate an empty rag_state.db from the registrar's listings, then stop. Sends nothing to the registrar.
+    --rebuild-from-registry: repopulate an empty rag_state.db from the registry's listings, then stop. Sends nothing to the registry.
 
-    rebuild_from_registrar() refuses (RuntimeError, exit 3) when the state holds rows or a crawl root is unreadable. It
-    reads every listing before it writes, so a registrar failure here (exit 2) leaves the state empty.
+    rebuild_from_registry() refuses (RuntimeError, exit 3) when the state holds rows or a crawl root is unreadable. It
+    reads every listing before it writes, so a registry failure here (exit 2) leaves the state empty.
     """
     try:
-        counts = rebuild_from_registrar(state_db, clients, config, user_filter=args.user)
-    except REGISTRAR_ERRORS as exc:
-        logger.error("rebuild stopped, the registrar listing could not be read; nothing was written: %s", exc)
-        return EXIT_REGISTRAR_UNAVAILABLE
-    print("Rebuild from registrar: " + _counter_text(counts))
+        counts = rebuild_from_registry(state_db, clients, config, user_filter=args.user)
+    except REGISTRY_ERRORS as exc:
+        logger.error("rebuild stopped, the registry listing could not be read; nothing was written: %s", exc)
+        return EXIT_REGISTRY_UNAVAILABLE
+    print("Rebuild from registry: " + _counter_text(counts))
     return EXIT_OK
 
 
@@ -470,11 +470,11 @@ def run_dry_run(
     config: dict,
     db_path: str,
     store_path: str,
-    clients: dict[str, RegistrarClient],
+    clients: dict[str, RegistryClient],
     args: argparse.Namespace,
 ) -> int:
     """
-    Run the sync as a dry run: on private copies of both databases, with the registrar read but never written.
+    Run the sync as a dry run: on private copies of both databases, with the registry read but never written.
 
     The live rag_state.db and store.db are only read (copied with the backup API). The copies live in a
     scratch directory, which is removed afterwards. The store copy is taken from the live store when that
@@ -502,35 +502,35 @@ def run_dry_run(
         shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
-def _run_against_registrar(config: dict, db_path: str, store_path: str, clients: dict[str, RegistrarClient], args: argparse.Namespace) -> int:
+def _run_against_registry(config: dict, db_path: str, store_path: str, clients: dict[str, RegistryClient], args: argparse.Namespace) -> int:
     """
     Startup check, then the requested mode. Nothing is written before the startup check passes.
 
-    The check runs before the databases are opened (a live run) or copied (a dry run), so a registrar that is down or
+    The check runs before the databases are opened (a live run) or copied (a dry run), so a registry that is down or
     refuses a secret leaves the state exactly as it was.
     """
-    failures = registrar_startup_failures(clients)
+    failures = registry_startup_failures(clients)
     if failures:
         for source_id, reason in failures.items():
             logger.error("%s: the ingestion API did not pass the startup check: %s", source_id, reason)
         logger.error("nothing was written.")
-        return EXIT_REGISTRAR_UNAVAILABLE
+        return EXIT_REGISTRY_UNAVAILABLE
 
     if args.dry_run:
         return run_dry_run(config, db_path, store_path, clients, args)
 
     state_db = StateDB(db_path)
     try:
-        # Refuse a queue database that belongs to another registrar, before anything is written.
-        state_db.check_or_set_identity(config["registrar"]["name"])
-        # A rebuild needs no store: it reads the registrar listings and writes rag_state.db only. It does not open
+        # Refuse a queue database that belongs to another registry, before anything is written.
+        state_db.check_or_set_identity(config["registry"]["name"])
+        # A rebuild needs no store: it reads the registry listings and writes rag_state.db only. It does not open
         # the live store.db, so a rebuild into a scratch --state-db never touches the live store.
-        if args.rebuild_from_registrar:
+        if args.rebuild_from_registry:
             return run_rebuild(config, state_db, clients, args)
         store_db = StoreDB(store_path)
         try:
-            # Refuse a store that belongs to another registrar, the same as the queue database.
-            store_db.check_or_set_identity(config["registrar"]["name"])
+            # Refuse a store that belongs to another registry, the same as the queue database.
+            store_db.check_or_set_identity(config["registry"]["name"])
             return sync(config, state_db, store_db, clients, args)
         finally:
             store_db.close()
@@ -550,27 +550,27 @@ def main() -> None:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print the plan and the poll, reconcile and submit counts. Reads the registrar, writes nothing, sends no write request.",
+        help="Print the plan and the poll, reconcile and submit counts. Reads the registry, writes nothing, sends no write request.",
     )
     parser.add_argument(
-        "--rebuild-from-registrar",
+        "--rebuild-from-registry",
         action="store_true",
-        help="Repopulate an empty rag_state.db from the registrar's listings, then stop. Refused when the state is not empty.",
+        help="Repopulate an empty rag_state.db from the registry's listings, then stop. Refused when the state is not empty.",
     )
     parser.add_argument(
         "--state-db",
         metavar="PATH",
-        help="Use this rag_state.db instead of the live one. Only with --rebuild-from-registrar, so a rebuild can be "
-             "checked against a scratch file. Usage error without --rebuild-from-registrar.",
+        help="Use this rag_state.db instead of the live one. Only with --rebuild-from-registry, so a rebuild can be "
+             "checked against a scratch file. Usage error without --rebuild-from-registry.",
     )
     parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
     args = parser.parse_args()
-    if args.dry_run and args.rebuild_from_registrar:
-        parser.error("--rebuild-from-registrar writes rag_state.db, so it has no dry run. Run it without --dry-run.")
-    if args.state_db is not None and not args.rebuild_from_registrar:
+    if args.dry_run and args.rebuild_from_registry:
+        parser.error("--rebuild-from-registry writes rag_state.db, so it has no dry run. Run it without --dry-run.")
+    if args.state_db is not None and not args.rebuild_from_registry:
         # Only a rebuild may point at another file. A normal run or dry run on a stray path would sync against a
         # state that is not the live one, so the flag is refused instead of being quietly honoured.
-        parser.error("--state-db is accepted only together with --rebuild-from-registrar.")
+        parser.error("--state-db is accepted only together with --rebuild-from-registry.")
 
     try:
         config = load_config(args.config)
@@ -596,7 +596,7 @@ def main() -> None:
         sys.exit(EXIT_REFUSED)
 
     try:
-        exit_code = _run_against_registrar(config, db_path, store_path, clients, args)
+        exit_code = _run_against_registry(config, db_path, store_path, clients, args)
     except (RuntimeError, ValueError) as exc:
         logger.error("refused, nothing further done: %s", exc)
         exit_code = EXIT_REFUSED

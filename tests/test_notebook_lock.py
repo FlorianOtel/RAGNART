@@ -2,7 +2,7 @@
 Tests for ragnart/notebook.py acquire_commit_lock (C.4): the notebook's commit lock, fail-fast with exit 75.
 
 The lock file lives under pytest's tmp_path. Contention is tested with a forked child that holds the lock, because
-POSIX record locks belong to a process: a second acquire in the same process would succeed. No registrar is contacted.
+POSIX record locks belong to a process: a second acquire in the same process would succeed. No registry is contacted.
 """
 
 from __future__ import annotations

@@ -1,10 +1,10 @@
 """
 Tests for the deletion guards in utils/rag_sync_nfs.py (sync()) and StateDB.find_deleted().
 
-Everything runs on a temporary SQLite file and a MagicMock RegistrarClient (one mock stands for all three
-NAS-side sources). The production queue at db_base_path is never opened, and no registrar is contacted.
+Everything runs on a temporary SQLite file and a MagicMock RegistryClient (one mock stands for all three
+NAS-side sources). The production queue at db_base_path is never opened, and no registry is contacted.
 
-The deletes, moves and attachments are requests to the ingestion API, asserted on the registrar mock.
+The deletes, moves and attachments are requests to the ingestion API, asserted on the registry mock.
 The config has no opencode or claude_chats section, so those scans return at once
 without network access.
 """
@@ -23,7 +23,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from conftest import copy_test_catalogue
-from ragnart.endpoint_client import RegistrarClient
+from ragnart.endpoint_client import RegistryClient
 from ragnart.store import StoreDB
 from ragnart.scanner import scan_nfs_roots
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
@@ -40,7 +40,7 @@ def sync_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     # Reconcile has its own tests (tests/test_sync_reconcile.py). These tests are about the deletion guards of the
-    # scan and plan, so reconcile is stood down here. A registrar listing that matched every local row would be needed
+    # scan and plan, so reconcile is stood down here. A registry listing that matched every local row would be needed
     # otherwise, and it would only add resends that these tests do not look at.
     module.reconcile_source = _no_reconcile
     return module
@@ -56,18 +56,18 @@ WRITE_METHODS = (
 )
 
 
-def _write_calls(registrar: MagicMock) -> list[str]:
-    """The names of every write method the fake registrar was called with. A dry run must leave this list empty."""
-    return [name for name, _args, _kwargs in registrar.mock_calls if name in WRITE_METHODS]
+def _write_calls(registry: MagicMock) -> list[str]:
+    """The names of every write method the fake registry was called with. A dry run must leave this list empty."""
+    return [name for name, _args, _kwargs in registry.mock_calls if name in WRITE_METHODS]
 
 
 @pytest.fixture
-def registrar() -> MagicMock:
+def registry() -> MagicMock:
     """
-    A RegistrarClient stand-in for all three NAS-side sources. Writes are accepted with a request id, as the API answers.
+    A RegistryClient stand-in for all three NAS-side sources. Writes are accepted with a request id, as the API answers.
     Reads answer an empty listing and a 'received' status. Use reset_mock() to clear the calls, not a new mock.
     """
-    client = MagicMock(spec=RegistrarClient)
+    client = MagicMock(spec=RegistryClient)
     client.upsert_bytes.return_value = {"request_id": "req-test", "status": "received"}
     client.upsert_text.return_value = {"request_id": "req-test", "status": "received"}
     client.status.return_value = {"status": "received"}
@@ -96,7 +96,7 @@ def _config(root, max_delete_fraction: float = 0.10) -> dict:
     return {
         "sources": copy_test_catalogue(),
         "rag": {
-            "nas_ingest": {"registrar_url": "http://registrar.invalid:8101", "secrets": {}, "resubmit_batch_size": 200},
+            "nas_ingest": {"registry_url": "http://registry.invalid:8101", "secrets": {}, "resubmit_batch_size": 200},
             "scanner": {"include_extensions": [".md"]},
             "sync": {"max_delete_fraction": max_delete_fraction},
         },
@@ -151,16 +151,16 @@ def _age_tombstones(state_db: StateDB, hours: int) -> None:
     state_db._conn.commit()
 
 
-def _clients(registrar: MagicMock) -> dict:
-    """One client per NAS-side source. All three are the same fake registrar, so every call lands in one log."""
-    return {SOURCE_ID_NAS: registrar, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: registrar, SOURCE_ID_OPENCODE_K11: registrar}
+def _clients(registry: MagicMock) -> dict:
+    """One client per NAS-side source. All three are the same fake registry, so every call lands in one log."""
+    return {SOURCE_ID_NAS: registry, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: registry, SOURCE_ID_OPENCODE_K11: registry}
 
 
-def _first_sync_completed(sync_module, state_db, store_db, config, registrar) -> None:
+def _first_sync_completed(sync_module, state_db, store_db, config, registry) -> None:
     """Run a clean sync over the tree, then mark everything it queued as completed. The call log is then cleared."""
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
     _complete_all(state_db)
-    registrar.reset_mock()
+    registry.reset_mock()
 
 
 # ----------------------------------------------------------------------------
@@ -168,11 +168,11 @@ def _first_sync_completed(sync_module, state_db, store_db, config, registrar) ->
 # ----------------------------------------------------------------------------
 
 
-def test_root_renamed_away_is_skipped_and_nothing_is_deleted(sync_module, state_db, store_db, registrar, tmp_path, caplog) -> None:
+def test_root_renamed_away_is_skipped_and_nothing_is_deleted(sync_module, state_db, store_db, registry, tmp_path, caplog) -> None:
     root = tmp_path / "nas"
     _make_files(root, 3)
     config = _config(root)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
     before = _rows(state_db)
     assert len(before) == 3
 
@@ -180,42 +180,42 @@ def test_root_renamed_away_is_skipped_and_nothing_is_deleted(sync_module, state_
     os.rename(root, tmp_path / "nas-moved")
 
     with caplog.at_level(logging.ERROR, logger="rag_sync_nfs"):
-        exit_code = sync_module.sync(config, state_db, store_db, _clients(registrar), _args())
+        exit_code = sync_module.sync(config, state_db, store_db, _clients(registry), _args())
 
     assert exit_code == sync_module.EXIT_DELETION_REFUSED
     assert _rows(state_db) == before
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
     assert "Deletion phase SKIPPED" in caplog.text
     assert str(root) in caplog.text
 
 
-def test_empty_root_with_rows_beneath_it_is_skipped(sync_module, state_db, store_db, registrar, tmp_path) -> None:
+def test_empty_root_with_rows_beneath_it_is_skipped(sync_module, state_db, store_db, registry, tmp_path) -> None:
     """A directory that yields zero files, while the queue has rows under it, counts as unmounted."""
     root = tmp_path / "nas"
     paths = _make_files(root, 2)
     config = _config(root)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
     before = _rows(state_db)
 
     for path in paths:
         os.remove(path)
 
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == sync_module.EXIT_DELETION_REFUSED
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == sync_module.EXIT_DELETION_REFUSED
     assert _rows(state_db) == before
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
 
 
-def test_claude_root_unreachable_skips_whole_deletion_phase(sync_module, state_db, store_db, registrar, tmp_path) -> None:
+def test_claude_root_unreachable_skips_whole_deletion_phase(sync_module, state_db, store_db, registry, tmp_path) -> None:
     """
     An unreachable claude_chats root must stop the deletion phase, even when the NFS
     roots are fine. Otherwise the re-keyed claude-session:// row (not a path, so no
-    NFS prefix guard applies) would look deleted and its points on the registrar would be deleted.
+    NFS prefix guard applies) would look deleted and its points on the registry would be deleted.
     """
     root = tmp_path / "nas"
     _make_files(root, 2)
     # max_delete_fraction=1.0 so only the skipped-root guard can stop the deletion.
     config = _config(root, max_delete_fraction=1.0)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
 
     # A completed Claude Code session row whose transcript lives under a missing root.
     session_key = "claude-session://47cfe354-39f7-45a0-993e-1df37c4fb88e"
@@ -224,10 +224,10 @@ def test_claude_root_unreachable_skips_whole_deletion_phase(sync_module, state_d
     config["claude_chats"] = {"roots": [{"path": str(tmp_path / "no-such-claude-root"), "owner": OWNER}]}
     before = _rows(state_db)
 
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == sync_module.EXIT_DELETION_REFUSED
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == sync_module.EXIT_DELETION_REFUSED
     assert _rows(state_db) == before
     assert session_key in _rows(state_db)
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
 
 
 def test_scan_reports_missing_root_in_skipped_roots(state_db, tmp_path) -> None:
@@ -253,11 +253,11 @@ def test_empty_root_with_no_rows_is_not_skipped(state_db, tmp_path) -> None:
 # ----------------------------------------------------------------------------
 
 
-def test_mass_delete_guard_blocks_deletion_until_allowed(sync_module, state_db, store_db, registrar, tmp_path, caplog) -> None:
+def test_mass_delete_guard_blocks_deletion_until_allowed(sync_module, state_db, store_db, registry, tmp_path, caplog) -> None:
     root = tmp_path / "nas"
     paths = _make_files(root, 10)
     config = _config(root, max_delete_fraction=0.10)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
 
     # 2 of 10 completed files vanish: 20%, above the 10% limit.
     os.remove(paths[0])
@@ -265,92 +265,92 @@ def test_mass_delete_guard_blocks_deletion_until_allowed(sync_module, state_db, 
     before = _rows(state_db)
 
     with caplog.at_level(logging.ERROR, logger="rag_sync_nfs"):
-        assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args(allow_mass_delete=False)) == sync_module.EXIT_DELETION_REFUSED
+        assert sync_module.sync(config, state_db, store_db, _clients(registry), _args(allow_mass_delete=False)) == sync_module.EXIT_DELETION_REFUSED
 
     # Refused: no tombstones, no deletes.
     assert _rows(state_db) == before
     assert _missing(state_db) == set()
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
     assert "Deletion phase SKIPPED" in caplog.text
 
     # The operator re-runs with the flag: the two vanished files are tombstoned, not deleted.
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args(allow_mass_delete=True)) == 0
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args(allow_mass_delete=True)) == 0
     assert set(_rows(state_db)) == set(paths)
     assert _missing(state_db) == set(paths[:2])
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
 
 
-def test_deletion_at_exactly_the_limit_is_allowed(sync_module, state_db, store_db, registrar, tmp_path) -> None:
+def test_deletion_at_exactly_the_limit_is_allowed(sync_module, state_db, store_db, registry, tmp_path) -> None:
     """The guard is strictly greater-than: 1 of 10 at a 10% limit is tombstoned."""
     root = tmp_path / "nas"
     paths = _make_files(root, 10)
     config = _config(root, max_delete_fraction=0.10)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
 
     os.remove(paths[0])
 
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
     assert _missing(state_db) == {str(paths[0])}
     assert str(paths[0]) in _rows(state_db)
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
 
 
-def test_vanished_file_is_purged_only_after_the_grace_period(sync_module, state_db, store_db, registrar, tmp_path) -> None:
+def test_vanished_file_is_purged_only_after_the_grace_period(sync_module, state_db, store_db, registry, tmp_path) -> None:
     """Tombstone on the first sync (points kept). Purge with a wait=True delete once 24 h have passed."""
     root = tmp_path / "nas"
     paths = _make_files(root, 4)
     config = _config(root, max_delete_fraction=1.0)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
 
     os.remove(paths[0])
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
     assert _missing(state_db) == {str(paths[0])}
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
 
     # Still inside the grace period on an immediate re-sync: nothing is purged.
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
-    registrar.delete.assert_not_called()
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
+    registry.delete.assert_not_called()
     assert str(paths[0]) in _rows(state_db)
 
     # 25 h later, the next sync purges the points and then the row.
     _age_tombstones(state_db, hours=25)
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
 
-    assert registrar.delete.call_count == 1
-    assert registrar.delete.call_args.args == (str(paths[0]),)
+    assert registry.delete.call_count == 1
+    assert registry.delete.call_args.args == (str(paths[0]),)
     assert str(paths[0]) not in _rows(state_db)
 
 
-def test_moved_file_keeps_its_points_and_is_rekeyed_on_disk(sync_module, state_db, store_db, registrar, tmp_path) -> None:
+def test_moved_file_keeps_its_points_and_is_rekeyed_on_disk(sync_module, state_db, store_db, registry, tmp_path) -> None:
     """A real rename on disk: the old key's points are re-keyed, nothing is deleted, nothing re-queued."""
     root = tmp_path / "nas"
     paths = _make_files(root, 3)
     config = _config(root, max_delete_fraction=1.0)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
 
     old = paths[0]
     new = str(root / "moved.md")
     os.rename(old, new)
 
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
 
     rows = _rows(state_db)
     assert old not in rows
     assert rows[new] == "completed"
-    registrar.delete.assert_not_called()
+    registry.delete.assert_not_called()
     # The move is one change_key request: old key to new key. Its points are kept and nothing is re-embedded.
-    registrar.change_key.assert_called_once_with(old, new)
+    registry.change_key.assert_called_once_with(old, new)
 
 
-def test_deletion_log_states_reason(sync_module, state_db, store_db, registrar, tmp_path, caplog) -> None:
+def test_deletion_log_states_reason(sync_module, state_db, store_db, registry, tmp_path, caplog) -> None:
     root = tmp_path / "nas"
     paths = _make_files(root, 2)
     config = _config(root, max_delete_fraction=1.0)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
 
     os.remove(paths[0])
     with caplog.at_level(logging.INFO, logger="rag_sync_nfs"):
-        assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
+        assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
 
     assert "file missing on disk" in caplog.text
 
@@ -360,11 +360,11 @@ def test_deletion_log_states_reason(sync_module, state_db, store_db, registrar, 
 # ----------------------------------------------------------------------------
 
 
-def test_user_sync_leaves_other_owners_rows_alone(sync_module, state_db, store_db, registrar, tmp_path) -> None:
+def test_user_sync_leaves_other_owners_rows_alone(sync_module, state_db, store_db, registry, tmp_path) -> None:
     root = tmp_path / "nas"
     paths = _make_files(root, 2)
     config = _config(root, max_delete_fraction=0.9)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
 
     # A shared row owned by another user. Its file is not part of this user's scan.
     shared_path = str(tmp_path / "shared" / "laf.md")
@@ -372,7 +372,7 @@ def test_user_sync_leaves_other_owners_rows_alone(sync_module, state_db, store_d
     state_db.mark_completed(shared_path)
 
     os.remove(paths[0])
-    assert sync_module.sync(config, state_db, store_db, _clients(registrar), _args()) == 0
+    assert sync_module.sync(config, state_db, store_db, _clients(registry), _args()) == 0
 
     # This user's vanished file is tombstoned. The other owner's row is neither tombstoned nor purged.
     rows = _rows(state_db)
@@ -418,11 +418,11 @@ def test_count_with_prefix_counts_rows_under_the_prefix_only(state_db) -> None:
 # ----------------------------------------------------------------------------
 
 
-def test_dry_run_prints_the_plan_and_writes_nothing(sync_module, state_db, store_db, registrar, tmp_path, monkeypatch, capsys) -> None:
+def test_dry_run_prints_the_plan_and_writes_nothing(sync_module, state_db, store_db, registry, tmp_path, monkeypatch, capsys) -> None:
     root = tmp_path / "nas"
     paths = _make_files(root, 3)
     config = _config(root, max_delete_fraction=1.0)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
     live_db = str(tmp_path / "state" / "rag_state.db")
 
     # The sync would now tombstone one file and queue a new one. The dry run must show
@@ -438,7 +438,7 @@ def test_dry_run_prints_the_plan_and_writes_nothing(sync_module, state_db, store
 
     # No live store exists yet, so the dry run must not create one.
     live_store = str(tmp_path / "state" / "store.db")
-    exit_code = sync_module.run_dry_run(config, live_db, live_store, _clients(registrar), _args(dry_run=True))
+    exit_code = sync_module.run_dry_run(config, live_db, live_store, _clients(registry), _args(dry_run=True))
 
     assert exit_code == 0
     output = capsys.readouterr().out
@@ -447,12 +447,12 @@ def test_dry_run_prints_the_plan_and_writes_nothing(sync_module, state_db, store
     assert str(new_file) not in _rows(state_db)
     assert _rows(state_db) == before
     assert _missing(state_db) == before_missing
-    assert _write_calls(registrar) == []
+    assert _write_calls(registry) == []
     assert not os.path.exists(live_store)
 
 
 def test_dry_run_plans_on_the_live_store_copy_and_leaves_it_unchanged(
-    sync_module, state_db, store_db, registrar, tmp_path, monkeypatch, capsys,
+    sync_module, state_db, store_db, registry, tmp_path, monkeypatch, capsys,
 ) -> None:
     """
     With a live store present, the dry run plans from a copy of it and writes nothing back.
@@ -463,16 +463,16 @@ def test_dry_run_plans_on_the_live_store_copy_and_leaves_it_unchanged(
     root = tmp_path / "nas"
     _make_files(root, 3)
     config = _config(root, max_delete_fraction=1.0)
-    _first_sync_completed(sync_module, state_db, store_db, config, registrar)
+    _first_sync_completed(sync_module, state_db, store_db, config, registry)
     store_db.upsert_project("pid-gone", str(tmp_path / "gone"), "Gone", OWNER, SOURCE_ID_NAS)
     live_store = str(tmp_path / "store" / "store.db")
 
     monkeypatch.setattr(sync_module, "acquire_or_exit", lambda *a, **k: pytest.fail("dry run took the lock"))
 
     exit_code = sync_module.run_dry_run(
-        config, str(tmp_path / "state" / "rag_state.db"), live_store, _clients(registrar), _args(dry_run=True),
+        config, str(tmp_path / "state" / "rag_state.db"), live_store, _clients(registry), _args(dry_run=True),
     )
-    assert _write_calls(registrar) == []
+    assert _write_calls(registry) == []
 
     assert exit_code == 0
     assert "project removals: 1" in capsys.readouterr().out

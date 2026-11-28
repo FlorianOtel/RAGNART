@@ -25,7 +25,7 @@ from ragnart.auth import (
 from ragnart.config import ConfigError
 from ragnart.store import StoreDB
 
-REGISTRAR = "testregistrar"
+REGISTRY = "testregistry"
 CLIENT_ID = "aws-mba"
 CLIENT_SECRET = "a-client-secret-placeholder"
 
@@ -65,7 +65,7 @@ def test_bearer_token_reads_the_token(header, token):
 # ---------------------------------------------------------------------------
 
 def test_shared_secret_mode_builds_an_authenticator():
-    authenticator = build_authenticator({"registrar": {"name": REGISTRAR}, "auth": {"mode": AUTH_MODE_SHARED_SECRET}})
+    authenticator = build_authenticator({"registry": {"name": REGISTRY}, "auth": {"mode": AUTH_MODE_SHARED_SECRET}})
     assert authenticator is not None
 
 
@@ -79,7 +79,7 @@ def test_shared_secret_mode_builds_an_authenticator():
     "shared-secret",
 ])
 def test_any_other_auth_mode_refuses_the_start(auth_block):
-    config = {"registrar": {"name": REGISTRAR}}
+    config = {"registry": {"name": REGISTRY}}
     if auth_block is not None:
         config["auth"] = auth_block
     with pytest.raises(AuthError, match="auth.mode"):
@@ -96,13 +96,13 @@ def test_auth_error_is_a_config_error():
 # ---------------------------------------------------------------------------
 
 def _authenticator():
-    return build_authenticator({"registrar": {"name": REGISTRAR}, "auth": {"mode": AUTH_MODE_SHARED_SECRET}})
+    return build_authenticator({"registry": {"name": REGISTRY}, "auth": {"mode": AUTH_MODE_SHARED_SECRET}})
 
 
 def test_a_valid_secret_authenticates_its_client(store_db):
     caller = _authenticator().authenticate(CLIENT_SECRET, store_db)
 
-    assert caller == Caller(registrar=REGISTRAR, client_id=CLIENT_ID, principal=None, groups=[])
+    assert caller == Caller(registry=REGISTRY, client_id=CLIENT_ID, principal=None, groups=[])
 
 
 def test_the_principal_and_groups_are_empty_under_shared_secret(store_db):
@@ -131,7 +131,7 @@ def test_no_client_registered_refuses_every_secret(tmp_path):
 
 
 def test_authorize_is_a_no_op_seam():
-    caller = Caller(registrar=REGISTRAR, client_id=CLIENT_ID)
+    caller = Caller(registry=REGISTRY, client_id=CLIENT_ID)
     assert authorize(caller) is None
 
 
@@ -144,7 +144,7 @@ def test_migration_seven_creates_the_clients_table(tmp_path):
     StoreDB(path).close()
     raw = sqlite3.connect(path)
     try:
-        assert raw.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == 8
         columns = {row[1] for row in raw.execute("PRAGMA table_info(clients)").fetchall()}
     finally:
         raw.close()

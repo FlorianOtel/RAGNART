@@ -118,7 +118,7 @@ def main() -> None:
     config = load_config(args.config)
 
     rag_cfg = config["rag"]
-    alias = alias_name(config["registrar"]["name"])
+    alias = alias_name(config["registry"]["name"])
 
     rerank = False if args.no_rerank else None
 

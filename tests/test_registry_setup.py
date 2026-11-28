@@ -1,5 +1,5 @@
 """
-Tests for utils/rag_registrar_setup.py, the one-time tool that creates a registrar's Qdrant alias.
+Tests for utils/rag_registry_setup.py, the one-time tool that creates a registry's Qdrant alias.
 
 The tool is loaded from utils/ by file path (utils/ is not a package), as tests/test_collection_exists.py
 does for rag_reset.py. Qdrant is replaced by a small in-memory fake that records what the tool asks
@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture
 def setup_tool():
     spec = importlib.util.spec_from_file_location(
-        "rag_registrar_setup", REPO_ROOT / "utils" / "rag_registrar_setup.py"
+        "rag_registry_setup", REPO_ROOT / "utils" / "rag_registry_setup.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -150,7 +150,7 @@ def test_refuses_when_the_physical_name_is_an_alias_and_creates_nothing(setup_to
     assert qdrant.aliases == {"documents": "documents_new"}
 
 
-def test_home_shaped_case_adds_only_the_registrar_alias_and_leaves_the_legacy_alias(setup_tool):
+def test_home_shaped_case_adds_only_the_registry_alias_and_leaves_the_legacy_alias(setup_tool):
     # Home's live Qdrant: one real collection `documents_new`, legacy alias `documents` -> `documents_new`.
     # With the physical name set to `documents_new`, only `home--documents` is created.
     qdrant = _FakeQdrant(collections=["documents_new"], aliases={"documents": "documents_new"})
@@ -172,7 +172,7 @@ def test_home_shaped_case_adds_only_the_registrar_alias_and_leaves_the_legacy_al
 def test_main_runs_the_setup_against_the_configured_qdrant(setup_tool, monkeypatch, tmp_path, capsys):
     # main() reads the configuration, builds the client from qdrant_url, and prints the outcome.
     config = {
-        "registrar": {"name": "home"},
+        "registry": {"name": "home"},
         "db_base_path": str(tmp_path),
         "rag": {
             "qdrant_url": "http://qdrant.example.invalid:6333",
@@ -184,7 +184,7 @@ def test_main_runs_the_setup_against_the_configured_qdrant(setup_tool, monkeypat
             "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
             "nas_ingest": {
                 "lock": str(tmp_path / "rag-nas-ingest.lock"),
-                "registrar_url": "http://registrar.example.invalid:8101",
+                "registry_url": "http://registry.example.invalid:8101",
             },
         },
         "auth": {"mode": "shared-secret"},
@@ -209,14 +209,14 @@ def test_main_runs_the_setup_against_the_configured_qdrant(setup_tool, monkeypat
 
 
 def test_setup_stamps_the_identity_into_both_databases(setup_tool, tmp_path):
-    # The one-time setup writes the registrar name into the meta table of the queue and of the store,
+    # The one-time setup writes the registry name into the meta table of the queue and of the store,
     # so every later start finds the name it expects.
     from ragnart.config import store_db_path, state_db_path
-    from ragnart.identity import RegistrarIdentityError
+    from ragnart.identity import RegistryIdentityError
     from ragnart.store import StoreDB
     from ragnart.state import StateDB
 
-    config = {"registrar": {"name": "home"}, "db_base_path": str(tmp_path)}
+    config = {"registry": {"name": "home"}, "db_base_path": str(tmp_path)}
     (tmp_path / "sqlite").mkdir()
 
     setup_tool.stamp_identity(config)
@@ -232,6 +232,6 @@ def test_setup_stamps_the_identity_into_both_databases(setup_tool, tmp_path):
     finally:
         store.close()
 
-    # A second registrar pointed at the same databases is refused, and nothing is overwritten.
-    with pytest.raises(RegistrarIdentityError, match="home"):
-        setup_tool.stamp_identity({**config, "registrar": {"name": "other"}})
+    # A second registry pointed at the same databases is refused, and nothing is overwritten.
+    with pytest.raises(RegistryIdentityError, match="home"):
+        setup_tool.stamp_identity({**config, "registry": {"name": "other"}})

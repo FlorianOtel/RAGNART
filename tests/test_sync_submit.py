@@ -3,10 +3,10 @@ Tests for ragnart/sync_submit.py (session B2, step A.8): the submit half of the 
 
 Each test builds a SyncPlan (or a queue state) by hand and runs submit_plan() against:
   - a real StateDB and a real StoreDB, in tmp files;
-  - one mocked RegistrarClient per source id. Every call is appended to one shared log, so the order of
+  - one mocked RegistryClient per source id. Every call is appended to one shared log, so the order of
     requests across the sources is asserted, not inferred.
 
-No live database, registrar, OpenCode server or Qdrant is touched. The Claude transcript renderer runs for real on
+No live database, registry, OpenCode server or Qdrant is touched. The Claude transcript renderer runs for real on
 a tiny tmp .jsonl (one test); the OpenCode renderer is replaced by a stub that records its arguments.
 """
 
@@ -27,7 +27,7 @@ import pytest
 
 import ragnart.sync_submit as sync_submit
 from conftest import copy_test_catalogue
-from ragnart.endpoint_client import RegistrarClient, RegistrarError
+from ragnart.endpoint_client import RegistryClient, RegistryError
 from ragnart.store import StoreDB
 from ragnart.schema import (
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
@@ -94,7 +94,7 @@ def calls() -> list:
 
 
 def _answer(method: str, counter: list) -> dict:
-    """The answer a fake registrar gives for one method. Upserts and changes get a request id; a project gets its own answer."""
+    """The answer a fake registry gives for one method. Upserts and changes get a request id; a project gets its own answer."""
     if method == "publish_project":
         return {"published": True}
     if method == "remove_project":
@@ -105,12 +105,12 @@ def _answer(method: str, counter: list) -> dict:
 
 def _fake_client(label: str, calls: list, request_ids: list, store: StoreDB | None = None) -> MagicMock:
     """
-    A RegistrarClient stand-in. Each method records its call in `calls` and answers like the registrar would.
+    A RegistryClient stand-in. Each method records its call in `calls` and answers like the registry would.
 
-    publish_project writes the store row when `store` is given, as the registrar does synchronously, so the
+    publish_project writes the store row when `store` is given, as the registry does synchronously, so the
     upserts that follow see the new project in the store.
     """
-    client = MagicMock(spec=RegistrarClient)
+    client = MagicMock(spec=RegistryClient)
 
     def record(method: str):
         def side_effect(*args, **kwargs):
@@ -300,7 +300,7 @@ def test_opencode_session_is_rendered_with_the_configured_server_and_password_fi
 
 
 def test_accepted_upsert_records_the_request_id_on_the_row(state, store, clients, calls):
-    """The request id the registrar returned is stored on the processing row, where the poll reads it."""
+    """The request id the registry returned is stored on the processing row, where the poll reads it."""
     path = "/mnt/nfs/Florian/a.md"
     _queue_file(state, path)
 
@@ -311,12 +311,12 @@ def test_accepted_upsert_records_the_request_id_on_the_row(state, store, clients
     assert row["request_id"] == "req-1"
 
 
-def test_uploaded_file_records_size_md5_and_hash_time_when_the_registrar_accepts_it(state, store, clients, calls, tmp_path):
+def test_uploaded_file_records_size_md5_and_hash_time_when_the_registry_accepts_it(state, store, clients, calls, tmp_path):
     """
     The size and MD5 of the bytes sent are stored on the row at acceptance, with the hash time. They are
     the same values the scanner would store for a new file (ragnart/hashing.py hash_file).
     """
-    content = b"hello registrar\n"
+    content = b"hello registry\n"
     path = str(tmp_path / "notes.md")
     with open(path, "wb") as handle:
         handle.write(content)
@@ -333,12 +333,12 @@ def test_uploaded_file_records_size_md5_and_hash_time_when_the_registrar_accepts
 
 
 def test_a_refused_upload_does_not_record_a_fingerprint(state, store, clients, tmp_path):
-    """A row the registrar refuses (here 413) has no accepted bytes, so its fingerprint columns are left as they were."""
+    """A row the registry refuses (here 413) has no accepted bytes, so its fingerprint columns are left as they were."""
     path = str(tmp_path / "big.md")
     with open(path, "wb") as handle:
         handle.write(b"x" * 10)
     _queue_file(state, path)
-    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistrarError(413, "too large")
+    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistryError(413, "too large")
 
     _run(SyncPlan(), state, store, clients)
 
@@ -349,14 +349,14 @@ def test_a_refused_upload_does_not_record_a_fingerprint(state, store, clients, t
 
 
 # ---------------------------------------------------------------------------
-# Upsert outcomes: door refusal, transport, other registrar errors, item errors
+# Upsert outcomes: door refusal, transport, other registry errors, item errors
 # ---------------------------------------------------------------------------
 
 def test_413_too_large_deletes_the_old_points_and_marks_the_row_ignored(state, store, clients, calls):
-    """A 413 (an admission refusal) deletes the item's old points, then records the registrar's reason as ignored."""
+    """A 413 (an admission refusal) deletes the item's old points, then records the registry's reason as ignored."""
     path = "/mnt/nfs/Florian/big.md"
     _queue_file(state, path)
-    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistrarError(413, "too large for the cap")
+    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistryError(413, "too large for the cap")
 
     counts = _run(SyncPlan(), state, store, clients)
 
@@ -370,13 +370,13 @@ def test_413_too_large_deletes_the_old_points_and_marks_the_row_ignored(state, s
 def test_422_request_error_leaves_the_row_pending_with_nothing_deleted(state, store, clients, calls, caplog):
     """
     A 422 is a request error, not a judgement on the item. Nothing is deleted, the row is not ignored,
-    an ERROR with the registrar's detail is logged, and the run goes on to the next row.
+    an ERROR with the registry's detail is logged, and the run goes on to the next row.
     """
     refused, other = "/mnt/nfs/Florian/refused.md", "/mnt/nfs/Florian/other.md"
     _queue_file(state, refused)
     _queue_file(state, other)
     clients[SOURCE_ID_NAS].upsert_bytes.side_effect = [
-        RegistrarError(422, "owner 'florian' may not be named"),
+        RegistryError(422, "owner 'florian' may not be named"),
         {"request_id": "req-other", "status": "received"},
     ]
 
@@ -401,8 +401,8 @@ def test_refusal_whose_delete_fails_leaves_the_row_pending(state, store, clients
     """If the old points cannot be deleted, the row stays pending and the next run tries again."""
     path = "/mnt/nfs/Florian/big.md"
     _queue_file(state, path)
-    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistrarError(413, "too large")
-    clients[SOURCE_ID_NAS].delete.side_effect = httpx.ConnectError("registrar down")
+    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistryError(413, "too large")
+    clients[SOURCE_ID_NAS].delete.side_effect = httpx.ConnectError("registry down")
 
     counts = _run(SyncPlan(), state, store, clients)
 
@@ -437,11 +437,11 @@ def test_the_preflight_passes_when_no_nas_side_source_has_a_fixed_owner(state, s
 
 
 def test_transport_error_leaves_the_row_pending_with_no_attempt_counted(state, store, clients):
-    """A transport error means the registrar never saw the request: the row stays pending, retry_count is unchanged, the run goes on."""
+    """A transport error means the registry never saw the request: the row stays pending, retry_count is unchanged, the run goes on."""
     first, second = "/mnt/nfs/Florian/a.md", "/mnt/nfs/Florian/b.md"
     _queue_file(state, first)
     _queue_file(state, second)
-    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = [httpx.ConnectError("registrar down"), {"request_id": "req-b", "status": "received"}]
+    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = [httpx.ConnectError("registry down"), {"request_id": "req-b", "status": "received"}]
 
     counts = _run(SyncPlan(), state, store, clients)
 
@@ -452,16 +452,16 @@ def test_transport_error_leaves_the_row_pending_with_no_attempt_counted(state, s
     assert counts["submitted"] == 1
 
 
-def test_other_registrar_error_leaves_the_row_pending(state, store, clients):
-    """A registrar answer that is not a door refusal (here 401) leaves the row pending, for the next run."""
+def test_other_registry_error_leaves_the_row_pending(state, store, clients):
+    """A registry answer that is not a door refusal (here 401) leaves the row pending, for the next run."""
     path = "/mnt/nfs/Florian/a.md"
     _queue_file(state, path)
-    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistrarError(401, "missing or invalid source secret")
+    clients[SOURCE_ID_NAS].upsert_bytes.side_effect = RegistryError(401, "missing or invalid source secret")
 
     counts = _run(SyncPlan(), state, store, clients)
 
     assert _row(state, path)["status"] == "pending"
-    assert counts["registrar_error"] == 1
+    assert counts["registry_error"] == 1
 
 
 def test_file_that_cannot_be_read_is_marked_failed_with_the_retry_rule(state, store, clients):
@@ -558,7 +558,7 @@ def _completed_with_hash(state: StateDB, path: str, content_hash: str = "h-1") -
 
 def test_move_sends_change_key_and_renames_the_row_only_after_acceptance(state, store, clients, calls):
     """
-    The registrar is asked to change the key first. At the moment of that request the local row is still at the
+    The registry is asked to change the key first. At the moment of that request the local row is still at the
     old key, so the rename cannot have happened early.
     """
     old, new = "/mnt/nfs/Florian/old.md", "/mnt/nfs/Florian/new.md"
@@ -586,7 +586,7 @@ def test_move_sends_change_key_and_renames_the_row_only_after_acceptance(state, 
     assert not any(call[2] == (new, new, "md") for call in _calls_of(calls, "upsert_bytes"))
 
 
-def test_move_refused_by_the_registrar_changes_nothing_locally(state, store, clients, calls):
+def test_move_refused_by_the_registry_changes_nothing_locally(state, store, clients, calls):
     """
     A refused change_key leaves the old row as it was. The file at the new path keeps its pending row, so the
     upsert step uploads it as an ordinary new item. The old key is then vanished, tombstoned and purged later.
@@ -594,7 +594,7 @@ def test_move_refused_by_the_registrar_changes_nothing_locally(state, store, cli
     old, new = "/mnt/nfs/Florian/old.md", "/mnt/nfs/Florian/new.md"
     _completed_with_hash(state, old)
     _queue_file(state, new)
-    clients[SOURCE_ID_NAS].change_key.side_effect = RegistrarError(422, "refused")
+    clients[SOURCE_ID_NAS].change_key.side_effect = RegistryError(422, "refused")
 
     counts = _run(SyncPlan(moves={old: new}), state, store, clients)
 
@@ -626,7 +626,7 @@ def _tombstoned(state: StateDB, path: str, missing_since: str) -> None:
 
 
 def test_purge_sends_delete_and_removes_the_row_only_after_acceptance(state, store, clients, calls):
-    """A tombstone past its grace period is deleted on the registrar. Its row is removed after the registrar accepts."""
+    """A tombstone past its grace period is deleted on the registry. Its row is removed after the registry accepts."""
     path = "/mnt/nfs/Florian/gone.md"
     _tombstoned(state, path, "2026-11-10T00:00:00+00:00")
     seen = {}
@@ -645,10 +645,10 @@ def test_purge_sends_delete_and_removes_the_row_only_after_acceptance(state, sto
 
 
 def test_purge_whose_delete_fails_keeps_the_row_and_its_tombstone(state, store, clients):
-    """A purge the registrar did not accept keeps the row, so the next run purges it again."""
+    """A purge the registry did not accept keeps the row, so the next run purges it again."""
     path = "/mnt/nfs/Florian/gone.md"
     _tombstoned(state, path, "2026-11-10T00:00:00+00:00")
-    clients[SOURCE_ID_NAS].delete.side_effect = httpx.ConnectError("registrar down")
+    clients[SOURCE_ID_NAS].delete.side_effect = httpx.ConnectError("registry down")
 
     counts = _run(SyncPlan(purge_ready=[path]), state, store, clients)
 
@@ -747,11 +747,11 @@ def test_attachment_sends_change_metadata_and_sets_the_project_after_acceptance(
     assert counts["attached"] == 1
 
 
-def test_attachment_refused_by_the_registrar_leaves_the_project_unchanged(state, store, clients):
+def test_attachment_refused_by_the_registry_leaves_the_project_unchanged(state, store, clients):
     """A 422 from change_metadata (the project is not in the store) leaves the row as it was."""
     path = "/mnt/nfs/Florian/proj/a.md"
     _completed_with_hash(state, path)
-    clients[SOURCE_ID_NAS].change_metadata.side_effect = RegistrarError(422, "project 'x' does not exist")
+    clients[SOURCE_ID_NAS].change_metadata.side_effect = RegistryError(422, "project 'x' does not exist")
 
     counts = _run(SyncPlan(attachment_changes={path: "x"}), state, store, clients)
 
@@ -770,7 +770,7 @@ def _marker(project_id: str, path: str, owner: str = "florian") -> dict:
 
 def test_projects_are_published_before_the_uploads_that_name_them(state, store, clients, calls):
     """
-    A new marker is published (and written to the store by the registrar) before the upload of a file inside it.
+    A new marker is published (and written to the store by the registry) before the upload of a file inside it.
     The upload is still sent as 'global': publishing a project does not change the id of an upload inside it.
     """
     _queue_file(state, "/mnt/nfs/Florian/new-proj/x.md")
@@ -786,7 +786,7 @@ def test_projects_are_published_before_the_uploads_that_name_them(state, store, 
     assert _calls_of(calls, "upsert_bytes")[0][3]["project_id"] == "global"
 
 
-def test_a_project_the_registrar_refuses_is_not_used_for_attachment(state, store, clients, calls):
+def test_a_project_the_registry_refuses_is_not_used_for_attachment(state, store, clients, calls):
     """
     A refused publish leaves no store row. The upload is 'global' either way: no rule attaches an item
     to a project by its path any more, so the refusal changes nothing about the upload.
@@ -803,9 +803,9 @@ def test_a_project_the_registrar_refuses_is_not_used_for_attachment(state, store
 
 
 def test_project_removal_is_sent_and_a_404_counts_as_already_removed(state, store, clients):
-    """A removal goes to the registrar. A 404 means the registrar has no such project: the removal is already done."""
+    """A removal goes to the registry. A 404 means the registry has no such project: the removal is already done."""
     store.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
-    clients[SOURCE_ID_NAS].remove_project.side_effect = RegistrarError(404, "no project")
+    clients[SOURCE_ID_NAS].remove_project.side_effect = RegistryError(404, "no project")
 
     counts = _run(SyncPlan(project_removals=["old-proj"]), state, store, clients)
 
@@ -814,8 +814,8 @@ def test_project_removal_is_sent_and_a_404_counts_as_already_removed(state, stor
 
 
 def test_project_removal_refused_with_409_is_counted_as_refused(state, store, clients):
-    """A removal of a project homed on another source is refused by the registrar (409) and is only logged."""
-    clients[SOURCE_ID_NAS].remove_project.side_effect = RegistrarError(409, "homed on MBP")
+    """A removal of a project homed on another source is refused by the registry (409) and is only logged."""
+    clients[SOURCE_ID_NAS].remove_project.side_effect = RegistryError(409, "homed on MBP")
 
     counts = _run(SyncPlan(project_removals=["mbp-proj"]), state, store, clients)
 
@@ -823,14 +823,14 @@ def test_project_removal_refused_with_409_is_counted_as_refused(state, store, cl
 
 
 def _managed_item(key: str) -> dict:
-    """One item of the registrar's listing, as GET /v1/items?project_id=... returns it (only the key matters here)."""
+    """One item of the registry's listing, as GET /v1/items?project_id=... returns it (only the key matters here)."""
     return {"key": key, "chunk_count": 1, "content_hash": "h", "pipeline_version": "p1", "owner": "florian",
             "project_id": "old-proj", "source_type": "file", "file_type": "md", "inconsistent": []}
 
 
 def test_removal_deletes_the_managed_items_before_the_row_and_counts_them(state, store, clients, calls):
     """
-    A removal lists the project's items on the registrar and deletes each ragnart:// one, then removes the row.
+    A removal lists the project's items on the registry and deletes each ragnart:// one, then removes the row.
     A plain NAS file that carries the project id is not deleted: the planner re-attaches it.
     """
     store.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
@@ -857,7 +857,7 @@ def test_removal_deletes_the_managed_items_before_the_row_and_counts_them(state,
 
 
 def test_removal_of_a_project_with_no_managed_items_is_unchanged(state, store, clients):
-    """A project the registrar lists no managed item for is removed exactly as before: no delete is sent."""
+    """A project the registry lists no managed item for is removed exactly as before: no delete is sent."""
     store.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
     nas = clients[SOURCE_ID_NAS]
     nas.items.return_value = []
@@ -871,13 +871,13 @@ def test_removal_of_a_project_with_no_managed_items_is_unchanged(state, store, c
 
 def test_a_managed_item_that_is_not_deleted_keeps_the_project_for_the_next_run(state, store, clients, caplog):
     """
-    A managed delete the registrar does not accept is logged at ERROR, and the project row is kept. The next
+    A managed delete the registry does not accept is logged at ERROR, and the project row is kept. The next
     run's plan then lists the same removal again, so the delete is retried.
     """
     store.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
     nas = clients[SOURCE_ID_NAS]
     nas.items.return_value = [_managed_item("ragnart://old-proj/resources/a.md")]
-    nas.delete.side_effect = httpx.ConnectError("registrar down")
+    nas.delete.side_effect = httpx.ConnectError("registry down")
 
     with caplog.at_level(logging.ERROR):
         counts = _run(SyncPlan(project_removals=["old-proj"]), state, store, clients)
@@ -889,10 +889,10 @@ def test_a_managed_item_that_is_not_deleted_keeps_the_project_for_the_next_run(s
 
 
 def test_a_failed_managed_item_listing_keeps_the_project_for_the_next_run(state, store, clients):
-    """If the registrar cannot list the project's items, nothing is deleted and the project row is kept."""
+    """If the registry cannot list the project's items, nothing is deleted and the project row is kept."""
     store.upsert_project("old-proj", "/mnt/nfs/Florian/old", "Old", "florian", SOURCE_ID_NAS)
     nas = clients[SOURCE_ID_NAS]
-    nas.items.side_effect = httpx.ConnectError("registrar down")
+    nas.items.side_effect = httpx.ConnectError("registry down")
 
     counts = _run(SyncPlan(project_removals=["old-proj"]), state, store, clients)
 
@@ -902,10 +902,10 @@ def test_a_failed_managed_item_listing_keeps_the_project_for_the_next_run(state,
 
 
 def test_a_project_transport_failure_is_skipped_and_the_run_goes_on(state, store, clients):
-    """A publish the registrar could not receive is counted, and the uploads after it still go."""
+    """A publish the registry could not receive is counted, and the uploads after it still go."""
     path = "/mnt/nfs/Florian/a.md"
     _queue_file(state, path)
-    clients[SOURCE_ID_NAS].publish_project.side_effect = httpx.ConnectError("registrar down")
+    clients[SOURCE_ID_NAS].publish_project.side_effect = httpx.ConnectError("registry down")
     plan = SyncPlan(project_upserts=[_marker("p", "/mnt/nfs/Florian/p")])
 
     counts = _run(plan, state, store, clients)
@@ -948,7 +948,7 @@ def test_a_source_without_a_client_refuses_before_anything_is_sent(state, store,
     """Every NAS-side source needs a client. A missing one is refused up front, with nothing sent."""
     clients = {SOURCE_ID_NAS: _fake_client("nas", calls, [])}
 
-    with pytest.raises(ValueError, match="no RegistrarClient"):
+    with pytest.raises(ValueError, match="no RegistryClient"):
         _run(SyncPlan(), state, store, clients)
 
     assert calls == []

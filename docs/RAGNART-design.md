@@ -2,8 +2,8 @@
 title: "RAGNART — Design"
 created_at: 2026-11-13--23-55
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Fable 5.2); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §10.3 single-writer lock for every index writer, holder and fail-fast exit 75; §13.2 sync-lock item removed); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A invariants); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: baseline data model; one item per session uuid (§14 D11, newest copy wins); ragnart project spelled out; §4.2 sentence restored after the one-item paragraph insert); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: built state for markers, attachment, moves, tombstones, plan-then-apply, scope API, /v1/projects, collapse and reconciliation; §14 D12 to D17; §4.5 marker-discovery wording says ragnart project); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design: connectors and sources, central and the ingestion side, the three stores, source-qualified scope terms; new §2.3, §4.7, §4.8; §14 D18 to D26; later versions renumbered for the new v0.3); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- pipeline scope and the two kinds of version change §4.1, §5; four ingestion requests §2.3, §12; the notebook model, membership, references and marker guards §4.5; an add always copies §7.3; no ingestion mode §7.2, §7.4; the librarian's guarantee and the relevance verdict §8.1, §8.7, §9; open items §13.3; §14 D8, D10, D15, D19 amended, D27 to D31 added); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, the notebook model worked back from what to how: `ragnart init <name>`, managed folders beside `.ragnart/`, `.ragnart/` as state only, references by stable id with files as the exception, sessions referenced by the hook, exclusion rules out of managed folders, `add` and `commit`, registration, project-relative keys, `mv` and `repair`, concurrency §10.6; §14 D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29 amended, D32 to D41 added; references are resources, the session's current project, creation from inside a session; the crawl does not enter a project folder, no implicit commit, hand-made markers; central renamed the hub, D42; `init` publishes the project record; projects addressed by unique name; corrections from an independent consistency review); Claude Code (Claude Opus 5.5, 2026-11-18 -- after `init` the session moves its shell into the project folder; relocating the session itself is an open item; how the agent searches, D31 amended; no separate session state, the working reference; `session:current`, settled for Claude Code and OpenCode; `/ragnart open`; the capture hook; writing collateral; resume and compaction; the web is a scope, scope and grounding not fully orthogonal; relocation tested: spawn in the project folder, operator resumes it; fork verified, one turn one place; the switch stays the operator's instruction, worded per client); Claude Code (Claude Haiku 5.5, 2026-11-18 -- v0.3 session A: source ids and the connector contract, the hub registry and its reshaped project tables, `source_id` and `pipeline_version` on every item and chunk, source-qualified scope terms and the bare-path 422, the per-source reconciliation check, the restore triple; status lines of §1.1, §2.3, §4.1 to §4.5, §4.7, §4.8, §8.3, §8.7, §8.8, §10.1, §10.3, §10.4, §12; one turn, one place marked not built, v0.4); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: the ingestion API, the intake table and worker, endpoint sources MBP and claude-MBP, the source id rule; status lines of §1.1, §2.3, §4.2, §4.5, §4.7, §4.8, §5.2, §10.2, §10.3, §12 and the host table §2.1); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- §15 future considerations: what would be hard to retrofit for use by a team or an organisation; pointers in §1.1 and §6.5; v0.4 delivered in two parts); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: §10.6 R15 (managed files belong to `commit`); §4.5 and §4.8 registration recorded in the state database; §14 D43 to D46 and §15, §15.2 status (§15.2 P1, P3, P4 in part and P5 adopted, P2 deferred); §1.1, §7.3 add of a page and the CLI table aligned); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: the relevance verdict built (§8.7, §9.2, §9.4, `min_relevance` 1.0); the notebook reference index as not built, v0.4a session 2 (§4.5, §14 D47); §1.1, §4.5 status lines for the payload-only migration and the attachment of every item to `global`; reference-index labels; stale attachment and verdict wording elsewhere); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: the notebook loop as built, status lines of §1.1, §2.3, §4.2, §4.5, §7.3, §8.7, §8.8, §9.4, §10.6 and §12; `.ragnart/` holds index.json and the rule on hashes amended to match it; registration in the hub registry's projects rows; the name rules; the `name:` term and the `label` field; R1 to R3, R11, R13 to R15 built, R5 reduced; copy-vs-move marker rule, D33; R5 row); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5, 2026-11-21 -- §1.1 pointer to docs/RAGNART-workflow.md); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: new §2.4 hubs, clients and admission; D48 to D59; §1.1 status rows; amendments to §1.1, §2.1, §4.1, §6.2, §6.5, §8.8, §8.9, §12, §13.3; v0.4b renamed v0.4c); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration and identity in the instance repository, the setup tool and the alias, D60, §2.4 and §1.1 status, names); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S2: aws-redux renamed aws, roots ~/_AWS and ~/AWS-MBA, ~-relative paths only (§2.4.1, D51)); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 as built (code): client authentication, the clients table, /v1/info on the search side, the client card and command, source: scope, reserved registrar names; §1.1, §2.1, §2.4, §8.8, §8.9 status, /rag retired in the S3 home window; the S3b addendum recorded in the plan); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 done: §1.1, §2.4.3 and §8.9 rollout status done); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store)
-updated_at: 2026-11-28--21-27
+updated_by: Claude Code (Claude Fable 5.2); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §10.3 single-writer lock for every index writer, holder and fail-fast exit 75; §13.2 sync-lock item removed); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A invariants); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: baseline data model; one item per session uuid (§14 D11, newest copy wins); ragnart project spelled out; §4.2 sentence restored after the one-item paragraph insert); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: built state for markers, attachment, moves, tombstones, plan-then-apply, scope API, /v1/projects, collapse and reconciliation; §14 D12 to D17; §4.5 marker-discovery wording says ragnart project); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design: connectors and sources, central and the ingestion side, the three stores, source-qualified scope terms; new §2.3, §4.7, §4.8; §14 D18 to D26; later versions renumbered for the new v0.3); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- pipeline scope and the two kinds of version change §4.1, §5; four ingestion requests §2.3, §12; the notebook model, membership, references and marker guards §4.5; an add always copies §7.3; no ingestion mode §7.2, §7.4; the librarian's guarantee and the relevance verdict §8.1, §8.7, §9; open items §13.3; §14 D8, D10, D15, D19 amended, D27 to D31 added); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, the notebook model worked back from what to how: `ragnart init <name>`, managed folders beside `.ragnart/`, `.ragnart/` as state only, references by stable id with files as the exception, sessions referenced by the hook, exclusion rules out of managed folders, `add` and `commit`, registration, project-relative keys, `mv` and `repair`, concurrency §10.6; §14 D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29 amended, D32 to D41 added; references are resources, the session's current project, creation from inside a session; the crawl does not enter a project folder, no implicit commit, hand-made markers; central renamed the hub, D42; `init` publishes the project record; projects addressed by unique name; corrections from an independent consistency review); Claude Code (Claude Opus 5.5, 2026-11-18 -- after `init` the session moves its shell into the project folder; relocating the session itself is an open item; how the agent searches, D31 amended; no separate session state, the working reference; `session:current`, settled for Claude Code and OpenCode; `/ragnart open`; the capture hook; writing collateral; resume and compaction; the web is a scope, scope and grounding not fully orthogonal; relocation tested: spawn in the project folder, operator resumes it; fork verified, one turn one place; the switch stays the operator's instruction, worded per client); Claude Code (Claude Haiku 5.5, 2026-11-18 -- v0.3 session A: source ids and the connector contract, the hub registry and its reshaped project tables, `source_id` and `pipeline_version` on every item and chunk, source-qualified scope terms and the bare-path 422, the per-source reconciliation check, the restore triple; status lines of §1.1, §2.3, §4.1 to §4.5, §4.7, §4.8, §8.3, §8.7, §8.8, §10.1, §10.3, §10.4, §12; one turn, one place marked not built, v0.4); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: the ingestion API, the intake table and worker, endpoint sources MBP and claude-MBP, the source id rule; status lines of §1.1, §2.3, §4.2, §4.5, §4.7, §4.8, §5.2, §10.2, §10.3, §12 and the host table §2.1); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- §15 future considerations: what would be hard to retrofit for use by a team or an organisation; pointers in §1.1 and §6.5; v0.4 delivered in two parts); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: §10.6 R15 (managed files belong to `commit`); §4.5 and §4.8 registration recorded in the state database; §14 D43 to D46 and §15, §15.2 status (§15.2 P1, P3, P4 in part and P5 adopted, P2 deferred); §1.1, §7.3 add of a page and the CLI table aligned); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: the relevance verdict built (§8.7, §9.2, §9.4, `min_relevance` 1.0); the notebook reference index as not built, v0.4a session 2 (§4.5, §14 D47); §1.1, §4.5 status lines for the payload-only migration and the attachment of every item to `global`; reference-index labels; stale attachment and verdict wording elsewhere); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: the notebook loop as built, status lines of §1.1, §2.3, §4.2, §4.5, §7.3, §8.7, §8.8, §9.4, §10.6 and §12; `.ragnart/` holds index.json and the rule on hashes amended to match it; registration in the hub registry's projects rows; the name rules; the `name:` term and the `label` field; R1 to R3, R11, R13 to R15 built, R5 reduced; copy-vs-move marker rule, D33; R5 row); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5, 2026-11-21 -- §1.1 pointer to docs/RAGNART-workflow.md); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: new §2.4 hubs, clients and admission; D48 to D59; §1.1 status rows; amendments to §1.1, §2.1, §4.1, §6.2, §6.5, §8.8, §8.9, §12, §13.3; v0.4b renamed v0.4c); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration and identity in the instance repository, the setup tool and the alias, D60, §2.4 and §1.1 status, names); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S2: aws-redux renamed aws, roots ~/_AWS and ~/AWS-MBA, ~-relative paths only (§2.4.1, D51)); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 as built (code): client authentication, the clients table, /v1/info on the search side, the client card and command, source: scope, reserved registrar names; §1.1, §2.1, §2.4, §8.8, §8.9 status, /rag retired in the S3 home window; the S3b addendum recorded in the plan); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 done: §1.1, §2.4.3 and §8.9 rollout status done); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store; Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry)
+updated_at: 2026-11-28--21-59
 context: >
   The design of RAGNART: a self-hosted retrieval system and knowledge-base manager for one
   household lab (two servers and a Synology NAS), covering ingestion, access control,
@@ -63,9 +63,9 @@ a **Status** line. The notebook workflow as built, with every command, is in
 | Pipeline `p1` (§5), admission rules (§5.2) | Built |
 | Parallel with git (§1.2): ignore rules and the read-only `ragnart` commands `check-ignore`, `ls-files`, `status` | Built. `add`, `rm`, `mv`, `diff`, `fsck`, `gc`: v0.4 |
 | Item identity for NAS files, `opencode://` and `claude-session://` keys, content hash (§4.2) | Built. Move detection: v0.2 |
-| State-database metadata and payload fields and their indexes (§4.3, §4.4), schema version (§4.1), per-item pipeline version (§4.1) | Built, with `source_id` on every item and chunk and `pipeline_version` on every chunk. The registrar's listing of a source's items, for every source including the NAS ones: built (v0.3, sessions B1 and B2, §12) |
+| State-database metadata and payload fields and their indexes (§4.3, §4.4), schema version (§4.1), per-item pipeline version (§4.1) | Built, with `source_id` on every item and chunk and `pipeline_version` on every chunk. The registry's listing of a source's items, for every source including the NAS ones: built (v0.3, sessions B1 and B2, §12) |
 | Projects data model: the `projects`, `project_tags`, `project_references`, `grants` and `sources` tables of the store, with the reserved `global` project; baseline data model (§4.6) | Built, in the store (§4.8): `projects` has `home_source_id`, and there are no `parent`, `mode` or `source_links` columns or tables. `project_references` is written from v0.4, and name uniqueness without regard to case is built (v0.4a session 2). The RAGNART repository holds no ragnart project |
-| `project.toml`, marker discovery, tags, `resolve_scope()` (§4.5, §8.8); owner rule as the access rule (§6.5) | Built. The coarse registrar-level `authorize()` and client authentication: v0.4b (§2.4.3, §6.5). Per-project grants: v0.6 |
+| `project.toml`, marker discovery, tags, `resolve_scope()` (§4.5, §8.8); owner rule as the access rule (§6.5) | Built. The coarse registry-level `authorize()` and client authentication: v0.4b (§2.4.3, §6.5). Per-project grants: v0.6 |
 | Project content and membership (§4.5): `ragnart init <name>`, the managed folders beside `.ragnart/`, `.ragnart/` as state only, no meaning for nesting, marker guards | v0.4. Built (v0.4a session 2): `init`, the managed folders, the `ragnart://` keys of their files, membership by location in `resources/` and `collateral/`, and the NAS run's rule that does not enter a project folder. Not built: the inbox and the marker guards (v0.4c) |
 | References by stable id (§4.5): to ragnart projects and to sessions, with the session-start hook referencing a session started in a project folder | v0.4. Built today: no session is assigned to a ragnart project; `launch_dir` is metadata only (§4.3), and `project_references` is empty |
 | Registration of project folders, project-relative keys of managed files, `ragnart mv` and `ragnart repair` (§4.2, §4.5) | Built (v0.4a session 2): the registration in the store's `projects` rows, and the `ragnart://` keys of managed files. Not built: `ragnart mv` and `ragnart repair` (v0.4c); a move to another source is the change-of-source request, not built (v0.4, §2.3) |
@@ -75,16 +75,17 @@ a **Status** line. The notebook workflow as built, with every command, is in
 | Relevance verdict in the search response: hit id, rerank score, good-hit count, reranker status (§8.7, §9.2) | Built (§8.7, §9.2) |
 | Deletion rules (§10.2), reconciliation (§10.3) | Built: all five rules of §10.2 (the purge record is the sync log line of rule 4), plan-then-apply, and the scheduled reconciliation of §10.3 |
 | OpenCode database backup (§10.5) | v0.2 |
-| Connectors and sources (§4.7), the registrar and the ingestion side (§2.3), the three databases (§4.8), `source_id` on every item and chunk (§4.3, §4.4), source-qualified scope terms (§8.8) | Built: the connector contract as a code interface, the three registrar sources and the two endpoint sources registered, the store, `source_id` on every item and chunk, and source-qualified scope terms. Every source, the NAS ones included, submits through the ingestion API (v0.3, session B2). The NAS ingestion runs on Server 2 as an ingestion side, with `rag_state.db` as its state database and its own lock; the endpoint sources run on their own host, with that host's state database (§2.3) |
+| Connectors and sources (§4.7), the registry and the ingestion side (§2.3), the three databases (§4.8), `source_id` on every item and chunk (§4.3, §4.4), source-qualified scope terms (§8.8) | Built: the connector contract as a code interface, the three registry sources and the two endpoint sources registered, the store, `source_id` on every item and chunk, and source-qualified scope terms. Every source, the NAS ones included, submits through the ingestion API (v0.3, session B2). The NAS ingestion runs on Server 2 as an ingestion side, with `rag_state.db` as its state database and its own lock; the endpoint sources run on their own host, with that host's state database (§2.3) |
 | Ingestion API, and sources on hosts other than Server 2 (§2.3, §12) | Built (v0.3, sessions B1 and B2): the ingestion API for every source, the three NAS-side sources on it as an ingestion side on Server 2, and two endpoint sources on the operator's Mac |
 | Kotaemon (§12) | v0.5 |
 | Future considerations: use by a team or an organisation (§15) | The provisions of §15.2 are adopted or deferred (§14 D43 to D46). §15.3 is not scheduled |
-| Multiple registrars: registrar identity and configuration, the `meta` table, the Qdrant alias, the per-registrar source catalogue (§2.4.1, D49, D51) | Built (v0.4b S1), for one registrar. The second registrar's bring-up: v0.4b S2 |
+| Multiple registries: registry identity and configuration, the `meta` table, the Qdrant alias, the per-registry source catalogue (§2.4.1, D49, D51) | Built (v0.4b S1), for one registry. The second registry's bring-up: v0.4b S2 |
 | Admission policy: per-source real-path roots, `deny_real_paths`, `symlinks_outside_roots`, and the symlink-aware hygiene report (§2.4.2, D52, D53) | Not built (v0.4b) |
-| Client authentication: the `Authenticator`, the `clients` table, Bearer secrets, and the coarse registrar-level `authorize()` (§2.4.3, §6.5, D54) | Built in the code (v0.4b S3): both registrars' search APIs require the Bearer secret; `auth.mode` is required. Rollout: done 2026-11-28 (the S3 home window and the aws switch) |
-| Client registration card, the fan-out client command, `@registrar` and `registrar/label` citations (§2.4.3, D55, D56) | Built in the code (v0.4b S3): the card `~/.ragnart/client.yaml`, `ragnart search` and `ragnart registrars`, `/ragnart search` and `/ragnart registrar list`. Rollout: done 2026-11-28 (the S3 home window and the aws switch); `/rag` retired with it (§8.9) |
-| Index registrar in `.ragnart/index.json`, and cross-registrar `add` (§2.4.4, §4.5, D59) | Not built (v0.4b); cross-registrar references: v0.4c |
+| Client authentication: the `Authenticator`, the `clients` table, Bearer secrets, and the coarse registry-level `authorize()` (§2.4.3, §6.5, D54) | Built in the code (v0.4b S3): both registries' search APIs require the Bearer secret; `auth.mode` is required. Rollout: done 2026-11-28 (the S3 home window and the aws switch) |
+| Client registration card, the fan-out client command, `@registry` and `registry/label` citations (§2.4.3, D55, D56) | Built in the code (v0.4b S3): the card `~/.ragnart/client.yaml`, `ragnart search` and `ragnart registries`, `/ragnart search` and `/ragnart registry list`. Rollout: done 2026-11-28 (the S3 home window and the aws switch); `/rag` retired with it (§8.9) |
+| Index registry in `.ragnart/index.json`, and cross-registry `add` (§2.4.4, §4.5, D59) | Not built (v0.4b); cross-registry references: v0.4c |
 | OCR and images as a shared pipeline capability; the OCR engine and the pipeline-version rule for a new file type are open (§2.4.5, §13.3) | Not built (v0.4b) |
+| Terminology: the store (`store.db`) and the registry (§14 D61) | Built in the code (v0.4b, passes 1 and 2): the project database is `store.db`, "store" names only that database, and the server role is "registry". Old names are refused with the fix named. Deployment: pending, one coordinated window per host and per client card |
 
 v0.4 is delivered in three parts, v0.4a, v0.4b and v0.4c (`docs/Implementation-plan.md` §6). A status of
 "v0.4" in this document does not say which part.
@@ -112,7 +113,7 @@ each deviation are recorded here and in decision D7 (§14).
 | `git status` | `ragnart status` (built) | Queue and Qdrant counts; `--ignored` lists ignored files with their reason. Planned: scoped to a ragnart project, it lists the files not indexed and why (§7.3). |
 | `git ls-files`, with `--others`, `--ignored`, `--stage` | `ragnart ls-files` (built), same flags | Without a flag, lists indexed files. `--stage` lists every queue row with its status. Planned: scoped to a ragnart project, the listing is that ragnart project's catalogue, and `--others` lists its inbox (§7.4). |
 | `git check-ignore -v` | `ragnart check-ignore -v` (built) | Prints the file, line and pattern that decide each path. |
-| `git add` | `ragnart add --no-commit` (planned) | Copies a file of the same registrar into the ragnart project's `resources/` and records its origin. Nothing is indexed until a commit (§7.3). |
+| `git add` | `ragnart add --no-commit` (planned) | Copies a file of the same registry into the ragnart project's `resources/` and records its origin. Nothing is indexed until a commit (§7.3). |
 | `git add` + `git commit` | `ragnart add` (planned) | Copies, records the origin and commits, and waits (deviation E). On an inbox item, `add` is the operator's "keep". |
 | `git commit` | `ragnart commit` (planned) | Indexes every file of the ragnart project's `resources/` and `collateral/` that is not indexed yet, including files placed by hand, and waits for the outcome of each (§7.3). No history is kept (deviation F). |
 | `git rm` | `ragnart rm` (planned) | Appends an anchored line to the nearest `.ragignore`; never deletes a file (deviation B). In a ragnart project the verb is `drop` (§7.5). |
@@ -159,7 +160,7 @@ each deviation are recorded here and in decision D7 (§14).
   project and records nothing else: there is no log of commits. *Why:* the source is the authority, and the NAS already
   keeps history: hourly Synology snapshots and an offsite copy (§10.1). A second history inside
   RAGNART would duplicate it and could disagree with it. The snapshot triples (§10.4) are the restore
-  points of the index. A source that submits its items to the registrar (§2.3) is not a remote: the registrar
+  points of the index. A source that submits its items to the registry (§2.3) is not a remote: the registry
   holds a derived index, not a copy that can be fetched or cloned.
 - **G. An unreadable `.ragignore` stops the sync.** Git warns and continues. RAGNART raises an
   error: the sync exits with a non-zero code and runs no deletion phase. *Why:* an exclusion that
@@ -217,15 +218,15 @@ to start local rules. This mirrors git's `core.excludesFile` against `.gitignore
 
 | Host | Role in RAGNART |
 |---|---|
-| **Server 1** — um690, 192.168.1.93 | Qdrant 1.17.1 (vector database) on local NVMe, `/var/lib/qdrant/storage`; config installed locally as `/etc/qdrant/config.yaml` by the Qdrant install script of the registrar's private instance repository (D60) |
-| **Server 2** — NucBoxK11, 192.168.1.95 | The home registrar (§2.4.1) and, today, the only ingestion host for the NAS (§2.3). `ragnart-search.service` (HTTP API, port 8100); `ragnart-ingest-api.service` (ingestion API, port 8101); `ragnart-intake.timer` (registrar intake worker, every minute); `ragnart-ingest.timer` (ingestion 01, 07, 13, 19:00); Ollama with bge-m3 (port 11434); the reranker bge-reranker-v2-m3 behind llama-swap (port 8000); the only host that opens `rag_state.db`; the OpenCode server (port 4096) |
-| **AWS-MBA** — Mac with Apple silicon, 192.168.1.5, 16 GB | The aws registrar (§2.4.1), under `/usr/local/RAWS`, fully local: Ollama with bge-m3 at the same digest as the home registrar (790764642607); the reranker through llama.cpp `llama-server` with the same reranker GGUF as the home registrar; native Qdrant; its own venv; the sources `aws` and `claude-aws-mba`. Every listener is on 127.0.0.1 only. Built (v0.4b S2) |
-| **Endpoint host** — the operator's Mac, 192.168.1.3 | An ingestion host for the endpoint sources `MBP` and `claude-MBP` (§2.3, §4.7). Its runner, `ragnart.endpoint`, runs every six hours from a LaunchAgent that starts it through the launcher app `RAGNART Ingest.app` (macOS charges Local Network access to that app); its state database and secrets are under `~/.ragnart/`. Parked in v0.4b: a test-only example of a non-local source, not a registrar and not a client of the registrars |
+| **Server 1** — um690, 192.168.1.93 | Qdrant 1.17.1 (vector database) on local NVMe, `/var/lib/qdrant/storage`; config installed locally as `/etc/qdrant/config.yaml` by the Qdrant install script of the registry's private instance repository (D60) |
+| **Server 2** — NucBoxK11, 192.168.1.95 | The home registry (§2.4.1) and, today, the only ingestion host for the NAS (§2.3). `ragnart-search.service` (HTTP API, port 8100); `ragnart-ingest-api.service` (ingestion API, port 8101); `ragnart-intake.timer` (registry intake worker, every minute); `ragnart-ingest.timer` (ingestion 01, 07, 13, 19:00); Ollama with bge-m3 (port 11434); the reranker bge-reranker-v2-m3 behind llama-swap (port 8000); the only host that opens `rag_state.db`; the OpenCode server (port 4096) |
+| **AWS-MBA** — Mac with Apple silicon, 192.168.1.5, 16 GB | The aws registry (§2.4.1), under `/usr/local/RAWS`, fully local: Ollama with bge-m3 at the same digest as the home registry (790764642607); the reranker through llama.cpp `llama-server` with the same reranker GGUF as the home registry; native Qdrant; its own venv; the sources `aws` and `claude-aws-mba`. Every listener is on 127.0.0.1 only. Built (v0.4b S2) |
+| **Endpoint host** — the operator's Mac, 192.168.1.3 | An ingestion host for the endpoint sources `MBP` and `claude-MBP` (§2.3, §4.7). Its runner, `ragnart.endpoint`, runs every six hours from a LaunchAgent that starts it through the launcher app `RAGNART Ingest.app` (macOS charges Local Network access to that app); its state database and secrets are under `~/.ragnart/`. Parked in v0.4b: a test-only example of a non-local source, not a registry and not a client of the registries |
 | **NAS** — Synology DS1019, NFS `/mnt/nfs` | The corpus (NFS roots), Claude Code sessions (`~/.claude` is a link into NFS), RAGNART's data root `/mnt/nfs/__Backups/RAGNART--databases/` (state database, logs, snapshot pairs, ingestion lock). BTRFS with hourly snapshots and an offsite copy. |
 
-**Accepted risk (v0.4b S3, until S3b).** The home registrar's Qdrant on Server 1 listens on 0.0.0.0 with no
+**Accepted risk (v0.4b S3, until S3b).** The home registry's Qdrant on Server 1 listens on 0.0.0.0 with no
 `api_key`, so any host on the home LAN can reach the index without the search API's Bearer secret. S3 authenticates
-the search API and does not close the Qdrant port. S3b moves the home registrar's Qdrant to its own host, bound to
+the search API and does not close the Qdrant port. S3b moves the home registry's Qdrant to its own host, bound to
 127.0.0.1 (`docs/Implementation-plan.md` §6 v0.4b). Until then the home search port stays on 0.0.0.0:8100, now behind
 the Bearer secret.
 
@@ -244,13 +245,13 @@ supplies models to clients; RAGNART does not use it.
 | OpenCode's database | Server 2 local NVMe (SQLite in WAL mode is unsafe on NFS) | Nightly online copy to the NAS (§10.5) |
 | Installed configs and units | Local `/etc` on both servers | Reinstallable from the repository (on NFS) |
 
-### 2.3 The registrar and the ingestion side
+### 2.3 The registry and the ingestion side
 
 **Status.** The split of roles below is the design. Built (v0.3, sessions B1 and B2): the ingestion API
 (`ragnart-ingest-api.service`, port 8101, a process separate from search), which records each request in
-the intake table of the store (§4.8) and spools uploaded bytes; and the registrar intake worker
+the intake table of the store (§4.8) and spools uploaded bytes; and the registry intake worker
 (`ragnart-intake.timer`, every minute), which applies the requests under the ingestion lock with a pool
-of three workers and keeps the requests for one item in order. The registrar, the API plus the intake worker, is the
+of three workers and keeps the requests for one item in order. The registry, the API plus the intake worker, is the
 only writer of the index. Every source submits through the API, the NAS-side ones included. The NAS ingestion
 runs on Server 2 as an ingestion side (`ragnart-ingest.timer`): it scans, keeps `rag_state.db` as its state
 database, submits to the API on loopback with one secret per source (`nas`, `claude-linux-shared-nfs`,
@@ -262,35 +263,35 @@ one-home gate (§14 D21). A failed upload keeps its spool file. Not built: endpo
 the source-side size pre-check (§5.2) (`docs/Implementation-plan.md` §6).
 
 Ingestion is multi-point: any number of sources (§4.7), on any number of hosts, submit to the
-one index at the registrar. RAGNART therefore has two roles.
+one index at the registry. RAGNART therefore has two roles.
 
-| | Ingestion side, one per ingestion host | The registrar, one |
+| | Ingestion side, one per ingestion host | The registry, one |
 |---|---|---|
 | Runs | The sources of that host (§4.7) | The pipeline (§5), the index and the search API |
 | Databases | Its state database (§4.3) | Qdrant and the store (§4.8) |
 | Decides | What to submit, re-submit and delete: scanning, exclusion (§1.2), change, move and duplicate detection (§4.2), deletion guards and tombstones (§10.2), reconciliation of its own items (§10.3) | Nothing about the lifecycle of a source's items |
 | Compute | Light: walking, hashing, rendering a connector-native format to text (§4.7) | Parsing, chunking, embedding, reranking |
 
-- **Five requests per item.** An ingestion side asks the registrar to upsert an item with its content, to
+- **Five requests per item.** An ingestion side asks the registry to upsert an item with its content, to
   delete an item, to change an item's key, to change an item's metadata, or to change an item's
   source. The last three rewrite payload fields only: a move of a file changes its key (§4.2), a
   correction of `owner` or `project_id` changes metadata, and the move of a ragnart project to
   another source changes the `source_id` of its managed files (§4.5). None carries content, and
   nothing is re-embedded. An ingestion side also publishes the records of the ragnart projects it
   holds, with their references (§4.5).
-- **The registrar is the only writer of the index.** No source writes to Qdrant.
-- **The registrar is agnostic to a source's lifecycle.** It does not track which items a source should
+- **The registry is the only writer of the index.** No source writes to Qdrant.
+- **The registry is agnostic to a source's lifecycle.** It does not track which items a source should
   have, and it does not notice that a source is silent. A source's items stay in the index until that
   source deletes them. A laptop that is offline for weeks keeps its items searchable.
-- **The registrar keeps nothing of an item beyond its chunks** (§4.4). Submitted content is held only in
+- **The registry keeps nothing of an item beyond its chunks** (§4.4). Submitted content is held only in
   transit, from the request until the item is ingested, and is then deleted.
-- **What the registrar knows spans sources.** No single source can see these: the store of sources, the
+- **What the registry knows spans sources.** No single source can see these: the store of sources, the
   published ragnart project records that scope resolution needs (§8.8), and the write-time gates
   (§12).
 - **An ingestion host is thin in compute, not in logic.** It carries the scanners, the sync and a
   state database. It carries no parser for general document formats and no embedder.
 
-The registrar owes a source three services, none of which is bookkeeping:
+The registry owes a source three services, none of which is bookkeeping:
 
 | Service | Use |
 |---|---|
@@ -299,110 +300,110 @@ The registrar owes a source three services, none of which is bookkeeping:
 | The current pipeline version, the accepted file types and the admission limits | The source re-submits the items whose chunks carry an older version (§4.1), and applies the size limit before it submits (§5.2) |
 
 Removing the items of a source that no longer exists, such as a lost or reinstalled machine, is a
-maintenance operation by the operator on the registrar (§10.2). It is not part of the API.
+maintenance operation by the operator on the registry (§10.2). It is not part of the API.
 
-### 2.4 Registrars, clients and admission
+### 2.4 Registries, clients and admission
 
-**Status.** Built (v0.4b S1): the registrar configuration, identity, pipeline model check, index alias and source catalogue (§2.4.1). Built (v0.4b S2): the second registrar, the aws registrar. Built in the code (v0.4b S3): client authentication, the client card and the client commands (§2.4.3). Their rollout to both registrars was done in the S3 window (2026-11-28). Not built (v0.4b): the admission policy (§2.4.2). The registrar in service is the one on Server 2.
+**Status.** Built (v0.4b S1): the registry configuration, identity, pipeline model check, index alias and source catalogue (§2.4.1). Built (v0.4b S2): the second registry, the aws registry. Built in the code (v0.4b S3): client authentication, the client card and the client commands (§2.4.3). Their rollout to both registries was done in the S3 window (2026-11-28). Not built (v0.4b): the admission policy (§2.4.2). The registry in service is the one on Server 2.
 
-#### 2.4.1 Registrars and database identity
+#### 2.4.1 Registries and database identity
 
-Two registrars run one code base. The **home registrar** runs on Server 2 (§2.1). The **aws registrar** runs on the
+Two registries run one code base. The **home registry** runs on Server 2 (§2.1). The **aws registry** runs on the
 AWS-MBA, 192.168.1.5, a Mac with Apple silicon and 16 GB, under `/usr/local/RAWS`. It is fully local:
 its models, its Qdrant and its state run on that machine. Its sources are `aws`, a filesystem
 source with two roots, `~/_AWS` and `~/AWS-MBA`, and `claude-aws-mba`, the Claude Code sessions under
-`~/.claude/projects`. Elsewhere in this design, "the registrar" means a given registrar: the one whose index and
+`~/.claude/projects`. Elsewhere in this design, "the registry" means a given registry: the one whose index and
 store a sentence concerns.
 
-- **Configuration.** A registrar reads one configuration file, selected by an environment variable or by the
+- **Configuration.** A registry reads one configuration file, selected by an environment variable or by the
   `--config` option. It has no fallback to the values of Server 2. A required key that is missing stops
-  the registrar.
-- **Instance repository.** The configuration file and the deployment files of a registrar (its service units,
-  installers and run scripts) live in that registrar's own private repository, not in the public repository (D60).
-- **Index.** The Qdrant collection name is configured. The registrar reads and writes its index through the
-  alias `<registrar>--documents`. The alias is created only by the explicit one-time setup step
-  (`utils/rag_registrar_setup.py`), and a start refuses a missing or wrong alias.
-- **Identity.** `registrar.name` in the configuration names the registrar. The registrar writes it once, into a `meta`
+  the registry.
+- **Instance repository.** The configuration file and the deployment files of a registry (its service units,
+  installers and run scripts) live in that registry's own private repository, not in the public repository (D60).
+- **Index.** The Qdrant collection name is configured. The registry reads and writes its index through the
+  alias `<registry>--documents`. The alias is created only by the explicit one-time setup step
+  (`utils/rag_registry_setup.py`), and a start refuses a missing or wrong alias.
+- **Identity.** `registry.name` in the configuration names the registry. The registry writes it once, into a `meta`
   table of the state database and of the store (§4.8), and checks it on every start. A mismatch
   refuses start.
 - **Pipeline version and model.** Each pipeline version declares, in its code, the embedding model it
-  uses, by name. A registrar refuses a configuration that names another model (D50). The aws registrar runs `p1`
-  with the model of the home registrar.
-- **Sources.** Each registrar has a source catalogue in its configuration. For every source it gives the
+  uses, by name. A registry refuses a configuration that names another model (D50). The aws registry runs `p1`
+  with the model of the home registry.
+- **Sources.** Each registry has a source catalogue in its configuration. For every source it gives the
   connector, the roots, the owner binding and whether the source holds ragnart projects. The catalogue
-  replaces the source ids fixed in code. The home registrar keeps its ids (D51).
+  replaces the source ids fixed in code. The home registry keeps its ids (D51).
 
 #### 2.4.2 Admission policy
 
-Admission decides what material a registrar may hold. That is governance, and it is not hygiene. Hygiene is
+Admission decides what material a registry may hold. That is governance, and it is not hygiene. Hygiene is
 the ignore rules of §1.2, which keep out what is not worth keeping. Governance is enforced by the
 shared code, per source:
 
 - **Real-path roots.** A source's roots are checked against the real path of each file, after its
   symbolic links resolve.
-- **`deny_real_paths`.** A source names the real paths it never admits. The aws registrar denies `/Volumes`.
-- **`symlinks_outside_roots`.** A symbolic link that leads outside the roots is refused by the aws registrar
-  and followed by the home registrar.
+- **`deny_real_paths`.** A source names the real paths it never admits. The aws registry denies `/Volumes`.
+- **`symlinks_outside_roots`.** A symbolic link that leads outside the roots is refused by the aws registry
+  and followed by the home registry.
 
-Governance does not live in the data tree. A `@registrars` directive in `.ragignore`, which would name the
-registrars a folder belongs to, is rejected (D52). `.ragignore` matches the walked path only, never the real
+Governance does not live in the data tree. A `@registries` directive in `.ragignore`, which would name the
+registries a folder belongs to, is rejected (D52). `.ragignore` matches the walked path only, never the real
 path. A symlink-aware check, which excludes a path under either the walked or the real path, is a
 dry-run report and is not enforced (D53).
 
 #### 2.4.3 Clients and authentication
 
-A client is a tool on a host that reads from registrars. It is not a principal (D48).
+A client is a tool on a host that reads from registries. It is not a principal (D48).
 
-- **Caller.** The `Authenticator` turns a request into a `Caller{registrar, client_id, principal, groups}`.
+- **Caller.** The `Authenticator` turns a request into a `Caller{registry, client_id, principal, groups}`.
   Two modes exist behind it: `shared-secret`, built in v0.4b, and `oidc` with group claims, which comes
   when a second principal exists (§6.5). An unknown mode in the configuration refuses start.
 - **Requests.** `/v1/search`, `/v1/projects` and `/v1/info` require a Bearer secret. Each store
-  has a `clients` table of the clients the registrar accepts (§4.8). `/health` stays unauthenticated, for liveness
+  has a `clients` table of the clients the registry accepts (§4.8). `/health` stays unauthenticated, for liveness
   only. `auth.mode` is a required key of the configuration with no default: a missing or unknown value refuses start.
-- **Reserved registrar names.** `all`, `any`, `none`, `default` and `local` are refused as a registrar's name, in its
+- **Reserved registry names.** `all`, `any`, `none`, `default` and `local` are refused as a registry's name, in its
   configuration and on a client card. A name is lowercase letters, digits and hyphens.
-- **Authorization.** `authorize()` decides at registrar level whether the caller may query the registrar. It runs
+- **Authorization.** `authorize()` decides at registry level whether the caller may query the registry. It runs
   before `resolve_scope(..., caller)`, which receives the caller, as D46 requires. Per-project grants
   stay in v0.6 (§6.5).
-- **Information.** `/v1/info` reports informational fields: the registrar, the pipeline version, the models,
+- **Information.** `/v1/info` reports informational fields: the registry, the pipeline version, the models,
   the retrieval `r1` and `min_relevance`.
-- **Registration card.** A client host keeps `~/.ragnart/client.yaml`. It lists each registrar the client may
-  query, with the secret for each. A registrar that is not listed is never queried (D55).
-- **Client command.** One client command fans a search out to the listed registrars, or to the registrar that an
-  `@registrar` prefix in the scope names. Each registrar's verdict stays with that registrar's hits (D31, D56). A citation
-  is `registrar/label`, which is unique because labels are unique per registrar (D47). `/ragnart search` and
-  `/ragnart registrar list` use this command (`ragnart search` and `ragnart registrars`). `/rag` is retired (§8.9).
+- **Registration card.** A client host keeps `~/.ragnart/client.yaml`. It lists each registry the client may
+  query, with the secret for each. A registry that is not listed is never queried (D55).
+- **Client command.** One client command fans a search out to the listed registries, or to the registry that an
+  `@registry` prefix in the scope names. Each registry's verdict stays with that registry's hits (D31, D56). A citation
+  is `registry/label`, which is unique because labels are unique per registry (D47). `/ragnart search` and
+  `/ragnart registry list` use this command (`ragnart search` and `ragnart registries`). `/rag` is retired (§8.9).
 - **Versioning.** The API is versioned by its path prefix only (D57). A client fails closed when a
   required field is missing.
 
-#### 2.4.4 Notebooks across registrars
+#### 2.4.4 Notebooks across registries
 
-A notebook has one index registrar, as a ragnart project has one index registrar and one path (D21, generalised
-to registrars by D59). Its record (id, name), its copies and its collateral are indexed there, and `commit`
-submits there through the ingestion API. The index registrar is recorded in `.ragnart/index.json`, which
+A notebook has one index registry, as a ragnart project has one index registry and one path (D21, generalised
+to registries by D59). Its record (id, name), its copies and its collateral are indexed there, and `commit`
+submits there through the ingestion API. The index registry is recorded in `.ragnart/index.json`, which
 RAGNART owns, and not in `project.toml`. The folder may lie on any path the client can write to; it
-need not lie under a crawl root of any registrar. Its owner is the client's principal. Not built (v0.4b):
+need not lie under a crawl root of any registry. Its owner is the client's principal. Not built (v0.4b):
 v0.4a homes a notebook on the `nas` source under a `nas` crawl root.
 
-- `ragnart where` reports the notebook and its index registrar.
-- `init` and `commit` register the notebook on its index registrar through the API (Not built, v0.4b).
-- The RegistrarClient is chosen by the index registrar, not by the `nas` secret (Not built, v0.4b).
-- Every resource is a row of `.ragnart/index.json` that carries its `registrar`, copies included.
-- A file is copied only within its own registrar: its real path must be one that the notebook's index registrar
-  may hold under its admission policy. A file of another registrar enters only by reference, kind `item`
-  (registrar, `source_id`, key), built with the other references in v0.4c. `add` refuses such a file in
-  v0.4b, saying it can be added only by reference. There are no cross-registrar copies in either direction.
-- The crawl of a registrar handles only the notebooks under its own crawl roots. Removing a notebook outside
+- `ragnart where` reports the notebook and its index registry.
+- `init` and `commit` register the notebook on its index registry through the API (Not built, v0.4b).
+- The RegistryClient is chosen by the index registry, not by the `nas` secret (Not built, v0.4b).
+- Every resource is a row of `.ragnart/index.json` that carries its `registry`, copies included.
+- A file is copied only within its own registry: its real path must be one that the notebook's index registry
+  may hold under its admission policy. A file of another registry enters only by reference, kind `item`
+  (registry, `source_id`, key), built with the other references in v0.4c. `add` refuses such a file in
+  v0.4b, saying it can be added only by reference. There are no cross-registry copies in either direction.
+- The crawl of a registry handles only the notebooks under its own crawl roots. Removing a notebook outside
   every crawl root is explicit (`ragnart rm`, v0.4c).
 
 #### 2.4.5 Rollout
 
-- **Step change.** Each registrar moves in one step. Its clients are switched with it, and no period accepts
+- **Step change.** Each registry moves in one step. Its clients are switched with it, and no period accepts
   unauthenticated calls (D58).
 - **No TLS at the start.** Query text and Bearer secrets cross the home LAN in plain HTTP, as the
   secrets of the endpoint host do. This is an accepted risk. TLS is future work.
-- **OCR and images.** OCR and image ingestion is one pipeline capability for every registrar. It is
-  live-tested on the aws registrar first, then on the home registrar. The OCR engine and the pipeline-version rule
+- **OCR and images.** OCR and image ingestion is one pipeline capability for every registry. It is
+  live-tested on the aws registry first, then on the home registry. The OCR engine and the pipeline-version rule
   for a new file type are open (§13.3).
 
 ## 3. The layered model
@@ -413,7 +414,7 @@ the last two are where kinds of material differ.
 | Layer | Scope | Content |
 |---|---|---|
 | **Data and access model** | Global | Identity, sources, metadata, projects, grants (§4, §6) |
-| **Ingestion mechanics** | Common | One pipeline in the registrar, versioned (§5), fed by the sources through their connectors (§2.3, §4.7) |
+| **Ingestion mechanics** | Common | One pipeline in the registry, versioned (§5), fed by the sources through their connectors (§2.3, §4.7) |
 | **Ingestion policy** | Per kind of material | **Static**: the inclusion rules of `ragnart.yaml` and the exclusion rules of §1.2, unattended, every 6 hours. **Curated**: only what a project deliberately keeps (§7) |
 | **Curation (lifecycle)** | Per tier | Archive: blunt, mirrors the filesystem. Runtime: session records. Transient: material in flight (§7) |
 
@@ -430,17 +431,17 @@ Two version numbers govern the data. They are independent.
 - **Pipeline version — how a submitted item became chunks and vectors.** Recorded **per item**.
   The current pipeline is **`p1`**, defined in §5.
 
-**What a pipeline is.** A pipeline is what the registrar does to a submitted item (§2.3): parsing,
+**What a pipeline is.** A pipeline is what the registry does to a submitted item (§2.3): parsing,
 admission, chunking and embedding (§5.1 to §5.4). It starts at the submission. What a connector does
 before that point (enumeration, exclusion, hashing, and rendering its native format, §4.7) is not
 part of the pipeline. Retrieval (§5.5) is not part of it either.
 
-- **There is one current pipeline, and it is the registrar's.** It is the same for every source: a PDF is
+- **There is one current pipeline, and it is the registry's.** It is the same for every source: a PDF is
   processed identically whichever source submitted it (§4.7). Processing that differs by file type,
   such as flat or parent–child chunking (§5.3), is a choice inside the pipeline, not a second
   pipeline. There is no pipeline per connector and none per source.
 - **The version is recorded per item.** A change is applied in batches, so one source is partly on
-  the old version while the change runs, and a record per source would be too coarse. The registrar stamps
+  the old version while the change runs, and a record per source would be too coarse. The registry stamps
   `pipeline_version` on every chunk it writes (§4.4) and returns it in the listing of a source's
   items (§2.3). The ingestion side keeps a copy per item (§4.3).
 - **A version changes only on a major event** (D8): a change of parsing, admission or chunking that
@@ -449,29 +450,29 @@ part of the pipeline. Retrieval (§5.5) is not part of it either.
   are part of `p1` and do not create a version. A version therefore names a compatibility epoch, not
   an exact recipe: two `p1` items may have been processed by different revisions of the code.
 - **The pipeline version names its embedding model.** Each pipeline version declares, in its code, the
-  embedding model it uses, by name. A registrar refuses a configuration that names another model (D50,
+  embedding model it uses, by name. A registry refuses a configuration that names another model (D50,
   §2.4.1). The digest of an installed copy of the model is a deployment fact, checked at bring-up, and is
   not part of this rule.
 
 **Status.** Built: the per-item `pipeline_version` column of the state database, and `pipeline_version`
-on every chunk, stamped by ingestion; every item and chunk is `p1`. Built (v0.3, sessions B1 and B2): `pipeline_version` in the listing that the registrar
-returns to every source, and the ingestion side re-submits the items whose `pipeline_version` is older than the registrar's (the NAS side at most 200 per run, `rag.nas_ingest.resubmit_batch_size`).
+on every chunk, stamped by ingestion; every item and chunk is `p1`. Built (v0.3, sessions B1 and B2): `pipeline_version` in the listing that the registry
+returns to every source, and the ingestion side re-submits the items whose `pipeline_version` is older than the registry's (the NAS side at most 200 per run, `rag.nas_ingest.resubmit_batch_size`).
 
 **Two kinds of change, handled differently.**
 
 | | Parsing, admission or chunking | Embedding model |
 |---|---|---|
 | What changes | The chunks | The vectors |
-| Redoing it needs | The item's content, so its source submits the item again | Only the chunk `text`, which the registrar holds in the payload (§4.4) |
+| Redoing it needs | The item's content, so its source submits the item again | Only the chunk `text`, which the registry holds in the payload (§4.4) |
 | Old and new together | Yes. Both are valid chunks with comparable vectors, so the collection can hold a mix | No. A query is embedded once, and one query vector cannot be compared with the vectors of two models |
-| Applied | Per item, in batches, as each source re-submits | To the whole collection, by the registrar, without the sources |
+| Applied | Per item, in batches, as each source re-submits | To the whole collection, by the registry, without the sources |
 
-- **A change of parsing, admission or chunking.** The registrar announces its current version (§12). A
+- **A change of parsing, admission or chunking.** The registry announces its current version (§12). A
   source re-submits the items whose chunks carry an older version, when it is next reachable.
-  The registrar keeps no record of an item beyond its chunks and waits for no source, so the items of an
+  The registry keeps no record of an item beyond its chunks and waits for no source, so the items of an
   offline source stay on the old version, and stay searchable, until that source returns.
 - **A change of embedding model.** It is never applied item by item and the collection never holds
-  the vectors of two models in one searchable set. The registrar re-embeds from the stored `text`; no
+  the vectors of two models in one searchable set. The registry re-embeds from the stored `text`; no
   source re-submits and nothing is parsed again. The mechanism (a second vector or a second
   collection, and the switch between them) is defined when a second embedding model is chosen
   (§13.3).
@@ -497,7 +498,7 @@ machines is two items, in two sources.
 
 **Status.** Built: the keys below, and the `ragnart://<project id>/<path>` key of a ragnart project's managed
 files in `resources/` and `collateral/` (v0.4a session 2, §4.5). Built (v0.3): the source is part of the identity.
-Every item carries its `source_id` (§4.3, §4.4), and delete and replace filter on `source_id` and key. An endpoint item's `source_id` is the source whose secret submitted it, never a value from the request (§12; built, v0.3). The three registrar sources share one state database; the endpoint sources keep theirs on their host (§4.8). Every delete and replace filters on `source_id` as well as the key, so a key is unique within its source.
+Every item carries its `source_id` (§4.3, §4.4), and delete and replace filter on `source_id` and key. An endpoint item's `source_id` is the source whose secret submitted it, never a value from the request (§12; built, v0.3). The three registry sources share one state database; the endpoint sources keep theirs on their host (§4.8). Every delete and replace filters on `source_id` as well as the key, so a key is unique within its source.
 
 | Connector | Item | Key |
 |---|---|---|
@@ -561,7 +562,7 @@ and exactly one new file share a non-empty `content_hash`, and that hash is not 
 plus a new item: several vanished or several new files with the same hash, a tombstoned item (§10.2),
 or a file that was both moved and edited between two scans, whose hash changed. A move rewrites the
 key in one operation in the state database and in the `source_path` payload of its chunks; nothing
-is re-embedded. A source on another host asks the registrar for the payload change (§2.3). A move is not
+is re-embedded. A source on another host asks the registry for the payload change (§2.3). A move is not
 counted by the mass-delete guard (§10.2, rule 3).
 
 **Sessions** are keyed by session id because their files move: `~/.claude/scripts/
@@ -598,7 +599,7 @@ metadata backfill and the source backfill (`utils/rag_source_backfill.py`) give 
 | `first_seen_at` | When RAGNART first discovered the item |
 | `modified_at` | Per type: file mtime; session = time of last activity; capture = fetch time |
 | `ingested_at` | When its chunks were last written |
-| `pipeline_version` | The ingestion side's copy of the version the registrar stamped on the item's chunks: `p1`, … (§4.1) |
+| `pipeline_version` | The ingestion side's copy of the version the registry stamped on the item's chunks: `p1`, … (§4.1) |
 | `chunk_count` | Number of points written; used by reconciliation (§10.3) |
 | `status`, `error_msg`, `skip_reason`, `retry_count` | Queue state |
 | `missing_since` | Tombstone: when the item was last seen missing (§10.2) |
@@ -630,7 +631,7 @@ carried: `file_name`, `chunk_index`, `text`, `parent_text`, `page`, `tag`, and o
 | `source_type`, `file_type` | keyword | Metadata filters |
 | `modified_at`, `ingested_at` | datetime | Time filters |
 | `content_hash` | keyword | Collapse identical copies in results |
-| `pipeline_version` | keyword | The pipeline version that made the chunk, set by the registrar (§4.1) |
+| `pipeline_version` | keyword | The pipeline version that made the chunk, set by the registry (§4.1) |
 | `file_name` / title | — | Display |
 | `chunk_index`, `text` (child, embedded), `parent_text` (returned) | — | Content |
 
@@ -677,12 +678,12 @@ ACME-Q1/                  the project folder, created by `ragnart init ACME-Q1`
 
 **`ragnart init <name>`.** It creates the folder `<name>`, in the current directory (built, v0.4a) or at any path the client can write to (Not built, v0.4b, §2.4.4), and inside it
 `.ragnart/`, the three managed folders and a `project.toml` holding `name`, a new `id`,
-`grounding = "strict"` and `capture = true`. It prints them, and publishes the ragnart project's record to its index registrar at once (§2.3, §12); the
+`grounding = "strict"` and `capture = true`. It prints them, and publishes the ragnart project's record to its index registry at once (§2.3, §12); the
 published record is the registration ("Registration" below). It is `git init <dir>`,
 with two differences: the name is required, and a folder `<name>` that already exists is refused. Built (v0.4a): a
 folder that is not under a `nas` crawl root of `ragnart.yaml` is refused as well: a notebook is homed on the `nas`
 source, and its owner is the owner that the crawl root maps to. Not built (v0.4b): there is no crawl-root check. The
-owner is the client's principal, and `init` registers the notebook on its index registrar through the API (§2.4.4). If the folder cannot be created after the record was
+owner is the client's principal, and `init` registers the notebook on its index registry through the API (§2.4.4). If the folder cannot be created after the record was
 published, the record is withdrawn again.
 
 - **`init` is not a commit.** It indexes nothing, and nothing is created in Qdrant: a `project_id` is a
@@ -690,7 +691,7 @@ published, the record is withdrawn again.
   first commit.
 - **The record is published at `init`, not at the next sync**, so that search knows the ragnart
   project at once: a search at scope `project` answers "no good hits" instead of HTTP 422, and the
-  registrar's "one home" gate knows the `id`. When the registrar cannot be reached, `init`
+  registry's "one home" gate knows the `id`. When the registry cannot be reached, `init`
   still succeeds, says that the record is not published, and the next commit or sync publishes it. A
   new `id` is a fresh UUID, so the delay cannot cause a collision.
 
@@ -739,12 +740,12 @@ recorded at the moment of a project action. Everything that can be rebuilt is ke
 | Content | Written by | Holds |
 |---|---|---|
 | `project.toml` | The operator, and `init` once | Identity, settings and tags (below). RAGNART never rewrites it |
-| `provenance/` | RAGNART: `add` (§7.3); `capture` is v0.4c | Format 1, one file per copy that RAGNART placed, named by its label. Its origin: `{"kind": "item", "registrar", "source_id", "key"}` when the original is an item, `{"kind": "page", "url", "fetched_at"}` for a saved page, or `{"kind": "path", "path"}`, the path it was copied from, otherwise; and when it was added. The folder is the authority on what exists. An entry whose file is gone is reported and ignored, and a file placed by hand has no entry |
-| `index.json` | RAGNART: `add` and `commit` (§7.3) | Format 1 as built in v0.4a: the next counter of each label type, and one item per file that `add` or `commit` has placed or found in `resources/` and `collateral/`: its label, path, key, `registrar` (Not built, v0.4b: the registrar of each row, copies included, and the notebook's index registrar at the top of the file, with the format version raised per D43), the content hash of the bytes it submitted, its outcome (`indexed`, `refused`, `failed`, `pending`) and reason, and when it was updated. It is the commit's state and the notebook reference index (§4.5, "The notebook reference index") |
+| `provenance/` | RAGNART: `add` (§7.3); `capture` is v0.4c | Format 1, one file per copy that RAGNART placed, named by its label. Its origin: `{"kind": "item", "registry", "source_id", "key"}` when the original is an item, `{"kind": "page", "url", "fetched_at"}` for a saved page, or `{"kind": "path", "path"}`, the path it was copied from, otherwise; and when it was added. The folder is the authority on what exists. An entry whose file is gone is reported and ignored, and a file placed by hand has no entry |
+| `index.json` | RAGNART: `add` and `commit` (§7.3) | Format 1 as built in v0.4a: the next counter of each label type, and one item per file that `add` or `commit` has placed or found in `resources/` and `collateral/`: its label, path, key, `registry` (Not built, v0.4b: the registry of each row, copies included, and the notebook's index registry at the top of the file, with the format version raised per D43), the content hash of the bytes it submitted, its outcome (`indexed`, `refused`, `failed`, `pending`) and reason, and when it was updated. It is the commit's state and the notebook reference index (§4.5, "The notebook reference index") |
 | `dropped/` | `drop` (v0.4c, §7.5) | Items set aside until the grace period ends |
 
 `.ragnart/` never holds parsing results, chunk counts or pipeline versions: they belong to the state database of
-the ingestion side and to the registrar (§2.3, §4.8), and a second copy could disagree with them. `index.json` keeps the
+the ingestion side and to the registry (§2.3, §4.8), and a second copy could disagree with them. `index.json` keeps the
 content hash of each file that a commit submitted, so that a file is not submitted again while its bytes are
 unchanged, and that a refused file is not resubmitted until they change (§10.6, R1, R2). It never holds a session's
 scope or grounding either: they belong to one session, not to the ragnart project ("Sessions" below). RAGNART
@@ -771,14 +772,14 @@ its identity; the name is how it is addressed.
 
 **Status.** Built (v0.4a session 2): `projects.name` is unique without regard to case, by a unique index on the
 name of the store (`COLLATE NOCASE`). A name containing `/` or `:` is refused at publication (HTTP 422).
-A name that the registrar holds for another `id` is refused at publication (HTTP 409), and `init` refuses it before
+A name that the registry holds for another `id` is refused at publication (HTTP 409), and `init` refuses it before
 it creates anything. A scope term `name:<name>` is resolved case-insensitively (§8.8).
 
 - **The path of the folder is metadata.** It says where the folder is now, on which source, and it
   changes whenever the folder moves (§4.2). A path still selects ragnart projects by where their
   folders are (§8.8), but a name, an `id` or a tag is the stable way to refer to one.
 - **Uniqueness is checked when the record is published** (§2.3, §12). `init` refuses a name that the
-  store already holds. When the registrar cannot be reached, `init` succeeds, and a name found
+  store already holds. When the registry cannot be reached, `init` succeeds, and a name found
   taken at the first publication is reported on every sync, and the record is not published, until
   the operator renames the ragnart project. A name changed in `project.toml` to one already taken is
   refused in the same way, and the store keeps the last good record (marker guards, below).
@@ -794,14 +795,14 @@ empty; no code writes it yet.
 | Form | For | Held in `resources/` as |
 |---|---|---|
 | **Reference**, the rule | A Claude Code or OpenCode session; another ragnart project; any future kind of item with a stable id | A reference file, `<label>.reference`: the target's kind (`session` or `project`), its id, a label (a session's title, a ragnart project's name), for a session whether it works in this ragnart project (`working = true`, below) and when it was added |
-| **Reference** to an item of another registrar (Not built, v0.4c) | An item indexed on another registrar, kind `item`: registrar, `source_id`, key. Cross-registrar material is never copied | A reference file, `<label>.reference`, naming the registrar, `source_id` and key, and when it was added |
-| **Copy**, the exception | A file of the notebook's index registrar, or a folder; a web page, captured | The file itself, with its origin in `.ragnart/provenance/` |
+| **Reference** to an item of another registry (Not built, v0.4c) | An item indexed on another registry, kind `item`: registry, `source_id`, key. Cross-registry material is never copied | A reference file, `<label>.reference`, naming the registry, `source_id` and key, and when it was added |
+| **Copy**, the exception | A file of the notebook's index registry, or a folder; a web page, captured | The file itself, with its origin in `.ragnart/provenance/` |
 
 - **The rule: a reference to a stable id.** Nothing is copied, and the target is included as it is
   now: a referenced session is included with every turn it later gains.
-- **The exception: files are snapshotted, within one registrar.** A file of the notebook's index registrar is copied
+- **The exception: files are snapshotted, within one registry.** A file of the notebook's index registry is copied
   into `resources/` and ingested from the copy, as part of the ragnart project (§7.3). A file of another
-  registrar enters only by reference, kind `item` (Not built, v0.4c). The original may be edited, moved or deleted, and the
+  registry enters only by reference, kind `item` (Not built, v0.4c). The original may be edited, moved or deleted, and the
   ragnart project must not change or lose material when that happens. A web page is captured for the
   same reason (§7.3).
 - **Material made in the ragnart project**, notes and collateral, is written into its managed folders.
@@ -866,7 +867,7 @@ carries its label next to that `id`.
   hook finds the current project by location, when the session started in the project folder, or
   by a local lookup: among the registered project folders of its host, the one whose reference files
   hold a working reference to the session's id. A session is always on the host whose sources hold
-  its ragnart project (§10.6, R14), so the lookup needs neither the registrar nor the network.
+  its ragnart project (§10.6, R14), so the lookup needs neither the registry nor the network.
 - **There is no separate record of session state.** Three kinds of information meet in a session, and
   each has its place: the session's own data (turns, tool calls) belongs to its harness and is read by
   its connector (§4.7); the ragnart project's settings, including the default scope and grounding,
@@ -924,7 +925,7 @@ which homes the notebooks. Endpoint project support is v0.4.
 (§4.2). Its key does not change when the project folder moves. Every other file, including an
 external file in a project folder, keeps its full path as its key.
 
-**One home.** A ragnart project lives in exactly one place: one index registrar and one path (§2.4.4). Built (v0.4a): one source and one path. Not built (v0.4b): the index registrar, which the store of that registrar records.
+**One home.** A ragnart project lives in exactly one place: one index registry and one path (§2.4.4). Built (v0.4a): one source and one path. Not built (v0.4b): the index registry, which the store of that registry records.
 
 **Status.** Built: `home_source_id` on each project in the store, and one source holds ragnart
 projects, with a duplicate rule within one scan ("Marker guards" below). Built (v0.3): the
@@ -934,7 +935,7 @@ write-time gate: a project id homed on another source is refused with 409 first,
   (§7.3). A source that RAGNART can only read cannot hold a ragnart project, and its items are `global`
   (§4.6).
 - **Sharing is a grant, never a replica.** A ragnart project that several people use lives on a
-  registrar source (§4.7), and each of them holds a grant on it (§6.3). It is not copied to their
+  registry source (§4.7), and each of them holds a grant on it (§6.3). It is not copied to their
   machines, and no machine ingests it a second time. A ragnart project on an endpoint source belongs
   to that source's owner and is not shared.
 - **A second sighting of a project id is refused.** A project id that is homed on one source and is
@@ -951,7 +952,7 @@ write-time gate: a project id homed on another source is refused with 409 first,
   `.reference` files in `resources/` and move with it. A folder moved by hand to a place the sync does not read is found
   again by `ragnart repair`; until then its marker is not found, and the marker guards apply.
 - **To another source**, only by `ragnart mv <project> <destination>`. It copies the project folder,
-  verifies the copy, releases the old home and claims the new one. The registrar rewrites the `source_id` of
+  verifies the copy, releases the old home and claims the new one. The registry rewrites the `source_id` of
   the managed files' chunks (§2.3), so nothing is re-embedded, there is no window in which the `id` is
   refused, and grants on the `id` survive. A project folder moved by hand to another source is refused
   there as a second sighting until the operator runs `ragnart repair` at the new place, which claims
@@ -1084,9 +1085,9 @@ project by a common path ancestor.
 
 #### (g) How an item comes to belong to a ragnart project
 
-Within one registrar, a file never passes from `global` into a ragnart project. It is copied into the ragnart
+Within one registry, a file never passes from `global` into a ragnart project. It is copied into the ragnart
 project's `resources/` (§7.3), and the copy is a new item, ingested as any file is. The original stays a
-`global` item, and identical copies collapse within one registrar's results (§9.1). A file of another registrar
+`global` item, and identical copies collapse within one registry's results (§9.1). A file of another registry
 enters only by reference (§4.5). A session never passes into a
 ragnart project either: it stays a `global` item, and a ragnart project includes it by a reference
 to its id (§4.5). A reference changes nothing in the state database or in Qdrant.
@@ -1132,25 +1133,25 @@ exist: the files on the NAS, the Claude Code sessions and the OpenCode sessions.
 
 | Form | For | Turned into text by |
 |---|---|---|
-| Bytes, with a declared file type | General document formats: `pdf`, `docx`, `pptx`, `ipynb` and the text-like extensions (§5.1) | The registrar. Its parsers are chosen by file type, so a PDF is parsed identically whichever source submitted it |
+| Bytes, with a declared file type | General document formats: `pdf`, `docx`, `pptx`, `ipynb` and the text-like extensions (§5.1) | The registry. Its parsers are chosen by file type, so a PDF is parsed identically whichever source submitted it |
 | Text | A format native to the connector: a Claude Code transcript, an OpenCode session read from its API | The connector. No other connector produces that format, so there is nothing to keep consistent across sources |
 
 A connector for a system whose documents have no bytes of their own exports them to a general format
-and submits that. The registrar publishes the file types it accepts, and the admission limits a source
+and submits that. The registry publishes the file types it accepts, and the admission limits a source
 applies before it submits (§5.2, §12).
 
 **What a source is.**
 
 - **Id.** `source_id`, chosen by the operator when the source is registered, and unique within
-  its registrar's catalogue. It matches `[A-Za-z0-9][A-Za-z0-9-]*`: no `_` and no `:`. It keeps its case for storage and display, and every comparison ignores case, so `MBP` and `mbp` are one source. These ids are reserved and never source
+  its registry's catalogue. It matches `[A-Za-z0-9][A-Za-z0-9-]*`: no `_` and no `:`. It keeps its case for storage and display, and every comparison ignores case, so `MBP` and `mbp` are one source. These ids are reserved and never source
   ids: `tag`, `name`, `all`, `project`, `web`, `none` and `global` (§8.8). The reserved list is written in
   `ragnart/schema.py` and compared without regard to case; it is enforced when a source is registered (built, v0.3).
 - **Owner binding.** How the owner of each of its items is derived.
 - **Credential.** One secret per source, checked at the write-time gate (§12).
 
-| | Registrar source | Endpoint source |
+| | Registry source | Endpoint source |
 |---|---|---|
-| Run by | The registrar's own host | Any other host; typically a laptop that is reachable only some of the time |
+| Run by | The registry's own host | Any other host; typically a laptop that is reachable only some of the time |
 | Owner | From the source's own mapping. The NAS source maps each crawl root to an owner (`ragnart.yaml`) | One owner, fixed at registration. A machine used by two people runs one source per person |
 | Its items | `global` items under the owner rule, and ragnart projects that grants can share (§6) | Its owner's: `global` items, and ragnart projects that are not shared (§4.5) |
 
@@ -1172,15 +1173,15 @@ is scheduled. The contract is defined so that one can be added.
 
 **Status.** Built: the store, `sqlite/store.db` in the data root, with its own schema
 version (§4.1), holds the sources and the ragnart project tables. `rag_state.db` holds the per-item queue
-only, at schema version 5: the project tables removed (by the gated tool `utils/rag_store_migrate.py`); migration 4 in `_MIGRATIONS` carries no statements; migration 5 adds `request_id`. Built (v0.3, session B1): the intake table of the store, with one row per request from an endpoint source, and the spool directory. Built (v0.3, session B2): the listing of every source's items, and the NAS ingestion on the API: `rag_state.db` of Server 2 is an ingestion-side state database, at schema version 5 (a `request_id` per queued row), and the store's intake table, at schema version 3, carries the `owner`, `tag` and `project_id` of a request. A lost state database is rebuilt from the listing: `utils/rag_sync_nfs.py --rebuild-from-registrar` on Server 2 (it refuses unless `rag_state.db` has no rows) and `--rebuild-from-registrar` of the Mac runner.
+only, at schema version 5: the project tables removed (by the gated tool `utils/rag_store_migrate.py`); migration 4 in `_MIGRATIONS` carries no statements; migration 5 adds `request_id`. Built (v0.3, session B1): the intake table of the store, with one row per request from an endpoint source, and the spool directory. Built (v0.3, session B2): the listing of every source's items, and the NAS ingestion on the API: `rag_state.db` of Server 2 is an ingestion-side state database, at schema version 5 (a `request_id` per queued row), and the store's intake table, at schema version 3, carries the `owner`, `tag` and `project_id` of a request. A lost state database is rebuilt from the listing: `utils/rag_sync_nfs.py --rebuild-from-registry` on Server 2 (it refuses unless `rag_state.db` has no rows) and `--rebuild-from-registry` of the Mac runner.
 
-**The registrar holds what retrieval filters on or displays, and what gates a write. The ingestion side
+**The registry holds what retrieval filters on or displays, and what gates a write. The ingestion side
 holds what decides whether to submit, re-submit or delete.** That gives three databases.
 
 | Database | Where | Granularity | Contents |
 |---|---|---|---|
-| Qdrant payload (§4.4) | The registrar | Per chunk | `source_id` and key; `project_id`, `owner`; `source_type`, `file_type`, `modified_at`, `ingested_at`, `content_hash`, `pipeline_version`; the display fields; `text` and `parent_text` |
-| Store | The registrar | Per source and per ragnart project | The sources: id, kind, connector, owner binding or owner, secret hash. The published ragnart project records: the tables of §4.5, with each ragnart project's home source. The current pipeline version. The status of items in transit. Grants, when tenancy is built (§6) |
+| Qdrant payload (§4.4) | The registry | Per chunk | `source_id` and key; `project_id`, `owner`; `source_type`, `file_type`, `modified_at`, `ingested_at`, `content_hash`, `pipeline_version`; the display fields; `text` and `parent_text` |
+| Store | The registry | Per source and per ragnart project | The sources: id, kind, connector, owner binding or owner, secret hash. The published ragnart project records: the tables of §4.5, with each ragnart project's home source. The current pipeline version. The status of items in transit. Grants, when tenancy is built (§6) |
 | State database (§4.3) | Each ingestion host | Per item | Queue status, errors and retries; size, hash and hash time; `first_seen_at`; its copy of `pipeline_version`, and `chunk_count`; `missing_since`; the locator (`origin_path`); `launch_dir` |
 
 - **Some fields exist on both sides**: the key, `project_id`, `owner`, the types, the times and the
@@ -1191,7 +1192,7 @@ holds what decides whether to submit, re-submit or delete.** That gives three da
   files in `resources/`
   (§4.5). The store holds the published copy.
 - **Each database can be inspected and repaired on its own.** The operator's maintenance tools act on
-  the registrar's two databases. A lost state database is rebuilt from the registrar's listing of that source's
+  the registry's two databases. A lost state database is rebuilt from the registry's listing of that source's
   items (§2.3).
 - The store is not a ragnart project's catalogue (§7.4), which is the listing of that
   ragnart project's items.
@@ -1205,7 +1206,7 @@ reads what the pipeline stored. It is described here and is not part of `p1`.
 
 ### 5.1 Parsing
 
-The pipeline starts at the submission (§4.1). The registrar parses the general document formats, which a
+The pipeline starts at the submission (§4.1). The registry parses the general document formats, which a
 source submits as bytes. A connector renders its own native format to text before it submits; that
 rendering belongs to the connector and is listed in §4.7. Built today: both run in
 `ragnart/ingest.py` on Server 2.
@@ -1232,10 +1233,10 @@ same definitions, so they cannot drift from ingestion.
 already-indexed item that an exclusion rule now matches leaves the index through the sync (§10.2).
 
 **After queueing (ingestion), in this order.** These rules run where the content is processed, in
-the registrar. The result is returned to the source (§2.3), whose queue row records `ignored` and the
+the registry. The result is returned to the source (§2.3), whose queue row records `ignored` and the
 reason. The size rule is the exception to where the rules run: a source applies it before it
-submits, with the limit the registrar publishes (§12), so that an oversized file is not uploaded only to
-be refused (not built: the source-side pre-check is deferred. Today the registrar refuses an oversized text-like upload at the door, with 413, and the ingestion side marks the row `ignored` and deletes the item's older points). The size, NUL-byte and
+submits, with the limit the registry publishes (§12), so that an oversized file is not uploaded only to
+be refused (not built: the source-side pre-check is deferred. Today the registry refuses an oversized text-like upload at the door, with 413, and the ingestion side marks the row `ignored` and deletes the item's older points). The size, NUL-byte and
 replacement-character rules
 apply to text-like files only: every type except `pdf`, `docx` and `pptx` (docling), `ipynb`,
 Claude Code `.jsonl` sessions and OpenCode sessions.
@@ -1353,7 +1354,7 @@ hints only.
 A principal is a **person** or a **group**. Groups come from the identity provider (the groups
 claim of an OAuth token), so team membership is managed there. Clients (Claude Code, OpenCode,
 the CLI, Kotaemon) act **as the person** using them; they are not principals of their own. A client is
-registered per registrar, and it is still not a principal (D48): each registrar's `clients` table lists the clients it
+registered per registry, and it is still not a principal (D48): each registry's `clients` table lists the clients it
 accepts (§2.4.3).
 
 ### 6.3 Grants
@@ -1364,7 +1365,7 @@ accepts (§2.4.3).
 - Grants live in the store (§4.8) and are managed through the CLI or API. `project.toml`
   holds structure only (the NAS is writable by anyone with access, so it cannot hold access
   rules).
-- Grants exist only on ragnart projects homed on a registrar source (§4.5, §4.7). A ragnart project on
+- Grants exist only on ragnart projects homed on a registry source (§4.5, §4.7). A ragnart project on
   an endpoint source, and every `global` item of an endpoint source, is its owner's.
 
 Example (a sales organisation):
@@ -1401,7 +1402,7 @@ One function turns a request into a filter, `resolve_scope()` (built, `ragnart/s
 decides access, `authorize()`. No other code builds a scope filter. **Built:** the owner rule, as the
 owner filter of `search_rag()` in `ragnart/search.py`, which applies to every scope, including items
 inside a ragnart project. **Not built:** the `grants` table, which is empty and read by no code (v0.6).
-`authorize()` is built in v0.4b as a coarse check at registrar level: whether a caller may query the registrar at all
+`authorize()` is built in v0.4b as a coarse check at registry level: whether a caller may query the registry at all
 (§2.4.3, D54). Its check on the grants of a project is v0.6. Under the owner rule an item's owner may always read it, and so may
 anyone when the item's owner is `la-familia`.
 This owner rule governs `global` items (items outside every ragnart project) permanently, by design,
@@ -1523,7 +1524,7 @@ project folder enters an existing ragnart project when the operator says "open A
 | # | The skill | Command | What the operator sees |
 |---|---|---|---|
 | 0 | Checks the gate: the session has no current project | — | "Opening ragnart project ACME-Q1" |
-| 1 | Finds the ragnart project by name, through the registrar's records (§4.5), and its folder | — | — |
+| 1 | Finds the ragnart project by name, through the store's records (§4.5), and its folder | — | — |
 | 2 | Takes ACME-Q1 as the session's current project, recorded by the working reference of step 3a. Scope becomes `project`, grounding the ragnart project's default | — | The status line shows ACME-Q1 |
 | 3 | Moves the session's shell into the project folder | `cd <folder>` | — |
 | 3a | Adds the session to ACME-Q1 as its working session | `ragnart add session:current` | `[ragnart · add · 1 session → resources]` |
@@ -1633,16 +1634,16 @@ the agent's rendering of it. The page is therefore fetched twice, once by the ag
 
 | Added | Result |
 |---|---|
-| A file of the notebook's index registrar, wherever it is on that registrar | Copied into `resources/` |
-| A file of another registrar | Not copied: added by reference, kind `item` (registrar, `source_id`, key), v0.4c. `add` refuses it in v0.4b, saying it can be added only by reference |
-| A folder of the notebook's index registrar | Copied into `resources/`, with its files |
+| A file of the notebook's index registry, wherever it is on that registry | Copied into `resources/` |
+| A file of another registry | Not copied: added by reference, kind `item` (registry, `source_id`, key), v0.4c. `add` refuses it in v0.4b, saying it can be added only by reference |
+| A folder of the notebook's index registry | Copied into `resources/`, with its files |
 | A page | The harness's fetch tool's output, saved to a file by the `/ragnart` skill, copied into `resources/`. The CLI does not fetch a URL itself; the URL and fetch time are in the provenance entry |
 | A file in the ragnart project's own `inbox/` or `collateral/` | Moved into `resources/`, not copied: a keep, or collateral made a resource. Its provenance entry follows it |
 | A session, or another ragnart project | Not copied: referenced, by a `.reference` file in `resources/` (§4.5). A ragnart project may be given by its name or the path of its folder; only its `id` is stored. A folder that contains a ragnart project below it is refused, naming that project |
 
-**An add copies a file of the same registrar.** Whether the original is already an item of that registrar somewhere
+**An add copies a file of the same registry.** Whether the original is already an item of that registry somewhere
 else does not matter: it was not a resource of this ragnart project, and the copy is. A file of another
-registrar is not copied; it is referenced (§4.5, v0.4c).
+registry is not copied; it is referenced (§4.5, v0.4c).
 
 - The copy is a snapshot. A later edit of the original does not reach it, and it stays when the
   original is moved or deleted.
@@ -1652,7 +1653,7 @@ registrar is not copied; it is referenced (§4.5, v0.4c).
 - The copy travels with the ragnart project and falls under its access rule (§6.1).
 - Its origin and the time of the add are recorded in `.ragnart/provenance/` (§4.5).
 - The cost is a duplicate file and a second ingestion. It is accepted for robustness and
-  simplicity. Identical copies collapse into one hit in a search at scope `all` on one registrar (§9.1).
+  simplicity. Identical copies collapse into one hit in a search at scope `all` on one registry (§9.1).
 - A file placed into `resources/` by hand is material of the ragnart project too, with no provenance
   entry (§4.5).
 
@@ -1712,10 +1713,10 @@ it is there; a commit is what indexes it.
 
 - `add` and `commit` exit with a non-zero code when any of their files was refused or failed.
   `ragnart status`, scoped to the ragnart project, lists the files that are not indexed and why.
-- **A commit that waits depends on the split of the registrar and the ingestion side** (§2.3). On the
+- **A commit that waits depends on the split of the registry and the ingestion side** (§2.3). On the
   ingestion side, a commit only walks `resources/` and `collateral/`, plans and submits. It holds
   `.ragnart/commit.lock` and not the single-writer lock of the scheduled run (§10.3), so it does not
-  wait for a scheduled run. The waiting is on the registrar's status of each submitted item. The registrar's priority
+  wait for a scheduled run. The waiting is on the registry's status of each submitted item. The registry's priority
   for an interactive submission over the bulk of a scheduled run is not built (v0.4c): the intake timer
   runs every minute instead. Without the split, a commit would meet the lock of a scheduled run that parses
   for hours. The concurrency rules are in §10.6.
@@ -1821,7 +1822,7 @@ is decided with the rest of the CLI.
 - **Context is alive.** Each session adds to it.
 - **Location is resolved within a source.** A session's working directory is a path on its own host,
   so the hook finds only a ragnart project held by a source of that host (§4.7). A ragnart project on
-  another source, such as a shared one on a registrar source reached from a laptop, is named explicitly
+  another source, such as a shared one on a registry source reached from a laptop, is named explicitly
   (§8.8), and a session there is referenced explicitly.
 - **A code repository is not a ragnart project** (§4.5). Its files are `global` items, found at
   scope `all`. A ragnart project about a repository is a folder of its own, created by `init`, and the
@@ -2132,29 +2133,29 @@ A hit names its item and returns the passage. It does not say where in the item 
   template proves unreliable in practice. The former `/rag` command's rule, which judged relevance
   from `score` below 0.45, does not survive: in hybrid search `score` is a rank-fusion value
   (§5.5).
-- **Several registrars.** A search goes to each registrar the client is registered with, or to the one registrar that an
-  `@registrar` prefix in front of the scope names (§2.4.3). Each registrar resolves the scope against its own store
-  and answers with its own hits and verdict, and the client keeps them apart (D31, D56). The registrars come
-  from the client's registration card, and no registrar address is fixed in the skill.
+- **Several registries.** A search goes to each registry the client is registered with, or to the one registry that an
+  `@registry` prefix in front of the scope names (§2.4.3). Each registry resolves the scope against its own store
+  and answers with its own hits and verdict, and the client keeps them apart (D31, D56). The registries come
+  from the client's registration card, and no registry address is fixed in the skill.
 
 ### 8.9 The `/rag` command (retired)
 
 **Status.** Retired in v0.4b S3: built in the code, and removed from both Claude Code copies of the command in the
 S3 home window (done 2026-11-28). OpenCode gets no RAG command for now (operator decision, 2026-11-27), and that is
 recorded here, not left as a gap. Nothing replaces `/rag` by name. Its job is done by `/ragnart search`, which runs
-the client command of §2.4.3 (`ragnart search`), and `/ragnart registrar list`, which runs `ragnart registrars`.
+the client command of §2.4.3 (`ragnart search`), and `/ragnart registry list`, which runs `ragnart registries`.
 
 Before its retirement, `/rag` was an alias of `/ragnart`: `on` set grounding `open`, `only` set grounding `strict`,
 `off` set scope `none`, and `search <query>` made a one-off `ask`. Every search request it sent carried `scope=all`,
 and it judged relevance from `score`, which §8.1 and §8.7 replace with the API's verdict. The `/ragnart` skill
 answers strictly from good hits, and it does not carry those settings over.
 
-**Syntax of `/ragnart search`** (operator, 2026-11-27, S3 decided). Free text for everything except registrars. The
-registrar is named by `@name` tokens, which are required: several are allowed (`@aws @home`), `@all` means every
-registrar on the card and is explicit only, and there is no default registrar. The skill maps the sentence to CLI
-flags and scope terms, and the answer begins with each registrar's status line, echoed from the API, so the applied
-scope and filters are visible. When a phrase maps to no scope term, the skill asks; it never invents a registrar or a
-scope term. Each registrar gets its own block (status line, hits cited `[registrar/label]`, or unreachable, 401, or no
+**Syntax of `/ragnart search`** (operator, 2026-11-27, S3 decided). Free text for everything except registries. The
+registry is named by `@name` tokens, which are required: several are allowed (`@aws @home`), `@all` means every
+registry on the card and is explicit only, and there is no default registry. The skill maps the sentence to CLI
+flags and scope terms, and the answer begins with each registry's status line, echoed from the API, so the applied
+scope and filters are visible. When a phrase maps to no scope term, the skill asks; it never invents a registry or a
+scope term. Each registry gets its own block (status line, hits cited `[registry/label]`, or unreachable, 401, or no
 good hits), and verdicts are never merged (D56). The syntax is revisited after S4, from real use.
 
 ## 9. Retrieval quality
@@ -2175,7 +2176,7 @@ RAGNART is therefore **predictable** rather than fixed:
   top results and whether the first correct source stays near its rank, never whether lists
   are identical.
 - **Bounded influence of one source.** A source contributes at most `max_hits_per_source`
-  passages to a result; identical copies collapse within one registrar's results; source types can be weighted or excluded.
+  passages to a result; identical copies collapse within one registry's results; source types can be weighted or excluded.
   The shaping order is fixed: rerank, then collapse of identical copies by `content_hash`, then the
   `max_hits_per_source` cap, then the `top_k` cut. Collapse never merges the chunks of one file (they
   share its hash), and never merges empty-file or missing hashes.
@@ -2239,7 +2240,7 @@ The labelled set that would settle a value is v0.4c (§9.3).
 | Data | Role | Recovery |
 |---|---|---|
 | The content of each source; today the files and session transcripts on the NAS | The knowledge itself | The source's own protection; for the NAS, Synology snapshots (hourly) and offsite copy |
-| A state database, one per ingestion host; today `rag_state.db` | Bookkeeping | Restore copy taken with the snapshot (§10.4), or a NAS snapshot plus reconciliation. A state database on another host is rebuilt from the registrar's listing of its sources' items (§2.3) |
+| A state database, one per ingestion host; today `rag_state.db` | Bookkeeping | Restore copy taken with the snapshot (§10.4), or a NAS snapshot plus reconciliation. A state database on another host is rebuilt from the registry's listing of its sources' items (§2.3) |
 | Store (§4.8) | Sources and published ragnart project records | Restore copy taken with each snapshot (§10.4); the ragnart project records are published again by their sources |
 | Qdrant | Derived index | Daily snapshot triple; full re-embedding as last resort, which needs every source to submit again |
 
@@ -2247,10 +2248,10 @@ NAS backups are for emergencies; normal operation never relies on them.
 
 ### 10.2 Deletion rules
 
-**Status.** All five rules are built. Rule 4 is built in its minimal form, the sync log line. The NAS sync plans on its own state database and asks the registrar: a purge is a `delete` request, and the row is removed once the registrar has confirmed it (rule 5 holds through the request status). The 413 refusal of an oversized upload deletes the item's older points and marks the row `ignored`; a 422 deletes nothing and leaves the row pending with an error logged, for the Mac runner as for the NAS.
+**Status.** All five rules are built. Rule 4 is built in its minimal form, the sync log line. The NAS sync plans on its own state database and asks the registry: a purge is a `delete` request, and the row is removed once the registry has confirmed it (rule 5 holds through the request status). The 413 refusal of an oversized upload deletes the item's older points and marks the row `ignored`; a 422 deletes nothing and leaves the row pending with an error logged, for the Mac runner as for the NAS.
 
 Deletion is the dangerous operation. The sync applies these rules. They run on the ingestion side
-(§2.3): each rule and each guard counts the rows of one ingestion host only. The registrar deletes an item
+(§2.3): each rule and each guard counts the rows of one ingestion host only. The registry deletes an item
 only when its source asks.
 
 1. Nothing is deleted because it was **not seen**, unless the scan that missed it is complete. A
@@ -2288,22 +2289,22 @@ built (v0.4): today the sync removes it at once. The content of a ragnart projec
 rules: a commit removes what has left its `resources/` and `collateral/` at once, behind its own guard against an
 unreadable folder (§7.3).
 
-**A silent source.** The registrar does not notice that a source has stopped submitting (§2.3). Its items
+**A silent source.** The registry does not notice that a source has stopped submitting (§2.3). Its items
 stay in the index and stay searchable for as long as it is silent. Nothing expires them: a tombstone
 is set only by the source itself, from a complete enumeration.
 
 **A source that no longer exists.** A lost or reinstalled machine cannot delete its own items.
 Removing every item of one `source_id` is a break-glass operation by the operator, with a
-maintenance tool on the registrar, as the purge tools in `utils/` are today. There is no API request for it
+maintenance tool on the registry, as the purge tools in `utils/` are today. There is no API request for it
 and no automatic policy. Built (v0.3, session B1): `utils/rag_source_remove.py --source <id>` deletes the points, intake rows and spool files of one endpoint source. It is a dry run by default, takes the ingestion lock on `--apply`, keeps the source's store row and secret hash, and refuses a source that is the home of at least one project in the store unless `--allow-projects-source` is given.
 
 ### 10.3 Operating rules
 
 **Status.** Built: the single-writer lock covering every writer of the index, idempotent ingestion,
-plan-then-apply sync, and scheduled reconciliation. Built (v0.3, session B2): reconciliation is on the ingestion side, against the registrar's listing of each source's items (`ragnart/sync_reconcile.py`), for the NAS sources and the Mac's alike; there are two locks, the index lock for the intake worker and registrar maintenance, and the NAS-ingestion lock for the NAS run; the snapshot takes both. The purge tools `utils/rag_purge_corrupt.py` and `utils/rag_purge_rescan.py` are read-only reports. Notifications are not yet scheduled.
+plan-then-apply sync, and scheduled reconciliation. Built (v0.3, session B2): reconciliation is on the ingestion side, against the registry's listing of each source's items (`ragnart/sync_reconcile.py`), for the NAS sources and the Mac's alike; there are two locks, the index lock for the intake worker and registry maintenance, and the NAS-ingestion lock for the NAS run; the snapshot takes both. The purge tools `utils/rag_purge_corrupt.py` and `utils/rag_purge_rescan.py` are read-only reports. Notifications are not yet scheduled.
 
-- **The registrar is the only writer of the index.** No source writes to Qdrant: a source asks the registrar
-  (§2.3). Within the registrar, and within each ingestion host, one writer runs at a time.
+- **The registry is the only writer of the index.** No source writes to Qdrant: a source asks the registry
+  (§2.3). Within the registry, and within each ingestion host, one writer runs at a time.
 - **Two locks, two writers.** Every process that writes Qdrant points or the store holds the
   index lock (`RAGNART--databases/rag-ingest.lock`, `rag.ingest_lock`, required in `ragnart.yaml`) while it
   writes: the intake worker (`ragnart/intake_worker.py`), `utils/rag_source_remove.py --apply`,
@@ -2327,24 +2328,24 @@ plan-then-apply sync, and scheduled reconciliation. Built (v0.3, session B2): re
   code, so `ragnart-ingest.service` is marked failed.
 
 - **Plan-then-submit.** The NAS run is, in order: poll the outcome of the previous run's requests, scan,
-  compute the sync plan, reconcile against the registrar's listing, submit. The plan covers project upserts and
+  compute the sync plan, reconcile against the registry's listing, submit. The plan covers project upserts and
   removals, moves, tombstones, purges, reappearances, stale-row removals and attachment changes. The sync
   logs it, then submits it as API requests in a fixed order: projects, moves (`change_key`), purges
   (`delete`), attachment changes (`change_metadata`), uploads. A queue row is marked `processing` with the
-  request id when the registrar accepts the request, and `completed`, `failed` or `ignored` by the next run's poll
-  of the request's status. A move, a purge or a project removal changes its local row only after the registrar has
-  accepted the request. `utils/rag_sync_nfs.py --dry-run` reads the live registrar (listing, info, statuses), runs
+  request id when the registry accepts the request, and `completed`, `failed` or `ignored` by the next run's poll
+  of the request's status. A move, a purge or a project removal changes its local row only after the registry has
+  accepted the request. `utils/rag_sync_nfs.py --dry-run` reads the live registry (listing, info, statuses), runs
   the scan on a private copy of the queue, prints the plan and the reconciliation counts, and exits 0; it
   sends no request, writes nothing and takes no lock.
 - **Reconciliation** (`ragnart/sync_reconcile.py`). Every ingestion run reconciles each of its sources with the
-  registrar's listing of that source's items (`GET /v1/items`: key, content hash, chunk count, pipeline version,
-  owner, `project_id`), the NAS sources and the Mac's alike. It applies four rules. An **orphan**, a registrar item
-  with no local row, is deleted on the registrar; this is skipped when the local state holds no completed row for
+  registry's listing of that source's items (`GET /v1/items`: key, content hash, chunk count, pipeline version,
+  owner, `project_id`), the NAS sources and the Mac's alike. It applies four rules. An **orphan**, a registry item
+  with no local row, is deleted on the registry; this is skipped when the local state holds no completed row for
   that source, and when the orphans exceed `rag.sync.max_delete_fraction` of that source's own completed rows. A
-  completed row that is present on the source and **missing** from the registrar is sent again, except a row with a
-  `chunk_count` of 0, which has no points to list. A row whose **pipeline version** on the registrar is older than the
-  registrar's current one is sent again, at most `rag.nas_ingest.resubmit_batch_size` (200) per NAS run. A row whose
-  registrar `owner` or `project_id` **differs** from the local value gets a `change_metadata` request. Reconciliation
+  completed row that is present on the source and **missing** from the registry is sent again, except a row with a
+  `chunk_count` of 0, which has no points to list. A row whose **pipeline version** on the registry is older than the
+  registry's current one is sent again, at most `rag.nas_ingest.resubmit_batch_size` (200) per NAS run. A row whose
+  registry `owner` or `project_id` **differs** from the local value gets a `change_metadata` request. Reconciliation
   never touches Qdrant; a source whose listing cannot be read is skipped for that run, and in a dry run it only counts. A lost state database is rebuilt
   from the listing (§4.8). The run does not compare a source's point count with the sum of its completed rows'
   `chunk_count`.
@@ -2373,7 +2374,7 @@ with the last 7 copies kept, by a timer installed with RAGNART's units.
 
 ### 10.6 Concurrency in ragnart projects
 
-**Status.** Built in v0.4a session 2: R1, R2, R3, R11, R13, R14 and R15, and R6 and R7 (the registrar's per-item
+**Status.** Built in v0.4a session 2: R1, R2, R3, R11, R13, R14 and R15, and R6 and R7 (the registry's per-item
 order, built in v0.3). R5 is built in a reduced form: each commit takes `.ragnart/commit.lock`, and a commit that
 meets another commit of its project exits 75 at once and names the holder. A commit does not take the
 NAS-ingestion lock, and the scheduled run does not take the commit's lock, so the two never contend and no commit
@@ -2382,7 +2383,7 @@ keep and drop), R10 for the reference files, and R12 (the marker guards). Every 
 `commit`, the inbox and `.ragnart/` (§4.5, §7.3, §7.5).
 
 A ragnart project is written by several actors at once: the operator by hand, the commands of §7.3,
-the session-start hook of every session started in its folder, the scheduled run and the registrar. Each
+the session-start hook of every session started in its folder, the scheduled run and the registry. Each
 race below names what would go wrong and the rule that prevents it.
 
 | # | Race | What would go wrong | Rule |
@@ -2391,16 +2392,16 @@ race below names what would go wrong and the rule that prevents it.
 | R2 | A file changes between the plan of a commit and its submission | The stored hash does not match the indexed bytes | The stored hash is the hash of the bytes submitted, never the one seen at discovery |
 | R3 | Two adds put files with one name into `resources/` | One silently replaces the other | The file is put in place by a link that refuses to replace, which is atomic on NFS. The same content is reported as already present; different content is refused, naming the conflict. An add never overwrites |
 | R4 | An add joins the waiting commit just as that commit starts its walk | The add waits for a commit that does not cover its file | Each ragnart project has a commit generation number. An add records it once its file is in place, and waits for a commit that started with a higher one |
-| R5 | Two commits of one ragnart project start at once, from two sessions or a session and a shell | The same item is submitted twice | Each commit takes `.ragnart/commit.lock`; a commit that meets another commit of its project exits 75 at once and names the holder, with no retry (§7.3). Commits do not coalesce (v0.4c). The registrar treats an upsert whose content hash equals the stored one as a no-op |
-| R6 | An item is deleted or dropped while its upsert is still in flight | The upsert lands after the delete and leaves points with no queue row | The registrar applies the requests for one item in the order they were submitted: the later request wins. Reconciliation (§10.3) catches anything left |
-| R7 | A newer version of a file is submitted while an older one is still in flight | The older version wins | Per-item order at the registrar, as in R6: the latest submission wins |
+| R5 | Two commits of one ragnart project start at once, from two sessions or a session and a shell | The same item is submitted twice | Each commit takes `.ragnart/commit.lock`; a commit that meets another commit of its project exits 75 at once and names the holder, with no retry (§7.3). Commits do not coalesce (v0.4c). The registry treats an upsert whose content hash equals the stored one as a no-op |
+| R6 | An item is deleted or dropped while its upsert is still in flight | The upsert lands after the delete and leaves points with no queue row | The registry applies the requests for one item in the order they were submitted: the later request wins. Reconciliation (§10.3) catches anything left |
+| R7 | A newer version of a file is submitted while an older one is still in flight | The older version wins | Per-item order at the registry, as in R6: the latest submission wins |
 | R8 | A keep runs while `gc` expires the same inbox item | The kept file is deleted | A keep puts the file in place with the non-replacing link of R3 and then removes it from `inbox/`. `gc` first renames an item into `.ragnart/dropped/`, and fails cleanly when it is already gone. Both take a short lock on the ragnart project |
 | R9 | A restore from `.ragnart/dropped/` runs while `gc` purges the same item | The restored file is deleted | As in R8 |
 | R10 | Two sessions start in one project folder at once, and both hooks add their session | A lost update: an append is not atomic across NFS clients | One file per entry, each created atomically: a `.reference` file in `resources/`, an entry in `.ragnart/provenance/`. No shared file is rewritten |
 | R11 | The hook or a command writes while the operator edits `project.toml` | The operator's edits or comments are lost | RAGNART never writes `project.toml` after `init`: the operator owns it, and RAGNART owns the rest of `.ragnart/` |
 | R12 | `project.toml` is read while it is being saved | A torn read looks malformed | The marker guard keeps the last good record (§4.5) |
 | R13 | The project folder is moved or renamed during a commit | Every file looks deleted | At its end, a commit checks that the project folder still carries the same `id`. If not, it runs no deletion phase, as for deviation G (§1.2); the next sync finds the move (§4.5) |
-| R14 | A commit is started from a host that is not the ingestion host of the ragnart project's source, as from a laptop that mounts the NAS | Two ingestion sides write one ragnart project | Refused: a ragnart project has one index registrar (§4.5). How a project action from another host reaches the home is open (§13.3) |
+| R14 | A commit is started from a host that is not the ingestion host of the ragnart project's source, as from a laptop that mounts the NAS | Two ingestion sides write one ragnart project | Refused: a ragnart project has one index registry (§4.5). How a project action from another host reaches the home is open (§13.3) |
 | R15 | The scheduled NAS run's reconciliation (§10.3) treats a managed file as an orphan, because the crawl does not walk project folders (D39) | A `ragnart://` item is deleted outside a commit | Reconciliation and the attachment sweep never plan, tombstone, delete or re-attach a `ragnart://` key; only `commit` does (§7.3) |
 
 ## 11. Capacity and placement
@@ -2418,16 +2419,16 @@ placement of Qdrant is decided after the cleanup, from measured memory use.
 
 | Interface | Role |
 |---|---|
-| HTTP API of each registrar (the home registrar on Server 2, port 8100) | `GET /v1/search`: hybrid search and reranking (§5.5); answers 503 when Qdrant is unreachable or fails. `GET /health`: `ok` when Qdrant's `/healthz` answers within 2 seconds, otherwise `degraded`. `GET /v1/projects` (built) returns the `global` row and every ragnart project, each with `id`, `path`, `name`, `owner`, `source_id`, `tags` and `item_count`: `global` counts its completed items in `rag_state.db`; any other project counts the distinct `source_path` values in Qdrant whose `project_id` is that project, with points, up to 100 000 per project (a notebook's managed items are not in `rag_state.db`); `item_count` is `null` when Qdrant cannot answer, and the endpoint still answers 200; the listing has no `parent` or `mode`, as the design has no use for them (§4.5). With `user`, it lists the `global` row and the projects whose owner is that user or `la-familia`, the same owner rule as search. Planned: each ragnart project's references to ragnart projects and sessions in the project listing (§4.5), resolution, item listing for metadata queries and for the project catalogue (§7.4), grant management |
-| Ingestion API (the registrar) | Built (v0.3, sessions B1 and B2) for every source, the three NAS-side sources included. The write path from a source to the registrar (§2.3). Requests: upsert an item, as bytes with a file type or as text (§4.7); delete an item; change an item's key, change an item's metadata such as `owner`, and change an item's source when a ragnart project moves to another source (v0.4), all three as payload rewrites that carry no content and re-embed nothing (§2.3); list the source's own items with key, content hash, chunk count and pipeline version; read the status of a submitted item; publish the source's ragnart project records, with their references (§4.5); read the current pipeline version, the accepted file types and the admission limits (§5.2). As built (v0.3, session B1): the write requests (upsert, delete, change key, change metadata) answer 202 with a request id and never touch Qdrant, and each one logs one INFO line naming the route, the source, the caller's User-Agent (`ragnart-endpoint` or `ragnart-nas-ingest`, with the package version and the source id) and the request id; `GET /v1/status/{request_id}`, `GET /v1/items` and `GET /v1/info` are built. Built (v0.3, session B2): the text route takes the `opencode` connector besides `claude_code`; an upsert carries `tag` and `project_id` (a project that exists in the store), and, for a source without a fixed owner, `owner`; a change-metadata request may change `owner` or `project_id`; `POST /v1/projects` publishes a project record and `POST /v1/projects/remove` removes one, and accepts project records from the sources whose project support is built (`nas`). Built (v0.4a session 2): a `ragnart://<project id>/<path>` key is accepted only from a filesystem source with project support (`nas`), with a `project_id` equal to the key's id, which must be registered and never `global`; an upsert of such a key may carry a `label` (`Resource-<n>` or `Collateral-<n>`), which search returns on its hits; the registrar derives `source_type` `collateral` for a key under `collateral/`; `GET /v1/items?project_id=` lists the items of a project; a publish whose name holds `/` or `:` answers 422, and one whose name another id holds answers 409. It answers 409 first for a project id homed on another source (D21), and then for any source whose project support is not built (v0.4). The registrar stores the content hash of what it received: the md5 of the bytes for a file, the md5 of the rendered text for a Claude Code session, none for an OpenCode session; a NAS Claude Code point written before B2 keeps the md5 of the `.jsonl` file until the session is submitted again. The change of source is not built (v0.4). Every request carries the Bearer secret of its source, and the source comes from that secret, never from the body. **Write-time gates**, each a sanity check and not a policy: the source is registered and presents its secret; a request touches only items of that source; a published project id is not homed on another source. One secret per source, and nothing richer until tenancy (§13.3). A filesystem source's key is checked to be an absolute path and is not confined to the source's root, by design (§14 D18, D19): the registrar keeps no root for an endpoint source, and isolation between sources is by `source_id`, which comes from the authenticated secret. |
+| HTTP API of each registry (the home registry on Server 2, port 8100) | `GET /v1/search`: hybrid search and reranking (§5.5); answers 503 when Qdrant is unreachable or fails. `GET /health`: `ok` when Qdrant's `/healthz` answers within 2 seconds, otherwise `degraded`. `GET /v1/projects` (built) returns the `global` row and every ragnart project, each with `id`, `path`, `name`, `owner`, `source_id`, `tags` and `item_count`: `global` counts its completed items in `rag_state.db`; any other project counts the distinct `source_path` values in Qdrant whose `project_id` is that project, with points, up to 100 000 per project (a notebook's managed items are not in `rag_state.db`); `item_count` is `null` when Qdrant cannot answer, and the endpoint still answers 200; the listing has no `parent` or `mode`, as the design has no use for them (§4.5). With `user`, it lists the `global` row and the projects whose owner is that user or `la-familia`, the same owner rule as search. Planned: each ragnart project's references to ragnart projects and sessions in the project listing (§4.5), resolution, item listing for metadata queries and for the project catalogue (§7.4), grant management |
+| Ingestion API (the registry) | Built (v0.3, sessions B1 and B2) for every source, the three NAS-side sources included. The write path from a source to the registry (§2.3). Requests: upsert an item, as bytes with a file type or as text (§4.7); delete an item; change an item's key, change an item's metadata such as `owner`, and change an item's source when a ragnart project moves to another source (v0.4), all three as payload rewrites that carry no content and re-embed nothing (§2.3); list the source's own items with key, content hash, chunk count and pipeline version; read the status of a submitted item; publish the source's ragnart project records, with their references (§4.5); read the current pipeline version, the accepted file types and the admission limits (§5.2). As built (v0.3, session B1): the write requests (upsert, delete, change key, change metadata) answer 202 with a request id and never touch Qdrant, and each one logs one INFO line naming the route, the source, the caller's User-Agent (`ragnart-endpoint` or `ragnart-nas-ingest`, with the package version and the source id) and the request id; `GET /v1/status/{request_id}`, `GET /v1/items` and `GET /v1/info` are built. Built (v0.3, session B2): the text route takes the `opencode` connector besides `claude_code`; an upsert carries `tag` and `project_id` (a project that exists in the store), and, for a source without a fixed owner, `owner`; a change-metadata request may change `owner` or `project_id`; `POST /v1/projects` publishes a project record and `POST /v1/projects/remove` removes one, and accepts project records from the sources whose project support is built (`nas`). Built (v0.4a session 2): a `ragnart://<project id>/<path>` key is accepted only from a filesystem source with project support (`nas`), with a `project_id` equal to the key's id, which must be registered and never `global`; an upsert of such a key may carry a `label` (`Resource-<n>` or `Collateral-<n>`), which search returns on its hits; the registry derives `source_type` `collateral` for a key under `collateral/`; `GET /v1/items?project_id=` lists the items of a project; a publish whose name holds `/` or `:` answers 422, and one whose name another id holds answers 409. It answers 409 first for a project id homed on another source (D21), and then for any source whose project support is not built (v0.4). The registry stores the content hash of what it received: the md5 of the bytes for a file, the md5 of the rendered text for a Claude Code session, none for an OpenCode session; a NAS Claude Code point written before B2 keeps the md5 of the `.jsonl` file until the session is submitted again. The change of source is not built (v0.4). Every request carries the Bearer secret of its source, and the source comes from that secret, never from the body. **Write-time gates**, each a sanity check and not a policy: the source is registered and presents its secret; a request touches only items of that source; a published project id is not homed on another source. One secret per source, and nothing richer until tenancy (§13.3). A filesystem source's key is checked to be an absolute path and is not confined to the source's root, by design (§14 D18, D19): the registry keeps no root for an endpoint source, and isolation between sources is by `source_id`, which comes from the authenticated secret. |
 | `ragnart` CLI | Built: the read-only commands (§1.2) `check-ignore`, `ls-files` and `status`, the last two with a project view inside a notebook; and, in v0.4a session 2, `init`, `add` (with `--no-commit`, and `--page-url` and `--fetched-at` for a saved page), `commit` and `where`. Planned (v0.4): `init --from`, `capture`, `drop`, `note`, `rm`, `mv`, `repair`, `diff`, `fsck`, `gc`, `expect`, `calibrate`, `grant`, `revoke`, `transfer`. In project work the CLI is plumbing, called by the agent (§7.3). Until then, the operations tools are the separate `utils/rag_*.py` scripts. |
 | `/ragnart` skill and commands (Claude Code, OpenCode) | Built for Claude Code (v0.4a session 2), from `skills/ragnart/` in the repository: `/ragnart ask`, `/ragnart status` and the page add. The `/rag` command is unchanged. Planned (v0.4): the rest of the action vocabulary, the scope and grounding commands, creation and opening from a session, and OpenCode (§7.3, §8) |
 | Session-start hook, capture hook and status line (Claude Code, OpenCode) | Planned (v0.4). Project detection, the reference to a session started in a project folder (§4.5), and the project's state in every session (§7.4). The capture hook on the harness's fetch tool (§7.3) |
 | Kotaemon | Browser UI: project picker as scope, uploads as operator adds into a project's `resources/`, answers by its own model through the SoHoAI gateway |
 
 API versioning is decided by path prefix (D57). The division of work between CLI, skill and API, and
-Kotaemon's fit are open (§13). A client reaches each registrar at the address on its registration card (§2.4.3),
-and a search fans out to the registrars with per-registrar verdicts (D56). No address is fixed in a skill.
+Kotaemon's fit are open (§13). A client reaches each registry at the address on its registration card (§2.4.3),
+and a search fans out to the registries with per-registry verdicts (D56). No address is fixed in a skill.
 
 ## 13. Open issues
 
@@ -2448,12 +2449,12 @@ None open. The purge record is the sync log line of §10.2, rule 4.
 - **Project actions from a host other than the ragnart project's ingestion host.** An add, a keep or
   a commit writes in the project folder and changes the state database of the ragnart project's
   ingestion host (§7.3), and a commit from another host is refused (§10.6, R14). The ingestion API
-  (§12) carries items from a source to the registrar; it does not carry a project action from another host
-  to a source. How a session on a laptop adds to a ragnart project on a registrar source, other than by
+  (§12) carries items from a source to the registry; it does not carry a project action from another host
+  to a source. How a session on a laptop adds to a ragnart project on a registry source, other than by
   placing the file in that source, is not defined.
 - **Sources and tenancy.** Whether access is scoped by source, and how a source's secret relates to
   a person's identity, belong to the tenancy design.
-- **Embedding model change.** The rule is settled (§4.1): collection-wide, by the registrar, from the
+- **Embedding model change.** The rule is settled (§4.1): collection-wide, by the registry, from the
   stored text, never mixed. The mechanism is not: a second vector or a second collection, and how
   search switches from one to the other.
 - **`ignored` items and a pipeline version change.** A source re-submits the items whose chunks
@@ -2518,73 +2519,74 @@ None open. The purge record is the sync log line of §10.2, rule 4.
 |---|---|---|---|
 | D1 | Item identity = the pair (source, natural key); the key's format is its connector's (D18); content hash (MD5) as attribute; no surrogate id | A natural key already exists and is unique within its source; hash collides and changes on edit; surrogate adds nothing inside RAGNART | Moves rewrite the key everywhere in one step; sessions keyed by id survive file moves |
 | D1b | Schema version (data model) and pipeline version (`p1`, per item), documented explicitly | Separate "shape of the data" from "how content was processed" | Explicit migrations; after a change of parsing or chunking, only the items still on the old version are submitted again (D30) |
-| D1c | Payload carries filterable metadata; identical copies collapse within one registrar's results (across registrars the client keeps each registrar's hits, D56); metadata and time filters; metadata-only queries from the state DB | Operator needs "PDF modified last month", "OpenCode sessions last week"; duplicates are noise | Indexes on type, time, hash; listing endpoint |
-| D2 | Every item belongs to exactly one project, its access home: a ragnart project for a file in its `resources/` or `collateral/`, otherwise the reserved `global` project (§4.6, §6.1). Grants on one ragnart project at a time, to persons and groups, with no inheritance; grants in that registrar's store; roles `read`, `admin`; owner = metadata | One access concept instead of three; filesystem permissions unusable; NAS cannot hold access rules. Nesting has no meaning (D32), so there is nothing to inherit from | `project_id` on every chunk; auth added later without backfill. Sessions are `global` and enter a ragnart project's scope by reference (D34). `inherit_access` is reserved and ignored |
-| D2b | A ragnart project is addressed by its `name`, unique within one registrar's store without regard to case, and the same name may exist on two registrars, told apart by registrar (`@registrar`, `registrar/label`); its identity is its immutable `id` in `project.toml`; the path of its folder is metadata, which changes when the folder moves. Free tags, DB-only (§4.5) | People refer to a project by name; a path is transient, so addressing by path alone is fragile. Moves must not touch Qdrant; tags change often | `init` refuses a name taken in its index registrar's store. A scope accepts `name:<name>`; a path term still selects by location. Tag edits are row updates. A move changes the path, never the `id` or the name (D37) |
-| D3 | Tiers by lifecycle: Transient (ephemeral cache, not indexed), Archive, Runtime; one index and one pipeline per registrar, two policies: curated in a ragnart project's managed folders, static everywhere else (D32) | Captured material is noise until kept; sessions already archive the work | No transient collection; a keep places a file and commits it (D36) |
+| D1c | Payload carries filterable metadata; identical copies collapse within one registry's results (across registries the client keeps each registry's hits, D56); metadata and time filters; metadata-only queries from the state DB | Operator needs "PDF modified last month", "OpenCode sessions last week"; duplicates are noise | Indexes on type, time, hash; listing endpoint |
+| D2 | Every item belongs to exactly one project, its access home: a ragnart project for a file in its `resources/` or `collateral/`, otherwise the reserved `global` project (§4.6, §6.1). Grants on one ragnart project at a time, to persons and groups, with no inheritance; grants in that registry's store; roles `read`, `admin`; owner = metadata | One access concept instead of three; filesystem permissions unusable; NAS cannot hold access rules. Nesting has no meaning (D32), so there is nothing to inherit from | `project_id` on every chunk; auth added later without backfill. Sessions are `global` and enter a ragnart project's scope by reference (D34). `inherit_access` is reserved and ignored |
+| D2b | A ragnart project is addressed by its `name`, unique within one registry's store without regard to case, and the same name may exist on two registries, told apart by registry (`@registry`, `registry/label`); its identity is its immutable `id` in `project.toml`; the path of its folder is metadata, which changes when the folder moves. Free tags, DB-only (§4.5) | People refer to a project by name; a path is transient, so addressing by path alone is fragile. Moves must not touch Qdrant; tags change often | `init` refuses a name taken in its index registry's store. A scope accepts `name:<name>`; a path term still selects by location. Tag edits are row updates. A move changes the path, never the `id` or the name (D37) |
+| D3 | Tiers by lifecycle: Transient (ephemeral cache, not indexed), Archive, Runtime; one index and one pipeline per registry, two policies: curated in a ragnart project's managed folders, static everywhere else (D32) | Captured material is noise until kept; sessions already archive the work | No transient collection; a keep places a file and commits it (D36) |
 | D3b | Project context = an on-demand listing of resources, collateral and inbox, with no index file; context implicit by location, explicit by name | No re-seeding. A file would duplicate the state database and the inbox folder, and could disagree with them | The session-start hook injects the listing |
 | D4 | Scope × grounding: two different settings, scope for where evidence may come from (`project`, a selection, `all`, `web`, `none`; `web` combines with the others) and grounding for whether an answer may go beyond it (`strict`, `open`). They are not fully orthogonal: the web is a scope because it supplies evidence, and scope `none` with `strict` is nonsensical for asking. Defaults `project+strict` / `all+strict`; changes only by the operator, always shown; natural-language scope translated aloud (§8.1) | Librarian answers; no silent widening. Placing the web under grounding bundled two widenings, more evidence and no evidence, and made "only sources, with the web as a source" inexpressible | Status line; `/ragnart` commands; required `scope` in the API. `web` is resolved by the client and never sent to the API; every page read under it is captured |
 | D4d | Default scope and grounding are tunable at three levels. `strict` governs every informational answer. `open` adds the model's own knowledge, uncited; the web is reached through scope, not grounding (D4) | Different ragnart projects need different defaults; an answer given without a search must not escape `strict` | `scope` and `grounding` in `project.toml`; three kinds of statement under `open` (§8.1) |
 | D4b | Retrieval-only | Librarian answers; clients already have models | No model gateway; client enforces strict grounding |
 | D4c | Predictable, not rigid; knobs at three levels; calibration with a labelled set; no auto-tuning | Corpus pollution is a permanent hazard; tuning needs primitives | `max_hits_per_source`, `type_weights`, `min_relevance`, `ragnart calibrate` |
-| D5 | The source is the authority (today the NAS); reconciliation repairs and fails loudly; deletion rules; single writer per registrar | Mirror SoHoAI's robustness; NAS backups cover disasters | Guards in the sync; scheduled reconciliation |
+| D5 | The source is the authority (today the NAS); reconciliation repairs and fails loudly; deletion rules; single writer per registry | Mirror SoHoAI's robustness; NAS backups cover disasters | Guards in the sync; scheduled reconciliation |
 | D5b | `opencode.db` local, nightly copy to the NAS per server | SQLite in WAL mode is unsafe on NFS | Backup timer installed with RAGNART |
 | D5c | Daily snapshot pair, 7 kept; local transient `snapshots_path` | Balance restore points against NAS space; avoid double NAS writes | NAS snapshot area about 150 GB |
 | D6 | Mirrored trees (`AWS--fotel`, `Gitlab--fotel`) are both indexed. The duplicated `_AWS` subtree is absent from the NAS | The remaining contents of the two trees differ | No deduplication rule in the scanner. A file reached through several links is queued once (§1.2, deviation C) |
 | D7 | RAGNART mirrors git in ingestion, exclusion and lifecycle. It uses git's command names where the mapping is exact, and its own terms elsewhere (§1.2). Deviations A to I are recorded in §1.2 with their reasons | Git already answers the questions this system asks: what is on disk, what is excluded and why, what would change, what is indexed. Its names are widely known, so one vocabulary serves the CLI and the docs | CLI verbs follow §12. `.ragignore` follows gitignore syntax and precedence. Each deviation carries its reason |
 | D8 | A pipeline version changes only on a major event: a change of parsing, admission or chunking that is incompatible with stored items or changes results significantly, or a different embedding model. Bug fixes and improvements stay in the current version (§4.1) | A version is a signal to the operator and to the calibration gate (§9.3). A new version per fix would make the signal meaningless and send every fix through the gate | A version names a compatibility epoch, not an exact recipe. Items affected by a fix are re-checked or re-ingested, with the version unchanged. A new version is applied as D30 defines |
 | D9 | Project work follows the dynamics of git. A ragnart project is a folder created by `ragnart init <name>` (D32); a global `/ragnart` skill, a session-start hook and the status line make the harness aware of it; the `ragnart` CLI is plumbing behind plain-language requests. Capture is ambient, done by a hook on the harness's fetch tool, and goes to an unindexed inbox that expires after 30 days; the skill routes every web fetch through that tool; a file enters the index by being placed in a managed folder and committed, by an add, a keep or by hand (D36); distill produces collateral, indexed as derived material (§7.3 to §7.5) | Gathering happens inside a conversation, so a command per item would interrupt it. Transient material must not cause writes or deletes in the shared index | Deviation H (§1.2). No workflow states beyond scope and grounding. `capture`, `drop` and `note` in the CLI; no `distill` or `inbox` command; no `MEMORY.md` |
-| D10 | `ragnart init <name>` never changes what is indexed, by construction: it creates a new, empty project folder, so nothing that existed is adopted (D32). Every new ragnart project starts with `strict` and capture on. `init` refuses a folder `<name>` that already exists (§4.5) | A ragnart project created in the current directory gave the directory a meaning it does not have, and raised the question of what to do with its content | `init` prints the settings it writes, registers the project folder (D37) and publishes the project record to its index registrar at once; it commits nothing. The operator changes `grounding` or `capture` by editing `project.toml` |
+| D10 | `ragnart init <name>` never changes what is indexed, by construction: it creates a new, empty project folder, so nothing that existed is adopted (D32). Every new ragnart project starts with `strict` and capture on. `init` refuses a folder `<name>` that already exists (§4.5) | A ragnart project created in the current directory gave the directory a meaning it does not have, and raised the question of what to do with its content | `init` prints the settings it writes, registers the project folder (D37) and publishes the project record to its index registry at once; it commits nothing. The operator changes `grounding` or `capture` by editing `project.toml` |
 | D11 | One session uuid = one item, within one source, and one turn is indexed once: a forked session's copied turns, recognised by their message ids, stay with the session that first had them. When several transcript copies carry the same uuid, the newest copy by modification time wins (an exact tie goes to the greatest path) | Copies come from moved sessions and worktrees and are the same conversation; indexing each copy would duplicate the item | The scanner keeps one copy per key; the backfill resolves collisions. A fork's item holds only the turns added after the fork (§4.2) |
-| D12 | `scope` on every search is a list of terms, a path term naming its source (D24): `all`; `name:<name>` (exactly one ragnart project, by name); `<path>` (exactly one ragnart project); `<path>/` (that project and those below it); `tag:<key>=<value>`. Repeated terms are unioned. The parameter is required and has no default. A term that names no ragnart project is HTTP 422 | One grammar for paths and tags, so no search silently covers nothing. The scope is stated on every request, as D4 requires | `ragnart/scope.py` is the only builder of a scope filter, in each registrar and against that registrar's store. `all` sends no project filter. A selection includes no `global` item except the sessions its ragnart projects reference (D34). The response echoes the projects searched (§8.8) |
+| D12 | `scope` on every search is a list of terms, a path term naming its source (D24): `all`; `name:<name>` (exactly one ragnart project, by name); `<path>` (exactly one ragnart project); `<path>/` (that project and those below it); `tag:<key>=<value>`. Repeated terms are unioned. The parameter is required and has no default. A term that names no ragnart project is HTTP 422 | One grammar for paths and tags, so no search silently covers nothing. The scope is stated on every request, as D4 requires | `ragnart/scope.py` is the only builder of a scope filter, in each registry and against that registry's store. `all` sends no project filter. A selection includes no `global` item except the sessions its ragnart projects reference (D34). The response echoes the projects searched (§8.8) |
 | D13 | A move is a one-to-one match, within one sync, of a vanished completed file and a new file with the same non-empty content hash, excluding the empty-file hash. Any other case is a deletion plus a new item | An ambiguous match could rewrite the key of an unrelated item, and the empty-file hash matches every empty file (§4.2) | The key is rewritten in SQLite and in the `source_path` payload, with no re-embedding. Sessions never move. Moves are not counted by the mass-delete guard (§10.2) |
 | D14 | A vanished item is tombstoned (`missing_since`). Its points stay searchable for 24 hours, then the first sync after that purges its points and row. Reappearance clears the tombstone. The mass-delete guard gates new tombstones, not purges | A vanished file may be a mount failure or a move not yet visible, and a grace period lets a mistake be undone without re-embedding. Purges were vetted when their rows were tombstoned | Each purge is one line in the sync log (§10.2, rule 4). A tombstoned row is not tombstoned again on later syncs |
 | D15 | A file belongs to the ragnart project whose `resources/` or `collateral/` holds it, else to `global`. A session is a `global` item of its owner, keyed by its id; a ragnart project includes it by a reference (D34). The session-start hook references a session started in a project folder, once, when it starts. `launch_dir` is metadata only (§4.5) | A file's place in a managed folder is a present fact. A session's membership is provenance, recorded at a known moment, not a rule re-evaluated against a tree that moves | Moving a ragnart project changes its `projects` row and no session. A launch path spelled differently has no effect, because no rule reads `launch_dir`. Built to the earlier rule, the re-evaluation of every item on every sync, until v0.4 |
 | D16 | The scheduled sync scans every configured root in one run, including the shared La-Familia root. `--user` remains available for manual runs | The per-owner loop in the scheduled run left the shared root out of the index | `utils/rag_sync_nfs.py` is called once per scheduled run. With `--user`, the scan and the deletion checks cover that owner only (§10.2) |
-| D17 | Reconciliation runs in every scheduled ingestion run, on the ingestion side, against the listing of each source's items on that source's registrar. It deletes orphans (under an empty-state guard and a per-source mass-delete guard), sends again the rows that are missing on the registrar or older than its pipeline version, and corrects drift in `owner` and `project_id`. It never touches the index itself, and a source whose listing cannot be read is skipped for that run | The index can drift from the queue (§10.3). Unattended repair keeps it consistent, and the registrar stays the only writer of the index | One listing per source per run: about 9 s for the NAS source's 8,703 items. The guard counts items |
+| D17 | Reconciliation runs in every scheduled ingestion run, on the ingestion side, against the listing of each source's items on that source's registry. It deletes orphans (under an empty-state guard and a per-source mass-delete guard), sends again the rows that are missing on the registry or older than its pipeline version, and corrects drift in `owner` and `project_id`. It never touches the index itself, and a source whose listing cannot be read is skipped for that run | The index can drift from the queue (§10.3). Unattended repair keeps it consistent, and the registry stays the only writer of the index | One listing per source per run: about 9 s for the NAS source's 8,703 items. The guard counts items |
 | D18 | A connector is a type and a source is a configured instance of one. Each connector defines its own key, locator and display formats. A key is unique within its source only, and a locator is opaque outside its connector (§4.2, §4.7) | Claude Code and OpenCode sessions already had keys and locators unlike a file path. Naming the pattern removes the assumption of one filesystem namespace | `source_id` on every item and chunk. No format claims universality. A new kind of system is a new connector, not a change to the model |
-| D19 | Ingestion is multi-point. Each ingestion side owns its bookkeeping and the lifecycle of its items. Each registrar parses, chunks, embeds, stores and searches for its own sources; it is the only writer of its own index, is agnostic to a source's lifecycle, and keeps nothing of an item beyond its chunks (§2.3) | Consistency, deletion and reconciliation are specific to a source, and are decided where the source can be seen. An endpoint is reachable only some of the time, so the registrar must not depend on it | Five requests per item: upsert, delete, change of key, change of metadata and change of source. The last three rewrite payload fields and re-embed nothing (D37). A silent source's items stay. After a change of parsing, admission or chunking a source re-submits when it is next reachable (§4.1) |
-| D20 | Three databases: the Qdrant payload and the store in each registrar, and a state database on each ingestion host (§4.8) | The registrar needs what retrieval filters on or displays and what gates a write; the ingestion side needs what decides a submission. One database held both only because one host played both roles | The ragnart project tables and the sources live in the store. Each database is inspected and repaired on its own |
-| D21 | A ragnart project has one index registrar and one path. Built (v0.4a): on a source of that registrar that RAGNART can write to. Not built (v0.4b, D59): the folder may lie on any path the client can write to, with no source requirement. Sharing is a grant, never a replica: a shared ragnart project lives on a registrar source (built, v0.4a), and sharing stays a grant on that registrar. A project id published by a second source of the same registrar is refused and reported, unless it arrives by `ragnart mv` or `ragnart repair` (D37) (§4.5) | A ragnart project living independently on several machines is distributed data management: consistency, races and divergent copies. RAGNART writes into the project folder, so a source that can only be read cannot hold one | Sharing stays inside the access model. A cloned or synchronised marker never forks a ragnart project; its files are `global` items. Within one source the registered path keeps a duplicated id (D29) |
-| D22 | The registrar's checks on a write are gates, not policy: the source is known and presents its secret, the request stays within that source, and a project id is not homed elsewhere. One secret per source. Removing the items of a source that no longer exists is a break-glass operator tool on that source's registrar (§10.2, §12) | A submission is a write across hosts, so the source must prove which one it is. Anything richer is tenancy, which is open | No lifecycle logic in the registrar. No API request and no automatic expiry for a dead source |
-| D23 | A source submits bytes for a general document format, which the registrar parses, and text for a format native to its connector, which the connector renders (§4.7, §5.1) | The line follows who owns the format. The registrar's parsers are chosen by file type, so a document is treated identically whichever source submitted it; a native format has no second producer to stay consistent with | A connector's rendering version is kept on the ingestion side, separate from the pipeline version (§4.1). A system whose documents have no bytes exports them to a general format |
+| D19 | Ingestion is multi-point. Each ingestion side owns its bookkeeping and the lifecycle of its items. Each registry parses, chunks, embeds, stores and searches for its own sources; it is the only writer of its own index, is agnostic to a source's lifecycle, and keeps nothing of an item beyond its chunks (§2.3) | Consistency, deletion and reconciliation are specific to a source, and are decided where the source can be seen. An endpoint is reachable only some of the time, so the registry must not depend on it | Five requests per item: upsert, delete, change of key, change of metadata and change of source. The last three rewrite payload fields and re-embed nothing (D37). A silent source's items stay. After a change of parsing, admission or chunking a source re-submits when it is next reachable (§4.1) |
+| D20 | Three databases: the Qdrant payload and the store in each registry, and a state database on each ingestion host (§4.8) | The registry needs what retrieval filters on or displays and what gates a write; the ingestion side needs what decides a submission. One database held both only because one host played both roles | The ragnart project tables and the sources live in the store. Each database is inspected and repaired on its own |
+| D21 | A ragnart project has one index registry and one path. Built (v0.4a): on a source of that registry that RAGNART can write to. Not built (v0.4b, D59): the folder may lie on any path the client can write to, with no source requirement. Sharing is a grant, never a replica: a shared ragnart project lives on a registry source (built, v0.4a), and sharing stays a grant on that registry. A project id published by a second source of the same registry is refused and reported, unless it arrives by `ragnart mv` or `ragnart repair` (D37) (§4.5) | A ragnart project living independently on several machines is distributed data management: consistency, races and divergent copies. RAGNART writes into the project folder, so a source that can only be read cannot hold one | Sharing stays inside the access model. A cloned or synchronised marker never forks a ragnart project; its files are `global` items. Within one source the registered path keeps a duplicated id (D29) |
+| D22 | The registry's checks on a write are gates, not policy: the source is known and presents its secret, the request stays within that source, and a project id is not homed elsewhere. One secret per source. Removing the items of a source that no longer exists is a break-glass operator tool on that source's registry (§10.2, §12) | A submission is a write across hosts, so the source must prove which one it is. Anything richer is tenancy, which is open | No lifecycle logic in the registry. No API request and no automatic expiry for a dead source |
+| D23 | A source submits bytes for a general document format, which the registry parses, and text for a format native to its connector, which the connector renders (§4.7, §5.1) | The line follows who owns the format. The registry's parsers are chosen by file type, so a document is treated identically whichever source submitted it; a native format has no second producer to stay consistent with | A connector's rendering version is kept on the ingestion side, separate from the pipeline version (§4.1). A system whose documents have no bytes exports them to a general format |
 | D24 | A path term in a scope names its source: `<source>:<path>`. The API has no default source. The client completes a bare path with its default source, which is explicit, visible and changeable (§8.2, §8.8) | A path means nothing outside its source. A server-side default would hide which source was searched, against D4 | `tag` and `name` are reserved. `/ragnart status` shows the default source, and `/ragnart source` changes it |
 | D25 | A hit names its origin by `source_id`, key and display label, and makes no promise that the caller can open the item (§8.7) | A key and a locator are meaningful to their own source only, and the caller may be on another host | The passage is returned in the hit. Opening an item is an operation of its connector, not of the client |
-| D26 | The NAS is one source, and its crawl roots are traversal starting points inside it. `global` stays one value per registrar, not one per source (§4.6, §4.7) | Existing keys are full paths, so one source for the NAS needs no re-keying. Crawl roots are not an identity (§4.6) | Existing items gain `source_id` by backfill, with no re-keying and no re-embedding. A registrar source derives owners from its own mapping; an endpoint source has one owner |
+| D26 | The NAS is one source, and its crawl roots are traversal starting points inside it. `global` stays one value per registry, not one per source (§4.6, §4.7) | Existing keys are full paths, so one source for the NAS needs no re-keying. Crawl roots are not an identity (§4.6) | Existing items gain `source_id` by backfill, with no re-keying and no re-embedding. A registry source derives owners from its own mapping; an endpoint source has one owner |
 | D27 | A ragnart project is a notebook, named and identified by its `project.toml`: its material is what it manages, the content of `resources/` and `collateral/`, with `inbox/` as working material: its three managed folders. Every other file of its folder is external and not indexed (D39). There is no `mode` (§4.5, §7.2, §7.4) | The intent is a self-hosted NotebookLM: several notebooks per topic, each independent of where its folder is. A ragnart project that claimed its folder's other files would change what is indexed there, and would need a mode to say how | Deviation I (§1.2). The project folder is where the session-start hook finds the project; its path is metadata. "Crawl" names the static policy's walk. At scope `project`, a repository's own files are not found |
-| D28 | A file is copied into the ragnart project's `resources/` only when its real path is one the notebook's index registrar may hold under its admission policy, whether or not the original is an item elsewhere on that registrar: files are the exception to the rule of references by stable id (D34). A file of another registrar is added by reference, kind `item` (registrar, `source_id`, key) (D59, v0.4c). Captured pages stay copies, as they belong to no registrar. "Reference" is the only term for a pointer to a ragnart project or a session; a symbolic link is a filesystem construct and never creates one (§4.5, §7.3) | "Link" meant three things: a reference to a ragnart project, a reference to an item, and an instruction to ingest a file. A copy is robust and simple: it does not change or vanish with the original, it needs no filter of its own in search, and it raises no access question. The redundancy is accepted | No use for `source_links`. Identical copies collapse within one registrar's results. A resource is a snapshot, with its origin in `.ragnart/provenance/` (D33) |
+| D28 | A file is copied into the ragnart project's `resources/` only when its real path is one the notebook's index registry may hold under its admission policy, whether or not the original is an item elsewhere on that registry: files are the exception to the rule of references by stable id (D34). A file of another registry is added by reference, kind `item` (registry, `source_id`, key) (D59, v0.4c). Captured pages stay copies, as they belong to no registry. "Reference" is the only term for a pointer to a ragnart project or a session; a symbolic link is a filesystem construct and never creates one (§4.5, §7.3) | "Link" meant three things: a reference to a ragnart project, a reference to an item, and an instruction to ingest a file. A copy is robust and simple: it does not change or vanish with the original, it needs no filter of its own in search, and it raises no access question. The redundancy is accepted | No use for `source_links`. Identical copies collapse within one registry's results. A resource is a snapshot, with its origin in `.ragnart/provenance/` (D33) |
 | D29 | A ragnart project's marker is guarded as an item is. A registered ragnart project whose marker is malformed or unreadable keeps its last good record. One whose marker is missing is tombstoned for 24 hours before it is removed. Within one source the registered path keeps a duplicated id (§4.5) | A typing error in `project.toml`, or a marker not seen in one scan, must not remove a ragnart project and what is recorded for it. The reasoning is that of deviation G | `missing_since` for ragnart projects; `ragnart repair` clears it for a folder moved by hand (D37). Not built (v0.4): today removal is immediate, and walk order decides between duplicates |
-| D30 | A pipeline is what the registrar does to a submitted item: parsing, admission, chunking and embedding. Retrieval is not part of it. There is one current pipeline per registrar, for every one of its sources. The version is recorded per item, and the registrar stamps it on every chunk. A change of parsing, admission or chunking is applied per item as sources re-submit, and old and new coexist. A change of embedding model is applied to the whole collection by the registrar, from the stored text, and is never mixed (§4.1, §5) | One version number covered three things that behave differently when they change. The vectors of two embedding models cannot be searched with one query vector. A change to retrieval touches no stored data. The registrar does the processing, so the registrar is the one that knows which version made a chunk | `pipeline_version` in the payload and in the listing (v0.3). Connector rendering is listed in §4.7, not §5.1. A change to retrieval is gated by the labelled set and has no version on items. The mechanism of an embedding change is open (§13.3) |
+| D30 | A pipeline is what the registry does to a submitted item: parsing, admission, chunking and embedding. Retrieval is not part of it. There is one current pipeline per registry, for every one of its sources. The version is recorded per item, and the registry stamps it on every chunk. A change of parsing, admission or chunking is applied per item as sources re-submit, and old and new coexist. A change of embedding model is applied to the whole collection by the registry, from the stored text, and is never mixed (§4.1, §5) | One version number covered three things that behave differently when they change. The vectors of two embedding models cannot be searched with one query vector. A change to retrieval touches no stored data. The registry does the processing, so the registry is the one that knows which version made a chunk | `pipeline_version` in the payload and in the listing (v0.3). Connector rendering is listed in §4.7, not §5.1. A change to retrieval is gated by the labelled set and has no version on items. The mechanism of an embedding change is open (§13.3) |
 | D31 | The librarian's guarantee is split by who can keep it. The search API guarantees the evidence and its verdict on it: a hit id, the rerank score, the count of good hits and the reranker's status. The client copies the status line and the "no good hits" stop from that response, and the model never judges relevance itself: the `/ragnart` skill calls the API with a fixed request template whose scope comes from the session's settings (§8.8). Staying within the evidence in free conversation is an instruction to the model, and best-effort. Actions, including fetching a page the operator asked for, are allowed under `strict` (§8.1, §8.7, §9.2) | `strict` was stated as a guarantee while no component could detect a breach. The threshold applies to the rerank score, which a hit did not carry, so no client could apply it | Any mechanism with those two properties is enough: a template-driven call from the skill, as `/rag` makes today, or a `ragnart search` verb if the template proves unreliable. `min_relevance` is applied by the API to the raw rerank score, with one global value; `type_weights` change order only. The labelled set includes questions that should not be answered. `ragnart calibrate` finds `min_relevance` and sweeps nothing else |
 | D32 | `ragnart init <name>` creates the folder `<name>`, with `.ragnart/` and the managed folders inside it; the current directory has no meaning. A ragnart project's material is only what it manages. Nesting has no meaning: a ragnart project has no parent, a nested one is external content of the outer one, and scope `project` does not include it. A marker that `init` did not make is registered only in a folder with no indexed `global` item (D41) (§4.5) | What a ragnart project is comes first, and git is the model for how it is built. Creating `.ragnart/` in the current directory tied the project to a directory by chance, and raised the question of what to do with the directory's content | `init` is `git init <dir>` with a required name. `init --from` starts a ragnart project from another with a new `id`. A hand-made marker never changes what is indexed. `parent` is dropped |
 | D33 | `.ragnart/` holds state and metadata only: what would be lost if the project folder were copied and every database were empty. `project.toml` is the operator's; RAGNART writes `provenance/` and `dropped/`, one file per entry. RAGNART also writes `index.json`, which holds, per file in `resources/` and `collateral/`, its label, the content hash of the bytes submitted, and its last outcome (the commit's state and the notebook reference index, §4.5). The folder remains the authority on what exists. Parsing results, queue state and a session's state are never kept there (§4.5) | `.git/` is heavy because it holds the objects; here the managed folders hold the material, references included, so `.ragnart/` needs far less. A second copy of the bookkeeping would disagree with the state database | The managed folders sit beside `.ragnart/`. The provenance of a captured PDF is recorded. Concurrent writers never rewrite a shared file (§10.6) |
-| D34 | References by stable id are the rule: a ragnart project includes another ragnart project, or a Claude Code or OpenCode session, by a reference to its id. Within one registrar, files are the exception: they are snapshotted into `resources/` and ingested from the copy, as are captured pages. Across registrars a file enters only by reference, kind `item` (v0.4c). Both are resources: a reference is a `.reference` file in `resources/`, added by `ragnart add` and removed as any resource is. Live or frozen is decided per kind of material. A reference widens scope, never access, and is not transitive between ragnart projects. A missing target is reported (§4.5) | A session has a stable id and its live record is wanted; a file can be rewritten or vanish, and the notebook must not change with it. A reference is material of the ragnart project like a copy, so it lives and is managed where the material is | Sessions stay `global` items; ingestion is unchanged. One verb, `add`, copies or references by the kind of item; there is no separate reference command. "Reference" is the only term; "ref" is not used. Search matches referenced sessions by `session_id`, resolved before the search; nothing is written to Qdrant |
+| D34 | References by stable id are the rule: a ragnart project includes another ragnart project, or a Claude Code or OpenCode session, by a reference to its id. Within one registry, files are the exception: they are snapshotted into `resources/` and ingested from the copy, as are captured pages. Across registries a file enters only by reference, kind `item` (v0.4c). Both are resources: a reference is a `.reference` file in `resources/`, added by `ragnart add` and removed as any resource is. Live or frozen is decided per kind of material. A reference widens scope, never access, and is not transitive between ragnart projects. A missing target is reported (§4.5) | A session has a stable id and its live record is wanted; a file can be rewritten or vanish, and the notebook must not change with it. A reference is material of the ragnart project like a copy, so it lives and is managed where the material is | Sessions stay `global` items; ingestion is unchanged. One verb, `add`, copies or references by the kind of item; there is no separate reference command. "Reference" is the only term; "ref" is not used. Search matches referenced sessions by `session_id`, resolved before the search; nothing is written to Qdrant |
 | D35 | Exclusion rules do not apply in a ragnart project's folder: the global crawl does not enter it (D39), and a commit applies the admission rules and no exclusion rule. A refusal is reported (§1.2, deviation D) | Placing a file in a managed folder is already the deliberate act of curation; an exclusion rule written for the archive would drop it silently | A ragnart project under an excluded directory is still found, because its folder is registered (D37) |
-| D36 | Membership is by location in `resources/` and `collateral/`, and a commit indexes it. `ragnart add` copies, records the provenance, commits and waits; `ragnart add --no-commit` only copies; `ragnart commit` reconciles the managed folders with the index and waits; the scheduled run commits no ragnart project (D40). Adding a file from the project's own `inbox/` or `collateral/` moves it into `resources/`. At most one commit runs and one waits per ragnart project, and an add waits for the first commit that started after its files were in place. Every file gets an outcome: indexed, refused, failed or pending (§7.3) | Adding a source to a notebook should make it usable at once, and a file placed by hand should belong to the notebook as one placed by a command does. A commit covers everything present, so commits can coalesce | Deviations E and F (§1.2). Refusals are recorded and not retried until the file changes; failures are retried. A commit removes what left the managed folders at once, with no tombstone, and runs no deletion phase when a folder cannot be read. A copy may be edited; stale collateral is reported, never repaired. A waiting commit needs the split of each registrar and the ingestion side (v0.3). The races are in §10.6 |
-| D37 | `init` registers the project folder with its ingestion host; the sync reads the registered folders and walks the crawl roots, and `ragnart repair` re-registers a folder moved by hand. A file in a managed folder is keyed `ragnart://<project id>/<relative path>`, with its full path as locator. A move to another source of the same index registrar is made by `ragnart mv`, which has that registrar rewrite the `source_id` of the managed files' chunks; a move across registrars is not covered (§4.2, §4.5) | A ragnart project's folder may lie anywhere, including outside the crawl roots and under an excluded directory. Keys relative to the project make every move a change of locator, with no matching by hash. An explicit change of home keeps "one home" safe against clones and restores | `git worktree` is the model. The ingestion API gains a fifth request, change of source (D19). Nothing is re-embedded by a move, there is no refusal window, and grants survive. The destination of a move is a writable source of the same registrar, with an ingestion side |
+| D36 | Membership is by location in `resources/` and `collateral/`, and a commit indexes it. `ragnart add` copies, records the provenance, commits and waits; `ragnart add --no-commit` only copies; `ragnart commit` reconciles the managed folders with the index and waits; the scheduled run commits no ragnart project (D40). Adding a file from the project's own `inbox/` or `collateral/` moves it into `resources/`. At most one commit runs and one waits per ragnart project, and an add waits for the first commit that started after its files were in place. Every file gets an outcome: indexed, refused, failed or pending (§7.3) | Adding a source to a notebook should make it usable at once, and a file placed by hand should belong to the notebook as one placed by a command does. A commit covers everything present, so commits can coalesce | Deviations E and F (§1.2). Refusals are recorded and not retried until the file changes; failures are retried. A commit removes what left the managed folders at once, with no tombstone, and runs no deletion phase when a folder cannot be read. A copy may be edited; stale collateral is reported, never repaired. A waiting commit needs the split of each registry and the ingestion side (v0.3). The races are in §10.6 |
+| D37 | `init` registers the project folder with its ingestion host; the sync reads the registered folders and walks the crawl roots, and `ragnart repair` re-registers a folder moved by hand. A file in a managed folder is keyed `ragnart://<project id>/<relative path>`, with its full path as locator. A move to another source of the same index registry is made by `ragnart mv`, which has that registry rewrite the `source_id` of the managed files' chunks; a move across registries is not covered (§4.2, §4.5) | A ragnart project's folder may lie anywhere, including outside the crawl roots and under an excluded directory. Keys relative to the project make every move a change of locator, with no matching by hash. An explicit change of home keeps "one home" safe against clones and restores | `git worktree` is the model. The ingestion API gains a fifth request, change of source (D19). Nothing is re-embedded by a move, there is no refusal window, and grants survive. The destination of a move is a writable source of the same registry, with an ingestion side |
 | D38 | A ragnart project is created from inside a Claude Code or OpenCode session, by the `/ragnart` skill: it runs `ragnart init`, makes the new ragnart project the session's current project with scope `project` and the project's default grounding, and adds the session to it. A session works in at most one ragnart project, its current project, for its whole life, set when it starts in a project folder, when it creates a ragnart project, or when it opens an existing one (`/ragnart open`, the same sequence without `init`); the skill refuses to create a ragnart project from a session that has one. Every `ragnart` command acts on the current project only; acting on another ragnart project is not permitted. A session may still be referenced as material by other ragnart projects (§4.5, §7.3) | `ragnart init` is plumbing and makes no assumption about its caller; the workflow belongs to the skill. A session creating or switching between ragnart projects would be nesting by another route, and an action on a project other than the current one invites confusion between where a session is and what it changes | The CLI has no option that names another project: it finds its project from the working directory. After `init` the session's shell moves into the project folder with a persistent `cd` and stays there; to relocate the session itself, the skill spawns a fork of it in the project folder, a native session of that folder that both sessions' working references then share, and the operator switches to it with `/exit`, then `cd <folder> && claude --resume <id>`; the switch is the operator's, by one instruction the skill words for its client, because it works in every client; the in-app `/resume` cannot switch across filing folders, and the desktop apps are not verified (§7.3, §13.3). The current project is recorded by the session's reference in the ragnart project, marked `working = true`; there is no separate record of session state, and a change of scope or grounding lasts for the conversation only (§4.5). Creation from a shell is the exception, and no session is in the ragnart project until one starts in its folder or is added |
 | D39 | The global crawl does not enter a ragnart project's folder: for the crawl, a `.ragnart/` marker is a `.ragignore` holding `*`. The crawl reads the marker to register the ragnart project, and nothing in the folder becomes a `global` item. `resources/` and `collateral/` are indexed only by commits; the other files of the folder, and `inbox/`, are not indexed. `.ragnart/` is never ingested (§1.2, deviation D; §4.5; §7.2) | The global crawl and a ragnart project are two kinds of ingestion with different meanings. A crawl walking a project folder would give the project material it did not choose, or turn its files into `global` items | `config/ragignore` excludes `.ragnart/`. `check-ignore` names the project folder as the reason. Collateral is indexed as the ragnart project's output; it becomes a resource only by `ragnart add`, which moves it |
 | D40 | There is no implicit commit. A ragnart project's index changes only by `ragnart add`, `ragnart note`, `ragnart commit` and `ragnart drop`; the scheduled run commits no ragnart project. Uncommitted changes are counted by the session-start hook and the status line, and the skill offers a commit, never makes one (§7.3) | Every change to a ragnart project's index stays a deliberate act, and every outcome of a commit has someone to report it to. A timer commit would have no caller, and refusals and failures would be silent | A file placed or deleted by hand waits for a commit, as an unstaged change does in git. `drop` commits. `gc` changes no index. Live references (sessions, other ragnart projects) still change the scope without a commit, by design |
 | D41 | No marker changes what is indexed. A marker with an unknown `id` found by the crawl is registered only in a folder that holds no indexed `global` item; otherwise it is refused, logged at ERROR on every run, and the folder is walked as if it had no marker. A code repository is not a ragnart project (§4.5) | Under D39 a marker removes its folder from the crawl, so a marker placed by hand in a folder of material would delete that material from the index after the grace period, below the reach of the mass-delete guard. The reasoning is that of deviation G | Turning an existing folder of material into a ragnart project is not supported: `init` a new one and `add` what is wanted. A ragnart project about a repository is its own folder. The RAGNART repository's hand-written marker is removed in the v0.4 migration |
-| D42 | The role that runs the pipeline, the index and the search API is called the registrar; its records database is its store, and a source run on the registrar's own host is a registrar source (§2.3, §4.7, §4.8) | "Central" named both the role and a kind of source, two different things sharing a word | The ingestion side keeps its name. `init` publishes the project record to its index registrar at once (D10) |
+| D42 | The role that runs the pipeline, the index and the search API is called the registry; its records database is its store, and a source run on the registry's own host is a registry source (§2.3, §4.7, §4.8) | "Central" named both the role and a kind of source, two different things sharing a word | The ingestion side keeps its name. `init` publishes the project record to its index registry at once (D10) |
 | D43 | Every file RAGNART defines in a project folder — `project.toml`, each `.reference` file, each provenance entry — carries a format version (§15.2 P1) | Files in project folders have no migration (§15.1); a reader that finds no version cannot tell an old file from a damaged one | `init` writes the version into `project.toml` when it creates it; `add` writes it into each `.reference` file and provenance entry it creates (§4.5) |
-| D44 | A provenance entry records the origin of a copy as an identity: `registrar`, `source_id` and key when the original is an item, the URL for a page, the path otherwise (§15.2 P3) | Whether the person who added a copy could read the original, and whether the original was later restricted or deleted, can be answered only from a recorded identity, needed once a ragnart project is shared | `.ragnart/provenance/` entries (§4.5) record the identity, not only a free-text origin |
-| D45 | Among the reserved words a client holds, `id` is reserved among the source ids (§4.7), and a ragnart project's `name` holds no `/` and no `:` (§15.2 P4) | A later `id:<uuid>` scope term, and a name qualified by owner or group, both need the word and the character class kept free now | The `id:` scope term itself is not built until a registrar serves more than one person; `init` and every publication refuse a name containing `/` or `:` |
+| D44 | A provenance entry records the origin of a copy as an identity: `registry`, `source_id` and key when the original is an item, the URL for a page, the path otherwise (§15.2 P3) | Whether the person who added a copy could read the original, and whether the original was later restricted or deleted, can be answered only from a recorded identity, needed once a ragnart project is shared | `.ragnart/provenance/` entries (§4.5) record the identity, not only a free-text origin |
+| D45 | Among the reserved words a client holds, `id` is reserved among the source ids (§4.7), and a ragnart project's `name` holds no `/` and no `:` (§15.2 P4) | A later `id:<uuid>` scope term, and a name qualified by owner or group, both need the word and the character class kept free now | The `id:` scope term itself is not built until a registry serves more than one person; `init` and every publication refuse a name containing `/` or `:` |
 | D46 | Every search request names its principal, and `resolve_scope()` receives it, including where it resolves a reference: no new path builds a filter or resolves a scope without the principal (§15.2 P5) | The seam (§6.5) stays a seam only if every caller passes the principal through it; v0.4 adds the first new path, reference resolution (§8.8) | The `name:` term and reference resolution added in v0.4 (§8.8) pass a principal through `resolve_scope()`, even before `authorize()` enforces grants (v0.6, §6.5) |
 | D47 | A notebook file's reference (the notebook reference index, §4.5) is a stable identity that a cited passage keeps across a conversation. It is distinct from the search result's `id`, which is a plain integer valid within one response only (§8.7) | A search result's `id` is ephemeral, so a cited file could not be found again by it later in a conversation. A cited file needs a stable handle across a conversation | Built in v0.4a session 2, with `add` and `commit` (`docs/Implementation-plan.md` §6 v0.4a, item 12). The labels `Resource-<n>`, `Collateral-<n>`, `Inbox-<n>` and `Reference-<n>` (one sequence per type) are written into `.ragnart/` under the format version of D43 |
-| D48 | Terms: a registrar is one RAGNART instance: one index with its pipeline, its search API and its records database, the store. A source writes items into a registrar. A client is a tool on a host that reads from registrars. A principal is a person or a group. A client is registered per registrar and is still not a principal (§2.4.3, §6.2) | Four words for four things: the index, its writers, its readers, and the people who hold access. The operator chose "registrar" over "hub", "instance", "provider", "library", "archive" and "vault" | Access is decided for a caller, `Caller{registrar, client_id, principal, groups}` (D54). Grants stay on principals (§6.2, §6.3) |
-| D49 | A registrar has its own identity and configuration. It reads one configuration file, selected by an environment variable or `--config`, with no fallback to Server 2's values; a missing required key stops it. `registrar.name` is written once into a `meta` table of the state database and of the store, and checked on every start. The Qdrant collection name is configured, and the index is reached through the alias `<registrar>--documents`. Tests use fixtures, not the live configuration (§2.4.1) | Two registrars from one code base must not read each other's values or share an index by accident. Fallbacks to one host's values tied the code to that host | A registrar whose name or configuration does not match its store refuses start, instead of writing into another registrar's index. Hard-coded home values in code and scripts are removed |
-| D50 | A pipeline version declares its embedding model by name, in its code. A registrar refuses a configuration that names another model. This amends D8 and §4.1. `p1` declares `bge-m3`. The digest of the installed model is a deployment fact (§2.1), not part of this rule. The aws registrar runs `p1` with the same model, installed at the same digest as the home registrar | The vectors of two embedding models cannot be searched with one query vector (D30). A model named only in configuration could drift from the code that embeds with it | A change of model is a new pipeline version, applied as D30 defines. The digest of the aws registrar's model is checked against the home registrar's at bring-up (`docs/Implementation-plan.md` §6 v0.4b, S2) |
-| D51 | Each registrar has a source catalogue in its configuration: for every source, its connector, its roots, its owner binding and whether it holds ragnart projects. The source ids fixed in code, and the seed of the store, read from it. The home registrar keeps its source ids (§4.7, D27) | The source ids and roots were fixed for one registrar. The aws registrar has other sources, `aws` and `claude-aws-mba` | Notebook-capable sources come from the catalogue, not from a set in code. Existing items keep their `source_id`, with no re-keying (D26) |
-| D52 | Admission is governance, and `.ragignore` is hygiene. Governance is per source and enforced by the shared code: roots compared by real path, `deny_real_paths` and `symlinks_outside_roots`. A `@registrars` directive in `.ragignore` is rejected (§2.4.2) | Governance kept in the data tree is changed by whoever writes the tree, the same reason as §6.3 gives for access. Hygiene keeps out what is not worth keeping, and it may change freely | The aws registrar denies `/Volumes` and refuses a symbolic link that leaves its roots. The home registrar follows such a link. `.ragignore` is unchanged and matches the walked path |
+| D48 | Terms: a registry is one RAGNART instance: one index with its pipeline, its search API and its records database, the store. A source writes items into a registry. A client is a tool on a host that reads from registries. A principal is a person or a group. A client is registered per registry and is still not a principal (§2.4.3, §6.2) | Four words for four things: the index, its writers, its readers, and the people who hold access. The operator chose "registry" over "hub", "instance", "provider", "library", "archive" and "vault" | Access is decided for a caller, `Caller{registry, client_id, principal, groups}` (D54). Grants stay on principals (§6.2, §6.3) |
+| D49 | A registry has its own identity and configuration. It reads one configuration file, selected by an environment variable or `--config`, with no fallback to Server 2's values; a missing required key stops it. `registry.name` is written once into a `meta` table of the state database and of the store, and checked on every start. The Qdrant collection name is configured, and the index is reached through the alias `<registry>--documents`. Tests use fixtures, not the live configuration (§2.4.1) | Two registries from one code base must not read each other's values or share an index by accident. Fallbacks to one host's values tied the code to that host | A registry whose name or configuration does not match its store refuses start, instead of writing into another registry's index. Hard-coded home values in code and scripts are removed |
+| D50 | A pipeline version declares its embedding model by name, in its code. A registry refuses a configuration that names another model. This amends D8 and §4.1. `p1` declares `bge-m3`. The digest of the installed model is a deployment fact (§2.1), not part of this rule. The aws registry runs `p1` with the same model, installed at the same digest as the home registry | The vectors of two embedding models cannot be searched with one query vector (D30). A model named only in configuration could drift from the code that embeds with it | A change of model is a new pipeline version, applied as D30 defines. The digest of the aws registry's model is checked against the home registry's at bring-up (`docs/Implementation-plan.md` §6 v0.4b, S2) |
+| D51 | Each registry has a source catalogue in its configuration: for every source, its connector, its roots, its owner binding and whether it holds ragnart projects. The source ids fixed in code, and the seed of the store, read from it. The home registry keeps its source ids (§4.7, D27) | The source ids and roots were fixed for one registry. The aws registry has other sources, `aws` and `claude-aws-mba` | Notebook-capable sources come from the catalogue, not from a set in code. Existing items keep their `source_id`, with no re-keying (D26) |
+| D52 | Admission is governance, and `.ragignore` is hygiene. Governance is per source and enforced by the shared code: roots compared by real path, `deny_real_paths` and `symlinks_outside_roots`. A `@registries` directive in `.ragignore` is rejected (§2.4.2) | Governance kept in the data tree is changed by whoever writes the tree, the same reason as §6.3 gives for access. Hygiene keeps out what is not worth keeping, and it may change freely | The aws registry denies `/Volumes` and refuses a symbolic link that leaves its roots. The home registry follows such a link. `.ragignore` is unchanged and matches the walked path |
 | D53 | A symlink-aware hygiene check, which excludes a path under either the walked or the real path, is a dry-run report and is not enforced (§2.4.2) | Whether a link should be excluded is a judgement the operator makes per source. A report shows the cases first | The report lists what would change and changes nothing. Its run is part of the hygiene pass (`docs/Implementation-plan.md` §6 v0.4b, S6) |
-| D54 | Authentication runs through an `Authenticator` that returns a `Caller{registrar, client_id, principal, groups}`. `shared-secret` is built in v0.4b. `oidc`, with group claims, comes when a second principal exists. An unknown mode refuses start. Search, `/v1/projects` and `/v1/info` require a Bearer secret. Each store has a `clients` table. The order is `authorize()` at registrar level, then `resolve_scope(..., caller)` (D46). Per-project grants stay in v0.6 (§2.4.3, §6.5) | The seam must exist before a second principal does. A shared secret identifies a client, not a person, so the first check is at registrar level; grants need principals (§6.2) | An unauthenticated call gets 401 after the step change of D58 |
-| D55 | A client's registration card, `~/.ragnart/client.yaml`, lists each registrar the client may query and the secret for each. A registrar that is not listed is never queried. Listing a registrar is the client's consent to query it (§2.4.3) | Consent is given once, on the client, and no registrar is reached by default. The card parallels the one secret per source (D22) | Adding a registrar is an edit of the card and a registration at that registrar |
-| D56 | One client command fans a search out to the listed registrars, or to the registrar that an `@registrar` prefix in the scope names. Each registrar's verdict stays with that registrar's hits (D31). Citations are `registrar/label`. `/ragnart` and `/rag` use the command (§2.4.3) | A verdict belongs to the hits of one registrar. Merging verdicts across registrars would hide which registrar gave the evidence. Labels are unique per registrar (D47), so a registrar qualifier makes a citation unique across registrars | The status line and the "no good hits" stop come per registrar. The hard-coded address in the `/ragnart` skill is removed |
+| D54 | Authentication runs through an `Authenticator` that returns a `Caller{registry, client_id, principal, groups}`. `shared-secret` is built in v0.4b. `oidc`, with group claims, comes when a second principal exists. An unknown mode refuses start. Search, `/v1/projects` and `/v1/info` require a Bearer secret. Each store has a `clients` table. The order is `authorize()` at registry level, then `resolve_scope(..., caller)` (D46). Per-project grants stay in v0.6 (§2.4.3, §6.5) | The seam must exist before a second principal does. A shared secret identifies a client, not a person, so the first check is at registry level; grants need principals (§6.2) | An unauthenticated call gets 401 after the step change of D58 |
+| D55 | A client's registration card, `~/.ragnart/client.yaml`, lists each registry the client may query and the secret for each. A registry that is not listed is never queried. Listing a registry is the client's consent to query it (§2.4.3) | Consent is given once, on the client, and no registry is reached by default. The card parallels the one secret per source (D22) | Adding a registry is an edit of the card and a registration at that registry |
+| D56 | One client command fans a search out to the listed registries, or to the registry that an `@registry` prefix in the scope names. Each registry's verdict stays with that registry's hits (D31). Citations are `registry/label`. `/ragnart` and `/rag` use the command (§2.4.3) | A verdict belongs to the hits of one registry. Merging verdicts across registries would hide which registry gave the evidence. Labels are unique per registry (D47), so a registry qualifier makes a citation unique across registries | The status line and the "no good hits" stop come per registry. The hard-coded address in the `/ragnart` skill is removed |
 | D57 | The API is versioned by path prefix only. Additive changes stay in `/v1`; a breaking change makes `/v2`. A client fails closed when a required field is missing. The negotiated `api_version` field is dropped (§2.4.3) | A path prefix is visible in logs and in configuration. The additive rule gives clients one thing to follow | A client that finds a required field missing refuses to answer instead of guessing. Old clients keep working through additive change only |
-| D58 | Rollout is one step change per registrar. Its clients are switched with it, and no period accepts unauthenticated calls. There is no TLS at the start: query text and Bearer secrets cross the home LAN in plain HTTP, as the secrets of the endpoint host do. This is an accepted risk; TLS is future work (§2.4.5) | The operator chose to fail early and loudly. A transition period would keep the unauthenticated path alive | A call without the secret gets 401 once the step is done. The home registrar's step is a maintenance window (`docs/Implementation-plan.md` §6 v0.4b, S3). Accepted risk: plain HTTP on the home LAN |
-| D59 | A notebook has one index registrar, recorded in `.ragnart/index.json` (not in `project.toml`). Its folder may lie on any path the client can write to, and its owner is the client's principal. Each resource carries its `registrar`. A file is copied only within its own registrar; a file of another registrar enters only by reference, kind `item` (registrar, `source_id`, key), v0.4c. There are no cross-registrar copies in either direction (§2.4.4) | Copying a file from another registrar would place material under an admission policy that did not admit it, and a notebook written from two registrars would have two indexes to reconcile. The index registrar is where the notebook's record, copies and collateral are indexed | `ragnart where` reports the notebook and its index registrar. `init` and `commit` register it on that registrar through the API. The RegistrarClient follows the index registrar, not the `nas` secret |
-| D60 | Functionality vs. instance. The public repository holds structure only: code, generic scripts that read every value through `RAGNART_CONFIG`, and the templates `example/registrar`, `example/source` and `example/client`. Every instance (a registrar, or a source deployment) is a separate private repository named `RAGNART-<role>-<name>`, with role `registrar`, `source` or `client`, holding its own configuration and deployment files. Within an instance, its `ragnart.yaml` is the single source of truth that the other files of that instance read from. A model's location, the URL that serves it, is an instance fact. A different model is a functionality fact (pipeline version, D50) (§2.4.1) | Deployment values (hosts, paths, source roots, secrets' locations, service units) differ per instance and are not reviewed with the code. Keeping them in a private repository per instance keeps the public repository free of them, and one `ragnart.yaml` per instance avoids two sources of truth. A different model changes what a pipeline version produces, so it is a change of functionality and not of location | An instance repository is created from the templates and holds no code. Its units, installers and scripts set `RAGNART_CONFIG` to its own `ragnart.yaml`. A change of model is a new pipeline version, and the bench gate of §4 applies to it |
+| D58 | Rollout is one step change per registry. Its clients are switched with it, and no period accepts unauthenticated calls. There is no TLS at the start: query text and Bearer secrets cross the home LAN in plain HTTP, as the secrets of the endpoint host do. This is an accepted risk; TLS is future work (§2.4.5) | The operator chose to fail early and loudly. A transition period would keep the unauthenticated path alive | A call without the secret gets 401 once the step is done. The home registry's step is a maintenance window (`docs/Implementation-plan.md` §6 v0.4b, S3). Accepted risk: plain HTTP on the home LAN |
+| D59 | A notebook has one index registry, recorded in `.ragnart/index.json` (not in `project.toml`). Its folder may lie on any path the client can write to, and its owner is the client's principal. Each resource carries its `registry`. A file is copied only within its own registry; a file of another registry enters only by reference, kind `item` (registry, `source_id`, key), v0.4c. There are no cross-registry copies in either direction (§2.4.4) | Copying a file from another registry would place material under an admission policy that did not admit it, and a notebook written from two registries would have two indexes to reconcile. The index registry is where the notebook's record, copies and collateral are indexed | `ragnart where` reports the notebook and its index registry. `init` and `commit` register it on that registry through the API. The RegistryClient follows the index registry, not the `nas` secret |
+| D60 | Functionality vs. instance. The public repository holds structure only: code, generic scripts that read every value through `RAGNART_CONFIG`, and the templates `example/registry`, `example/source` and `example/client`. Every instance (a registry, or a source deployment) is a separate private repository named `RAGNART-<role>-<name>`, with role `registry`, `source` or `client`, holding its own configuration and deployment files. Within an instance, its `ragnart.yaml` is the single source of truth that the other files of that instance read from. A model's location, the URL that serves it, is an instance fact. A different model is a functionality fact (pipeline version, D50) (§2.4.1) | Deployment values (hosts, paths, source roots, secrets' locations, service units) differ per instance and are not reviewed with the code. Keeping them in a private repository per instance keeps the public repository free of them, and one `ragnart.yaml` per instance avoids two sources of truth. A different model changes what a pipeline version produces, so it is a change of functionality and not of location | An instance repository is created from the templates and holds no code. Its units, installers and scripts set `RAGNART_CONFIG` to its own `ragnart.yaml`. A change of model is a new pipeline version, and the bench gate of §4 applies to it |
+| D61 | Terminology: the store and the registry. **Pass 1:** the project database `sqlite/registry.db` became `sqlite/store.db`, and "registry" in that sense became "store". The generic noun "store" for any database was reworded, so "store" names only `store.db`. **Pass 2:** the server and host role "registrar" became "registry", the word D48 already uses for an instance. The map. Files: `ragnart/registry.py` → `store.py`, `utils/rag_registry_migrate.py` → `rag_store_migrate.py`, `utils/rag_registrar_setup.py` → `rag_registry_setup.py`, `example/registrar/` → `example/registry/`, and the tests renamed to match. Identifiers: `RegistryDB` → `StoreDB`, `RegistrarClient` → `RegistryClient`, `RegistrarError` → `RegistryError`, `RegistrarIdentityError` → `RegistryIdentityError`, and the rest of the same families. Config keys: `registrar:` → `registry:`, `rag.nas_ingest.registrar_url` → `rag.nas_ingest.registry_url`, endpoint `registrar_url` → `registry_url`, client card `registrars:` → `registries:`. Database values: `sources.kind` `'registrar'` → `'registry'`, and meta `registrar_name` → `registry_name`, by store migration 8 and state migration 7. Wire: `/v1/info` field `registrar` → `registry`, counter `registrar_error` → `registry_error`, and the 503 detail "Registry unavailable" → "Store unavailable" (pass 1). CLI: `ragnart registrars` → `ragnart registries`, `--rebuild-from-registrar` → `--rebuild-from-registry`. Package extra: `[registrar]` → `[registry]`. Private repositories: `RAGNART-registrar-<name>` → `RAGNART-registry-<name>`. Compatibility: old names are refused with the fix named, and there are no aliases. The refused names are the database files `registry.db` and `hub_registry.db`, and the old config, card and endpoint keys; the `hub_url` refusals are unchanged. **Exception to D57:** the field and key renames ship without `/v2` and without an additive transition, because every server (aws, home) and every client card (Mac, K11, um690) is switched in one coordinated window. | Two words named two things, and a third word named the server role. A database is the store (D48 calls the registry the instance: one index, its search API and its records database). One name per thing keeps "store" from meaning any database and "registry" from meaning a file. | Code, config and wire use the new names, and an old name is refused at start with the fix named, so a stale file or card fails loudly. Deployment is one coordinated window per host and per client card, and it follows separately (`docs/v0--Implementation-log.md`). Until then the deployed servers and cards keep the old names. The one explicit exception to D57 is listed in this row |
 
 ## 15. Future considerations: use by a team or an organisation
 
@@ -2606,7 +2608,7 @@ A choice is as hard to change as the place it is recorded in.
 | Where a choice is recorded | Cost of a later change | Why |
 |---|---|---|
 | The store (§4.8) | Low | One database on one host, with numbered migrations (§4.1). Tags, references and grants are rows |
-| A state database (§4.3) | Low | Bookkeeping. A lost one is rebuilt from the registrar's listing (§4.8) |
+| A state database (§4.3) | Low | Bookkeeping. A lost one is rebuilt from the registry's listing (§4.8) |
 | The Qdrant payload (§4.4) | Low to moderate | Rewritten by filter, with no re-embedding, as the metadata backfill and the source backfill were. The cost grows with the corpus |
 | The vectors | High, with a defined procedure | A pipeline version change (§4.1) |
 | Files in project folders: `project.toml`, the `.reference` files, `.ragnart/provenance/` (§4.5) | High | They lie in folders on every source that holds ragnart projects, they are the authority (§4.8), and RAGNART never rewrites `project.toml` (§10.6, R11). No migration reaches them |
@@ -2627,11 +2629,11 @@ design: P6, P7.
 | # | Provision | What it keeps open | Why it is hard later |
 |---|---|---|---|
 | P1 | A format version in every file RAGNART defines in a project folder: `project.toml` (written by `init`), each `.reference` file, each provenance entry | Any later change to those formats | Files in project folders have no migration (§15.1). A reader that finds no version cannot tell an old file from a damaged one |
-| P2 | A reference to a session names the session's source as well as its id: kind, `registrar`, `source_id`, id. A reference of kind `item` names (registrar, `source_id`, key). `project_references` gains the columns | References when one registrar serves several people | An item's identity within a registrar is the pair (source, key), and the same uuid submitted by two sources is two items (§4.2). A reference by id alone, matched by `session_id` (§8.8), covers both, and only the access rule then keeps them apart. A reference to a ragnart project needs no source: a ragnart project has one index registrar and one path (D21) |
-| P3 | A provenance entry records the origin of a copy as an identity: `registrar`, `source_id` and key when the original is an item, the URL for a page, the path otherwise | Rules on what may be added to a shared ragnart project | An add copies (D28), and the copy falls under the ragnart project's access rule (§7.3). In a shared ragnart project an add therefore shares the content with everyone who holds a grant. Whether the person who added it could read the original, and whether the original was later restricted or deleted, can be answered only from a recorded identity |
-| P4 | Clients address a ragnart project by its `id`: a scope term `id:<uuid>`, with `id` reserved among the source ids (§4.7). `name:` stays the term for people. A name contains no `/` and no `:` | Names unique per owner or per group, instead of across the registrar | Names are unique within one registrar's store (D2b). With many people, two will want the same name. Qualifying names by owner changes what `name:<name>` means, and the skill's request template sends that term on every search (§8.8) |
+| P2 | A reference to a session names the session's source as well as its id: kind, `registry`, `source_id`, id. A reference of kind `item` names (registry, `source_id`, key). `project_references` gains the columns | References when one registry serves several people | An item's identity within a registry is the pair (source, key), and the same uuid submitted by two sources is two items (§4.2). A reference by id alone, matched by `session_id` (§8.8), covers both, and only the access rule then keeps them apart. A reference to a ragnart project needs no source: a ragnart project has one index registry and one path (D21) |
+| P3 | A provenance entry records the origin of a copy as an identity: `registry`, `source_id` and key when the original is an item, the URL for a page, the path otherwise | Rules on what may be added to a shared ragnart project | An add copies (D28), and the copy falls under the ragnart project's access rule (§7.3). In a shared ragnart project an add therefore shares the content with everyone who holds a grant. Whether the person who added it could read the original, and whether the original was later restricted or deleted, can be answered only from a recorded identity |
+| P4 | Clients address a ragnart project by its `id`: a scope term `id:<uuid>`, with `id` reserved among the source ids (§4.7). `name:` stays the term for people. A name contains no `/` and no `:` | Names unique per owner or per group, instead of across the registry | Names are unique within one registry's store (D2b). With many people, two will want the same name. Qualifying names by owner changes what `name:<name>` means, and the skill's request template sends that term on every search (§8.8) |
 | P5 | Every search request names its principal, and `resolve_scope()` receives it, including where it resolves references | Enforcing grants without changing any caller | The seam is in place (§6.5). It stays a seam only if no client builds a filter and no path resolves a scope without a principal. v0.4 adds the first new path: references (§8.8) |
-| P6 | Nothing that expresses membership by reference, or access, is copied into the payload: references, tags and grants stay in the notebook's index registrar's store | Changing who may read, or what a ragnart project references, without touching Qdrant | Already the design (§4.5, D34). It is listed because v0.4 is where the shortcut is tempting: a field on chunks naming the ragnart projects that reference them would simplify the scope filter and make every reference a payload rewrite |
+| P6 | Nothing that expresses membership by reference, or access, is copied into the payload: references, tags and grants stay in the notebook's index registry's store | Changing who may read, or what a ragnart project references, without touching Qdrant | Already the design (§4.5, D34). It is listed because v0.4 is where the shortcut is tempting: a field on chunks naming the ragnart projects that reference them would simplify the scope filter and make every reference a payload rewrite |
 | P7 | `add` and `commit` reach the index and the store only through the ingestion API (§12) | A project action started on another host (§13.3) | Already the design (§7.3). A command that wrote the store or a state database directly, from the ragnart project's own host, could not later be run from a laptop |
 
 ### 15.3 What v0.4 does not address
@@ -2648,13 +2650,13 @@ RAGNART. None is made harder by v0.4, provided the provisions of §15.2 hold.
   hard part, because it touches every connector and every item.
 - **Identity.** The `user` of a search is trusted as given, and a source's secret identifies a
   source, not a person (§12). Both are v0.6, and how the two relate is open (§13.3).
-- **Where a ragnart project lives.** A ragnart project has one index registrar and one path, a folder on a
-  source of that registrar that RAGNART can write to (D21). Its folder is the authority (§4.8). An action on it from another host is refused
+- **Where a ragnart project lives.** A ragnart project has one index registry and one path, a folder on a
+  source of that registry that RAGNART can write to (D21). Its folder is the authority (§4.8). An action on it from another host is refused
   (§10.6, R14). A session works in it only on the host that holds it (D38). A team on laptops meets
   all four at once. The alternative, with the store as the authority and the folder as one
-  client's working copy, reverses D33 and §4.8. It stays reachable as long as the registrar never depends
+  client's working copy, reverses D33 and §4.8. It stays reachable as long as the registry never depends
   on a ragnart project's path (D2b), and P4 and P7 hold.
-- **Copies.** Every add of a file of the same registrar duplicates it (D28). The redundancy is accepted for one operator. With
+- **Copies.** Every add of a file of the same registry duplicates it (D28). The redundancy is accepted for one operator. With
   many people adding the same documents it multiplies storage and ingestion, and each copy is
   detached from its original (P3).
 - **What may be used for inference, and where.** An item carries an owner, a project, a source and a
@@ -2664,7 +2666,7 @@ RAGNART. None is made harder by v0.4, provided the provisions of §15.2 hold.
   them. A sensitivity class would be a payload field and a filter (§15.1); a default per source,
   set when the source is registered, is the cheap place to start it. A search is written to the
   service log and to no audit record.
-- **One registrar.** A state database on NFS opened by one host, fail-fast locks, one intake worker on a
+- **One registry.** A state database on NFS opened by one host, fail-fast locks, one intake worker on a
   timer and a crawl every 6 hours (§10.3) fit one operator. They are implementation behind the
   ingestion API and the search API, and can be replaced without changing either.
 

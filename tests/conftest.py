@@ -41,15 +41,15 @@ TEST_CATALOGUE: dict[str, dict] = {
 }
 
 
-# The registrar name every test configuration uses. It is a placeholder that names no real deployment,
-# and it sets the alias the tests' fake Qdrant clients answer for: 'testregistrar--documents'.
-TEST_REGISTRAR_NAME = "testregistrar"
+# The registry name every test configuration uses. It is a placeholder that names no real deployment,
+# and it sets the alias the tests' fake Qdrant clients answer for: 'testregistry--documents'.
+TEST_REGISTRY_NAME = "testregistry"
 
 # The physical collection the test configuration names (rag.qdrant_collection).
-TEST_PHYSICAL_COLLECTION = "testregistrar-physical"
+TEST_PHYSICAL_COLLECTION = "testregistry-physical"
 
-# The alias the test registrar reads and writes through: <registrar>--documents.
-TEST_ALIAS = f"{TEST_REGISTRAR_NAME}--documents"
+# The alias the test registry reads and writes through: <registry>--documents.
+TEST_ALIAS = f"{TEST_REGISTRY_NAME}--documents"
 
 # The embedding settings a test passes in a rag_cfg dict, since search and ingest read them without defaults.
 TEST_RAG_MODEL = {"embedding_model": "bge-m3", "ollama_url": "http://127.0.0.1:9/api/embeddings"}
@@ -64,7 +64,7 @@ def complete_test_config(db_base: Path) -> dict:
     db_base, which the caller points at a tmp_path.
     """
     return {
-        "registrar": {"name": TEST_REGISTRAR_NAME},
+        "registry": {"name": TEST_REGISTRY_NAME},
         "db_base_path": str(db_base),
         "rag": {
             # A closed local port: a client built from it fails fast, and tests never reach a real Qdrant.
@@ -77,7 +77,7 @@ def complete_test_config(db_base: Path) -> dict:
             "rerank": {"server_url": "http://127.0.0.1:9/v1/rerank"},
             "nas_ingest": {
                 "lock": str(db_base / "rag-nas-ingest.lock"),
-                "registrar_url": "http://127.0.0.1:9",
+                "registry_url": "http://127.0.0.1:9",
             },
         },
         "auth": {"mode": "shared-secret"},
@@ -109,7 +109,7 @@ def ragnart_config(tmp_path, monkeypatch) -> Path:
 
 def answer_alias(client):
     """
-    Make a mocked Qdrant client answer get_aliases() as a healthy registrar does: the test alias exists
+    Make a mocked Qdrant client answer get_aliases() as a healthy registry does: the test alias exists
     and points at the test physical collection. Use it wherever a mocked client passes through a start-up check.
     """
     from types import SimpleNamespace
@@ -180,12 +180,12 @@ def service_state_db(tmp_path, monkeypatch):
 
     db_path = str(tmp_path / "rag_state.db")
     writable = StateDB(db_path)
-    # A writer stores the registrar identity on first use, so the read-only open the service makes passes.
-    writable.check_or_set_identity(TEST_REGISTRAR_NAME)
+    # A writer stores the registry identity on first use, so the read-only open the service makes passes.
+    writable.check_or_set_identity(TEST_REGISTRY_NAME)
     monkeypatch.setattr(
         service,
         "open_queue_read_only",
-        lambda config, registrar_name: StateDB(db_path, read_only=True),
+        lambda config, registry_name: StateDB(db_path, read_only=True),
     )
     yield writable
     writable.close()
@@ -211,13 +211,13 @@ def service_store_db(tmp_path, monkeypatch):
 
     db_path = str(tmp_path / "store.db")
     writable = StoreDB(db_path)
-    writable.check_or_set_identity(TEST_REGISTRAR_NAME)
+    writable.check_or_set_identity(TEST_REGISTRY_NAME)
     # One search API client, so the authenticated requests of the service tests are accepted (ragnart/auth.py).
     writable.register_client(TEST_CLIENT_ID, hashlib.sha256(TEST_CLIENT_SECRET.encode("utf-8")).hexdigest())
     monkeypatch.setattr(
         service,
         "open_store_read_only",
-        lambda config, registrar_name: StoreDB(db_path, read_only=True),
+        lambda config, registry_name: StoreDB(db_path, read_only=True),
     )
     yield writable
     writable.close()

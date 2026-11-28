@@ -42,11 +42,11 @@ def _write_secret(path: Path, content: str = SECRET_TEXT, mode: int = 0o600) -> 
 
 
 def _card_data(secrets_dir: Path) -> dict:
-    """A valid card with two registrars, in a fixed order. The secret files need not exist to load the card."""
+    """A valid card with two registries, in a fixed order. The secret files need not exist to load the card."""
     return {
-        "registrars": {
+        "registries": {
             "home": {"url": "http://127.0.0.1:8100", "secret_file": str(secrets_dir / "home")},
-            "aws": {"url": "https://registrar.example.invalid:8100", "secret_file": str(secrets_dir / "aws")},
+            "aws": {"url": "https://registry.example.invalid:8100", "secret_file": str(secrets_dir / "aws")},
         }
     }
 
@@ -61,14 +61,14 @@ def _no_ambient_card(monkeypatch):
 # Loading a valid card
 # ---------------------------------------------------------------------------
 
-def test_a_valid_card_loads_with_the_registrars_in_card_order(tmp_path):
+def test_a_valid_card_loads_with_the_registries_in_card_order(tmp_path):
     path = _write_card(tmp_path / "card" / "client.yaml", _card_data(tmp_path / "secrets"))
 
     card = load_client_card(path)
 
     assert list(card) == ["home", "aws"]
     assert card["home"] == {"url": "http://127.0.0.1:8100", "secret_file": str(tmp_path / "secrets" / "home")}
-    assert card["aws"]["url"] == "https://registrar.example.invalid:8100"
+    assert card["aws"]["url"] == "https://registry.example.invalid:8100"
 
 
 def test_the_card_is_not_required_to_hold_a_secret_file_that_exists(tmp_path):
@@ -80,7 +80,7 @@ def test_the_card_is_not_required_to_hold_a_secret_file_that_exists(tmp_path):
 
 def test_tilde_in_secret_file_is_expanded(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    data = {"registrars": {"home": {"url": "http://127.0.0.1:8100", "secret_file": "~/.ragnart/secrets/home"}}}
+    data = {"registries": {"home": {"url": "http://127.0.0.1:8100", "secret_file": "~/.ragnart/secrets/home"}}}
     path = _write_card(tmp_path / "client.yaml", data)
 
     card = load_client_card(path)
@@ -156,15 +156,15 @@ def test_a_card_that_is_a_directory_is_refused(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Registrar names in the card follow the registrar-name rule
+# Registry names in the card follow the registry-name rule
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", ["all", "local", "default", "Home", "a_b", "has space"])
-def test_a_reserved_or_malformed_registrar_name_is_refused(tmp_path, name):
-    data = {"registrars": {name: {"url": "http://127.0.0.1:8100", "secret_file": str(tmp_path / "s")}}}
+def test_a_reserved_or_malformed_registry_name_is_refused(tmp_path, name):
+    data = {"registries": {name: {"url": "http://127.0.0.1:8100", "secret_file": str(tmp_path / "s")}}}
     path = _write_card(tmp_path / "client.yaml", data)
 
-    with pytest.raises(ClientCardError, match="registrar name"):
+    with pytest.raises(ClientCardError, match="registry name"):
         load_client_card(path)
 
 
@@ -176,7 +176,7 @@ def test_a_reserved_or_malformed_registrar_name_is_refused(tmp_path, name):
 def test_a_missing_entry_key_is_refused(tmp_path, missing):
     entry = {"url": "http://127.0.0.1:8100", "secret_file": str(tmp_path / "s")}
     del entry[missing]
-    path = _write_card(tmp_path / "client.yaml", {"registrars": {"home": entry}})
+    path = _write_card(tmp_path / "client.yaml", {"registries": {"home": entry}})
 
     with pytest.raises(ClientCardError, match=f"missing key\\(s\\) {missing}"):
         load_client_card(path)
@@ -184,7 +184,7 @@ def test_a_missing_entry_key_is_refused(tmp_path, missing):
 
 def test_an_unknown_entry_key_is_refused_so_a_typo_is_not_ignored(tmp_path):
     entry = {"url": "http://127.0.0.1:8100", "secret_file": str(tmp_path / "s"), "secert_file": "x"}
-    path = _write_card(tmp_path / "client.yaml", {"registrars": {"home": entry}})
+    path = _write_card(tmp_path / "client.yaml", {"registries": {"home": entry}})
 
     with pytest.raises(ClientCardError, match="unknown key"):
         load_client_card(path)
@@ -193,14 +193,14 @@ def test_an_unknown_entry_key_is_refused_so_a_typo_is_not_ignored(tmp_path):
 @pytest.mark.parametrize("url", ["ftp://127.0.0.1:8100", "127.0.0.1:8100", "http://", "", 8100])
 def test_a_url_that_is_not_http_or_https_with_a_host_is_refused(tmp_path, url):
     entry = {"url": url, "secret_file": str(tmp_path / "s")}
-    path = _write_card(tmp_path / "client.yaml", {"registrars": {"home": entry}})
+    path = _write_card(tmp_path / "client.yaml", {"registries": {"home": entry}})
 
     with pytest.raises(ClientCardError, match="'url'"):
         load_client_card(path)
 
 
 def test_an_entry_that_is_not_a_mapping_is_refused(tmp_path):
-    path = _write_card(tmp_path / "client.yaml", {"registrars": {"home": "http://127.0.0.1:8100"}})
+    path = _write_card(tmp_path / "client.yaml", {"registries": {"home": "http://127.0.0.1:8100"}})
 
     with pytest.raises(ClientCardError, match="must be a mapping"):
         load_client_card(path)
@@ -208,7 +208,7 @@ def test_an_entry_that_is_not_a_mapping_is_refused(tmp_path):
 
 def test_an_empty_secret_file_path_is_refused(tmp_path):
     entry = {"url": "http://127.0.0.1:8100", "secret_file": "  "}
-    path = _write_card(tmp_path / "client.yaml", {"registrars": {"home": entry}})
+    path = _write_card(tmp_path / "client.yaml", {"registries": {"home": entry}})
 
     with pytest.raises(ClientCardError, match="'secret_file' must be a non-empty path"):
         load_client_card(path)
@@ -218,11 +218,24 @@ def test_an_empty_secret_file_path_is_refused(tmp_path):
 # The card's top level
 # ---------------------------------------------------------------------------
 
-def test_a_card_without_registrars_is_refused(tmp_path):
+def test_a_card_without_registries_is_refused(tmp_path):
     path = _write_card(tmp_path / "client.yaml", {"clients": {}})
 
-    with pytest.raises(ClientCardError, match="'registrars' key"):
+    with pytest.raises(ClientCardError, match="'registries' key"):
         load_client_card(path)
+
+
+def test_the_old_registrars_key_is_refused_naming_registries(tmp_path):
+    """A card still written with the pre-rename key is refused by name, naming the new key and the file."""
+    card_path = tmp_path / "client.yaml"
+    data = _card_data(tmp_path / "secrets")
+    data["registrars"] = data.pop("registries")
+    path = _write_card(card_path, data)
+
+    with pytest.raises(ClientCardError, match="'registrars' was renamed to 'registries'") as info:
+        load_client_card(path)
+    assert "rename it in this file" in str(info.value)
+    assert path in str(info.value)
 
 
 def test_an_unknown_top_level_key_is_refused(tmp_path):
@@ -234,16 +247,16 @@ def test_an_unknown_top_level_key_is_refused(tmp_path):
         load_client_card(path)
 
 
-@pytest.mark.parametrize("registrars", [{}, [], "home"])
-def test_an_empty_or_non_mapping_registrars_is_refused(tmp_path, registrars):
-    path = _write_card(tmp_path / "client.yaml", {"registrars": registrars})
+@pytest.mark.parametrize("registries", [{}, [], "home"])
+def test_an_empty_or_non_mapping_registries_is_refused(tmp_path, registries):
+    path = _write_card(tmp_path / "client.yaml", {"registries": registries})
 
     with pytest.raises(ClientCardError, match="non-empty mapping"):
         load_client_card(path)
 
 
 def test_invalid_yaml_is_refused(tmp_path):
-    path = _write_card(tmp_path / "client.yaml", "registrars: [unclosed\n")
+    path = _write_card(tmp_path / "client.yaml", "registries: [unclosed\n")
 
     with pytest.raises(ClientCardError, match="not valid YAML"):
         load_client_card(path)

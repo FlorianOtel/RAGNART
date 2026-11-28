@@ -1,7 +1,7 @@
 """
-Tests for the registrar-name and client-id rules in ragnart/schema.py (v0.4b, S3).
+Tests for the registry-name and client-id rules in ragnart/schema.py (v0.4b, S3).
 
-Pure functions only: no database, no filesystem. The registrar name is a namespace of its own: it is
+Pure functions only: no database, no filesystem. The registry name is a namespace of its own: it is
 refused when reserved or malformed, and the names every existing configuration uses stay valid.
 """
 
@@ -9,43 +9,43 @@ from __future__ import annotations
 
 import pytest
 
-from ragnart.schema import RESERVED_REGISTRAR_NAMES, validate_client_id, validate_registrar_name
+from ragnart.schema import RESERVED_REGISTRY_NAMES, validate_client_id, validate_registry_name
 
 
 # The names the deployments and the test fixtures already use. They must all stay valid.
-EXISTING_NAMES = ["home", "aws", "testregistrar", "example", "other", "a", "7", "aws-2", "k11-home"]
+EXISTING_NAMES = ["home", "aws", "testregistry", "example", "other", "a", "7", "aws-2", "k11-home"]
 
 
 @pytest.mark.parametrize("name", EXISTING_NAMES)
-def test_existing_registrar_names_are_valid(name):
-    validate_registrar_name(name)
+def test_existing_registry_names_are_valid(name):
+    validate_registry_name(name)
 
 
-@pytest.mark.parametrize("name", sorted(RESERVED_REGISTRAR_NAMES))
-def test_reserved_registrar_names_are_refused(name):
+@pytest.mark.parametrize("name", sorted(RESERVED_REGISTRY_NAMES))
+def test_reserved_registry_names_are_refused(name):
     with pytest.raises(ValueError, match="is reserved"):
-        validate_registrar_name(name)
+        validate_registry_name(name)
 
 
 def test_the_reserved_set_is_exactly_the_documented_words():
-    assert RESERVED_REGISTRAR_NAMES == frozenset({"all", "any", "none", "default", "local"})
+    assert RESERVED_REGISTRY_NAMES == frozenset({"all", "any", "none", "default", "local"})
 
 
 @pytest.mark.parametrize("name", ["Home", "AWS", "home_1", "has space", "a:b", "a/b", "-home", "", "ho.me", "hé"])
-def test_malformed_registrar_names_are_refused(name):
-    with pytest.raises(ValueError, match="invalid registrar name"):
-        validate_registrar_name(name)
+def test_malformed_registry_names_are_refused(name):
+    with pytest.raises(ValueError, match="invalid registry name"):
+        validate_registry_name(name)
 
 
 def test_a_trailing_newline_is_refused():
-    with pytest.raises(ValueError, match="invalid registrar name"):
-        validate_registrar_name("home\n")
+    with pytest.raises(ValueError, match="invalid registry name"):
+        validate_registry_name("home\n")
 
 
 @pytest.mark.parametrize("value", [None, 123, ["home"]])
-def test_a_non_string_registrar_name_is_refused(value):
+def test_a_non_string_registry_name_is_refused(value):
     with pytest.raises(ValueError, match="must be a string"):
-        validate_registrar_name(value)
+        validate_registry_name(value)
 
 
 @pytest.mark.parametrize("client_id", ["aws-mba", "MBP", "mbp", "k11", "a", "7"])

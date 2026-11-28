@@ -1,11 +1,11 @@
 """
-Tests for ragnart/sync_poll.py (session B2, step A.9): the status poll that records each registrar outcome.
+Tests for ragnart/sync_poll.py (session B2, step A.9): the status poll that records each registry outcome.
 
 Each test queues rows in a real StateDB (tmp file), marks them processing with a request id, and runs
-poll_outstanding() against one mocked RegistrarClient per source id. The status each test expects is the status
+poll_outstanding() against one mocked RegistryClient per source id. The status each test expects is the status
 GET /v1/status would return, as ragnart/ingest_api.py builds it (STATUS_FIELDS).
 
-No live database, registrar or Qdrant is touched.
+No live database, registry or Qdrant is touched.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from conftest import TEST_CATALOGUE
-from ragnart.endpoint_client import RegistrarClient, RegistrarError
+from ragnart.endpoint_client import RegistryClient, RegistryError
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 from ragnart.state import StateDB
 from ragnart.sync_poll import REASON_UNKNOWN_REQUEST
@@ -44,11 +44,11 @@ def state(tmp_path) -> StateDB:
 
 @pytest.fixture
 def clients() -> dict:
-    """One mocked RegistrarClient per source id. Each one's status() is set by the test."""
+    """One mocked RegistryClient per source id. Each one's status() is set by the test."""
     return {
-        SOURCE_ID_NAS: MagicMock(spec=RegistrarClient),
-        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: MagicMock(spec=RegistrarClient),
-        SOURCE_ID_OPENCODE_K11: MagicMock(spec=RegistrarClient),
+        SOURCE_ID_NAS: MagicMock(spec=RegistryClient),
+        SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: MagicMock(spec=RegistryClient),
+        SOURCE_ID_OPENCODE_K11: MagicMock(spec=RegistryClient),
     }
 
 
@@ -77,11 +77,11 @@ def _status(clients: dict, answer: dict) -> None:
 # One test per outcome
 # ---------------------------------------------------------------------------
 
-def test_completed_records_the_registrars_chunk_count_pipeline_and_hash(state, clients):
-    """A completed request records the chunk count, pipeline version and content hash the registrar reports."""
+def test_completed_records_the_registries_chunk_count_pipeline_and_hash(state, clients):
+    """A completed request records the chunk count, pipeline version and content hash the registry reports."""
     _submitted(state, NAS_FILE, "req-1")
     _status(clients, {"status": "completed", "chunk_count": 7, "pipeline_version": "p1",
-                      "content_hash": "registrar-md5", "kind": "upsert", "key": NAS_FILE})
+                      "content_hash": "registry-md5", "kind": "upsert", "key": NAS_FILE})
 
     counts = poll_outstanding(state, clients)
 
@@ -89,12 +89,12 @@ def test_completed_records_the_registrars_chunk_count_pipeline_and_hash(state, c
     assert row["status"] == "completed"
     assert row["chunk_count"] == 7
     assert row["pipeline_version"] == "p1"
-    assert row["content_hash"] == "registrar-md5"
+    assert row["content_hash"] == "registry-md5"
     assert counts["completed"] == 1
 
 
-def test_completed_keeps_the_fields_the_registrar_does_not_report(state, clients):
-    """launch_dir and project_id, stored at submission, survive completion: the registrar does not report them."""
+def test_completed_keeps_the_fields_the_registry_does_not_report(state, clients):
+    """launch_dir and project_id, stored at submission, survive completion: the registry does not report them."""
     key = CLAUDE_KEY
     state.discover_or_update(key, "florian", MTIME, origin_path="/x/s.jsonl", source_type="claude_session",
                              source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
@@ -124,8 +124,8 @@ def test_completed_with_no_chunks_records_zero(state, clients):
     assert _row(state, NAS_FILE)["chunk_count"] == 0
 
 
-def test_ignored_records_the_registrars_admission_reason(state, clients):
-    """An ignored request is recorded as ignored, with the registrar's reason as the skip reason."""
+def test_ignored_records_the_registries_admission_reason(state, clients):
+    """An ignored request is recorded as ignored, with the registry's reason as the skip reason."""
     _submitted(state, NAS_FILE, "req-i")
     _status(clients, {"status": "ignored", "admission_reason": "text-like file is larger than the cap"})
 
@@ -138,7 +138,7 @@ def test_ignored_records_the_registrars_admission_reason(state, clients):
 
 
 def test_failed_goes_back_to_pending_with_the_retry_counted(state, clients):
-    """A failed request follows the retry rule: pending again, one retry used, the registrar's error kept."""
+    """A failed request follows the retry rule: pending again, one retry used, the registry's error kept."""
     _submitted(state, NAS_FILE, "req-f")
     _status(clients, {"status": "failed", "error": "embedding timed out"})
 
@@ -167,10 +167,10 @@ def test_failed_on_the_last_retry_is_ignored(state, clients):
     assert row["skip_reason"] == "still failing"
 
 
-def test_a_request_the_registrar_does_not_know_fails_the_row_with_a_fixed_reason(state, clients):
-    """404 from the registrar means the request was never applied: the row is failed (retry counted) and submitted again."""
+def test_a_request_the_registry_does_not_know_fails_the_row_with_a_fixed_reason(state, clients):
+    """404 from the registry means the request was never applied: the row is failed (retry counted) and submitted again."""
     _submitted(state, NAS_FILE, "req-gone")
-    clients[SOURCE_ID_NAS].status.side_effect = RegistrarError(404, "no such request")
+    clients[SOURCE_ID_NAS].status.side_effect = RegistryError(404, "no such request")
 
     counts = poll_outstanding(state, clients)
 
@@ -196,9 +196,9 @@ def test_a_request_still_in_progress_is_left_alone(state, clients, status):
 
 
 def test_a_transport_error_leaves_the_row_for_the_next_run(state, clients):
-    """The registrar could not be reached: nothing is recorded, and the row keeps its request id."""
+    """The registry could not be reached: nothing is recorded, and the row keeps its request id."""
     _submitted(state, NAS_FILE, "req-t")
-    clients[SOURCE_ID_NAS].status.side_effect = httpx.ConnectError("registrar down")
+    clients[SOURCE_ID_NAS].status.side_effect = httpx.ConnectError("registry down")
 
     counts = poll_outstanding(state, clients)
 
@@ -208,15 +208,15 @@ def test_a_transport_error_leaves_the_row_for_the_next_run(state, clients):
     assert counts["transport"] == 1
 
 
-def test_a_registrar_error_other_than_404_leaves_the_row_alone(state, clients):
+def test_a_registry_error_other_than_404_leaves_the_row_alone(state, clients):
     """A 500 (or any non-404 failure) is not an answer about the request: the row is left alone."""
     _submitted(state, NAS_FILE, "req-5")
-    clients[SOURCE_ID_NAS].status.side_effect = RegistrarError(500, "internal error")
+    clients[SOURCE_ID_NAS].status.side_effect = RegistryError(500, "internal error")
 
     counts = poll_outstanding(state, clients)
 
     assert _row(state, NAS_FILE)["status"] == "processing"
-    assert counts["registrar_error"] == 1
+    assert counts["registry_error"] == 1
 
 
 def test_an_unknown_status_leaves_the_row_alone(state, clients):

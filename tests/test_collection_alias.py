@@ -1,5 +1,5 @@
 """
-Tests for the registrar alias in ragnart/collection.py: alias_name(), check_alias() in all four cases
+Tests for the registry alias in ragnart/collection.py: alias_name(), check_alias() in all four cases
 (correct, missing, pointing elsewhere, Qdrant unreachable), and the collection_name parameter of
 ensure_payload_indexes() and collection_has_sparse().
 
@@ -39,7 +39,7 @@ def _clear_payload_index_cache():
 # alias_name
 # ---------------------------------------------------------------------------
 
-def test_alias_name_is_the_registrar_name_with_documents_suffix():
+def test_alias_name_is_the_registry_name_with_documents_suffix():
     assert alias_name("home") == "home--documents"
 
 
@@ -71,7 +71,7 @@ def test_check_alias_tolerates_an_unreachable_qdrant():
 
 
 def test_check_alias_never_creates_the_alias():
-    # The check reads only. Creating an alias is the job of utils/rag_registrar_setup.py alone.
+    # The check reads only. Creating an alias is the job of utils/rag_registry_setup.py alone.
     client = _fake_qdrant({})
     with pytest.raises(AliasError):
         check_alias(client, "home--documents", "documents")

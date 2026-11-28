@@ -1,9 +1,9 @@
 """
-Tests for `ragnart search` (v0.4b, S3, session A7): the @ rules, the order of the blocks, the per-registrar
-isolation (an unreachable or refusing registrar does not stop the others), the fail-closed check of a response
+Tests for `ragnart search` (v0.4b, S3, session A7): the @ rules, the order of the blocks, the per-registry
+isolation (an unreachable or refusing registry does not stop the others), the fail-closed check of a response
 (D57), the --json shape, the exit codes, and that the secret never reaches stdout or stderr.
 
-The client card and the secret files are tmp files; the registrars are fakes behind httpx.MockTransport. The
+The client card and the secret files are tmp files; the registries are fakes behind httpx.MockTransport. The
 configuration file is never read: RAGNART_CONFIG is unset and load_config is replaced by a tripwire.
 """
 
@@ -18,7 +18,7 @@ from client_fixtures import (
     HOME_URL,
     SECRET_AWS,
     SECRET_HOME,
-    FakeRegistrars,
+    FakeRegistries,
     install,
     make_card,
     search_body,
@@ -41,7 +41,7 @@ def client_env(monkeypatch, tmp_path):
     return tmp_path
 
 
-def _run(monkeypatch, fake: FakeRegistrars, capsys, argv):
+def _run(monkeypatch, fake: FakeRegistries, capsys, argv):
     install(monkeypatch, fake)
     code = cli.main(argv)
     captured = capsys.readouterr()
@@ -49,7 +49,7 @@ def _run(monkeypatch, fake: FakeRegistrars, capsys, argv):
 
 
 def _block_order(out: str) -> list[str]:
-    """The registrar names of the status lines, in the order they were printed."""
+    """The registry names of the status lines, in the order they were printed."""
     names = []
     for line in out.splitlines():
         if line.startswith("[ragnart · "):
@@ -62,23 +62,23 @@ def _block_order(out: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def test_no_at_word_is_refused_and_lists_the_card(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "what", "is", "this"])
 
     assert code == cli.EXIT_NOTEBOOK_REFUSED
-    assert "no registrar named" in err
+    assert "no registry named" in err
     assert "home, aws" in err
     assert fake.requests == []
 
 
-def test_an_unknown_registrar_is_refused_and_lists_the_card(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+def test_an_unknown_registry_is_refused_and_lists_the_card(client_env, monkeypatch, capsys):
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "@nope", "what"])
 
     assert code == cli.EXIT_NOTEBOOK_REFUSED
-    assert "'@nope' is not a registrar on this card" in err
+    assert "'@nope' is not a registry on this card" in err
     assert "The card names: home, aws" in err
     assert fake.requests == []
 
@@ -89,7 +89,7 @@ def test_an_unknown_registrar_is_refused_and_lists_the_card(client_env, monkeypa
     ["search", "@home", "   "],
 ])
 def test_an_empty_query_is_refused(client_env, monkeypatch, capsys, argv):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, argv)
 
@@ -99,28 +99,28 @@ def test_an_empty_query_is_refused(client_env, monkeypatch, capsys, argv):
 
 
 def test_a_bare_at_is_refused(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@", "what"])
 
     assert code == cli.EXIT_NOTEBOOK_REFUSED
-    assert "names no registrar" in err
+    assert "names no registry" in err
 
 
-def test_registrar_names_are_read_literally_not_fuzzily(client_env, monkeypatch, capsys):
+def test_registry_names_are_read_literally_not_fuzzily(client_env, monkeypatch, capsys):
     # 'Home' and 'hom' are not 'home': the card's key must match exactly.
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     for name in ("Home", "hom"):
         code, out, err = _run(monkeypatch, fake, capsys, ["search", f"@{name}", "what"])
         assert code == cli.EXIT_NOTEBOOK_REFUSED, name
-        assert f"'@{name}' is not a registrar" in err
+        assert f"'@{name}' is not a registry" in err
 
     assert fake.requests == []
 
 
-def test_at_all_asks_every_card_registrar_in_card_order(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+def test_at_all_asks_every_card_registry_in_card_order(client_env, monkeypatch, capsys):
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@aws", "@all", "what"])
 
@@ -128,8 +128,8 @@ def test_at_all_asks_every_card_registrar_in_card_order(client_env, monkeypatch,
     assert _block_order(out) == ["home", "aws"]
 
 
-def test_several_named_registrars_are_answered_in_the_order_named(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+def test_several_named_registries_are_answered_in_the_order_named(client_env, monkeypatch, capsys):
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@aws", "@home", "@aws", "what"])
 
@@ -139,7 +139,7 @@ def test_several_named_registrars_are_answered_in_the_order_named(client_env, mo
 
 
 def test_the_at_words_are_not_part_of_the_query(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     _run(monkeypatch, fake, capsys, ["search", "@home", "what", "is", "this"])
 
@@ -153,7 +153,7 @@ def test_the_at_words_are_not_part_of_the_query(client_env, monkeypatch, capsys)
 ])
 def test_flags_may_come_before_or_after_the_words(client_env, monkeypatch, capsys, argv):
     # The words stay together: argparse cannot split the positional words around a flag.
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, argv)
 
@@ -169,7 +169,7 @@ def test_flags_may_come_before_or_after_the_words(client_env, monkeypatch, capsy
     ["search", "@aws", "CCC", "backup", "--scope", "source:x"],
 ])
 def test_a_flag_between_or_after_the_words_keeps_the_query_words(client_env, monkeypatch, capsys, argv):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, argv)
 
@@ -186,7 +186,7 @@ def test_a_flag_between_or_after_the_words_keeps_the_query_words(client_env, mon
     ["search", "@aws", "what", "is", "this", "--top-k", "3"],
 ])
 def test_the_same_words_and_flags_whatever_the_position(client_env, monkeypatch, capsys, argv):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, argv)
 
@@ -198,16 +198,16 @@ def test_the_same_words_and_flags_whatever_the_position(client_env, monkeypatch,
 
 
 def test_other_subcommands_keep_their_parsing(client_env, monkeypatch, capsys):
-    # registrars is not intermixed: its flags still parse, and an unknown word is still an error.
-    install(monkeypatch, FakeRegistrars(standard_table()))
+    # registries is not intermixed: its flags still parse, and an unknown word is still an error.
+    install(monkeypatch, FakeRegistries(standard_table()))
 
     with pytest.raises(SystemExit):
-        cli.main(["registrars", "extra"])
-    assert cli.main(["registrars", "--names"]) == cli.EXIT_OK
+        cli.main(["registries", "extra"])
+    assert cli.main(["registries", "--names"]) == cli.EXIT_OK
 
 
 def test_a_reranked_hit_shows_its_rerank_score_and_keeps_the_service_order(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"search": search_body(good_hits=2, labels=("Resource-9", "Resource-2"))}))
+    fake = FakeRegistries(standard_table(home={"search": search_body(good_hits=2, labels=("Resource-9", "Resource-2"))}))
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -219,11 +219,11 @@ def test_a_reranked_hit_shows_its_rerank_score_and_keeps_the_service_order(clien
 
 
 def test_json_keeps_score_and_rerank_score_as_returned(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"search": search_body(good_hits=1)}))
+    fake = FakeRegistries(standard_table(home={"search": search_body(good_hits=1)}))
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what", "--json"])
 
-    hit = json.loads(out)["registrars"][0]["results"][0]
+    hit = json.loads(out)["registries"][0]["results"][0]
     assert hit["score"] == 0.8
     assert hit["rerank_score"] == 3.21
 
@@ -238,7 +238,7 @@ def test_the_figure_is_the_score_when_not_reranked():
 # ---------------------------------------------------------------------------
 
 def test_the_default_scope_is_all_when_no_scope_is_given(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -246,7 +246,7 @@ def test_the_default_scope_is_all_when_no_scope_is_given(client_env, monkeypatch
 
 
 def test_given_scope_terms_replace_the_default(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     _run(monkeypatch, fake, capsys, ["search", "--scope", "name:notebook-a", "--scope", "source:nas",
                                      "@home", "what"])
@@ -255,7 +255,7 @@ def test_given_scope_terms_replace_the_default(client_env, monkeypatch, capsys):
 
 
 def test_flags_are_passed_to_the_api(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     _run(monkeypatch, fake, capsys, [
         "search", "@home", "what", "--top-k", "3", "--file-types", "md", "--file-types", "pdf",
@@ -270,7 +270,7 @@ def test_flags_are_passed_to_the_api(client_env, monkeypatch, capsys):
 
 
 def test_rerank_is_not_sent_unless_asked_for(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -287,7 +287,7 @@ def test_rerank_and_no_rerank_are_exclusive(client_env, capsys):
 
 
 def test_the_connect_and_read_timeouts_are_separate(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     _run(monkeypatch, fake, capsys, ["search", "@home", "what", "--timeout-connect", "1.5", "--timeout", "9"])
 
@@ -308,7 +308,7 @@ def test_a_non_positive_timeout_is_a_usage_error(client_env, capsys):
 # ---------------------------------------------------------------------------
 
 def test_a_good_answer_prints_the_status_line_and_cited_hits(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"search": search_body(good_hits=1)}))
+    fake = FakeRegistries(standard_table(home={"search": search_body(good_hits=1)}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -322,7 +322,7 @@ def test_a_good_answer_prints_the_status_line_and_cited_hits(client_env, monkeyp
 
 
 def test_only_the_first_good_hits_are_evidence(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"search": search_body(
+    fake = FakeRegistries(standard_table(home={"search": search_body(
         good_hits=1, labels=("Resource-3", "Resource-7"))}))
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
@@ -333,7 +333,7 @@ def test_only_the_first_good_hits_are_evidence(client_env, monkeypatch, capsys):
 
 def test_a_hit_without_a_label_is_cited_by_its_id(client_env, monkeypatch, capsys):
     body = search_body(good_hits=1, labels=("",))
-    fake = FakeRegistrars(standard_table(home={"search": body}))
+    fake = FakeRegistries(standard_table(home={"search": body}))
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -341,7 +341,7 @@ def test_a_hit_without_a_label_is_cited_by_its_id(client_env, monkeypatch, capsy
 
 
 def test_zero_good_hits_prints_no_good_hits_and_no_hits(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"search": search_body(good_hits=0)}))
+    fake = FakeRegistries(standard_table(home={"search": search_body(good_hits=0)}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -351,7 +351,7 @@ def test_zero_good_hits_prints_no_good_hits_and_no_hits(client_env, monkeypatch,
 
 
 def test_an_unreranked_answer_is_no_good_hits(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"search": search_body(good_hits=0, reranked=False)}))
+    fake = FakeRegistries(standard_table(home={"search": search_body(good_hits=0, reranked=False)}))
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -359,9 +359,9 @@ def test_an_unreranked_answer_is_no_good_hits(client_env, monkeypatch, capsys):
     assert "no good hits" in out
 
 
-def test_the_status_line_shows_the_scope_the_registrar_applied(client_env, monkeypatch, capsys):
+def test_the_status_line_shows_the_scope_the_registry_applied(client_env, monkeypatch, capsys):
     body = search_body(good_hits=1, scope_all=False)
-    fake = FakeRegistrars(standard_table(home={"search": body}))
+    fake = FakeRegistries(standard_table(home={"search": body}))
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what", "--scope", "name:notebook-a"])
 
@@ -372,8 +372,8 @@ def test_the_status_line_shows_the_scope_the_registrar_applied(client_env, monke
 # Isolation and failure
 # ---------------------------------------------------------------------------
 
-def test_an_unreachable_registrar_does_not_stop_the_others(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"unreachable": True}))
+def test_an_unreachable_registry_does_not_stop_the_others(client_env, monkeypatch, capsys):
+    fake = FakeRegistries(standard_table(home={"unreachable": True}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@all", "what"])
 
@@ -384,7 +384,7 @@ def test_an_unreachable_registrar_does_not_stop_the_others(client_env, monkeypat
 
 
 def test_a_refused_secret_is_its_own_block(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(aws={"secret": "some-other-secret"}))
+    fake = FakeRegistries(standard_table(aws={"secret": "some-other-secret"}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@all", "what"])
 
@@ -394,7 +394,7 @@ def test_a_refused_secret_is_its_own_block(client_env, monkeypatch, capsys):
 
 
 def test_a_server_error_is_an_error_block_with_its_status(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"status": 503}))
+    fake = FakeRegistries(standard_table(home={"status": 503}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -406,7 +406,7 @@ def test_a_server_error_is_an_error_block_with_its_status(client_env, monkeypatc
 def test_a_missing_search_field_fails_closed(client_env, monkeypatch, capsys, missing):
     body = search_body()
     del body[missing]
-    fake = FakeRegistrars(standard_table(home={"search": body}))
+    fake = FakeRegistries(standard_table(home={"search": body}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -419,7 +419,7 @@ def test_a_missing_search_field_fails_closed(client_env, monkeypatch, capsys, mi
 def test_a_hit_missing_a_field_fails_closed(client_env, monkeypatch, capsys):
     body = search_body(good_hits=1)
     del body["results"][0]["label"]
-    fake = FakeRegistrars(standard_table(home={"search": body}))
+    fake = FakeRegistries(standard_table(home={"search": body}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -428,9 +428,9 @@ def test_a_hit_missing_a_field_fails_closed(client_env, monkeypatch, capsys):
     assert "home/" not in out
 
 
-def test_a_secret_file_that_is_missing_is_an_error_block_for_that_registrar(client_env, monkeypatch, capsys):
+def test_a_secret_file_that_is_missing_is_an_error_block_for_that_registry(client_env, monkeypatch, capsys):
     (client_env / "secrets" / "aws").unlink()
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@all", "what"])
 
@@ -444,21 +444,21 @@ def test_a_secret_file_that_is_missing_is_an_error_block_for_that_registrar(clie
 # --json
 # ---------------------------------------------------------------------------
 
-def test_json_has_one_entry_per_registrar_with_the_documented_keys(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(home={"unreachable": True}))
+def test_json_has_one_entry_per_registry_with_the_documented_keys(client_env, monkeypatch, capsys):
+    fake = FakeRegistries(standard_table(home={"unreachable": True}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@all", "what", "--json"])
 
     data = json.loads(out)
-    assert list(data) == ["registrars"]
-    assert [entry["name"] for entry in data["registrars"]] == ["home", "aws"]
-    down = data["registrars"][0]
+    assert list(data) == ["registries"]
+    assert [entry["name"] for entry in data["registries"]] == ["home", "aws"]
+    down = data["registries"][0]
     assert down == {
         "name": "home", "url": f"{HOME_URL}/v1/search", "status": "unreachable",
         "reason": "ConnectError: connection refused", "echo": None, "good_hits": None, "reranked": None,
         "results": [],
     }
-    up = data["registrars"][1]
+    up = data["registries"][1]
     assert up["status"] == "ok"
     assert up["reason"] is None
     assert up["good_hits"] == 1
@@ -471,19 +471,19 @@ def test_json_has_one_entry_per_registrar_with_the_documented_keys(client_env, m
 
 
 def test_json_statuses_cover_ok_unreachable_unauthorized_and_error(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table(
+    fake = FakeRegistries(standard_table(
         home={"search": search_body(good_hits=0)},
         aws={"secret": "wrong"},
     ))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@all", "what", "--json"])
 
-    statuses = [entry["status"] for entry in json.loads(out)["registrars"]]
+    statuses = [entry["status"] for entry in json.loads(out)["registries"]]
     assert statuses == ["ok", "unauthorized"]
 
 
-def test_json_with_every_registrar_answering_exits_zero(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+def test_json_with_every_registry_answering_exits_zero(client_env, monkeypatch, capsys):
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@all", "what", "--json"])
 
@@ -502,21 +502,21 @@ def test_the_secret_never_reaches_stdout_or_stderr(client_env, monkeypatch, caps
     ]
     for table in scenarios:
         for argv in (["search", "@all", "what"], ["search", "@all", "what", "--json"]):
-            fake = FakeRegistrars(table)
+            fake = FakeRegistries(table)
             _, out, err = _run(monkeypatch, fake, capsys, argv)
             for secret in (SECRET_HOME, SECRET_AWS):
                 assert secret not in out
                 assert secret not in err
 
 
-def test_the_secret_is_sent_as_a_bearer_header_only_to_its_registrar(client_env, monkeypatch, capsys):
-    fake = FakeRegistrars(standard_table())
+def test_the_secret_is_sent_as_a_bearer_header_only_to_its_registry(client_env, monkeypatch, capsys):
+    fake = FakeRegistries(standard_table())
 
     _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
     assert len(fake.requests) == 1
     request = fake.requests[0]
-    assert request.url.host == "registrar-home.example.invalid"
+    assert request.url.host == "registry-home.example.invalid"
     assert request.headers["authorization"] == f"Bearer {SECRET_HOME}"
     assert request.url.port == 8100
 
@@ -524,7 +524,7 @@ def test_the_secret_is_sent_as_a_bearer_header_only_to_its_registrar(client_env,
 def test_search_reads_only_the_card_and_needs_no_config(client_env, monkeypatch, capsys):
     # client_env makes any read of ragnart.yaml fail the test (load_config is a tripwire). RAGNART_CONFIG is unset.
     monkeypatch.delenv("RAGNART_CONFIG", raising=False)
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -535,7 +535,7 @@ def test_search_reads_only_the_card_and_needs_no_config(client_env, monkeypatch,
 
 def test_an_unreadable_card_is_a_fatal_config_error(client_env, monkeypatch, capsys):
     monkeypatch.setenv("RAGNART_CLIENT_CARD", str(client_env / "absent.yaml"))
-    fake = FakeRegistrars(standard_table())
+    fake = FakeRegistries(standard_table())
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -550,7 +550,7 @@ def test_an_unreadable_card_is_a_fatal_config_error(client_env, monkeypatch, cap
 def test_a_missing_scope_echo_key_fails_closed(client_env, monkeypatch, capsys, key, expected):
     body = search_body()
     del body["scope"][key]
-    fake = FakeRegistrars(standard_table(home={"search": body}))
+    fake = FakeRegistries(standard_table(home={"search": body}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -570,7 +570,7 @@ def test_a_missing_scope_echo_key_fails_closed(client_env, monkeypatch, capsys, 
 def test_a_mistyped_scope_echo_key_fails_closed(client_env, monkeypatch, capsys, key, value, expected):
     body = search_body()
     body["scope"][key] = value
-    fake = FakeRegistrars(standard_table(home={"search": body}))
+    fake = FakeRegistries(standard_table(home={"search": body}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
@@ -584,7 +584,7 @@ def test_a_mistyped_scope_echo_key_fails_closed(client_env, monkeypatch, capsys,
 def test_a_scope_echo_that_is_not_an_object_fails_closed(client_env, monkeypatch, capsys):
     body = search_body()
     body["scope"] = "all"
-    fake = FakeRegistrars(standard_table(home={"search": body}))
+    fake = FakeRegistries(standard_table(home={"search": body}))
 
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 

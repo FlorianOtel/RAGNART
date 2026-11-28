@@ -228,7 +228,7 @@ def test_subtree_scope_selects_projects_below_path(seeded, served):
 def test_search_returns_503_when_store_could_not_be_opened(seeded, served, monkeypatch):
     # A missing store must not guess a scope. Every scope needs it, `all` included,
     # because the echo of `all` lists every project.
-    def unavailable(config, registrar_name):
+    def unavailable(config, registry_name):
         raise FatalError("cannot open store read-only")
 
     monkeypatch.setattr(service, "open_store_read_only", unavailable)
@@ -241,7 +241,7 @@ def test_search_returns_503_when_store_could_not_be_opened(seeded, served, monke
 
 
 def test_path_scope_also_returns_503_when_store_is_missing(seeded, served, monkeypatch):
-    def unavailable(config, registrar_name):
+    def unavailable(config, registry_name):
         raise FatalError("cannot open store read-only")
 
     monkeypatch.setattr(service, "open_store_read_only", unavailable)

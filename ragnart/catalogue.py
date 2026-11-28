@@ -1,7 +1,7 @@
 """
-The per-registrar source catalogue (v0.4b, S1, Group D).
+The per-registry source catalogue (v0.4b, S1, Group D).
 
-A registrar's ragnart.yaml names its sources in one top-level mapping, `sources`. Each key is a source
+A registry's ragnart.yaml names its sources in one top-level mapping, `sources`. Each key is a source
 id, and each value says three things about that source:
 
   connector:      which connector type reads it: filesystem | claude_code | opencode
@@ -18,10 +18,10 @@ The roots and owners themselves stay in their existing blocks (users and shared,
 opencode.owner). The catalogue names the sources; it does not repeat their roots.
 
 Nothing in the code names a source id. Every id is read from the catalogue of the loaded configuration,
-so two registrars can use different ids, and the public code holds none of them.
+so two registries can use different ids, and the public code holds none of them.
 
 Limitation (stated on purpose): a key carries no source id, so the key-prefix rule in
-source_id_for_key() needs exactly one source per connector type. A registrar with two filesystem
+source_id_for_key() needs exactly one source per connector type. A registry with two filesystem
 sources, for example, cannot yet route a plain path to either of them, and source_id_for_key() refuses.
 """
 
@@ -212,7 +212,7 @@ def source_id_for_key(key: str, catalogue: dict) -> str:
     belongs to the claude_code source, one starting with 'opencode://' to the opencode source, and any
     other key is a filesystem path (or a ragnart:// managed file) that belongs to the filesystem source.
 
-    It is for queue keys only (the NAS side's rag_state.db and the registrar's rows). An endpoint item's source id
+    It is for queue keys only (the NAS side's rag_state.db and the registry's rows). An endpoint item's source id
     comes from the authenticated request, never from its key.
 
     Args:

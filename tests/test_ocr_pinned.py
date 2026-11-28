@@ -1,5 +1,5 @@
 """
-The PDF pipeline pins RapidOCR explicitly, so every registrar OCRs the same way (ragnart/ingest.py _build_converter).
+The PDF pipeline pins RapidOCR explicitly, so every registry OCRs the same way (ragnart/ingest.py _build_converter).
 
 Docling's default is OcrAutoOptions, which picks ocrmac on macOS and RapidOCR on Linux. The pin must equal what
 docling's auto model builds for RapidOCR on Linux, so Linux output does not change.

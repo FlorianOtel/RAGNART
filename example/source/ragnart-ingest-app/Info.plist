@@ -19,6 +19,6 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>RAGNART Ingest sends this Mac's RAGNART sources (~/YOUR_SOURCE_DIR and the Claude Code sessions) to the RAGNART registrar on the local network (YOUR_HOST, port 8101).</string>
+    <string>RAGNART Ingest sends this Mac's RAGNART sources (~/YOUR_SOURCE_DIR and the Claude Code sessions) to the RAGNART registry on the local network (YOUR_HOST, port 8101).</string>
 </dict>
 </plist>

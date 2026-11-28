@@ -3,7 +3,7 @@
 <!--
   LaunchAgent for the endpoint runner on a Mac (host YOUR_HOST).
 
-  Install on the Mac (not on the registrar):
+  Install on the Mac (not on the registry):
     1. Build the launcher app: example/source/ragnart-ingest-app/build.sh
        (macOS charges Local Network access to this app, not to python).
     2. Approve the "RAGNART Ingest" Local Network prompt on its first network use, while at the Mac.

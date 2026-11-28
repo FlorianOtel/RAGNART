@@ -1,5 +1,5 @@
 """
-Registrar intake worker (v0.3 session B1): applies the requests that endpoint sources sent to the ingestion API.
+Registry intake worker (v0.3 session B1): applies the requests that endpoint sources sent to the ingestion API.
 
 The ingestion API (ragnart/ingest_api.py) only records a request: one row in the intake table of the
 store, with status 'received', and for bytes a spool file. This worker does the work later.
@@ -210,7 +210,7 @@ async def _process_row(
 
     A request whose source is not registered fails at once. A failure keeps the spool file, so the
     bytes can be inspected. A completed or ignored upload has its spool file removed, because the
-    intake row is then the only record the registrar needs.
+    intake row is then the only record the registry needs.
     """
     request_id = row["id"]
     source = store.source_by_id(row["source_id"])
@@ -331,13 +331,13 @@ def main(argv: list[str] | None = None) -> int:
     _lock_fd = acquire_or_exit(lock_path_from_config(config))  # noqa: F841
 
     rag_cfg = config["rag"]
-    registrar_name = config["registrar"]["name"]
-    # The alias every write goes through: <registrar>--documents, pointing at rag.qdrant_collection.
-    collection_name = alias_name(registrar_name)
+    registry_name = config["registry"]["name"]
+    # The alias every write goes through: <registry>--documents, pointing at rag.qdrant_collection.
+    collection_name = alias_name(registry_name)
     store = open_store(config)
     try:
-        # Refuse a store that belongs to another registrar; the first writer stores this name.
-        store.check_or_set_identity(registrar_name)
+        # Refuse a store that belongs to another registry; the first writer stores this name.
+        store.check_or_set_identity(registry_name)
 
         # Crash recovery. A run that died mid-request left its row 'processing', and no later run would
         # claim it again. The lock is held, so no other worker is running and every such row is an orphan.
@@ -347,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
                            reset_count)
 
         qdrant_client = get_client(rag_cfg["qdrant_url"])
-        # Refuse a reachable Qdrant that lacks this registrar's alias. Nothing creates it here.
+        # Refuse a reachable Qdrant that lacks this registry's alias. Nothing creates it here.
         check_alias(qdrant_client, collection_name, rag_cfg["qdrant_collection"])
         processed = asyncio.run(
             drain_intake(store, rag_cfg, qdrant_client, collection_name, workers=args.workers)

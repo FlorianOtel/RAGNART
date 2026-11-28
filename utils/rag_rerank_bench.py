@@ -283,7 +283,7 @@ def main() -> int:
 
     config = load_config(args.config)
     rag_cfg = config["rag"]
-    alias = alias_name(config["registrar"]["name"])
+    alias = alias_name(config["registry"]["name"])
 
     # Override rerank URL if provided
     if args.rerank_url:
@@ -299,7 +299,7 @@ def main() -> int:
 
     qdrant_url = rag_cfg["qdrant_url"]
     qdrant_client = get_client(qdrant_url)
-    # Read-only bench: a reachable Qdrant without this registrar's alias is refused, never created.
+    # Read-only bench: a reachable Qdrant without this registry's alias is refused, never created.
     check_alias(qdrant_client, alias, rag_cfg["qdrant_collection"])
 
     rerank_cfg = rag_cfg.get("rerank", {})

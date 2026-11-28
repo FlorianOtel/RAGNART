@@ -1,12 +1,12 @@
 """
-Tests for ragnart/endpoint_client.py: the RegistrarClient that an endpoint host uses to talk to the ingestion API.
+Tests for ragnart/endpoint_client.py: the RegistryClient that an endpoint host uses to talk to the ingestion API.
 
 The client is driven against the real ragnart.ingest_api app, through starlette's TestClient, which is
 an httpx.Client. So each call goes through the API's auth gate, its validation and its store writes.
 A request hook on that client records every request as it is sent, so the method, path, Authorization
 header and body of each call are asserted on the wire, not inferred.
 
-Everything runs against tmp files and a mocked Qdrant client. No live registrar, Qdrant or service is touched.
+Everything runs against tmp files and a mocked Qdrant client. No live registry, Qdrant or service is touched.
 """
 
 from __future__ import annotations
@@ -27,16 +27,16 @@ import ragnart.endpoint_client as endpoint_client
 import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
 from ragnart.config import load_config, store_db_path
-from ragnart.endpoint_client import RegistrarClient, RegistrarError
+from ragnart.endpoint_client import RegistryClient, RegistryError
 from ragnart.store import StoreDB
 
 # The secrets of the seeded endpoint sources. The store stores only their SHA-256 hashes.
 MBP_SECRET = "mbp-secret-for-client-tests"
 CLAUDE_SECRET = "claude-secret-for-client-tests"
 NAS_SECRET = "nas-secret-for-client-tests"
-WRONG_SECRET = "not-a-secret-the-registrar-knows"
+WRONG_SECRET = "not-a-secret-the-registry-knows"
 
-BASE_URL = "http://registrar.test:8101"
+BASE_URL = "http://registry.test:8101"
 
 
 def _sha256(text: str) -> str:
@@ -86,17 +86,17 @@ def qdrant(monkeypatch) -> MagicMock:
 
 
 @pytest.fixture
-def registrar(seeded, qdrant):
+def registry(seeded, qdrant):
     """The ingestion API as an httpx client: the app's lifespan has run, and every request goes through it."""
     with TestClient(ingest_api.app) as client:
         yield client
 
 
 @pytest.fixture
-def sent(registrar) -> list:
-    """Every request the registrar client sends, in order, recorded by an httpx request hook."""
+def sent(registry) -> list:
+    """Every request the registry client sends, in order, recorded by an httpx request hook."""
     requests: list[httpx.Request] = []
-    registrar.event_hooks["request"].append(requests.append)
+    registry.event_hooks["request"].append(requests.append)
     return requests
 
 
@@ -108,15 +108,15 @@ def _secret_file(tmp_path: Path, name: str, secret: str) -> str:
 
 
 @pytest.fixture
-def mbp(registrar, tmp_path) -> RegistrarClient:
+def mbp(registry, tmp_path) -> RegistryClient:
     """The client of the MBP (filesystem) source."""
-    return RegistrarClient(BASE_URL, _secret_file(tmp_path, "mbp.secret", MBP_SECRET), http_client=registrar)
+    return RegistryClient(BASE_URL, _secret_file(tmp_path, "mbp.secret", MBP_SECRET), http_client=registry)
 
 
 @pytest.fixture
-def claude(registrar, tmp_path) -> RegistrarClient:
+def claude(registry, tmp_path) -> RegistryClient:
     """The client of the claude-MBP (claude_code) source."""
-    return RegistrarClient(BASE_URL, _secret_file(tmp_path, "claude.secret", CLAUDE_SECRET), http_client=registrar)
+    return RegistryClient(BASE_URL, _secret_file(tmp_path, "claude.secret", CLAUDE_SECRET), http_client=registry)
 
 
 def _row(config: dict, request_id: str) -> dict:
@@ -150,7 +150,7 @@ def test_upsert_bytes_streams_the_file_with_the_bearer_secret(mbp, sent, config,
     assert request.headers["Authorization"] == f"Bearer {MBP_SECRET}"
     assert request.headers["content-type"].startswith("multipart/form-data")
 
-    # The multipart body is streamed, so its fields are checked on what the registrar recorded.
+    # The multipart body is streamed, so its fields are checked on what the registry recorded.
     assert answer["status"] == "received"
     row = _row(config, answer["request_id"])
     assert row["source_id"] == "MBP"
@@ -219,9 +219,9 @@ def test_change_key_posts_both_keys(mbp, sent, config):
     assert (row["kind"], row["new_key"]) == ("change_key", "/Users/fotel/MBP/sub/a.md")
 
 
-def test_change_metadata_posts_the_owner_inside_metadata(registrar, sent, config, tmp_path):
+def test_change_metadata_posts_the_owner_inside_metadata(registry, sent, config, tmp_path):
     """change_metadata posts {key, metadata: {owner}} to /v1/change-metadata; nas has no fixed owner, so it may name one."""
-    nas = RegistrarClient(BASE_URL, _secret_file(tmp_path, "nas.secret", NAS_SECRET), http_client=registrar)
+    nas = RegistryClient(BASE_URL, _secret_file(tmp_path, "nas.secret", NAS_SECRET), http_client=registry)
 
     answer = nas.change_metadata("/mnt/nfs/Florian/a.md", "florian")
 
@@ -232,15 +232,15 @@ def test_change_metadata_posts_the_owner_inside_metadata(registrar, sent, config
 
 
 def test_change_metadata_owner_on_a_fixed_owner_source_is_refused(mbp):
-    """MBP has the fixed owner florian: the registrar answers 422 to a change_metadata that names an owner."""
-    with pytest.raises(RegistrarError) as exc_info:
+    """MBP has the fixed owner florian: the registry answers 422 to a change_metadata that names an owner."""
+    with pytest.raises(RegistryError) as exc_info:
         mbp.change_metadata("/Users/fotel/MBP/a.md", "florian")
 
     assert exc_info.value.status_code == 422
 
 
 def test_status_gets_the_request_and_refuses_another_sources_request(mbp, claude, sent):
-    """status gets /v1/status/<id>; the owning source reads it, another source gets RegistrarError 404."""
+    """status gets /v1/status/<id>; the owning source reads it, another source gets RegistryError 404."""
     request_id = mbp.delete("/Users/fotel/MBP/a.md")["request_id"]
 
     status = mbp.status(request_id)
@@ -251,7 +251,7 @@ def test_status_gets_the_request_and_refuses_another_sources_request(mbp, claude
     assert status["status"] == "received"
     assert status["kind"] == "delete"
 
-    with pytest.raises(RegistrarError) as exc_info:
+    with pytest.raises(RegistryError) as exc_info:
         claude.status(request_id)
     assert exc_info.value.status_code == 404
 
@@ -273,7 +273,7 @@ def test_items_gets_the_list_and_returns_only_the_items(mbp, sent, qdrant):
 
 
 def test_items_with_a_project_id_sends_it_as_a_query_parameter(mbp, sent, qdrant):
-    """items(project_id=...) sends GET /v1/items?project_id=<id>; the registrar narrows its listing to that project."""
+    """items(project_id=...) sends GET /v1/items?project_id=<id>; the registry narrows its listing to that project."""
     qdrant.scroll.return_value = ([], None)
 
     mbp.items(project_id="proj-a")
@@ -302,7 +302,7 @@ def test_info_gets_the_pipeline_and_limits(mbp, sent):
 
 
 def test_publish_project_returns_the_409_refusal_body(mbp, sent):
-    """publish_project posts to /v1/projects; the registrar's 409 refusal comes back as a dict, not as an error."""
+    """publish_project posts to /v1/projects; the registry's 409 refusal comes back as a dict, not as an error."""
     refusal = mbp.publish_project("proj-1", "My Project", path="/Users/fotel/MBP/proj")
 
     assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/projects")
@@ -316,9 +316,9 @@ def test_publish_project_returns_the_409_refusal_body(mbp, sent):
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def nas(registrar, tmp_path) -> RegistrarClient:
+def nas(registry, tmp_path) -> RegistryClient:
     """The client of the nas (filesystem, no fixed owner) source: the one that holds projects."""
-    return RegistrarClient(BASE_URL, _secret_file(tmp_path, "nas.secret", NAS_SECRET), http_client=registrar)
+    return RegistryClient(BASE_URL, _secret_file(tmp_path, "nas.secret", NAS_SECRET), http_client=registry)
 
 
 def _seed_project(config: dict, project_id: str, home: str) -> None:
@@ -348,7 +348,7 @@ def test_upsert_bytes_sends_owner_tag_and_project_id_when_given(nas, sent, confi
 
 
 def test_upsert_bytes_without_the_per_item_fields_stores_none(mbp, config, tmp_path):
-    """A call that names no owner, tag or project sends none of them: the row keeps None and the registrar applies its defaults.
+    """A call that names no owner, tag or project sends none of them: the row keeps None and the registry applies its defaults.
 
     MBP is used because it has a fixed owner. nas has none and must name the owner of each item, so an
     upsert from it without one is refused (see test_upsert_bytes_sends_owner_tag_and_project_id_when_given).
@@ -427,39 +427,39 @@ def test_remove_project_posts_the_id_and_removes_the_row(nas, sent, config):
         store.close()
 
 
-def test_remove_project_raises_registrar_error_for_404_and_409(nas, config):
+def test_remove_project_raises_registry_error_for_404_and_409(nas, config):
     """Unlike publish, a remove refusal is raised: the caller decides what an unknown or foreign project means."""
-    with pytest.raises(RegistrarError) as missing:
+    with pytest.raises(RegistryError) as missing:
         nas.remove_project("no-such-project")
     assert missing.value.status_code == 404
 
     _seed_project(config, "mbp-proj", home="MBP")
-    with pytest.raises(RegistrarError) as foreign:
+    with pytest.raises(RegistryError) as foreign:
         nas.remove_project("mbp-proj")
     assert foreign.value.status_code == 409
 
 
 # ---------------------------------------------------------------------------
-# Failures: RegistrarError carries the status and the registrar's detail
+# Failures: RegistryError carries the status and the registry's detail
 # ---------------------------------------------------------------------------
 
-def test_wrong_secret_raises_registrar_error_401(registrar, tmp_path):
-    """A client holding a secret the registrar does not know is refused with 401."""
-    client = RegistrarClient(BASE_URL, _secret_file(tmp_path, "wrong.secret", WRONG_SECRET), http_client=registrar)
+def test_wrong_secret_raises_registry_error_401(registry, tmp_path):
+    """A client holding a secret the registry does not know is refused with 401."""
+    client = RegistryClient(BASE_URL, _secret_file(tmp_path, "wrong.secret", WRONG_SECRET), http_client=registry)
 
-    with pytest.raises(RegistrarError) as exc_info:
+    with pytest.raises(RegistryError) as exc_info:
         client.info()
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "missing or invalid source secret"
 
 
-def test_other_non_2xx_raises_registrar_error_with_the_registrar_detail(mbp, tmp_path):
-    """A 422 from the registrar (a file type it does not ingest) raises RegistrarError carrying the registrar's detail."""
+def test_other_non_2xx_raises_registry_error_with_the_registry_detail(mbp, tmp_path):
+    """A 422 from the registry (a file type it does not ingest) raises RegistryError carrying the registry's detail."""
     local = tmp_path / "a.exe"
     local.write_bytes(b"x")
 
-    with pytest.raises(RegistrarError) as exc_info:
+    with pytest.raises(RegistryError) as exc_info:
         mbp.upsert_bytes(str(local), "/Users/fotel/MBP/a.exe", "exe")
 
     assert exc_info.value.status_code == 422
@@ -470,32 +470,32 @@ def test_other_non_2xx_raises_registrar_error_with_the_registrar_detail(mbp, tmp
 # The secret: read once, stripped, never logged, never in repr or an error
 # ---------------------------------------------------------------------------
 
-def test_secret_is_read_once_from_the_file(registrar, tmp_path):
+def test_secret_is_read_once_from_the_file(registry, tmp_path):
     """The secret is read when the client is made. Deleting the file afterwards does not stop the client."""
     secret_path = Path(_secret_file(tmp_path, "once.secret", MBP_SECRET))
-    client = RegistrarClient(BASE_URL, secret_path, http_client=registrar)
+    client = RegistryClient(BASE_URL, secret_path, http_client=registry)
 
     secret_path.unlink()
 
     assert client.info()["pipeline_version"] == "p1"
 
 
-def test_empty_secret_file_is_refused_without_naming_a_secret(registrar, tmp_path):
+def test_empty_secret_file_is_refused_without_naming_a_secret(registry, tmp_path):
     """An empty secret file is a ValueError at construction; the message names the file only."""
     empty = tmp_path / "empty.secret"
     empty.write_text("  \n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="is empty"):
-        RegistrarClient(BASE_URL, empty, http_client=registrar)
+        RegistryClient(BASE_URL, empty, http_client=registry)
 
 
 def test_secret_never_appears_in_repr_errors_or_logs(mbp, tmp_path, caplog):
-    """The secret is absent from repr(client), from a RegistrarError's text and repr, and from every log record."""
+    """The secret is absent from repr(client), from a RegistryError's text and repr, and from every log record."""
     caplog.set_level(logging.DEBUG)
     local = tmp_path / "a.exe"
     local.write_bytes(b"x")
 
-    with pytest.raises(RegistrarError) as exc_info:
+    with pytest.raises(RegistryError) as exc_info:
         mbp.upsert_bytes(str(local), "/Users/fotel/MBP/a.exe", "exe")
     mbp.info()
 
@@ -509,7 +509,7 @@ def test_secret_never_appears_in_repr_errors_or_logs(mbp, tmp_path, caplog):
 # ---------------------------------------------------------------------------
 
 def _user_agent_of_one_request(tmp_path, **client_kwargs) -> str:
-    """Make a RegistrarClient over a MockTransport, send one request, and return the User-Agent it carried."""
+    """Make a RegistryClient over a MockTransport, send one request, and return the User-Agent it carried."""
     secret_file = tmp_path / "secret"
     secret_file.write_text("s3cret", encoding="utf-8")
     seen = []
@@ -519,7 +519,7 @@ def _user_agent_of_one_request(tmp_path, **client_kwargs) -> str:
         return httpx.Response(200, json={"items": []})
 
     http = httpx.Client(base_url=BASE_URL, transport=httpx.MockTransport(handler))
-    RegistrarClient(BASE_URL, secret_file, http_client=http, **client_kwargs).items()
+    RegistryClient(BASE_URL, secret_file, http_client=http, **client_kwargs).items()
     return seen[0]
 
 
@@ -582,9 +582,9 @@ def fake_clock(monkeypatch) -> _FakeClock:
     return clock
 
 
-def _scripted_status_client(tmp_path, statuses: list[str]) -> tuple[RegistrarClient, list[str]]:
+def _scripted_status_client(tmp_path, statuses: list[str]) -> tuple[RegistryClient, list[str]]:
     """
-    A RegistrarClient whose status reads answer `statuses` in order, the last one repeating.
+    A RegistryClient whose status reads answer `statuses` in order, the last one repeating.
 
     Returns the client and the list of request paths it sends, so a test can count its reads.
     """
@@ -598,7 +598,7 @@ def _scripted_status_client(tmp_path, statuses: list[str]) -> tuple[RegistrarCli
         return httpx.Response(200, json={"request_id": "req-1", "status": status})
 
     http = httpx.Client(base_url=BASE_URL, transport=httpx.MockTransport(handler))
-    return RegistrarClient(BASE_URL, secret_file, http_client=http), paths
+    return RegistryClient(BASE_URL, secret_file, http_client=http), paths
 
 
 def test_wait_returns_the_first_terminal_status_and_polls_until_then(tmp_path, fake_clock):

@@ -1,9 +1,9 @@
 """
 Qdrant collection configuration — single source of truth.
 
-All code that opens or queries a registrar's points imports constants and helpers from here. No vector
+All code that opens or queries a registry's points imports constants and helpers from here. No vector
 dimensions or distance metrics are hardcoded anywhere else. Collection names are never hardcoded: the
-registrar's alias (alias_name()) comes from the configuration and is passed in by the caller, and the
+registry's alias (alias_name()) comes from the configuration and is passed in by the caller, and the
 physical collection name comes from rag.qdrant_collection.
 """
 
@@ -87,8 +87,8 @@ def collection_exists(client: QdrantClient, name: str) -> bool:
     """Return True if `name` resolves to a real collection OR to a Qdrant alias.
 
     Qdrant aliases do not appear in get_collections(), so checking only that
-    list reports False for a working alias. The registrar's alias is created by
-    the one-time setup step (utils/rag_registrar_setup.py), which is why this check looks at both.
+    list reports False for a working alias. The registry's alias is created by
+    the one-time setup step (utils/rag_registry_setup.py), which is why this check looks at both.
     """
     real_collections = {c.name for c in client.get_collections().collections}
     aliases = {a.alias_name for a in client.get_aliases().aliases}
@@ -111,7 +111,7 @@ def ensure_payload_indexes(client: QdrantClient, collection_name: str) -> None:
     Ensure every field in _KEYWORD_INDEX_FIELDS and _DATETIME_INDEX_FIELDS has a payload index.
 
     `collection_name` is the physical collection to index: the setup tool passes the configured
-    rag.qdrant_collection. Only utils/rag_registrar_setup.py calls this; a normal start never creates indexes.
+    rag.qdrant_collection. Only utils/rag_registry_setup.py calls this; a normal start never creates indexes.
 
     Why: ingestion and sync delete points via
     `Filter(must=[FieldCondition(key="source_path", match=MatchValue(...))])`,
@@ -168,25 +168,25 @@ def ensure_payload_indexes(client: QdrantClient, collection_name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Registrar alias (v0.4b, session S1)
+# Registry alias (v0.4b, session S1)
 # ---------------------------------------------------------------------------
-# Every registrar reads and writes its points through an alias named after the registrar,
-# <registrar>--documents, which points at the registrar's physical collection. The alias guards a
-# writer against a qdrant_url that points at another registrar's Qdrant: the alias would not exist
-# there, so the check refuses. The alias is created only by utils/rag_registrar_setup.py, never by a
+# Every registry reads and writes its points through an alias named after the registry,
+# <registry>--documents, which points at the registry's physical collection. The alias guards a
+# writer against a qdrant_url that points at another registry's Qdrant: the alias would not exist
+# there, so the check refuses. The alias is created only by utils/rag_registry_setup.py, never by a
 # normal start.
 
-# The suffix that turns a registrar name into its alias name.
+# The suffix that turns a registry name into its alias name.
 _ALIAS_SUFFIX = "--documents"
 
 
 class AliasError(RuntimeError):
-    """The registrar's alias is missing, or it points at a collection other than the configured one."""
+    """The registry's alias is missing, or it points at a collection other than the configured one."""
 
 
-def alias_name(registrar_name: str) -> str:
-    """Return the alias for a registrar: its name followed by '--documents', e.g. 'home--documents'."""
-    return f"{registrar_name}{_ALIAS_SUFFIX}"
+def alias_name(registry_name: str) -> str:
+    """Return the alias for a registry: its name followed by '--documents', e.g. 'home--documents'."""
+    return f"{registry_name}{_ALIAS_SUFFIX}"
 
 
 def check_alias(client: QdrantClient, alias: str, expected_physical: str) -> None:
@@ -196,7 +196,7 @@ def check_alias(client: QdrantClient, alias: str, expected_physical: str) -> Non
     An unreachable Qdrant is tolerated: the check returns quietly and logs a warning, so the caller
     keeps its usual behaviour (the search service answers 503 until Qdrant is back). Only a Qdrant
     that answers, with the alias absent or aimed elsewhere, raises AliasError. This never creates
-    the alias; creating it is the job of utils/rag_registrar_setup.py alone.
+    the alias; creating it is the job of utils/rag_registry_setup.py alone.
     """
     try:
         aliases = client.get_aliases().aliases
@@ -207,7 +207,7 @@ def check_alias(client: QdrantClient, alias: str, expected_physical: str) -> Non
     targets = {a.alias_name: a.collection_name for a in aliases}
     if alias not in targets:
         raise AliasError(
-            f"alias {alias!r} does not exist in Qdrant: create it once with utils/rag_registrar_setup.py"
+            f"alias {alias!r} does not exist in Qdrant: create it once with utils/rag_registry_setup.py"
         )
     if targets[alias] != expected_physical:
         raise AliasError(
@@ -220,7 +220,7 @@ def create_physical_collection(client: QdrantClient, collection_name: str) -> No
     """
     Create an empty collection with the documents schema: dense 1024-dim plus the sparse vector space.
 
-    Used only by utils/rag_registrar_setup.py, for a registrar whose physical collection does not
+    Used only by utils/rag_registry_setup.py, for a registry whose physical collection does not
     exist yet.
     """
     client.create_collection(
@@ -237,7 +237,7 @@ def collection_has_sparse(client: QdrantClient, collection_name: str) -> bool:
 
     Used by ingest.py and search.py to decide whether to compute and include sparse vectors.
     False while the collection has no sparse_text vector space; True once it has one.
-    `collection_name` is the registrar's alias, passed in from the configuration.
+    `collection_name` is the registry's alias, passed in from the configuration.
     """
     try:
         info = client.get_collection(collection_name)

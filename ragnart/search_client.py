@@ -1,22 +1,22 @@
 """
-The client side of a registrar's search API (v0.4b, S3, session A7): the calls behind `ragnart search` and
-`ragnart registrars`.
+The client side of a registry's search API (v0.4b, S3, session A7): the calls behind `ragnart search` and
+`ragnart registries`.
 
-A client host names the registrars it may call in its card (ragnart/client_card.py). This module takes the card's
-entries and asks each registrar in parallel, with the registrar's Bearer secret read from its secret file. It never
+A client host names the registries it may call in its card (ragnart/client_card.py). This module takes the card's
+entries and asks each registry in parallel, with the registry's Bearer secret read from its secret file. It never
 reads ragnart.yaml: a client host needs the card and nothing else.
 
-Each registrar answers independently. A registrar that is unreachable, refuses the secret (401), answers with an
+Each registry answers independently. A registry that is unreachable, refuses the secret (401), answers with an
 error, or answers without a field the client needs, gets a Reply with that status. The others still answer. Nothing
-is merged across registrars (design D56): the caller renders one block per registrar.
+is merged across registries (design D56): the caller renders one block per registry.
 
-D57, fail closed: a 200 response that lacks a field the client renders is an `error` for that registrar, with the
+D57, fail closed: a 200 response that lacks a field the client renders is an `error` for that registry, with the
 missing field names in the reason. The client never guesses a value.
 
 The secret is read by read_secret() and placed in the Authorization header of the request, and nowhere else. No
 reason, reply or result carries it: exception text from httpx names the URL and the failure, not the headers.
 
-Connect and read timeouts are separate. A registrar that is slow to answer still answers; an unreachable one fails
+Connect and read timeouts are separate. A registry that is slow to answer still answers; an unreachable one fails
 on the short connect timeout (CONNECT_TIMEOUT_S by default), so it does not hold up the others.
 """
 
@@ -31,27 +31,27 @@ import httpx
 
 from ragnart.client_card import ClientCardError, read_secret
 
-# Default timeouts in seconds: connect is short (an unreachable registrar fails fast), read is generous (a
+# Default timeouts in seconds: connect is short (an unreachable registry fails fast), read is generous (a
 # reranked search over a large pool is slow). The CLI exposes both as --timeout-connect and --timeout.
 CONNECT_TIMEOUT_S = 3.0
 READ_TIMEOUT_S = 30.0
 
-# The four states of one registrar's answer. `ok` means the response is a valid object for the endpoint asked.
+# The four states of one registry's answer. `ok` means the response is a valid object for the endpoint asked.
 STATUS_OK = "ok"
 STATUS_UNREACHABLE = "unreachable"
 STATUS_UNAUTHORIZED = "unauthorized"
 STATUS_ERROR = "error"
 
-# The fields the client needs from each endpoint (D57). A missing one fails that registrar closed.
+# The fields the client needs from each endpoint (D57). A missing one fails that registry closed.
 SEARCH_FIELDS = ("scope", "reranked", "good_hits", "results")
 # The keys of the scope echo the client renders, with the type each must have (D57).
 SCOPE_FIELDS: dict[str, type] = {"all": bool, "global": bool, "projects": list, "sources": list}
 HIT_FIELDS = ("id", "label", "source_path", "score", "content")
-INFO_FIELDS = ("registrar", "pipeline_version", "embedding_model", "reranker_model", "sources")
+INFO_FIELDS = ("registry", "pipeline_version", "embedding_model", "reranker_model", "sources")
 INFO_SOURCE_FIELDS = ("id", "connector", "projects")
 PROJECT_FIELDS = ("id", "name", "path")
 
-# The reserved id of the global row in /v1/projects. It is not a notebook, so `registrars` does not list it.
+# The reserved id of the global row in /v1/projects. It is not a notebook, so `registries` does not list it.
 GLOBAL_PROJECT_ID = "global"
 
 # Test hook: a httpx transport (for example httpx.MockTransport) used instead of the network. Production leaves it None.
@@ -59,12 +59,12 @@ TRANSPORT_FOR_TESTS: httpx.AsyncBaseTransport | None = None
 
 
 class SelectionError(ValueError):
-    """The registrar selection or the query on the `ragnart search` line is refused. The message says why."""
+    """The registry selection or the query on the `ragnart search` line is refused. The message says why."""
 
 
 @dataclass
 class Reply:
-    """One registrar's answer to one GET. `body` is set only when status is ok."""
+    """One registry's answer to one GET. `body` is set only when status is ok."""
 
     name: str
     url: str
@@ -75,54 +75,54 @@ class Reply:
 
 @dataclass
 class Selection:
-    """The registrars a command names, in the order they are answered, and the query (search only)."""
+    """The registries a command names, in the order they are answered, and the query (search only)."""
 
     names: list[str] = field(default_factory=list)
     query: str = ""
 
 
 # ---------------------------------------------------------------------------
-# Choosing the registrars: the @ rules
+# Choosing the registries: the @ rules
 # ---------------------------------------------------------------------------
 
 def card_listing(card: dict[str, dict[str, str]]) -> str:
-    """The card's registrar names, in card order, as a comma-separated list for the refusal messages."""
+    """The card's registry names, in card order, as a comma-separated list for the refusal messages."""
     return ", ".join(card) if card else "none"
 
 
 def select_for_search(words: Sequence[str], card: dict[str, dict[str, str]]) -> Selection:
     """
-    Split the words of `ragnart search` into the registrars it names and the query.
+    Split the words of `ragnart search` into the registries it names and the query.
 
     Rules (operator decision, 2026-11-27):
-      - A word starting with '@' names a registrar, read literally. '@<name>' must be on the card; an unknown
-        name is refused and the refusal lists the card's registrars.
-      - '@all' names every registrar on the card. It is explicit only; it is never implied.
-      - Several '@' words are allowed. The registrars are answered in the order they were named, with each name once.
+      - A word starting with '@' names a registry, read literally. '@<name>' must be on the card; an unknown
+        name is refused and the refusal lists the card's registries.
+      - '@all' names every registry on the card. It is explicit only; it is never implied.
+      - Several '@' words are allowed. The registries are answered in the order they were named, with each name once.
         When '@all' is among them, the card's order is used.
-      - A search with no '@' word is refused, with the card's registrars listed. There is no default registrar.
+      - A search with no '@' word is refused, with the card's registries listed. There is no default registry.
       - Every other word, joined by single spaces, is the query. It must not be empty.
 
     Raises:
-        SelectionError: no '@' word, an unknown or empty registrar name, or an empty query.
+        SelectionError: no '@' word, an unknown or empty registry name, or an empty query.
     """
     selectors = [word[1:] for word in words if word.startswith("@")]
     query = " ".join(word for word in words if not word.startswith("@")).strip()
 
     if not selectors:
         raise SelectionError(
-            "no registrar named: give at least one @<registrar> (or @all). "
+            "no registry named: give at least one @<registry> (or @all). "
             f"This card names: {card_listing(card)}"
         )
     for name in selectors:
         if name == "":
-            raise SelectionError("an '@' word names no registrar: write @<registrar>, for example @" + next(iter(card)))
+            raise SelectionError("an '@' word names no registry: write @<registry>, for example @" + next(iter(card)))
         if name != "all" and name not in card:
             raise SelectionError(
-                f"'@{name}' is not a registrar on this card. The card names: {card_listing(card)}"
+                f"'@{name}' is not a registry on this card. The card names: {card_listing(card)}"
             )
     if not query:
-        raise SelectionError("the query is empty: give the words to search for, after the @<registrar> words")
+        raise SelectionError("the query is empty: give the words to search for, after the @<registry> words")
 
     if "all" in selectors:
         names = list(card)
@@ -135,7 +135,7 @@ def select_for_search(words: Sequence[str], card: dict[str, dict[str, str]]) -> 
 
 
 # ---------------------------------------------------------------------------
-# Asking the registrars
+# Asking the registries
 # ---------------------------------------------------------------------------
 
 def _detail_of(response: httpx.Response) -> str:
@@ -158,7 +158,7 @@ async def _ask(
     params: list[tuple[str, str]],
     timeout: httpx.Timeout,
 ) -> Reply:
-    """GET one endpoint of one registrar and classify the answer. Never raises for a registrar's failure."""
+    """GET one endpoint of one registry and classify the answer. Never raises for a registry's failure."""
     url = f"{entry['url'].rstrip('/')}{path}"
     try:
         secret = read_secret(entry)
@@ -196,7 +196,7 @@ async def fan_out(
     """
     GET `path` on every (name, card entry) at once, and return one Reply per entry, in the order given.
 
-    Only the entries passed in are asked, so a secret is read only for the registrars the command names.
+    Only the entries passed in are asked, so a secret is read only for the registries the command names.
     """
     timeout = httpx.Timeout(read_timeout, connect=connect_timeout)
     async with httpx.AsyncClient(transport=TRANSPORT_FOR_TESTS) as client:
@@ -215,7 +215,7 @@ def search_params(
 ) -> list[tuple[str, str]]:
     """
     The query string of GET /v1/search. `scope` is sent once per term. rerank and max_hits_per_source are sent only
-    when given, so the registrar's configured default applies otherwise.
+    when given, so the registry's configured default applies otherwise.
     """
     params: list[tuple[str, str]] = [("q", query), ("top_k", str(top_k))]
     params.extend(("scope", term) for term in scope)
@@ -244,7 +244,7 @@ def _scope_problems(scope: object) -> list[str]:
 
 def _search_answer(reply: Reply) -> dict[str, Any]:
     """
-    One registrar's search answer, as the CLI and --json show it.
+    One registry's search answer, as the CLI and --json show it.
 
     The keys are always present. For an answer that is not ok, the search fields are None and results is []. An ok
     answer whose body lacks a field the client needs (D57) becomes an error answer, and the reason names the fields.
@@ -299,10 +299,10 @@ def search_answers(replies: Sequence[Reply]) -> list[dict[str, Any]]:
 
 def _info_answer(name: str, entry: dict[str, str], info: Reply, projects: Reply) -> dict[str, Any]:
     """
-    One registrar's `registrars` answer, from its /v1/info and /v1/projects replies.
+    One registry's `registries` answer, from its /v1/info and /v1/projects replies.
 
     The status is the first failing reply's status, else ok. name_matches compares the card's key with the
-    registrar's own name for itself; a mismatch is a warning, not a failure.
+    registry's own name for itself; a mismatch is a warning, not a failure.
     """
     answer: dict[str, Any] = {
         "name": name,
@@ -310,7 +310,7 @@ def _info_answer(name: str, entry: dict[str, str], info: Reply, projects: Reply)
         "status": STATUS_OK,
         "reason": None,
         "name_matches": None,
-        "registrar_reported": None,
+        "registry_reported": None,
         "pipeline_version": None,
         "embedding_model": None,
         "reranker_model": None,
@@ -340,8 +340,8 @@ def _info_answer(name: str, entry: dict[str, str], info: Reply, projects: Reply)
         return answer
 
     body = info.body or {}
-    answer["registrar_reported"] = body["registrar"]
-    answer["name_matches"] = body["registrar"] == name
+    answer["registry_reported"] = body["registry"]
+    answer["name_matches"] = body["registry"] == name
     answer["pipeline_version"] = body["pipeline_version"]
     answer["embedding_model"] = body["embedding_model"]
     answer["reranker_model"] = body["reranker_model"]
@@ -354,9 +354,9 @@ def _info_answer(name: str, entry: dict[str, str], info: Reply, projects: Reply)
 
 async def info_answers(entries: Sequence[tuple[str, dict[str, str]]]) -> list[dict[str, Any]]:
     """
-    Ask /v1/info and /v1/projects of every named registrar, and return one answer each, in the order given.
+    Ask /v1/info and /v1/projects of every named registry, and return one answer each, in the order given.
 
-    Both endpoints are asked, so a registrar is reported ok only when both answer; a 401 on either is a 401.
+    Both endpoints are asked, so a registry is reported ok only when both answer; a 401 on either is a 401.
     """
     infos = await fan_out(entries, "/v1/info")
     projects = await fan_out(entries, "/v1/projects")
@@ -374,14 +374,14 @@ def run_search(
     connect_timeout: float,
     read_timeout: float,
 ) -> list[dict[str, Any]]:
-    """Run GET /v1/search on the named registrars in parallel and return their answers, in the order named."""
+    """Run GET /v1/search on the named registries in parallel and return their answers, in the order named."""
     entries = [(name, card[name]) for name in names]
     replies = asyncio.run(fan_out(entries, "/v1/search", params,
                                   connect_timeout=connect_timeout, read_timeout=read_timeout))
     return search_answers(replies)
 
 
-def run_registrars(names: Sequence[str], card: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
-    """Run the live check of the named registrars (/v1/info and /v1/projects) and return their answers."""
+def run_registries(names: Sequence[str], card: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
+    """Run the live check of the named registries (/v1/info and /v1/projects) and return their answers."""
     entries = [(name, card[name]) for name in names]
     return asyncio.run(info_answers(entries))

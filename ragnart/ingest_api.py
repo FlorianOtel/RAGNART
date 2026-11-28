@@ -1,19 +1,19 @@
 """
-RAGNART ingestion API (v0.3 sessions B1 and B2): the registrar's write endpoints for every source.
+RAGNART ingestion API (v0.3 sessions B1 and B2): the registry's write endpoints for every source.
 
 An endpoint source is an input that a host submits to (the operator's Mac, for example). The API
 is served by its own uvicorn process on port 8101. The search
 service on port 8100 stays read-only and does not import this module.
 
-Run (systemd: a registrar's units live in its own private instance repository, named RAGNART-<role>-<name>;
-see example/registrar/ for the unit template):
+Run (systemd: a registry's units live in its own private instance repository, named RAGNART-<role>-<name>;
+see example/registry/ for the unit template):
     uvicorn ragnart.ingest_api:app --host 0.0.0.0 --port 8101
 
 What the API does, and what it never does:
   - Every request carries `Authorization: Bearer <secret>`. The secret identifies one endpoint
     source. The store stores only the SHA-256 of each secret.
   - A request writes one row to the intake table of the store, with status 'received'.
-    The registrar's intake worker applies the row later, under the ingestion lock. A bytes upload is
+    The registry's intake worker applies the row later, under the ingestion lock. A bytes upload is
     first written to the spool directory, <db_base_path>/spool/<request id>.
   - The API never touches Qdrant for a write. The only Qdrant access is the read in GET /v1/items.
 
@@ -92,7 +92,7 @@ _NON_TEXT_FILE_TYPES = frozenset({"ipynb", "jsonl"})
 
 # The only metadata an upsert may carry. The worker spreads upsert metadata into every point it
 # writes, so any other name (source_id, source_path, content_hash, ...) would let a host overwrite
-# a field that the registrar sets itself. These three are the chat-session fields that
+# a field that the registry sets itself. These three are the chat-session fields that
 # ragnart/chat_render.py _parse_claude_chat returns.
 ALLOWED_UPSERT_METADATA = frozenset({FIELD_SESSION_ID, FIELD_PROJECT, FIELD_SESSION_TITLE})
 
@@ -159,10 +159,10 @@ async def lifespan(app: FastAPI):
     app.state.catalogue = config["sources"]
     # Refuse a configuration naming another embedding pipeline, before anything is opened or written.
     check_pipeline_model(config)
-    registrar_name = config["registrar"]["name"]
+    registry_name = config["registry"]["name"]
     app.state.store = StoreDB(store_db_path(config))
-    # Refuse a store that belongs to another registrar; the first writer stores this name.
-    app.state.store.check_or_set_identity(registrar_name)
+    # Refuse a store that belongs to another registry; the first writer stores this name.
+    app.state.store.check_or_set_identity(registry_name)
 
     # The spool holds uploaded bytes until the intake worker ingests them. Owner-only access,
     # because the spool holds other people's files until they are deleted.
@@ -171,9 +171,9 @@ async def lifespan(app: FastAPI):
 
     # The client construction does not contact Qdrant, so the API still starts when Qdrant is down.
     app.state.qdrant_client = get_client(config["rag"]["qdrant_url"])
-    # The registrar's alias: every read goes through it. check_alias refuses a reachable Qdrant that lacks
+    # The registry's alias: every read goes through it. check_alias refuses a reachable Qdrant that lacks
     # it or aims it elsewhere; an unreachable Qdrant is tolerated there (a warning, then answers 503 later).
-    app.state.collection_name = alias_name(registrar_name)
+    app.state.collection_name = alias_name(registry_name)
     check_alias(app.state.qdrant_client, app.state.collection_name, config["rag"]["qdrant_collection"])
     logger.info("RAGNART ingestion API ready (spool %s)", app.state.spool_dir)
 
@@ -335,14 +335,14 @@ def _checked_file_type(config: dict, file_type: str) -> str:
 
     Canonical form is lowercase with no leading dot, so '.MD' becomes 'md'. The type must be one of
     rag.scanner.include_extensions, the list GET /v1/info publishes, so a host can only send types the
-    registrar would ingest. That list is compared in the same canonical form.
+    registry would ingest. That list is compared in the same canonical form.
     """
     canonical = file_type.lstrip(".").lower()
     accepted = {ext.lstrip(".").lower() for ext in config["rag"]["scanner"]["include_extensions"]}
     if canonical not in accepted:
         raise HTTPException(
             422,
-            f"file type {file_type!r} is not accepted: the registrar ingests only the types listed by GET /v1/info",
+            f"file type {file_type!r} is not accepted: the registry ingests only the types listed by GET /v1/info",
         )
     return canonical
 
@@ -370,7 +370,7 @@ def configured_owners(config: dict) -> set[str]:
     Return the owner names configured in ragnart.yaml: the owner of each `users` entry, and `shared`'s owner.
 
     These are the only names an upsert's owner may take. The same keys are read by ragnart/scanner.py
-    when the NAS is crawled, so a name the registrar accepts is one the crawl would use.
+    when the NAS is crawled, so a name the registry accepts is one the crawl would use.
     """
     owners = {entry["owner"] for entry in config.get("users", {}).values()}
     shared = config.get("shared", {})
@@ -612,7 +612,7 @@ async def delete_item(
     body: DeleteBody,
     source: dict = Depends(authenticated_source),
 ):
-    """Ask the registrar to remove one item of this source. The worker deletes its points."""
+    """Ask the registry to remove one item of this source. The worker deletes its points."""
     _check_key(source, body.key, request.app.state.catalogue)
     request_id = request.app.state.store.insert_intake(source["id"], "delete", body.key)
     return _accepted(request, source, request_id)
@@ -624,7 +624,7 @@ async def change_key(
     body: ChangeKeyBody,
     source: dict = Depends(authenticated_source),
 ):
-    """Ask the registrar to rewrite one item's key, so a moved file keeps its points."""
+    """Ask the registry to rewrite one item's key, so a moved file keeps its points."""
     # A session item (claude_code or opencode) is keyed by its id. A session never moves, so the request is refused.
     if source["connector"] in SESSION_CONNECTORS:
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: sessions are keyed by id "
@@ -643,7 +643,7 @@ async def change_metadata(
     body: ChangeMetadataBody,
     source: dict = Depends(authenticated_source),
 ):
-    """Ask the registrar to change one item's metadata: `owner` or `project_id` (CHANGEABLE_METADATA); anything else is 422."""
+    """Ask the registry to change one item's metadata: `owner` or `project_id` (CHANGEABLE_METADATA); anything else is 422."""
     _check_key(source, body.key, request.app.state.catalogue)
     unknown = set(body.metadata) - CHANGEABLE_METADATA
     if unknown:
@@ -695,7 +695,7 @@ def _scroll_source_points(
     """
     Return the payload of every point whose source_id is `source_id`, read from Qdrant page by page.
 
-    `collection_name` is the registrar's alias the points are read through. When project_id is given,
+    `collection_name` is the registry's alias the points are read through. When project_id is given,
     only the points whose project_id is that value are read as well.
     Runs in a worker thread (asyncio.to_thread), because the Qdrant client is synchronous.
     """
@@ -732,8 +732,8 @@ def group_points_by_key(payloads: list[dict]) -> list[dict]:
     points agree. Nothing is dropped: a caller that needs the true value of a mixed item must look at
     the points themselves.
 
-    The registrar keeps no per-item table: the items are derived from the points each time, because the
-    registrar keeps nothing beyond the chunks themselves (design D19).
+    The registry keeps no per-item table: the items are derived from the points each time, because the
+    registry keeps nothing beyond the chunks themselves (design D19).
     """
     items: dict[str, dict] = {}
     # Per item, the field names on which a point disagrees with the first point. Kept apart from the

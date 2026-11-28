@@ -12,7 +12,7 @@ The mode is named by the required key `auth.mode` in ragnart.yaml (ragnart/confi
 default mode, so a configuration cannot fall into an authenticated mode without the operator naming it.
 
 authorize(caller) is the v0.4b seam for per-project grants (v0.6). It enforces nothing yet: every
-authenticated client is authorized to query the registrar it authenticated against. The search service calls
+authenticated client is authorized to query the registry it authenticated against. The search service calls
 it between authenticate and resolve_scope, so the order of D46 is visible in the code.
 """
 
@@ -50,13 +50,13 @@ class Caller:
     """
     The authenticated caller of one request.
 
-    registrar:  the name of the registrar that authenticated the caller (config registrar.name).
+    registry:  the name of the registry that authenticated the caller (config registry.name).
     client_id:  the id of the matched client row.
     principal:  the user the caller acts for. Always None under shared-secret: a client is not a principal (D48).
     groups:     the caller's groups. Always empty under shared-secret, for the same reason.
     """
 
-    registrar: str
+    registry: str
     client_id: str
     principal: str | None = None
     groups: list[str] = field(default_factory=list)
@@ -75,8 +75,8 @@ def bearer_token(authorization: str | None) -> str | None:
 class SharedSecretAuthenticator:
     """Authenticate a bearer token against the store's clients table."""
 
-    def __init__(self, registrar: str) -> None:
-        self._registrar = registrar
+    def __init__(self, registry: str) -> None:
+        self._registry = registry
 
     def authenticate(self, token: str, store_db: Any) -> Caller:
         """
@@ -93,7 +93,7 @@ class SharedSecretAuthenticator:
                 matched = client
         if matched is None:
             raise AuthenticationFailed("no client holds this secret")
-        return Caller(registrar=self._registrar, client_id=matched["id"], principal=None, groups=[])
+        return Caller(registry=self._registry, client_id=matched["id"], principal=None, groups=[])
 
 
 def build_authenticator(config: dict) -> SharedSecretAuthenticator:
@@ -110,7 +110,7 @@ def build_authenticator(config: dict) -> SharedSecretAuthenticator:
             f"configuration key 'auth.mode' must be {AUTH_MODE_SHARED_SECRET!r} (got {mode!r}); "
             "no other authentication mode is implemented"
         )
-    return SharedSecretAuthenticator(registrar=config["registrar"]["name"])
+    return SharedSecretAuthenticator(registry=config["registry"]["name"])
 
 
 def authorize(caller: Caller) -> None:

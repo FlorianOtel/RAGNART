@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Remove one source's items from the registrar: its Qdrant points and its intake rows.
+Remove one source's items from the registry: its Qdrant points and its intake rows.
 
 An endpoint source (for example MBP or claude-MBP, registered with utils/rag_source_register.py)
-submits items through the ingestion API. This tool deletes everything the registrar holds for one such
+submits items through the ingestion API. This tool deletes everything the registry holds for one such
 source, so the source can be re-ingested from scratch or retired. It touches nothing else.
 
 What is removed, and what is kept:
@@ -157,7 +157,7 @@ def run_dry_run(client, collection_name: str, store_path: str, source_name: str,
 
 
 def run_apply(
-    client, store_path: str, source_name: str, allow_projects: bool, collection_name: str, registrar_name: str,
+    client, store_path: str, source_name: str, allow_projects: bool, collection_name: str, registry_name: str,
 ) -> int:
     """
     Delete one source's points, intake rows and spool files. The caller already holds the lock.
@@ -170,8 +170,8 @@ def run_apply(
         print(f"REFUSED: the store {store_path} is absent. Nothing was removed.")
         return 1
     store = StoreDB(store_path)
-    # Refuse a store that belongs to another registrar, before anything is removed.
-    store.check_or_set_identity(registrar_name)
+    # Refuse a store that belongs to another registry, before anything is removed.
+    store.check_or_set_identity(registry_name)
     try:
         source = store.source_by_id(source_name)
         reason = refusal_for(store, source, source_name, allow_projects)
@@ -210,14 +210,14 @@ def run_apply(
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point. Returns the process exit code (see the module docstring)."""
     parser = argparse.ArgumentParser(
-        description="Remove one source's Qdrant points and intake rows from the registrar. "
+        description="Remove one source's Qdrant points and intake rows from the registry. "
                     "The source stays registered: its store row and secret are kept."
     )
     parser.add_argument("--source", required=True, help="The source id, e.g. MBP. Case is ignored for the lookup.")
     parser.add_argument(
         "--allow-projects-source",
         action="store_true",
-        help="Permit removing a source that is the home of at least one ragnart project in the registrar "
+        help="Permit removing a source that is the home of at least one ragnart project in the registry "
              "store. Without it, such a source is refused.",
     )
     mode = parser.add_mutually_exclusive_group()
@@ -229,11 +229,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     config = load_config(args.config)
-    registrar_name = config["registrar"]["name"]
-    alias = alias_name(registrar_name)
+    registry_name = config["registry"]["name"]
+    alias = alias_name(registry_name)
     store_path = store_db_path(config)
     client = get_client(config["rag"]["qdrant_url"])
-    # Refuse a reachable Qdrant that lacks this registrar's alias (read and delete both go through it).
+    # Refuse a reachable Qdrant that lacks this registry's alias (read and delete both go through it).
     check_alias(client, alias, config["rag"]["qdrant_collection"])
 
     if not args.apply:
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Apply: take the single-writer ingestion lock before the store or Qdrant is written.
     acquire_or_exit(lock_path_from_config(config))
-    return run_apply(client, store_path, args.source, args.allow_projects_source, alias, registrar_name)
+    return run_apply(client, store_path, args.source, args.allow_projects_source, alias, registry_name)
 
 
 if __name__ == "__main__":

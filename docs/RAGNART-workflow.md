@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store)
-updated_at: 2026-11-28--21-25
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store; Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry)
+updated_at: 2026-11-28--21-49
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -30,7 +30,7 @@ document states what runs today.
 ## 1. The lifecycle at a glance
 
 ```
-ragnart init <name>         create the folder, publish the record to the registrar
+ragnart init <name>         create the folder, publish the record to the registry
       │
       ├── ragnart add <file>…          copy into resources/, label, record provenance, index
       ├── a file put in resources/ or collateral/ by hand ── ragnart commit
@@ -74,12 +74,12 @@ ragnart init ACME-Q2
 1. Checks the name: not empty, no `/`, no `:`, and no folder of that name in the working directory.
 2. Checks the place: the folder must lie under a `nas` crawl root, whose owner becomes the
    notebook's owner. Notebooks are homed on the `nas` source and worked on from Server 2.
-3. Publishes the notebook's record (id, name, path, owner) to the registrar. A name already used by
+3. Publishes the notebook's record (id, name, path, owner) to the registry. A name already used by
    another notebook, compared without regard to case, is refused and nothing is created.
 4. Creates `ACME-Q2/` with `.ragnart/project.toml`, `.ragnart/index.json`,
    `.ragnart/provenance/`, `resources/`, `collateral/` and `inbox/`.
 
-When the registrar cannot be reached, `init` still creates the folder and says the record is not
+When the registry cannot be reached, `init` still creates the folder and says the record is not
 published; the next `ragnart commit` publishes it. `init` indexes nothing.
 
 The new `project.toml`:
@@ -264,9 +264,9 @@ Indexing of a notebook happens only when you ask for it.
 |---|---|
 | `ragnart add <path>` | Copies, then commits the notebook |
 | `ragnart add --no-commit <path>` | Copies and labels only. The files wait for the next commit |
-| `ragnart commit` | Compares `resources/` and `collateral/` with `.ragnart/index.json` and the registrar's listing; submits new and changed files; removes from the index the files that are gone; waits for each outcome |
+| `ragnart commit` | Compares `resources/` and `collateral/` with `.ragnart/index.json` and the registry's listing; submits new and changed files; removes from the index the files that are gone; waits for each outcome |
 | The scheduled NAS run (01:00, 07:00, 13:00, 19:00) | Never enters a notebook folder and never changes a notebook's index entries. It publishes each notebook's record, and removes a notebook whose folder is gone |
-| The intake worker (every minute) | Applies submitted requests on the registrar. A commit waits on it, so a file is indexed about a minute after it is submitted |
+| The intake worker (every minute) | Applies submitted requests on the registry. A commit waits on it, so a file is indexed about a minute after it is submitted |
 
 What a commit does with each file:
 
@@ -286,7 +286,7 @@ Each file ends with one outcome:
 | `indexed` | In the index, with its chunks | 0 |
 | `refused` | An admission rule rejected it (for example, a binary file); the reason is shown | 1 |
 | `failed` | Parsing or embedding failed | 1 |
-| `pending` | The wait ended before the registrar finished; it continues in the background | 0 |
+| `pending` | The wait ended before the registry finished; it continues in the background | 0 |
 
 Exclusion rules (`.ragignore`) do not apply inside a notebook: a file you put in `resources/` is
 material, whatever its name. Admission rules (size, type, binary content) still apply.
@@ -333,7 +333,7 @@ that cannot be opened.
 
 ```
 $ ragnart init ACME-Q2
-notebook ACME-Q2 created at /mnt/nfs/Florian/Notebooks/ACME-Q2 and published to the registrar
+notebook ACME-Q2 created at /mnt/nfs/Florian/Notebooks/ACME-Q2 and published to the registry
 ```
 
 Refused: a name with `/` or `:`; an existing folder; a place outside the `nas` crawl roots; a

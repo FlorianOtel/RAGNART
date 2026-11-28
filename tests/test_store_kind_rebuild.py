@@ -1,10 +1,10 @@
 """
 Tests for store migrations 5 and 6 (v0.4b, session S1) in ragnart/store.py.
 
-  - Migration 5 adds the meta table that holds the registrar's name.
+  - Migration 5 adds the meta table that holds the registry's name.
   - Migration 6 renames sources.kind 'hub' to 'registrar' by rebuilding the sources table, in one
     transaction (StoreDB._migrate_v6_sources_kind_rename). The tests check:
-      * a store at version 4 with 'hub' and 'endpoint' rows ends at version 7, with every row,
+      * a store at version 4 with 'hub' and 'endpoint' rows ends at the latest version (8), with every row,
         column, default, CHECK and the unique NOCASE index preserved;
       * a failure part-way through the rebuild rolls back, so the original table is left intact.
 
@@ -106,7 +106,7 @@ def test_migration_five_adds_the_meta_table(tmp_path, monkeypatch) -> None:
 # Migration 6: the kind rename
 # ---------------------------------------------------------------------------
 
-def test_version_four_store_with_registrar_and_endpoint_rows_ends_at_version_six(tmp_path, monkeypatch) -> None:
+def test_version_four_store_with_registry_and_endpoint_rows_ends_at_the_latest_version(tmp_path, monkeypatch) -> None:
     path = str(tmp_path / "store.db")
     seed = _open_at_version(path, 4, monkeypatch)
     # One old 'hub' source, one 'endpoint' source with an owner and a secret hash.
@@ -125,13 +125,14 @@ def test_version_four_store_with_registrar_and_endpoint_rows_ends_at_version_six
     upgraded = StoreDB(path)
     fresh = StoreDB(str(tmp_path / "fresh" / "store.db"))
     try:
-        assert _user_version(path) == 7
+        assert _user_version(path) == 8
 
-        # Every row survives. The old 'hub' kind became 'registrar'; the endpoint kind is unchanged.
+        # Every row survives. The old 'hub' kind became 'registrar' (migration 6) and then 'registry' (migration 8);
+        # the endpoint kind is unchanged.
         kinds = _kind_of(path)
-        assert kinds["legacy-src"] == "registrar"
+        assert kinds["legacy-src"] == "registry"
         assert kinds["MBP"] == "endpoint"
-        assert kinds[SOURCE_ID_NAS] == "registrar"  # a seeded row, renamed like any other 'hub' row
+        assert kinds[SOURCE_ID_NAS] == "registry"  # a seeded row, renamed like any other old row
 
         row = upgraded._conn.execute(
             "SELECT connector, owner_binding, secret_hash, owner FROM sources WHERE id = 'legacy-src'"
@@ -142,21 +143,21 @@ def test_version_four_store_with_registrar_and_endpoint_rows_ends_at_version_six
         assert _table_columns(upgraded._conn, "sources") == _table_columns(fresh._conn, "sources")
         kind_column = next(c for c in _table_columns(upgraded._conn, "sources") if c[1] == "kind")
         assert kind_column[3] == 1                  # NOT NULL
-        assert kind_column[4] == "'registrar'"      # the new default
+        assert kind_column[4] == "'registry'"      # the new default
 
         # The CHECK allows the new kinds and refuses the old one.
         upgraded._conn.execute(
-            "INSERT INTO sources (id, connector, kind) VALUES ('new-registrar', 'filesystem', 'registrar')"
+            "INSERT INTO sources (id, connector, kind) VALUES ('new-registry', 'filesystem', 'registry')"
         )
         with pytest.raises(sqlite3.IntegrityError):
             upgraded._conn.execute(
-                "INSERT INTO sources (id, connector, kind) VALUES ('old-registrar', 'filesystem', 'hub')"
+                "INSERT INTO sources (id, connector, kind) VALUES ('old-registry', 'filesystem', 'hub')"
             )
 
         # A row inserted without a kind takes the new default.
         upgraded._conn.execute("INSERT INTO sources (id, connector) VALUES ('defaulted', 'filesystem')")
         defaulted_kind = upgraded._conn.execute("SELECT kind FROM sources WHERE id = 'defaulted'").fetchone()[0]
-        assert defaulted_kind == "registrar"
+        assert defaulted_kind == "registry"
 
         # The unique NOCASE index on id is back, so 'mbp' cannot be added beside 'MBP'.
         index_names = {r[1] for r in upgraded._conn.execute("PRAGMA index_list(sources)").fetchall()}
@@ -199,7 +200,7 @@ def test_a_failure_part_way_through_the_rebuild_rolls_back(tmp_path, monkeypatch
         indexes = {r[1] for r in raw.execute("PRAGMA index_list(sources)").fetchall()}
         assert "idx_sources_id_nocase" in indexes
         # The old CHECK still applies: 'hub' is accepted, 'registrar' is not yet a valid kind.
-        raw.execute("INSERT INTO sources (id, connector, kind) VALUES ('still-registrar', 'filesystem', 'hub')")
+        raw.execute("INSERT INTO sources (id, connector, kind) VALUES ('still-registry', 'filesystem', 'hub')")
         with pytest.raises(sqlite3.IntegrityError):
             raw.execute("INSERT INTO sources (id, connector, kind) VALUES ('no-yet', 'filesystem', 'registrar')")
     finally:
@@ -207,7 +208,7 @@ def test_a_failure_part_way_through_the_rebuild_rolls_back(tmp_path, monkeypatch
 
 
 def test_a_rebuilt_store_reopens_without_changes(tmp_path, monkeypatch) -> None:
-    # Re-running the migration on a finished store is harmless: the version is 7, so nothing runs.
+    # Re-running the migration on a finished store is harmless: the version is 8, so nothing runs.
     path = str(tmp_path / "store.db")
     _open_at_version(path, 4, monkeypatch).close()
     StoreDB(path).close()
@@ -215,5 +216,5 @@ def test_a_rebuilt_store_reopens_without_changes(tmp_path, monkeypatch) -> None:
 
     StoreDB(path).close()
 
-    assert _user_version(path) == 7
+    assert _user_version(path) == 8
     assert _kind_of(path) == before

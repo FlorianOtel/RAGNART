@@ -2,7 +2,7 @@
 
 A template, not a runnable instance. A real instance's configuration and
 deployment files live in their own private repository, named
-`RAGNART-<role>-<name>` (role is one of `registrar`, `source`, `client`;
+`RAGNART-<role>-<name>` (role is one of `registry`, `source`, `client`;
 name identifies the particular instance). The design is in
 `docs/RAGNART-design.md` §2.4. The split between this public repository and the private instance
 repositories is decision D60 (`docs/RAGNART-design.md` §14).
@@ -21,7 +21,7 @@ Replace them with your own before use.
 | Dimension | Fill in for your instance |
 |---|---|
 | Service manager | systemd / launchd / ... |
-| Registrar the endpoint submits to | <URL> |
+| Registry the endpoint submits to | <URL> |
 | Network exposure | which ports, bound to which interface |
 | Secrets location | <path> |
 | Config path | wherever `--config` points |

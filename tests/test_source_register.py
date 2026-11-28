@@ -308,8 +308,8 @@ def test_rotate_writes_the_new_secret_with_mode_0600(tool, env):
     assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
 
 
-def test_rotate_keeps_the_kind_connector_and_owner_of_a_registrar_source(tool, env, capsys):
-    """Rotating works on a registrar source (here the seeded nas row) and changes nothing but its hash."""
+def test_rotate_keeps_the_kind_connector_and_owner_of_a_registry_source(tool, env, capsys):
+    """Rotating works on a registry source (here the seeded nas row) and changes nothing but its hash."""
     secret_file = env["tmp"] / "secrets" / "nas"
     store = _store(env)
     try:
@@ -327,7 +327,7 @@ def test_rotate_keeps_the_kind_connector_and_owner_of_a_registrar_source(tool, e
         store.close()
     assert (after["kind"], after["connector"], after["owner"]) == (before["kind"], before["connector"], before["owner"])
     assert after["secret_hash"] is not None
-    assert "rotated: id=nas kind=registrar connector=filesystem owner=None" in capsys.readouterr().out
+    assert "rotated: id=nas kind=registry connector=filesystem owner=None" in capsys.readouterr().out
 
 
 def test_rotate_matches_the_id_in_any_letter_case(tool, env):

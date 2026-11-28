@@ -46,7 +46,7 @@ from ragnart.collection import (  # noqa: E402
     get_client,
 )
 from ragnart.config import load_config, state_db_path  # noqa: E402
-from ragnart.identity import RegistrarIdentityError  # noqa: E402
+from ragnart.identity import RegistryIdentityError  # noqa: E402
 from ragnart.lock import (  # noqa: E402
     acquire_or_exit,
     lock_path_from_config,
@@ -96,7 +96,7 @@ def partial_reset(qdrant: QdrantClient, conn: sqlite3.Connection, owner: str, dr
     UPDATE. `conn` should be read-only in that case (see main()).
     """
     # Only query Qdrant if the collection exists. Otherwise there is nothing to count.
-    # The points are read and deleted through the registrar's alias.
+    # The points are read and deleted through the registry's alias.
     has_collection = collection_exists(qdrant, alias)
     points = 0
     if has_collection:
@@ -133,7 +133,7 @@ def full_reset(qdrant: QdrantClient, conn: sqlite3.Connection, dry_run: bool, ph
     no delete_collection call and no SQLite write happen.
     With dry_run=True this only counts. It issues no delete and no SQLite UPDATE.
 
-    The collection is NOT re-created here: only utils/rag_registrar_setup.py creates a collection and
+    The collection is NOT re-created here: only utils/rag_registry_setup.py creates a collection and
     its alias. The operator runs it after this reset, before any service starts.
     """
     _refuse_if_alias(qdrant, physical)
@@ -154,7 +154,7 @@ def full_reset(qdrant: QdrantClient, conn: sqlite3.Connection, dry_run: bool, ph
         qdrant.delete_collection(physical)
         print(f"Dropped Qdrant collection '{physical}'")
     print(
-        "Next: run utils/rag_registrar_setup.py to re-create the collection and its alias "
+        "Next: run utils/rag_registry_setup.py to re-create the collection and its alias "
         "before any service or writer starts."
     )
 
@@ -184,7 +184,7 @@ def main() -> None:
     db_path = state_db_path(config)
     qdrant = get_client(rag_cfg["qdrant_url"])
     # The alias the points are read and deleted through, and the physical collection a full reset drops.
-    alias = alias_name(config["registrar"]["name"])
+    alias = alias_name(config["registry"]["name"])
     physical = rag_cfg["qdrant_collection"]
 
     # Refuse a full reset on an alias before asking for confirmation, so the
@@ -240,10 +240,10 @@ def main() -> None:
         acquire_or_exit(nas_ingest_lock_path_from_config(config))
 
         state_db = StateDB(db_path)
-        # Refuse a queue database that belongs to another registrar, before anything is deleted or reset.
+        # Refuse a queue database that belongs to another registry, before anything is deleted or reset.
         try:
-            state_db.check_or_set_identity(config["registrar"]["name"])
-        except RegistrarIdentityError as exc:
+            state_db.check_or_set_identity(config["registry"]["name"])
+        except RegistryIdentityError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             sys.exit(1)
         conn = state_db._conn

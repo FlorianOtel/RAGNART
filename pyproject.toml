@@ -8,16 +8,16 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 # The base install is the endpoint side (the operator's Mac, or any host that submits items): only the
 # two packages the endpoint runner and its HTTP client import. On the Mac install the wheel with
-# pip install --no-deps <artifact>, so the registrar extra below is not pulled in; the dependency check is in B.8.
+# pip install --no-deps <artifact>, so the registry extra below is not pulled in; the dependency check is in B.8.
 dependencies = [
     "httpx==0.28.1",
     "pyyaml==6.0.3",
 ]
 
-# Optional extras. The registrar extra is the registrar side: the ingestion API, the intake worker, docling,
-# embeddings and Qdrant. It replaces the former [hub] extra. Install with: pip install -e ".[registrar]"
+# Optional extras. The registry extra is the registry side: the ingestion API, the intake worker, docling,
+# embeddings and Qdrant. It replaces the former [hub] extra. Install with: pip install -e ".[registry]"
 [project.optional-dependencies]
-registrar = [
+registry = [
     "docling==2.89.0",
     "fastapi==0.135.1",
     "fastembed==0.8.0",

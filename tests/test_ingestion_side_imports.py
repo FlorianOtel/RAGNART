@@ -1,7 +1,7 @@
 """
-Import contract for the ingestion side: no heavy registrar dependency may load on import.
+Import contract for the ingestion side: no heavy registry dependency may load on import.
 
-The ingestion side (the code an endpoint host runs, and the registrar's planning code) must import
+The ingestion side (the code an endpoint host runs, and the registry's planning code) must import
 without docling, qdrant_client or the embedder. Each module is checked in a fresh interpreter,
 so modules already loaded by the test session cannot hide a heavy import.
 
@@ -40,7 +40,7 @@ INGESTION_SIDE_MODULES = [
     "ragnart.endpoint_client",
     "ragnart.endpoint_state",
     "ragnart.endpoint",
-    # The NAS ingestion side (session B2): the submit and poll steps run on the registrar's host, but
+    # The NAS ingestion side (session B2): the submit and poll steps run on the registry's host, but
     # they never write Qdrant, so they stay on the ingestion-side contract.
     "ragnart.sync_submit",
     "ragnart.sync_poll",

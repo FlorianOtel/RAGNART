@@ -30,11 +30,11 @@ from ragnart.schema import SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 # Secrets used by the seeded sources. The store stores only their hashes.
 MBP_SECRET = "mbp-secret-for-tests"
 CLAUDE_SECRET = "claude-secret-for-tests"
-REGISTRAR_SECRET = "registrar-secret-for-tests"
+REGISTRY_SECRET = "registry-secret-for-tests"
 NAS_SECRET = "nas-secret-for-tests"
 OPENCODE_SECRET = "opencode-secret-for-tests"
-# A secret the registrar does not know. It must be refused with 401.
-WRONG = "not-a-secret-the-registrar-knows"
+# A secret the registry does not know. It must be refused with 401.
+WRONG = "not-a-secret-the-registry-knows"
 
 # The owners configured in the tmp ragnart.yaml: one per-user owner and the shared owner.
 CONFIGURED_OWNER = "florian"
@@ -84,16 +84,16 @@ def seeded(config):
     A store with the sources and the project the tests submit against.
 
     MBP is a filesystem source with a fixed owner, claude-MBP a claude_code source with a fixed owner.
-    'legacy-src' is a registrar-kind source that holds a secret hash: the kind no longer decides who may submit,
+    'legacy-src' is a registry-kind source that holds a secret hash: the kind no longer decides who may submit,
     so it authenticates like any other source that holds a secret.
-    nas (filesystem, no fixed owner) and opencode-k11 (opencode, no fixed owner) are the seeded registrar
+    nas (filesystem, no fixed owner) and opencode-k11 (opencode, no fixed owner) are the seeded registry
     sources, given a secret hash the way a rotation would give it one.
     proj-1 is a project in the store, so an upsert may attach to it.
     """
     store = StoreDB(store_db_path(config))
     store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
     store.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
-    store.register_source("legacy-src", "filesystem", "registrar", None, _sha256(REGISTRAR_SECRET))
+    store.register_source("legacy-src", "filesystem", "registry", None, _sha256(REGISTRY_SECRET))
     store.set_secret_hash(SOURCE_ID_NAS, _sha256(NAS_SECRET))
     store.set_secret_hash(SOURCE_ID_OPENCODE_K11, _sha256(OPENCODE_SECRET))
     store.upsert_project(PROJECT_ID, "/mnt/nfs/Florian/proj", "My Project", "florian", SOURCE_ID_NAS)
@@ -262,11 +262,11 @@ def test_401_names_the_bearer_scheme(api):
 
 
 def test_a_source_with_a_secret_authenticates_whatever_its_kind(api):
-    """A registrar-kind source that holds a secret hash authenticates: the kind no longer gates the auth gate."""
-    assert api.get("/v1/info", headers=_auth(REGISTRAR_SECRET)).status_code == 200
+    """A registry-kind source that holds a secret hash authenticates: the kind no longer gates the auth gate."""
+    assert api.get("/v1/info", headers=_auth(REGISTRY_SECRET)).status_code == 200
 
 
-def test_the_seeded_registrar_sources_authenticate_once_they_hold_a_secret(api):
+def test_the_seeded_registry_sources_authenticate_once_they_hold_a_secret(api):
     """nas and opencode-k11 were given a secret hash, so their secrets authenticate; the wrong one does not."""
     assert api.get("/v1/info", headers=_auth(NAS_SECRET)).status_code == 200
     assert api.get("/v1/info", headers=_auth(OPENCODE_SECRET)).status_code == 200
@@ -338,7 +338,7 @@ def test_file_type_is_canonicalised_and_stored(api, config, file_type, stored):
 
 @pytest.mark.parametrize("file_type", ["exe", "txt", "", "md/../../x", "."])
 def test_file_type_outside_include_extensions_is_422_and_not_spooled(api, config, file_type):
-    """F2: a type the registrar does not ingest is refused with 422 before anything is spooled."""
+    """F2: a type the registry does not ingest is refused with 422 before anything is spooled."""
     response = api.post(
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
@@ -486,7 +486,7 @@ def test_change_metadata_with_non_owner_field_is_422(api):
 
 
 def test_upsert_metadata_outside_chat_fields_is_422(api):
-    """Upsert metadata cannot set a field the registrar owns, such as source_id, because the worker spreads it into points."""
+    """Upsert metadata cannot set a field the registry owns, such as source_id, because the worker spreads it into points."""
     response = api.post(
         "/v1/upsert/text",
         headers=_auth(CLAUDE_SECRET),

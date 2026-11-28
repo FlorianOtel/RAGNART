@@ -27,7 +27,7 @@
 # Usage: bash scripts/sqlite-qdrant-snapshot.sh [--keep N]   (default: keep 7)
 # Required environment (set by the invoking unit; there are no defaults for deployment values):
 #   RAGNART_PYTHON  the venv's python. Used to run `python -m ragnart.config get` and the lock guard.
-#   RAGNART_CONFIG  the registrar's ragnart.yaml. The Qdrant URL, the collection name and the data root
+#   RAGNART_CONFIG  the registry's ragnart.yaml. The Qdrant URL, the collection name and the data root
 #                   (db_base_path) are read from it.
 set -euo pipefail
 
@@ -36,7 +36,7 @@ set -euo pipefail
 
 # --- Single-writer guard: this script must run under BOTH locks -----------------------
 # Why: the SQLite WAL checkpoints, the Qdrant snapshot and the copies of rag_state.db and store.db
-# are one logical point-in-time pair. The index writers (the intake worker and registrar maintenance) hold the
+# are one logical point-in-time pair. The index writers (the intake worker and registry maintenance) hold the
 # index lock (rag.ingest_lock in ragnart.yaml), and the NAS ingestion run holds the NAS lock
 # (rag.nas_ingest.lock). The whole body runs with both held, so neither writer can change the state between
 # these steps.

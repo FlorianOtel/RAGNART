@@ -508,8 +508,8 @@ def main(argv: list[str] | None = None) -> None:
     admission = admission_from_config(config)
     db_path = state_db_path(config)
     client = get_client(config["rag"]["qdrant_url"], timeout=120)
-    # The alias the points are counted and read through, from the configured registrar name.
-    alias = alias_name(config["registrar"]["name"])
+    # The alias the points are counted and read through, from the configured registry name.
+    alias = alias_name(config["registry"]["name"])
     # Read-only tool: a missing or wrong alias is refused, never created.
     check_alias(client, alias, config["rag"]["qdrant_collection"])
 

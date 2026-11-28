@@ -3,7 +3,7 @@ rag_smoke_test.py — end-to-end RAG smoke test.
 
 Phase 1 — Retrieval: GET /v1/search?q=...
 
-Optional --token-file PATH: the file holds the client secret of the registrar (one line, whitespace stripped), and
+Optional --token-file PATH: the file holds the client secret of the registry (one line, whitespace stripped), and
 every request then carries `Authorization: Bearer <secret>`. Without it, requests carry no Authorization header, as
 before. The secret is read from the file and never printed.
 

@@ -29,7 +29,7 @@
 
     <key>EnvironmentVariables</key>
     <dict>
-        <!-- The registrar's configuration file. The service reads it from here and from nowhere else. -->
+        <!-- The registry's configuration file. The service reads it from here and from nowhere else. -->
         <key>RAGNART_CONFIG</key>
         <string>/path/to/your/instance/ragnart.yaml</string>
         <!-- The python of the venv the code runs in. -->

@@ -1,12 +1,12 @@
 """
-RAGNART — search service (one registrar's search endpoint)
+RAGNART — search service (one registry's search endpoint)
 
 Stateless FastAPI service exposing RAG retrieval over Qdrant.
 Moved out of SoHoAI's main.py (`/v1/rag/search`) on 2026-11-13 — see
 docs/v0--Implementation-log.md, v0.1 -- Spin-off.
 
-Run (systemd: a registrar's units live in its own private instance repository, named RAGNART-<role>-<name>;
-see example/registrar/ for the unit template):
+Run (systemd: a registry's units live in its own private instance repository, named RAGNART-<role>-<name>;
+see example/registry/ for the unit template):
     uvicorn ragnart.service:app --host 0.0.0.0 --port 8100
 """
 
@@ -73,12 +73,12 @@ def _open_state_db() -> StateDB | None:
     service still starts (the same tolerance as Qdrant). The scope-dependent
     endpoints then answer 503 instead of guessing a scope.
 
-    A database that belongs to another registrar is NOT tolerated: open_queue_read_only runs the identity
-    check (ragnart/identity.py) and lets RegistrarIdentityError through, which is not caught here, so the
+    A database that belongs to another registry is NOT tolerated: open_queue_read_only runs the identity
+    check (ragnart/identity.py) and lets RegistryIdentityError through, which is not caught here, so the
     start is refused.
     """
     try:
-        state_db = open_queue_read_only(_config, _config["registrar"]["name"])
+        state_db = open_queue_read_only(_config, _config["registry"]["name"])
     except FatalError as exc:
         logger.warning("Queue database unavailable at startup — scope endpoints will answer 503: %s", exc)
         return None
@@ -102,7 +102,7 @@ def _open_store_db() -> StoreDB | None:
     mismatch is refused inside open_store_read_only, as for the queue database.
     """
     try:
-        store_db = open_store_read_only(_config, _config["registrar"]["name"])
+        store_db = open_store_read_only(_config, _config["registry"]["name"])
     except FatalError as exc:
         logger.warning("Store unavailable at startup — scope endpoints will answer 503: %s", exc)
         return None
@@ -124,7 +124,7 @@ async def lifespan(app: FastAPI):
 
     # Read the configuration here, at start, from RAGNART_CONFIG. A missing or invalid file refuses the start.
     _config = load_config()
-    registrar_name = _config["registrar"]["name"]
+    registry_name = _config["registry"]["name"]
 
     # The authenticator, from auth.mode (ragnart/auth.py). An unknown mode refuses the start, before any store is opened.
     app.state.authenticator = build_authenticator(_config)
@@ -136,14 +136,14 @@ async def lifespan(app: FastAPI):
     app.state.rag_cfg["opencode_api_url"] = _oc_cfg.get("api_url", "http://localhost:4096")
     app.state.rag_cfg["opencode_password_env_file"] = _oc_cfg.get("password_env_file")
 
-    # The registrar's alias: every search reads through it, so it is the only collection name used here.
-    app.state.collection_name = alias_name(registrar_name)
+    # The registry's alias: every search reads through it, so it is the only collection name used here.
+    app.state.collection_name = alias_name(registry_name)
 
     # Client construction does not contact Qdrant, so the client is always
     # created. Search and /health can then use it even if Qdrant is down now.
     app.state.qdrant_client = get_client(app.state.rag_cfg["qdrant_url"])
 
-    # Refuse a Qdrant that answers without this registrar's alias, or with the alias aimed at another
+    # Refuse a Qdrant that answers without this registry's alias, or with the alias aimed at another
     # collection (AliasError propagates, so the start is refused). An unreachable Qdrant is tolerated
     # inside check_alias: it logs a warning and the service starts, answering 503 until Qdrant is back.
     check_alias(app.state.qdrant_client, app.state.collection_name, app.state.rag_cfg["qdrant_collection"])
@@ -337,7 +337,7 @@ async def projects(caller: Caller = Depends(authenticated_caller), user: str | N
     List the RAGNART projects plus the reserved `global` row.
 
     Each entry has id, path, name, owner, source_id (the project's home source), tags
-    and item_count. The projects and tags come from the store. Both the registrar
+    and item_count. The projects and tags come from the store. Both the registry
     store and the queue database must be open, or the endpoint answers 503.
 
     item_count of `global` is the number of completed items in the queue database
@@ -389,14 +389,14 @@ async def projects(caller: Caller = Depends(authenticated_caller), user: str | N
 @app.get("/v1/info")
 async def info(caller: Caller = Depends(authenticated_caller)):
     """
-    Describe this registrar: its name, its pipeline and models, its retrieval version, its relevance threshold
+    Describe this registry: its name, its pipeline and models, its retrieval version, its relevance threshold
     and its source catalogue. `min_relevance` is null when rag.rerank.min_relevance is not configured (the
     search then counts no hit as good). `sources` lists each catalogue source with its connector and whether it
     can hold projects, which is what a client needs to build a valid `source:` or path scope.
     """
     rerank_cfg = app.state.rag_cfg.get("rerank", {})
     return {
-        "registrar": _config["registrar"]["name"],
+        "registry": _config["registry"]["name"],
         "pipeline_version": PIPELINE_VERSION_P1,
         "embedding_model": app.state.rag_cfg["embedding_model"],
         "reranker_model": rerank_cfg.get("model"),

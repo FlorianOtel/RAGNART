@@ -1,5 +1,5 @@
 """
-The launchd templates under example/registrar/ must parse and must hold placeholders only.
+The launchd templates under example/registry/ must parse and must hold placeholders only.
 
 ragnart-example.plist is the KeepAlive service shape and ragnart-example-timer.plist is the scheduled
 ingestion shape; both replace systemd units on macOS. They are loaded with plistlib (the same parser
@@ -12,10 +12,10 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE_REGISTRAR = REPO_ROOT / "example" / "registrar"
+EXAMPLE_REGISTRY = REPO_ROOT / "example" / "registry"
 PLISTS = [
-    EXAMPLE_REGISTRAR / "ragnart-example.plist",
-    EXAMPLE_REGISTRAR / "ragnart-example-timer.plist",
+    EXAMPLE_REGISTRY / "ragnart-example.plist",
+    EXAMPLE_REGISTRY / "ragnart-example-timer.plist",
 ]
 
 REQUIRED_KEYS = ("Label", "ProgramArguments", "EnvironmentVariables")
@@ -53,7 +53,7 @@ def test_each_template_parses_and_has_the_required_keys():
 
 
 def test_service_template_binds_loopback_and_is_kept_alive():
-    data = load(EXAMPLE_REGISTRAR / "ragnart-example.plist")
+    data = load(EXAMPLE_REGISTRY / "ragnart-example.plist")
     args = data["ProgramArguments"]
     assert "--host" in args
     assert args[args.index("--host") + 1] == "127.0.0.1"
@@ -61,7 +61,7 @@ def test_service_template_binds_loopback_and_is_kept_alive():
 
 
 def test_timer_template_has_a_schedule_and_no_keep_alive():
-    data = load(EXAMPLE_REGISTRAR / "ragnart-example-timer.plist")
+    data = load(EXAMPLE_REGISTRY / "ragnart-example-timer.plist")
     assert "StartCalendarInterval" in data or "StartInterval" in data
     assert "KeepAlive" not in data
 

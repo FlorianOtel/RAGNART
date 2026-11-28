@@ -552,8 +552,8 @@ def run_backfill(
     """
     claude_roots = [entry["path"] for entry in config.get("claude_chats", {}).get("roots", [])]
     oc_api_url = config.get("opencode", {}).get("api_url")
-    # The alias every re-key is written through, derived from the configured registrar name.
-    collection_name = alias_name(config["registrar"]["name"])
+    # The alias every re-key is written through, derived from the configured registry name.
+    collection_name = alias_name(config["registry"]["name"])
 
     classified =[(row, classify(row["file_path"], claude_roots)) for row in candidates(state_db, prefix)]
     if dry_run:
@@ -691,8 +691,8 @@ def main(argv: list[str] | None = None) -> int:
     checkpoint_file = args.checkpoint_file or f"{db_base}/sqlite/metadata_backfill.checkpoint"
 
     state_db = StateDB(db_path)
-    # Refuse a queue database that belongs to another registrar, before anything is re-keyed.
-    state_db.check_or_set_identity(config["registrar"]["name"])
+    # Refuse a queue database that belongs to another registry, before anything is re-keyed.
+    state_db.check_or_set_identity(config["registry"]["name"])
     qdrant_client = get_client(config["rag"]["qdrant_url"], timeout=120)
     try:
         summary = run_backfill(

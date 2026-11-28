@@ -32,7 +32,7 @@ def print_status(
     Args:
         state_db:        Queue database to count from. Only read.
         qdrant_url:      Qdrant server to count points on. Only read.
-        collection_name: The registrar's alias the points are counted through (from the configuration).
+        collection_name: The registry's alias the points are counted through (from the configuration).
         user:         If set, counts are filtered to this owner.
         show_ignored: If True, also list every ignored file with its retry count and reason.
 
@@ -74,7 +74,7 @@ def print_status(
     # --- Qdrant stats ---
     try:
         qdrant = get_client(qdrant_url)
-        # collection_exists() also accepts an alias, so this finds the registrar's alias name.
+        # collection_exists() also accepts an alias, so this finds the registry's alias name.
         if collection_exists(qdrant, collection_name):
             total_pts = qdrant.count(collection_name, exact=True).count
             if user:

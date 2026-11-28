@@ -5,8 +5,8 @@
 # placeholder with your own, and pass its path to `python -m ragnart.endpoint run --config PATH`.
 # A real instance's configuration lives in its own private repository, named RAGNART-<role>-<name>.
 
-# The registrar's ingestion API this endpoint submits to. Give the address your registrar listens on.
-registrar_url: "http://YOUR_HOST:8101"
+# The registry's ingestion API this endpoint submits to. Give the address your registry listens on.
+registry_url: "http://YOUR_HOST:8101"
 
 # The endpoint's own queue database. Keep it on a local disk of the endpoint host.
 state_db: "~/.ragnart/state/endpoint.db"

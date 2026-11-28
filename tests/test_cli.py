@@ -22,11 +22,11 @@ import yaml
 # tests/test_cli.py -> parent is tests/, parent.parent is the repo root.
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-from conftest import TEST_REGISTRAR_NAME, copy_test_catalogue, write_test_config
+from conftest import TEST_REGISTRY_NAME, copy_test_catalogue, write_test_config
 from ragnart import cli
 from ragnart import notebook as notebook_module
 from ragnart import status as status_module
-from ragnart.endpoint_client import RegistrarError
+from ragnart.endpoint_client import RegistryError
 from ragnart.notebook import NotebookError
 from ragnart.state import StateDB
 
@@ -66,10 +66,10 @@ def env(tmp_path, ragnart_config):
 
 
 def _seed_queue(db_path, rows: dict[str, str]) -> None:
-    """Create the queue database with one row per (file_path -> status) entry, stamped with the test registrar."""
+    """Create the queue database with one row per (file_path -> status) entry, stamped with the test registry."""
     db = StateDB(str(db_path))
-    # A writer stores the registrar identity on first use; the read-only commands refuse a queue database without it.
-    db.check_or_set_identity(TEST_REGISTRAR_NAME)
+    # A writer stores the registry identity on first use; the read-only commands refuse a queue database without it.
+    db.check_or_set_identity(TEST_REGISTRY_NAME)
     for file_path, status in rows.items():
         db.discover_or_update(file_path, "florian", 1.0)
         if status == "completed":
@@ -279,11 +279,11 @@ def test_ls_files_missing_database_is_fatal_and_is_not_created(env, capsys):
     assert not env.db_path.parent.exists()
 
 
-def test_ls_files_refuses_a_queue_database_of_another_registrar(env, capsys):
-    # A queue stamped with another registrar's name is refused: nothing is listed from it.
+def test_ls_files_refuses_a_queue_database_of_another_registry(env, capsys):
+    # A queue stamped with another registry's name is refused: nothing is listed from it.
     env.db_path.parent.mkdir(parents=True, exist_ok=True)
     other = StateDB(str(env.db_path))
-    other.check_or_set_identity("some-other-registrar")
+    other.check_or_set_identity("some-other-registry")
     other.discover_or_update(str(env.nas / "notes.txt"), "florian", 1.0)
     other.mark_completed(str(env.nas / "notes.txt"))
     other.close()
@@ -292,7 +292,7 @@ def test_ls_files_refuses_a_queue_database_of_another_registrar(env, capsys):
 
     assert rc == 128
     assert out == ""
-    assert "identity" in err and "some-other-registrar" in err
+    assert "identity" in err and "some-other-registry" in err
 
 
 def test_ls_files_modes_are_mutually_exclusive(env, capsys):
@@ -733,18 +733,18 @@ def test_status_missing_database_is_fatal(env, capsys, fake_qdrant):
     assert "cannot open queue database read-only" in err
 
 
-def test_status_refuses_a_queue_database_of_another_registrar(env, capsys, fake_qdrant):
-    # `ragnart status` must not print another registrar's queue counts: the queue database is refused, with nothing printed.
+def test_status_refuses_a_queue_database_of_another_registry(env, capsys, fake_qdrant):
+    # `ragnart status` must not print another registry's queue counts: the queue database is refused, with nothing printed.
     env.db_path.parent.mkdir(parents=True, exist_ok=True)
     other = StateDB(str(env.db_path))
-    other.check_or_set_identity("some-other-registrar")
+    other.check_or_set_identity("some-other-registry")
     other.close()
 
     rc, out, err = _run(capsys, "status")
 
     assert rc == 128
     assert "Ingestion queue" not in out
-    assert "identity" in err and "some-other-registrar" in err
+    assert "identity" in err and "some-other-registry" in err
 
 
 def test_status_refuses_a_queue_database_with_no_identity_yet(env, capsys, fake_qdrant):
@@ -756,7 +756,7 @@ def test_status_refuses_a_queue_database_with_no_identity_yet(env, capsys, fake_
 
     assert rc == 128
     assert "Ingestion queue" not in out
-    assert "no registrar identity yet" in err
+    assert "no registry identity yet" in err
 
 
 # ---------------------------------------------------------------------------
@@ -788,7 +788,7 @@ def test_python_dash_m_runs_the_cli_from_the_checkout():
 # Notebook commands (C.9): init, add, commit, where, and the project view of status and ls-files
 #
 # The notebook logic in ragnart/notebook.py is replaced by fakes here, except where a test reads a real notebook
-# folder. No registrar is contacted: build_registrar_client is replaced, and every registrar call happens inside a fake.
+# folder. No registry is contacted: build_registry_client is replaced, and every registry call happens inside a fake.
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
@@ -822,8 +822,8 @@ def outside_notebooks(tmp_path, monkeypatch):
     return plain
 
 
-class _NoRegistrar:
-    """Stands in for a RegistrarClient in tests where the notebook logic is faked and never calls the registrar."""
+class _NoRegistry:
+    """Stands in for a RegistryClient in tests where the notebook logic is faked and never calls the registry."""
 
 
 def _commit_result(files=(), deletion_skipped=None, delete_failed=()) -> dict:
@@ -940,28 +940,28 @@ def test_init_prints_the_notebook_logic_message(tmp_path, capsys, monkeypatch):
     calls = {}
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path))
     monkeypatch.setattr(cli, "load_config", lambda *args: {"config": True})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def fake_init(name, cwd, registrar, config):
+    def fake_init(name, cwd, registry, config):
         calls.update(name=name, cwd=cwd, config=config)
-        return {"message": "notebook ACME-Q2 created at somewhere and published to the registrar"}
+        return {"message": "notebook ACME-Q2 created at somewhere and published to the registry"}
 
     monkeypatch.setattr(notebook_module, "init", fake_init)
 
     rc, out, _ = _run(capsys, "init", "ACME-Q2")
 
     assert rc == 0
-    assert out == "notebook ACME-Q2 created at somewhere and published to the registrar\n"
+    assert out == "notebook ACME-Q2 created at somewhere and published to the registry\n"
     assert calls == {"name": "ACME-Q2", "cwd": tmp_path, "config": {"config": True}}
 
 
 def test_init_refused_by_the_notebook_logic_exits_one(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path))
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def refuse(name, cwd, registrar, config):
-        raise NotebookError("the registrar refused the notebook name 'ACME-Q2': taken")
+    def refuse(name, cwd, registry, config):
+        raise NotebookError("the registry refused the notebook name 'ACME-Q2': taken")
 
     monkeypatch.setattr(notebook_module, "init", refuse)
 
@@ -969,15 +969,15 @@ def test_init_refused_by_the_notebook_logic_exits_one(tmp_path, capsys, monkeypa
 
     assert rc == 1
     assert out == ""
-    assert "ragnart: refused: the registrar refused the notebook name 'ACME-Q2': taken" in err
+    assert "ragnart: refused: the registry refused the notebook name 'ACME-Q2': taken" in err
 
 
 def test_add_prints_each_copy_and_commit_row_and_exits_zero_when_indexed(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     commit_result = _commit_result(files=[_row("Resource-1", "indexed", "resources/notes.md")])
 
-    def fake_add(paths, root, registrar, config, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at):
         return {"copies": [_row("Resource-1", "pending", "resources/notes.md")], "commit": commit_result}
 
     monkeypatch.setattr(notebook_module, "add", fake_add)
@@ -992,10 +992,10 @@ def test_add_prints_each_copy_and_commit_row_and_exits_zero_when_indexed(noteboo
 
 def test_add_with_a_refused_copy_exits_one_even_without_a_commit(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: pytest.fail("no registrar client for --no-commit"))
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: pytest.fail("no registry client for --no-commit"))
 
-    def fake_add(paths, root, registrar, config, no_commit, page_url, fetched_at):
-        assert registrar is None and no_commit is True
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at):
+        assert registry is None and no_commit is True
         return {
             "copies": [_row("Resource-1", "refused", "resources/notes.md", "already holds different content")],
             "commit": None,
@@ -1011,10 +1011,10 @@ def test_add_with_a_refused_copy_exits_one_even_without_a_commit(notebook_here, 
 
 def test_add_passes_the_paths_relative_to_the_working_directory(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     seen = {}
 
-    def fake_add(paths, root, registrar, config, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at):
         seen["paths"] = paths
         seen["page"] = (page_url, fetched_at)
         return {"copies": [], "commit": _commit_result()}
@@ -1041,12 +1041,12 @@ def test_add_outside_a_notebook_exits_one(outside_notebooks, capsys, monkeypatch
 
 def test_commit_exits_one_when_a_file_was_refused_or_failed(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     result = _commit_result(files=[
         _row("Resource-1", "indexed", "resources/a.md"),
         _row("Resource-2", "refused", "resources/b.pdf", "file is too large"),
     ])
-    monkeypatch.setattr(notebook_module, "commit", lambda root, registrar, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config: result)
 
     rc, out, _ = _run(capsys, "commit")
 
@@ -1058,9 +1058,9 @@ def test_commit_exits_one_when_a_file_was_refused_or_failed(notebook_here, capsy
 
 def test_commit_exits_zero_when_every_file_is_indexed(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     result = _commit_result(files=[_row("Resource-1", "indexed", "resources/a.md")])
-    monkeypatch.setattr(notebook_module, "commit", lambda root, registrar, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config: result)
 
     rc, _out, _ = _run(capsys, "commit")
 
@@ -1069,9 +1069,9 @@ def test_commit_exits_zero_when_every_file_is_indexed(notebook_here, capsys, mon
 
 def test_commit_exits_one_when_the_deletion_phase_was_skipped(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     result = _commit_result(deletion_skipped="the marker now names id other")
-    monkeypatch.setattr(notebook_module, "commit", lambda root, registrar, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config: result)
 
     rc, out, _ = _run(capsys, "commit")
 
@@ -1082,9 +1082,9 @@ def test_commit_exits_one_when_the_deletion_phase_was_skipped(notebook_here, cap
 def test_commit_lock_held_exits_75_through_the_notebook_logic(notebook_here, capsys, monkeypatch):
     # acquire_or_exit raises SystemExit(75) inside notebook.commit; the CLI does not catch it, so it reaches the caller.
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def held(root, registrar, config):
+    def held(root, registry, config):
         raise SystemExit(75)
 
     monkeypatch.setattr(notebook_module, "commit", held)
@@ -1095,11 +1095,11 @@ def test_commit_lock_held_exits_75_through_the_notebook_logic(notebook_here, cap
     assert caught.value.code == 75
 
 
-def test_commit_with_the_registrar_unreachable_exits_one(notebook_here, capsys, monkeypatch):
+def test_commit_with_the_registry_unreachable_exits_one(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def unreachable(root, registrar, config):
+    def unreachable(root, registry, config):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr(notebook_module, "commit", unreachable)
@@ -1107,26 +1107,26 @@ def test_commit_with_the_registrar_unreachable_exits_one(notebook_here, capsys, 
     rc, _out, err = _run(capsys, "commit")
 
     assert rc == 1
-    assert "ragnart: refused: the registrar could not be reached" in err
+    assert "ragnart: refused: the registry could not be reached" in err
 
 
-def test_commit_answered_by_the_registrar_with_an_error_exits_one(notebook_here, capsys, monkeypatch):
+def test_commit_answered_by_the_registry_with_an_error_exits_one(notebook_here, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: _NoRegistrar())
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def rejected(root, registrar, config):
-        raise RegistrarError(422, "bad key")
+    def rejected(root, registry, config):
+        raise RegistryError(422, "bad key")
 
     monkeypatch.setattr(notebook_module, "commit", rejected)
 
     rc, _out, err = _run(capsys, "commit")
 
     assert rc == 1
-    assert "ragnart: refused: the registrar answered: registrar answered HTTP 422: bad key" in err
+    assert "ragnart: refused: the registry answered: registry answered HTTP 422: bad key" in err
 
 
-def test_commit_outside_a_notebook_exits_one_without_a_registrar(outside_notebooks, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "build_registrar_client", lambda config: pytest.fail("no registrar outside a notebook"))
+def test_commit_outside_a_notebook_exits_one_without_a_registry(outside_notebooks, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: pytest.fail("no registry outside a notebook"))
 
     rc, _out, err = _run(capsys, "commit")
 
@@ -1134,26 +1134,26 @@ def test_commit_outside_a_notebook_exits_one_without_a_registrar(outside_noteboo
     assert "not inside a ragnart project" in err
 
 
-def test_build_registrar_client_uses_the_nas_secret_and_the_registrar_url(tmp_path):
+def test_build_registry_client_uses_the_nas_secret_and_the_registry_url(tmp_path):
     secret = tmp_path / "nas.secret"
     secret.write_text("a-secret-value\n", encoding="utf-8")
     config = {
         "sources": copy_test_catalogue(),
-        "rag": {"nas_ingest": {"registrar_url": "http://registrar.example.test:8101", "secrets": {"nas": str(secret)}}},
+        "rag": {"nas_ingest": {"registry_url": "http://registry.example.test:8101", "secrets": {"nas": str(secret)}}},
     }
 
-    client = cli.build_registrar_client(config)
+    client = cli.build_registry_client(config)
 
-    # The repr names the registrar only; the secret never appears in it.
-    assert "registrar.example.test" in repr(client)
+    # The repr names the registry only; the secret never appears in it.
+    assert "registry.example.test" in repr(client)
     assert "a-secret-value" not in repr(client)
 
 
-def test_build_registrar_client_refuses_a_config_without_the_nas_settings():
+def test_build_registry_client_refuses_a_config_without_the_nas_settings():
     with pytest.raises(cli.FatalError, match="rag.nas_ingest"):
-        cli.build_registrar_client({})
+        cli.build_registry_client({})
     with pytest.raises(cli.FatalError, match="no path for source 'nas'"):
-        cli.build_registrar_client({
+        cli.build_registry_client({
             "sources": copy_test_catalogue(),
-            "rag": {"nas_ingest": {"registrar_url": "http://registrar.example.test:8101", "secrets": {}}},
+            "rag": {"nas_ingest": {"registry_url": "http://registry.example.test:8101", "secrets": {}}},
         })

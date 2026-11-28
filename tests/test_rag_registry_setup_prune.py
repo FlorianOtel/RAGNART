@@ -1,12 +1,12 @@
 """
-Tests for the registration and prune steps of utils/rag_registrar_setup.py (v0.4b S2, step A3).
+Tests for the registration and prune steps of utils/rag_registry_setup.py (v0.4b S2, step A3).
 
-The setup tool registers each catalogue source the store lacks, as a kind='registrar' row, and prunes
-a registrar seed row only when nothing refers to it: not in the catalogue, no secret, no intake rows, no
+The setup tool registers each catalogue source the store lacks, as a kind='registry' row, and prunes
+a registry seed row only when nothing refers to it: not in the catalogue, no secret, no intake rows, no
 project homed in it, and no ingestion_queue row. These tests check each refusal, the registration, the
 idempotent re-run, and the home-shaped catalogue, which must change nothing.
 
-The tool is loaded by file path, as tests/test_registrar_setup.py does. Every test runs on a store and
+The tool is loaded by file path, as tests/test_registry_setup.py does. Every test runs on a store and
 a queue database in tmp_path, with placeholder source ids. No Qdrant server is contacted.
 """
 
@@ -24,12 +24,12 @@ from ragnart.state import StateDB
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# The catalogue of a fresh registrar: none of the three home seed ids is named.
+# The catalogue of a fresh registry: none of the three home seed ids is named.
 EXAMPLE_CATALOGUE = {
     "example-a": {"connector": "filesystem", "projects": False, "owner_binding": "example crawl roots"},
 }
 
-# The home registrar's catalogue: exactly the three seed ids, as the home ragnart.yaml names them.
+# The home registry's catalogue: exactly the three seed ids, as the home ragnart.yaml names them.
 HOME_CATALOGUE = {
     SOURCE_ID_NAS: {"connector": "filesystem", "projects": True, "owner_binding": "crawl roots mapping"},
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS: {"connector": "claude_code", "projects": False, "owner_binding": "claude roots"},
@@ -40,7 +40,7 @@ HOME_CATALOGUE = {
 @pytest.fixture
 def setup_tool():
     spec = importlib.util.spec_from_file_location(
-        "rag_registrar_setup", REPO_ROOT / "utils" / "rag_registrar_setup.py"
+        "rag_registry_setup", REPO_ROOT / "utils" / "rag_registry_setup.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -51,7 +51,7 @@ def setup_tool():
 def config(tmp_path) -> dict:
     """A configuration whose databases live under tmp_path. Only the fields the prune step reads are set."""
     (tmp_path / "sqlite").mkdir()
-    return {"registrar": {"name": "example"}, "db_base_path": str(tmp_path), "sources": EXAMPLE_CATALOGUE}
+    return {"registry": {"name": "example"}, "db_base_path": str(tmp_path), "sources": EXAMPLE_CATALOGUE}
 
 
 @pytest.fixture
@@ -84,10 +84,10 @@ def test_unused_seed_row_is_pruned_and_the_catalogue_source_registered(setup_too
     assert set(pruned) == {SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11}
     assert _ids(store) == {"example-a"}
     row = store.source_by_id("example-a")
-    assert row["kind"] == "registrar"
+    assert row["kind"] == "registry"
     assert row["secret_hash"] is None
     out = capsys.readouterr().out.splitlines()
-    assert "registered catalogue source example-a as kind=registrar" in out
+    assert "registered catalogue source example-a as kind=registry" in out
     assert f"pruned unused seed source {SOURCE_ID_NAS}" in out
 
 
@@ -129,9 +129,9 @@ def test_seed_row_with_a_queue_row_is_kept(setup_tool, databases, config):
     assert SOURCE_ID_NAS in _ids(store)
 
 
-def test_registrar_row_holding_a_secret_hash_is_never_pruned(setup_tool, databases, config):
+def test_registry_row_holding_a_secret_hash_is_never_pruned(setup_tool, databases, config):
     store, state = databases
-    store.register_source("example-hashed", "filesystem", "registrar", None, "h" * 64)
+    store.register_source("example-hashed", "filesystem", "registry", None, "h" * 64)
 
     setup_tool.prune_unused_seed_sources(store, state, config["sources"])
 
