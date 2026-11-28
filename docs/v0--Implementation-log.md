@@ -171,7 +171,7 @@ root. Units and the instance configuration live in the private instance reposito
   `home`, and changed no source rows.
 - Units installed from the private instance repository. The ingest API and intake started.
 - Bench after: 14/14 PASS, tie-aware (`hard_check`), scores identical to the bench before.
-- Refusal checks on scratch copies of both stores: a wrong `registry.name` was refused on both; a wrong or
+- Refusal checks on scratch copies of the queue database and the store: a wrong `registry.name` was refused on both; a wrong or
   missing alias was refused.
 - First ingestion run on the S1 code succeeded: 13 submitted, 6 newly missing. These are files the switch
   removed from the live checkout (the old root `ragnart.yaml` and the unit files).
