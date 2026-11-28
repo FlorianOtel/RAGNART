@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry)
-updated_at: 2026-11-28--22-15
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8)
+updated_at: 2026-11-28--23-34
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -11,7 +11,9 @@ context: >
   `ragnart` commands. It describes what is built (v0.4a, commits 7520fee and fd224c9) and marks
   each designed but unbuilt part "Not built (v0.4c)", with a pointer to
   `docs/RAGNART-design.md`. The design is the authority for intent; this document is the
-  operator's guide to what works today.
+  operator's guide to what works today. It now also covers v0.4b S3 search: searching the
+  registries named with `@` (`ragnart search`, `ragnart registries`, `/ragnart search`), the client
+  card, and the registry-side client registration.
 ---
 
 # RAGNART — notebook workflow
@@ -21,7 +23,8 @@ in its `resources/` and `collateral/` folders. A question asked of a notebook is
 from that material, with citations, or ends in "no good hits" (`docs/RAGNART-design.md` §4.5,
 §8.1).
 
-**Status.** v0.4a is built: create, add, commit, ask, status. Parts of the design that are not
+**Status.** v0.4a is built: create, add, commit, ask, status. v0.4b S3 is built: search of the
+registries named with `@` (§6), with the client card (§6.1). Parts of the design that are not
 built yet are marked **Not built (v0.4c)**. v0.4c starts after v0.4a has been used for real work,
 and its kickoff confirms, changes or drops each of those parts (`docs/Implementation-plan.md`
 §6 v0.4). Where this document and the design differ, the design states the intent and this
@@ -60,12 +63,13 @@ Where things live:
 
 ## 2. Creating a notebook
 
-Every `ragnart` command except `ragnart where` needs the instance's configuration: set `RAGNART_CONFIG`
-to the path of its `ragnart.yaml`, or pass `--config <path>`. There is no default path. The examples below
-assume that one of them is set.
+Every `ragnart` command except `ragnart where`, `ragnart search` and `ragnart registries` needs the
+instance's configuration: set `RAGNART_CONFIG` to the path of its `ragnart.yaml`, or pass
+`--config <path>`. There is no default path. The examples below assume that one of them is set.
+`where`, `search` and `registries` need no `ragnart.yaml`; the last two read only the client card (§6.1).
 
 ```bash
-cd /mnt/nfs/Florian/Notebooks          # any folder under a nas crawl root of ragnart.yaml
+cd ~/Notebooks                         # any folder under a nas crawl root of ragnart.yaml
 ragnart init ACME-Q2
 ```
 
@@ -105,7 +109,7 @@ moved into the new folder; `ragnart init --from`. (`docs/RAGNART-design.md` §7.
 Start Claude Code with its working directory inside the notebook folder:
 
 ```bash
-cd /mnt/nfs/Florian/Notebooks/ACME-Q2 && claude
+cd ~/Notebooks/ACME-Q2 && claude
 ```
 
 The `/ragnart` skill finds the notebook from the working directory each time it runs
@@ -122,31 +126,36 @@ notebook folder with its context restored. (`docs/RAGNART-design.md` §4.5, §7.
 /ragnart ask What does the Zorblax tidal calendar list?
 ```
 
-The skill sends one search request at the notebook's scope (`name:ACME-Q2`), then:
+The skill first finds the notebook's registry, then makes one search request at the notebook's
+scope (`name:ACME-Q2`), through `ragnart search`:
 
-- starts the answer with the **status line** copied from the response:
-  `[ragnart · scope project ACME-Q2 · grounding strict]`
-- answers only from the passages the API counts as good hits, citing each statement as `[id]`
-  with the file's label (`[1] Resource-2`), and ends with the list of sources;
-- when the API reports no good hit, answers only:
+- **Finding the registry** (a stopgap until v0.4b S4 records it in `.ragnart/index.json`): the skill
+  runs `ragnart registries --names`. If the client card names exactly one registry, that registry is
+  used. If it names several, the skill asks which one, and does not choose.
+- starts the answer with the **status line** built from that registry's reply, for example
+  `[ragnart · aws · scope name:ACME-Q2 · good_hits 2 · reranked yes]`;
+- answers only from the hits the registry marks as evidence (the first `good_hits`), citing each
+  statement as `[<registry>/<label>]`, for example `[aws/Resource-2]`, and ends with the list of
+  sources;
+- when `good_hits` is 0, or the reranker did not run, answers with the status line and only:
 
   ```
-  [ragnart · scope project ACME-Q2 · grounding strict]
-  No good hits in this scope. You may widen it (/ragnart scope …, including web) or open the
-  grounding (/ragnart grounding open).
+  No good hits in this scope. You may widen it: /ragnart ask <question> --scope <term>, or /ragnart search @<registry> <question> --scope <term>.
   ```
 
-The verdict comes from the API, not from the model: a hit is good when its rerank score is at or
-above `min_relevance` (1.0 today, `docs/RAGNART-design.md` §9.4). A question whose answer is in the
-notebook may still end in "no good hits" if it is phrased far from the text; rephrase it, or
-widen the scope.
+`/ragnart ask` searches only the notebook's registry. To search other registries, use
+`/ragnart search` (§6.4).
+
+The verdict comes from the registry, not from the model: a hit is good when its rerank score is at or
+above `min_relevance` (`docs/RAGNART-design.md` §9.4). A question whose answer is in the notebook may
+still end in "no good hits" if it is phrased far from the text; rephrase it, or widen the scope.
 
 ### 3.3 Indicators
 
 | Indicator | Where | Built |
 |---|---|---|
 | Status line at the head of every `/ragnart ask` answer | The answer | Yes |
-| `id` and label on every citation | The answer | Yes |
+| `registry/label` on every citation | The answer | Yes |
 | `ragnart status` listing: label, outcome, path, reason | The shell | Yes |
 | Status line in the Claude Code interface: notebook, scope, grounding, uncommitted changes | The harness | **Not built (v0.4c)** (`docs/RAGNART-design.md` §7.4) |
 | Uncommitted changes counted at session start | The hook | **Not built (v0.4c)** |
@@ -156,11 +165,13 @@ widen the scope.
 **Scope** is what is searched. **Grounding** is whether the answer may go beyond the evidence
 (`docs/RAGNART-design.md` §8.1).
 
-Scope terms the search API accepts today; repeated terms are unioned:
+Scope terms the search API accepts today; repeated terms are unioned. The full grammar, with
+`source:<id>` and how terms combine, is in §6.3.
 
 | Term | Selects |
 |---|---|
 | `name:<name>` | One notebook, by name, without regard to case |
+| `source:<id>` | Every item of that source, with no project restriction |
 | `nas:<path>` | The ragnart project at exactly that path |
 | `nas:<path>/` | Every ragnart project at or below that path |
 | `tag:<key>=<value>` | Every ragnart project carrying that tag |
@@ -187,9 +198,10 @@ The agent never widens or narrows the scope, or opens the grounding, on its own 
 
 | Mode | Searches | Answers |
 |---|---|---|
-| `/ragnart ask <question>` | The notebook (`name:<notebook>`), or `--scope <term>` | Strict, cited, or "no good hits" |
-| `/rag search <query>` | `scope=all` | A ranked list of hits, no verdict. Unchanged by v0.4a; it becomes an alias of `/ragnart` in v0.4c |
-| `GET http://192.168.1.95:8100/v1/search?q=…&scope=…&user=florian` | Any scope above | JSON: `results` (each with `id`, `label`, `rerank_score`, `source_path`, passage), `reranked`, `good_hits`, the echoed `scope` |
+| `/ragnart ask <question>` | The notebook (`name:<notebook>`), at its registry, or `--scope <term>` | Strict, cited, or "no good hits" |
+| `/ragnart search @<registry> … <question>` | The registries named with `@`, at `all` unless `--scope` is given | One block per registry, each with its own verdict (§6) |
+| `ragnart search --json`, or `GET /v1/search` on a registry (port 8100, Bearer secret) | Any scope above | JSON: per registry, `status`, `echo` (the scope applied), `good_hits`, `reranked`, and `results`, each hit with `id`, `label`, `rerank_score` (when reranked), `source_path`, `content` and `evidence` |
+| `/rag search <query>` | — | **Retired** (v0.4b S3). `/ragnart search` replaces it (§6) |
 
 ## 4. Doing research
 
@@ -308,11 +320,167 @@ lane for interactive submissions; uncommitted changes shown by the status line.
 | Copy a notebook folder | The copy is refused with an ERROR in the NAS run log and is not indexed; the original keeps its id |
 | `ragnart mv`, `ragnart repair` | **Not built (v0.4c)** |
 
-## 6. Command reference
+## 6. Searching registries
 
-### 6.1 `ragnart` (the CLI, on Server 2)
+A **registry** is one RAGNART deployment (for example `home` or `aws`): one index (Qdrant), its
+search API and its store (the SQLite database), on the host it runs on. A search asks one or more
+registries and shows each one's answer on its own; nothing is merged across registries
+(`docs/RAGNART-design.md` §2.4.3, §8.8, D55, D56).
 
-Run with the RAGNART virtual environment (`~/Gin-AI/.Gin-AI-python-3.12/bin/ragnart`).
+### 6.1 The client card
+
+A host that searches registries keeps a **client card**, `~/.ragnart/client.yaml`:
+
+```yaml
+registries:
+  home:
+    url: http://registry.example.invalid:8100
+    secret_file: ~/.ragnart/secrets/home
+  aws:
+    url: http://127.0.0.1:8100
+    secret_file: ~/.ragnart/secrets/aws
+```
+
+- **Format.** One top-level key, `registries`. Each registry name maps to exactly two keys: `url`
+  (an http or https URL with a host: the registry's search API, port 8100) and `secret_file`. Any
+  other key is refused, so a typo is reported.
+- **Permissions.** The card holds no secret. Keep it, and every secret file, owner-only: a card or
+  secret file readable by its group or by others is refused. Each secret file holds one line, the
+  shared secret for that registry, and sits under `~/.ragnart/secrets/` (directories `0700`, files
+  `0600`).
+- **Consent.** A registry that is not on the card is never queried, not even by `@all`. Listing a
+  registry is the consent to query it (D55).
+- **Order.** The card's order is the order of `ragnart registries` and of `@all`.
+- **Names.** A registry name is lowercase letters, digits and hyphens, starting with a letter or
+  digit. The names `all`, `any`, `none`, `default` and `local` are reserved and refused on the card
+  and in a registry's configuration.
+- **Who reads it.** Only the `ragnart` CLI reads the card and the secret files. The `/ragnart` skill
+  never does, and no secret goes on a command line or into a transcript.
+- **Path.** `RAGNART_CLIENT_CARD` names another card path; it exists for tests only. Without it, the
+  card is `~/.ragnart/client.yaml`.
+
+### 6.2 Choosing registries
+
+- **`@name` is required.** Each registry searched is named by an `@` word, as typed: `@aws`. The
+  name must be on the card.
+- **Several are allowed:** `@aws @home`. They are answered in the order named, each once.
+- **`@all` is explicit.** It means every registry on the card, in card order. It is never implied.
+- **No default.** A search with no `@` word is refused (exit 1), and the refusal lists the card's
+  registries. An `@name` that is not on the card is refused the same way.
+- **One failing registry does not stop the others.** An unreachable registry, a refused secret or
+  an error gets its own block, and the other registries still answer (exit 3).
+
+### 6.3 Scope terms
+
+`--scope TERM` is repeatable. Its default is `all` when no `--scope` is given. The terms:
+
+| Term | Selects |
+|---|---|
+| `all` | Every notebook and every `global` item (the default) |
+| `name:<name>` | The notebook with that name, without regard to case |
+| `source:<id>` | Every item of that source, with no project restriction; the id is case-insensitive. The ids are listed by `ragnart registries` |
+| `tag:<key>=<value>` | Every notebook carrying that tag |
+| `<source>:<path>` | The notebook at exactly that path, in that source. Only a source with project support takes a path term (`nas`, today) |
+| `<source>:<path>/` | Every notebook at that path or below it, in that source |
+
+Repeated terms are unioned. `source:` terms are ORed with each other and ANDed with the project
+terms, so `source:claude-aws-mba name:CCC` is the items of project CCC that come from that source.
+`all` with `source:` terms means every item of those sources. A term that selects nothing is refused
+by the registry (HTTP 422), which shows as an `error` block, so a typo does not look like an empty
+search.
+
+Examples:
+
+```bash
+ragnart search @aws backups                                   # all (the default), one registry
+ragnart search @home @aws --scope name:ACME-Q2 "snapshot retention"
+ragnart search @aws --scope source:claude-aws-mba CCC backups
+```
+
+### 6.4 Free text in Claude Code: `/ragnart search`
+
+Write the registries as `@` tokens and the question in plain words:
+
+```
+/ragnart search @aws in my Claude sessions, what did we decide about CCC backups
+```
+
+- The `@` tokens are the registries, exactly as typed. The skill never adds a registry.
+- The rest of the sentence is mapped to `ragnart search` flags and scope terms: `--scope`,
+  `--top-k`, `--file-types`, `--rerank` or `--no-rerank`, `--max-hits-per-source`. "In my Claude
+  sessions" becomes `--scope source:<id>`, where `<id>` is the source of that registry's
+  `claude_code` connector, read from `ragnart registries --json`. That lookup is live, because
+  `--names` gives no sources.
+- The skill shows the exact command before it runs it, for example
+  `ragnart search @aws --scope source:<id> "what did we decide about CCC backups"`, and runs it in
+  text form.
+- When a phrase maps to no scope term, or to more than one source, the skill asks. It never invents
+  a scope term or a source id.
+- The blocks are shown as the CLI printed them, in order, and are not merged.
+
+### 6.5 Reading the answer
+
+`ragnart search` prints one block per registry, in the order named. Each block starts with a status
+line, `[ragnart · <registry> · scope <scope> · good_hits <n> · reranked yes|no]`. The scope is the
+one the registry applied, from its echo; `good_hits` is the number of hits the registry counts as
+good.
+
+```
+(format example, not a real answer)
+[ragnart · aws · scope project ACME-Q2 · good_hits 1 · reranked yes]
+  aws/Resource-2  rerank 1.42  evidence
+      <source path of the hit>
+      <first 160 characters of the passage>
+```
+
+- **Evidence.** The first `good_hits` hits are marked `evidence`; the rest are marked
+  `not evidence`. Cite evidence as `[<registry>/<label>]`, or `[<registry>/<id>]` when a hit has no
+  label. Each block's citations are that registry's own.
+- **Rerank score.** The text shows `rerank <score>` when the reranker ran.
+- **No good hits.** When `good_hits` is 0, or the reranker did not run, the block is its status
+  line and `no good hits`, with no hits listed. `--json` still shows the hits.
+- **Blocks that answered nothing.** `[ragnart · <registry> · unreachable (…)]`,
+  `[ragnart · <registry> · 401 (secret refused)]` and `[ragnart · <registry> · error (…)]` contribute
+  no evidence.
+- **Exit codes.** `0`: every named registry answered (a "no good hits" block counts as answered).
+  `3`: at least one did not answer (unreachable, secret refused, or an error). `1`: a refusal (no
+  `@` word, an unknown registry, an empty query). `2`: a command-line usage error. `128`: the card is
+  missing, unreadable, not private, or malformed; the message names the fix. A missing or unreadable
+  secret file is not `128`: that registry shows an `error` block, and the exit is `3`.
+- **`--json`.** Prints one object, `{"registries": [...]}`, with one entry per named registry, in
+  order: `name`, `url`, `status` (`ok`, `unreachable`, `unauthorized` or `error`), `reason`, `echo`,
+  `good_hits`, `reranked` and `results`, each hit with its fields and `evidence`. The skill uses this
+  form for `/ragnart ask`.
+
+### 6.6 Checking what you can reach
+
+- `ragnart registries`: a live check of each registry on the card. It calls the registry's info and
+  projects endpoints and shows whether the registry is reachable, whether the secret is accepted
+  (or refused with 401), the name the registry reports (a warning when it differs from the card's
+  name), its pipeline and models, its sources (id, connector, whether it holds projects) and its
+  notebooks. It is read-only, and its exit codes are those of `ragnart search`.
+- `ragnart registries --names`: offline. It reads only the card, makes no request and reads no
+  secret. It prints the card's names, one per line, in card order.
+- `/ragnart registry list`: runs `ragnart registries` and shows its output as it is.
+
+### 6.7 Inside a notebook
+
+`/ragnart ask` answers from the notebook's own registry, as §3.2 describes. Until v0.4b S4 records
+each notebook's registry, the skill uses the card's only registry, and asks when the card names more
+than one. `/ragnart ask` never searches another registry.
+
+**Retired and absent.** `/rag` is retired (v0.4b S3); `/ragnart search` replaces `/rag search`. OpenCode
+has no RAG command for now.
+
+## 7. Command reference
+
+### 7.1 Notebooks
+
+The commands that create, read and index a notebook. They need the instance's configuration
+(`RAGNART_CONFIG` or `--config`), except `ragnart where`. They run on the notebook's ingestion host
+(Server 2).
+
+`ragnart` (the CLI):
 
 | Command | Does | Writes |
 |---|---|---|
@@ -333,7 +501,7 @@ that cannot be opened.
 
 ```
 $ ragnart init ACME-Q2
-notebook ACME-Q2 created at /mnt/nfs/Florian/Notebooks/ACME-Q2 and published to the registry
+notebook ACME-Q2 created at <nas crawl root>/ACME-Q2 and published to the registry
 ```
 
 Refused: a name with `/` or `:`; an existing folder; a place outside the `nas` crawl roots; a
@@ -376,7 +544,7 @@ folder's `project.toml` no longer carries this notebook's id or a managed folder
 
 ```
 $ ragnart where
-ACME-Q2	/mnt/nfs/Florian/Notebooks/ACME-Q2
+ACME-Q2	<nas crawl root>/ACME-Q2
 ```
 
 Exit 1 outside a notebook.
@@ -387,7 +555,7 @@ Inside a notebook, with no option:
 
 ```
 $ ragnart status
-ragnart project ACME-Q2 at /mnt/nfs/Florian/Notebooks/ACME-Q2
+ragnart project ACME-Q2 at <nas crawl root>/ACME-Q2
 Resource-1  indexed  resources/RAG-troubleshoot.md
 Resource-2  indexed  resources/zorblax.md
 Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
@@ -402,23 +570,17 @@ corpus views, as outside a notebook.
 
 Without `-v`, prints each excluded path. With `-v`, prints `<rule file>:<line>:<pattern>`, a tab
 and the path, for each path a rule matches; with `-v -n`, also `::`, a tab and the path for each
-path no rule matches. Explains the NAS crawl's exclusions. It does not apply inside a notebook, where exclusion rules
-are not used.
+path no rule matches. Explains the NAS crawl's exclusions. It does not apply inside a notebook, where
+exclusion rules are not used.
 
-#### Not built (v0.4c)
-
-`init --from`, `rm`, `mv`, `repair`, `diff`, `fsck`, `gc`, `capture`, `drop`, `note`, `expect`,
-`calibrate`, `grant`, `revoke`, `transfer`, and `ls` with type and time filters
-(`docs/RAGNART-design.md` §1.2, §7.3).
-
-### 6.2 `/ragnart` (the Claude Code skill)
+#### `/ragnart` in a notebook (the Claude Code skill)
 
 Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 `~/.claude/skills/ragnart`.
 
 | Command | Does | Built |
 |---|---|---|
-| `/ragnart ask <question>` | Strict, cited answer from the notebook, or "no good hits" | Yes |
+| `/ragnart ask <question>` | Strict, cited answer from the notebook's registry, or "no good hits" (§3.2) | Yes |
 | `/ragnart ask --scope <term> <question>` | The same, at another scope, for one question | Yes |
 | `/ragnart status` | Runs `ragnart status` | Yes |
 | Adding a page on request | WebFetch, save, `ragnart add --page-url` | Yes |
@@ -427,16 +589,98 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | Keep, drop, note, expect, the collateral action | The action vocabulary | **Not built (v0.4c)** |
 | OpenCode | The same skill in OpenCode | **Not built (v0.4c)** |
 
-### 6.3 `/rag` (the global search command)
+#### Not built (v0.4c)
 
-| Command | Does |
+`init --from`, `rm`, `mv`, `repair`, `diff`, `fsck`, `gc`, `capture`, `drop`, `note`, `expect`,
+`calibrate`, `grant`, `revoke`, `transfer`, and `ls` with type and time filters
+(`docs/RAGNART-design.md` §1.2, §7.3).
+
+### 7.2 Working with registries
+
+These commands read the client card (§6.1) and call registries. They need no `ragnart.yaml`.
+
+#### `ragnart search [options] [@registry|word …]`
+
+The `@` words name the registries, and the other words are the query. Options may come before,
+between or after the words.
+
+| Option | Effect |
 |---|---|
-| `/rag search <query>` | One search at `scope=all`; shows ranked hits |
-| `/rag on`, `/rag off`, `/rag only` | Turn automatic retrieval for the conversation on, off, or retrieval-only |
+| `@<name>` | One registry on the card. Required; several are allowed. `@all` names every registry on the card |
+| `--scope TERM` | A scope term (§6.3), repeatable. Default `all` |
+| `--top-k N` | Hits per registry (default 5) |
+| `--file-types TYPE` | Restrict to a file type; repeatable |
+| `--rerank` | Ask for cross-encoder reranking; needed for `good_hits` |
+| `--no-rerank` | Ask for no reranking; `good_hits` is then 0 |
+| `--max-hits-per-source N` | Cap the hits from any one source (default: the registry's configured cap) |
+| `--json` | Print one JSON object instead of the blocks (§6.5) |
+| `--timeout-connect SECONDS` | Connect timeout per registry (default 3) |
+| `--timeout SECONDS` | Read timeout per registry (default 30) |
 
-`/rag` is independent of notebooks and unchanged by v0.4a.
+Neither `--rerank` nor `--no-rerank` given leaves the choice to the registry's configured default.
+Exit codes and the block format: §6.5.
 
-## 7. Not built yet, in one place
+```bash
+ragnart search @aws --top-k 3 "snapshot retention"
+```
+
+#### `ragnart registries [--names | --json]`
+
+| Option | Effect |
+|---|---|
+| (none) | The live check of each registry on the card (§6.6). Exit 0 when every registry answered, 3 when one did not |
+| `--names` | Offline: the card's names, one per line, in card order. No request, no secret read |
+| `--json` | One JSON object instead of the blocks. With `--names`, each name with its `url` |
+
+#### The client card
+
+The format, the permissions and the consent rule are in §6.1. A client host needs only the card and
+its secret files; it needs no `ragnart.yaml` for `search` or `registries`.
+
+#### `utils/rag_client_register.py` (on the registry's host)
+
+Run on the registry's host, from the project root, with that registry's configuration (`--config`,
+default `$RAGNART_CONFIG`). It registers a client and writes the client's shared secret, once, to a
+file. The operator copies that file to the client host as the secret file the card names (for
+example `~/.ragnart/secrets/aws`, mode `0600`). The registry keeps only the SHA-256 digest of the
+secret. The secret is never printed or logged.
+
+| Option | Effect |
+|---|---|
+| `--id ID` | The client's id, for example `aws-mba`. Case is kept, and comparisons ignore case. Required unless `--list` |
+| `--dry-run` | The default. Checks the id and reports whether it is already registered. Writes nothing |
+| `--apply` | Registers the client and writes the secret. Requires `--secret-out`. Takes the ingestion lock. Refuses an id already registered, and an existing secret file |
+| `--secret-out PATH` | Where the plaintext secret is written: created with mode `0600`, never overwritten. Required with `--apply` |
+| `--rotate-secret` | Replaces the secret of an existing client instead of registering one. The old secret stops working as soon as the new hash is stored, so copy the new file to the client host in the same operation |
+| `--principal NAME` | Informational under shared-secret mode; stored as given. Registration only |
+| `--list` | Read-only: each registered client's id and creation time |
+| `--config PATH` | The registry's configuration. Default: `$RAGNART_CONFIG` |
+
+```
+python utils/rag_client_register.py --id aws-mba                          # dry run
+python utils/rag_client_register.py --id aws-mba --apply --secret-out /path/to/secret-file
+python utils/rag_client_register.py --rotate-secret --id aws-mba --apply --secret-out /path/to/new-secret-file
+python utils/rag_client_register.py --list
+```
+
+#### `/ragnart search` and `/ragnart registry list` (the Claude Code skill)
+
+| Command | Does | Built |
+|---|---|---|
+| `/ragnart search @<registry> … <question>` | Maps the free text to `ragnart search` and shows its blocks (§6.4) | Yes |
+| `/ragnart registry list` | Runs `ragnart registries` and shows its output | Yes |
+
+#### Who runs where
+
+- **A client host** needs only `~/.ragnart/client.yaml` and its secret files. There `ragnart search`,
+  `ragnart registries` and `/ragnart search` run, with no `ragnart.yaml`.
+- **A notebook's host** (Server 2) runs `ragnart init`, `add` and `commit`, and needs the instance's
+  `ragnart.yaml`.
+- **A registry's host** holds that registry's configuration (`ragnart.yaml`), its store and its
+  queue database, and runs `utils/rag_client_register.py`. The registry's configuration lives only
+  there.
+
+## 8. Not built yet, in one place
 
 | Part | Design |
 |---|---|
@@ -450,3 +694,4 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | Coalescing commits; a priority lane for interactive submissions | `docs/RAGNART-design.md` §7.3, §10.6 |
 | OpenCode support | `docs/Implementation-plan.md` §6 v0.4c |
 | Calibration of `min_relevance` with a labelled set | `docs/RAGNART-design.md` §9.3, §9.4 |
+| The notebook's registry recorded in `.ragnart/index.json` (v0.4b S4) | `docs/RAGNART-design.md` §2.4.4 |
