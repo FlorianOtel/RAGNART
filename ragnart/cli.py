@@ -7,9 +7,10 @@ package is installed, `ragnart <command>` runs the same code (pyproject.toml
 
 There are two kinds of command, and they must not be confused.
 
-- Read-only commands: check-ignore, where, and ls-files and status when they are run outside a notebook. None of
-  them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro` URI
-  (StateDB(read_only=True)), and the NAS is only listed and read for its metadata.
+- Read-only commands: check-ignore, where, search, registrars, and ls-files and status when they are run outside a
+  notebook. None of them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro`
+  URI (StateDB(read_only=True)), and the NAS is only listed and read for its metadata. search and registrars call a
+  registrar's search API with GET requests only; they read the client card (ragnart/client_card.py), never ragnart.yaml.
 - Notebook commands: init, add and commit. They write. init creates a notebook folder and publishes its record to
   the registrar. add copies files into a notebook's resources/ folder and records their labels and provenance. commit
   submits the notebook's managed files to the registrar and records each outcome in the notebook's index. Their folder
@@ -27,19 +28,26 @@ Commands, each named after the git command it mirrors:
   add <path>    copy files or folders into the notebook            (git add)            writes
   commit        submit the notebook's files to the registrar       (git commit)         writes
   where         name the notebook the working directory is in      (no git analogue)    read-only
+  search        ask the registrars named with @ (client card)      (no git analogue)    read-only
+  registrars    check each registrar on the client card, live      (no git analogue)    read-only
 
 Exit codes follow git's conventions:
-  0    success. For check-ignore: at least one path matched a rule.
+  0    success. For check-ignore: at least one path matched a rule. For search and registrars: every named registrar
+       answered (for search, a registrar with no good hits still answered).
   1    check-ignore only: no path matched a rule. For the notebook commands: a refusal, a file refused or failed by
-       the registrar, or a notebook command that could not run (for example, not inside a notebook).
+       the registrar, or a notebook command that could not run (for example, not inside a notebook). For search: a
+       refusal (no @ word, an unknown registrar, an empty query).
+  3    search and registrars only: some named registrar did not answer (unreachable, secret refused, or an error,
+       including a response missing a field the client needs). The other registrars' blocks are still printed.
   75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py).
-  128  fatal error: unreadable config, path outside every root, unopenable database.
+  128  fatal error: unreadable config, path outside every root, unopenable database, or an unusable client card.
   2    usage error, reported by argparse. Git uses 129 here; this CLI does not.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sqlite3
 import sys
@@ -48,8 +56,9 @@ from pathlib import Path
 
 import httpx
 
-from . import notebook
+from . import notebook, search_client
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
+from .client_card import load_client_card
 from .collection import alias_name
 from .config import ConfigError, load_config, registry_db_path, state_db_path
 from .endpoint_client import RegistrarClient, RegistrarError
@@ -67,6 +76,9 @@ EXIT_FATAL = 128
 # The exit code of a notebook command that was refused, or whose files were refused or failed by the registrar. check-ignore
 # also uses 1, for "no path matched", which has a different meaning there.
 EXIT_NOTEBOOK_REFUSED = 1
+
+# The exit code of search and registrars when some named registrar did not answer (unreachable, refused, or an error).
+EXIT_SOME_UNANSWERED = 3
 
 
 class FatalError(Exception):
@@ -669,6 +681,165 @@ def cmd_where(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Client commands: search and registrars (v0.4b S3). Card only, no ragnart.yaml.
+# ---------------------------------------------------------------------------
+
+# Preview length of a hit's content in the text output. The full content is in --json.
+PREVIEW_CHARS = 160
+
+
+def _scope_text(echo: object) -> str:
+    """The scope the registrar applied, as the status line shows it, built from its echo."""
+    if not isinstance(echo, dict):
+        return "?"
+    parts: list[str] = []
+    if echo.get("all"):
+        parts.append("all")
+    if echo.get("global"):
+        parts.append("global")
+    parts.extend(f"project {project.get('name')}" for project in echo.get("projects") or [])
+    if echo.get("sources"):
+        parts.append("source " + ", ".join(str(source) for source in echo["sources"]))
+    return ", ".join(parts) or "none"
+
+
+def _preview(content: object) -> str:
+    """The first PREVIEW_CHARS characters of a hit's content, on one line."""
+    text = " ".join(str(content).split())
+    return text if len(text) <= PREVIEW_CHARS else text[:PREVIEW_CHARS] + "…"
+
+
+def _search_block(answer: dict) -> list[str]:
+    """The lines of one registrar's block in `ragnart search`: a status line, then its hits or its refusal."""
+    name = answer["name"]
+    status = answer["status"]
+    if status == search_client.STATUS_UNAUTHORIZED:
+        return [f"[ragnart · {name} · 401 (secret refused)]"]
+    if status == search_client.STATUS_UNREACHABLE:
+        return [f"[ragnart · {name} · unreachable ({answer['reason']})]"]
+    if status == search_client.STATUS_ERROR:
+        return [f"[ragnart · {name} · error ({answer['reason']})]"]
+    good = answer["good_hits"]
+    reranked = answer["reranked"]
+    head = (f"[ragnart · {name} · scope {_scope_text(answer['echo'])} · good_hits {good} · "
+            f"reranked {'yes' if reranked else 'no'}]")
+    if not good or not reranked:
+        return [head, "no good hits"]
+    lines = [head]
+    for hit in answer["results"]:
+        mark = "evidence" if hit["evidence"] else "not evidence"
+        citation = f"{name}/{hit['label'] or hit['id']}"
+        lines.append(f"  {citation}  score {hit['score']}  {mark}")
+        lines.append(f"      {hit['source_path']}")
+        lines.append(f"      {_preview(hit['content'])}")
+    return lines
+
+
+def _registrar_block(answer: dict) -> list[str]:
+    """The lines of one registrar's block in `ragnart registrars`."""
+    name, url = answer["name"], answer["url"]
+    status = answer["status"]
+    if status == search_client.STATUS_UNREACHABLE:
+        return [f"[ragnart · {name} · {url} · unreachable ({answer['reason']})]"]
+    if status == search_client.STATUS_UNAUTHORIZED:
+        return [f"[ragnart · {name} · {url} · reachable, secret refused (401)]"]
+    if status == search_client.STATUS_ERROR:
+        return [f"[ragnart · {name} · {url} · error ({answer['reason']})]"]
+    lines = [f"[ragnart · {name} · {url} · reachable, secret accepted]"]
+    if answer["name_matches"]:
+        lines.append(f"  registrar name: {answer['registrar_reported']} (matches the card)")
+    else:
+        lines.append(f"  WARNING: the registrar calls itself {answer['registrar_reported']!r}, "
+                     f"but the card names it {name!r}")
+    lines.append(f"  pipeline {answer['pipeline_version']} · embedding {answer['embedding_model']} · "
+                 f"reranker {answer['reranker_model'] or 'none'}")
+    lines.append("  sources:")
+    for source in answer["sources"]:
+        holds = "holds projects" if source["projects"] else "no projects"
+        lines.append(f"    {source['id']} ({source['connector']}, {holds})")
+    lines.append("  notebooks: " + (", ".join(answer["notebooks"]) or "none"))
+    return lines
+
+
+def _exit_for_answers(answers: list[dict]) -> int:
+    """EXIT_OK when every named registrar answered; EXIT_SOME_UNANSWERED when one did not."""
+    if all(answer["status"] == search_client.STATUS_OK for answer in answers):
+        return EXIT_OK
+    return EXIT_SOME_UNANSWERED
+
+
+def _print_blocks(blocks: list[list[str]]) -> None:
+    """Print the blocks in order, one blank line between them."""
+    for index, block in enumerate(blocks):
+        if index:
+            print()
+        for line in block:
+            print(line)
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    """
+    Ask the registrars named with @ words, in parallel, and print one block per registrar.
+
+    The card is the only configuration this reads. Refused (exit 1) with no @ word, an unknown or empty registrar,
+    or an empty query. The scope defaults to `all`, applied when no --scope is given.
+    """
+    card = load_client_card()
+    try:
+        selection = search_client.select_for_search(args.words, card)
+    except search_client.SelectionError as exc:
+        print(f"ragnart: refused: {exc}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    scope = args.scope or ["all"]
+    params = search_client.search_params(
+        selection.query, scope, args.top_k, args.file_types, args.rerank, args.max_hits_per_source,
+    )
+    answers = search_client.run_search(
+        selection.names, card, params, connect_timeout=args.timeout_connect, read_timeout=args.timeout,
+    )
+    if args.json:
+        print(json.dumps({"registrars": answers}, ensure_ascii=False, indent=2))
+    else:
+        _print_blocks([_search_block(answer) for answer in answers])
+    return _exit_for_answers(answers)
+
+
+def cmd_registrars(args: argparse.Namespace) -> int:
+    """
+    For each registrar on the card, check it live (/v1/info and /v1/projects) and print one block per registrar.
+
+    With --names, only the card is read: no request is made and no secret is read. The names come one per line, in
+    card order (with --json, each name with its url).
+    """
+    card = load_client_card()
+    if args.names:
+        if args.json:
+            listing = [{"name": name, "url": entry["url"]} for name, entry in card.items()]
+            print(json.dumps({"registrars": listing}, ensure_ascii=False, indent=2))
+        else:
+            for name in card:
+                print(name)
+        return EXIT_OK
+    answers = search_client.run_registrars(list(card), card)
+    if args.json:
+        print(json.dumps({"registrars": answers}, ensure_ascii=False, indent=2))
+    else:
+        _print_blocks([_registrar_block(answer) for answer in answers])
+    return _exit_for_answers(answers)
+
+
+def _positive_seconds(text: str) -> float:
+    """argparse type for a timeout: a number of seconds above zero."""
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a number of seconds: {text!r}") from exc
+    if not value > 0:
+        raise argparse.ArgumentTypeError(f"must be above zero: {text!r}")
+    return value
+
+
+# ---------------------------------------------------------------------------
 # Argument parsing and entry point
 # ---------------------------------------------------------------------------
 
@@ -789,10 +960,78 @@ def build_parser() -> argparse.ArgumentParser:
     )
     where_cmd.set_defaults(handler=cmd_where)
 
-    # Every command except `where` reads the configuration, so each of them takes --config. `where` stays
-    # config-free: it works with neither --config nor RAGNART_CONFIG set.
+    search_cmd = sub.add_parser(
+        "search",
+        help="ask the registrars named with @ (from the client card), one block per registrar",
+        description=(
+            "Search the registrars named with @ words: @<name> for one registrar on the client card, @all for every "
+            "registrar on it. Each @ word is read literally; several are allowed. A search with no @ word is refused, "
+            "and the refusal lists the card's registrars: there is no default registrar. The other words, joined, are "
+            "the query. The scope defaults to `all` when no --scope is given. Each registrar is asked in parallel: "
+            "one block per registrar, in the order named (@all in card order), with a status line that shows the "
+            "scope the registrar applied and its good_hits count. Only the first good_hits hits are evidence; the "
+            "rest are marked. Exit 0 when every named registrar answered, 3 when one did not. Reads only the client "
+            "card (RAGNART_CLIENT_CARD, or ~/.ragnart/client.yaml); needs no ragnart.yaml."
+        ),
+    )
+    search_cmd.add_argument(
+        "words", nargs="*", metavar="@registrar|word",
+        help="@<name> or @all names the registrars; the other words are the query",
+    )
+    search_cmd.add_argument(
+        "--scope", action="append", metavar="TERM",
+        help="a scope term: all, name:<notebook>, source:<id>, tag:<key>=<value>, or <source>:<path>; repeatable. "
+             "Default: all, when no --scope is given",
+    )
+    search_cmd.add_argument("--top-k", type=int, default=5, metavar="N", help="hits per registrar (default 5)")
+    search_cmd.add_argument(
+        "--file-types", action="append", metavar="TYPE", help="restrict to a file type; repeatable",
+    )
+    rerank_group = search_cmd.add_mutually_exclusive_group()
+    rerank_group.add_argument(
+        "--rerank", dest="rerank", action="store_true", default=None,
+        help="ask for cross-encoder reranking (needed for good_hits)",
+    )
+    rerank_group.add_argument(
+        "--no-rerank", dest="rerank", action="store_false", help="ask for no reranking (good_hits is then 0)",
+    )
+    search_cmd.add_argument(
+        "--max-hits-per-source", type=int, default=None, metavar="N",
+        help="cap the hits from any one source (default: the registrar's configured cap)",
+    )
+    search_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the blocks")
+    search_cmd.add_argument(
+        "--timeout-connect", type=_positive_seconds, default=search_client.CONNECT_TIMEOUT_S, metavar="SECONDS",
+        help="connect timeout per registrar (default 3)",
+    )
+    search_cmd.add_argument(
+        "--timeout", type=_positive_seconds, default=search_client.READ_TIMEOUT_S, metavar="SECONDS",
+        help="read timeout per registrar (default 30)",
+    )
+    search_cmd.set_defaults(handler=cmd_search)
+
+    registrars_cmd = sub.add_parser(
+        "registrars",
+        help="check each registrar on the client card: reachable, secret accepted, name, models, sources, notebooks",
+        description=(
+            "For each registrar on the client card, GET /v1/info and /v1/projects live: reachable or not, whether its "
+            "secret is accepted (401 otherwise), whether the name it reports matches the card's key (a mismatch is a "
+            "warning), its pipeline and models, its sources and its notebooks. Exit 0 when every registrar answered, "
+            "3 when one did not. Reads only the client card."
+        ),
+    )
+    registrars_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the blocks")
+    registrars_cmd.add_argument(
+        "--names", action="store_true",
+        help="print only the card's registrar names, one per line, with no request made (offline; --json adds urls)",
+    )
+    registrars_cmd.set_defaults(handler=cmd_registrars)
+
+    # Every command except `where`, `search` and `registrars` reads the configuration, so each of them takes --config.
+    # `where` stays config-free: it works with neither --config nor RAGNART_CONFIG set. `search` and `registrars`
+    # read only the client card, so they take no --config either.
     for name, subparser in sub.choices.items():
-        if name == "where":
+        if name in ("where", "search", "registrars"):
             continue
         subparser.add_argument(
             "--config",

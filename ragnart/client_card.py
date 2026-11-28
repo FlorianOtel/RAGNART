@@ -7,7 +7,7 @@ that holds the shared secret for that registrar. The card itself holds no secret
 
     registrars:
       home:
-        url: http://192.168.1.95:8100
+        url: http://registrar.example.invalid:8100
         secret_file: ~/.ragnart/secrets/home
       aws:
         url: http://127.0.0.1:8100

@@ -101,10 +101,31 @@ def write_secret_file(path: str, secret: str) -> None:
 
     O_EXCL makes the call fail if the file already exists, so an existing secret is never overwritten.
     The mode is set at creation, so the secret is never readable by others.
+
+    If the write fails after the file was created, the partial file is removed and the error is raised again:
+    a half-written secret must not be left behind, and a retry must find no file at the path.
     """
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(secret)
+    try:
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        _remove_partial(path)
+        raise
+    try:
+        with handle:
+            handle.write(secret)
+    except BaseException:
+        _remove_partial(path)
+        raise
+
+
+def _remove_partial(path: str) -> None:
+    """Remove a file that write_secret_file created but could not finish writing. A missing file is not an error."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
 
 
 def existing_client(registry_path: str, client_id: str) -> dict | None:

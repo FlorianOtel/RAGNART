@@ -107,7 +107,23 @@ def parse_queries(path: Path) -> list[str]:
     return queries
 
 
-def fetch_results(base_url: str, query: str, user: str, top_k: int, rerank: bool) -> list[dict]:
+def read_token(path: str | None) -> str | None:
+    """
+    Return the client secret in the file at `path`, stripped, or None when no path is given.
+
+    Raises OSError when the file cannot be read, and ValueError when it is empty. The content is never part of a message.
+    """
+    if not path:
+        return None
+    with open(path, encoding="utf-8") as handle:
+        token = handle.read().strip()
+    if not token:
+        raise ValueError(f"the token file {path} is empty")
+    return token
+
+
+def fetch_results(base_url: str, query: str, user: str, top_k: int, rerank: bool,
+                  token: str | None = None) -> list[dict]:
     """GET base_url?q=...&user=...&top_k=...&rerank=... and return the `results` list.
 
     Both endpoints accept the `rerank` boolean query parameter; it is always sent
@@ -118,6 +134,9 @@ def fetch_results(base_url: str, query: str, user: str, top_k: int, rerank: bool
     legacy SoHoAI `/v1/rag/search` takes no scope and its request is left unchanged.
     The rule follows the URL path, not the role (old or new), so the tool also
     works when both URLs point at RAGNART.
+
+    With a token, the Bearer header is sent to every RAGNART /v1/search URL, by the same path rule. It is not sent
+    to the legacy endpoint: the RAGNART secret must not reach another service.
     """
     query_params = {
         "q": query,
@@ -129,7 +148,10 @@ def fetch_results(base_url: str, query: str, user: str, top_k: int, rerank: bool
         query_params["scope"] = SEARCH_SCOPE
     params = urllib.parse.urlencode(query_params)
     url = f"{base_url}?{params}"
-    with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as resp:
+    is_ragnart = urllib.parse.urlsplit(base_url).path.endswith("/v1/search")
+    request = (urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+               if token and is_ragnart else url)
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as resp:
         body = json.loads(resp.read())
     return body.get("results", [])
 
@@ -239,7 +261,8 @@ class QueryRow:
     ctl_overlap: float = 0.0
 
 
-def run_query(index: int, query: str, old_url: str, new_url: str, user: str, top_k: int) -> QueryRow:
+def run_query(index: int, query: str, old_url: str, new_url: str, user: str, top_k: int,
+              token: str | None = None) -> QueryRow:
     """Fetch every result list for one query and evaluate all checks.
 
     Any request error marks every check for this query as failed, so a network
@@ -248,13 +271,13 @@ def run_query(index: int, query: str, old_url: str, new_url: str, user: str, top
     row = QueryRow(index=index, query=query)
     try:
         # rerank=false: inputs to the HARD gate and its control.
-        old_plain = fetch_results(old_url, query, user, top_k, rerank=False)
-        new_plain = fetch_results(new_url, query, user, top_k, rerank=False)
-        ctl_plain = fetch_results(old_url, query, user, top_k, rerank=False)
+        old_plain = fetch_results(old_url, query, user, top_k, rerank=False, token=token)
+        new_plain = fetch_results(new_url, query, user, top_k, rerank=False, token=token)
+        ctl_plain = fetch_results(old_url, query, user, top_k, rerank=False, token=token)
         # rerank=true: inputs to the INFO check and its control.
-        old_rerank = fetch_results(old_url, query, user, top_k, rerank=True)
-        new_rerank = fetch_results(new_url, query, user, top_k, rerank=True)
-        ctl_rerank = fetch_results(old_url, query, user, top_k, rerank=True)
+        old_rerank = fetch_results(old_url, query, user, top_k, rerank=True, token=token)
+        new_rerank = fetch_results(new_url, query, user, top_k, rerank=True, token=token)
+        ctl_rerank = fetch_results(old_url, query, user, top_k, rerank=True, token=token)
     except Exception as exc:  # network / HTTP / JSON errors count as FAIL
         error = f"request error: {exc}"
         row.hard_detail = error
@@ -325,7 +348,15 @@ def main() -> int:
     parser.add_argument("--user", default=DEFAULT_USER, help="user filter sent to both endpoints")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K,
                         help="top_k sent to both endpoints")
+    parser.add_argument("--token-file", default=None, metavar="PATH",
+                        help="file holding the client secret; sent as Authorization: Bearer to RAGNART's "
+                             "/v1/search URLs (default: no Authorization header)")
     args = parser.parse_args()
+    try:
+        token = read_token(args.token_file)
+    except (OSError, ValueError) as exc:
+        print(f"ragnart: cannot use the token file: {exc}", file=sys.stderr)
+        return 1
 
     queries = parse_queries(QUERY_FILE)
     print(f"Queries parsed: {len(queries)} (from {QUERY_FILE.name})")
@@ -337,7 +368,7 @@ def main() -> int:
     for idx, query in enumerate(queries, 1):
         # Progress goes to stderr so the table on stdout stays clean.
         print(f"running query {idx}/{len(queries)}...", file=sys.stderr, flush=True)
-        rows.append(run_query(idx, query, args.old_url, args.new_url, args.user, args.top_k))
+        rows.append(run_query(idx, query, args.old_url, args.new_url, args.user, args.top_k, token=token))
 
     print_table(rows)
     print_summary(rows, args.top_k)

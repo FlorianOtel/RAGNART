@@ -474,3 +474,24 @@ def test_rotate_stdout_and_stderr_never_contain_the_secret(tool, env, capsys):
     assert secret not in captured.out
     assert secret not in captured.err
     assert f"secret written to {secret_file}" in captured.out
+
+
+def test_write_secret_file_removes_the_partial_file_when_the_write_fails(tool, tmp_path):
+    """A write that fails after O_EXCL created the file leaves no partial secret behind, and the error is raised."""
+    secret_file = tmp_path / "aws-mba"
+    # A lone surrogate cannot be encoded as UTF-8, so the write fails after the file exists.
+    with pytest.raises(UnicodeEncodeError):
+        tool.write_secret_file(str(secret_file), "abc\ud800")
+
+    assert not secret_file.exists()
+
+
+def test_write_secret_file_leaves_no_file_so_a_retry_can_create_it(tool, tmp_path):
+    secret_file = tmp_path / "aws-mba"
+    with pytest.raises(UnicodeEncodeError):
+        tool.write_secret_file(str(secret_file), "abc\ud800")
+
+    tool.write_secret_file(str(secret_file), "placeholder-secret")
+
+    assert secret_file.read_text(encoding="utf-8") == "placeholder-secret"
+    assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600

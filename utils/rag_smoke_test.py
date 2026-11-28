@@ -3,6 +3,10 @@ rag_smoke_test.py — end-to-end RAG smoke test.
 
 Phase 1 — Retrieval: GET /v1/search?q=...
 
+Optional --token-file PATH: the file holds the client secret of the registrar (one line, whitespace stripped), and
+every request then carries `Authorization: Bearer <secret>`. Without it, requests carry no Authorization header, as
+before. The secret is read from the file and never printed.
+
 Exit 0 on pass, non-zero on failure.
 """
 
@@ -17,8 +21,25 @@ DEFAULT_TOP_K = 5
 DEFAULT_TIMEOUT = 30
 
 
-def _get(url: str, timeout: int) -> dict:
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+def read_token(path: str | None) -> str | None:
+    """
+    Return the client secret in the file at `path`, stripped, or None when no path is given.
+
+    Raises OSError when the file cannot be read, and ValueError when it is empty. The content is never part of a message.
+    """
+    if not path:
+        return None
+    with open(path, encoding="utf-8") as handle:
+        token = handle.read().strip()
+    if not token:
+        raise ValueError(f"the token file {path} is empty")
+    return token
+
+
+def _get(url: str, timeout: int, token: str | None = None) -> dict:
+    # Without a token the URL is passed as it always was; with one, the request carries the Bearer header.
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}) if token else url
+    with urllib.request.urlopen(request, timeout=timeout) as r:
         return json.loads(r.read())
 
 
@@ -40,7 +61,12 @@ def phase1_retrieval(args) -> bool:
 
     print(f"\n[Phase 1] GET {url}")
     try:
-        resp = _get(url, args.timeout)
+        token = read_token(getattr(args, "token_file", None))
+    except (OSError, ValueError) as e:
+        print(f"  FAIL: cannot use the token file: {e}")
+        return False
+    try:
+        resp = _get(url, args.timeout, token)
     except Exception as e:
         print(f"  FAIL: HTTP error: {e}")
         return False
@@ -73,6 +99,9 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="HTTP timeout seconds")
     parser.add_argument("--expect", default=None, help="Assert this substring appears in the retrieval results")
     parser.add_argument("--skip-retrieval", action="store_true", help="Skip Phase 1 (retrieval)")
+    parser.add_argument("--token-file", default=None, metavar="PATH",
+                        help="file holding the client secret; sent as Authorization: Bearer on every request "
+                             "(default: no Authorization header)")
     args = parser.parse_args()
 
     passed = True
