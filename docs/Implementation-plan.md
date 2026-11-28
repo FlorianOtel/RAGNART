@@ -2,8 +2,8 @@
 title: "RAGNART — Implementation plan"
 created_at: 2026-11-13--08-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: §3 intake cadence; §6 v0.4a items 2, 3, 4 and 12 as built; the "Reduced in v0.4a" rows for commit locking and the marker removal; the risks and the definition-of-done wording a live result contradicted; §9 row done, 2 of 2); Claude Code (Claude Opus 5.5, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant: §3 baseline); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: v0.4 in three parts; new §6 v0.4b Hubs, sessions S1 to S6; v0.4b renamed v0.4c; §1, §2, §8, §9 updated); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: work items, migrations and rollback as built, the definition of done and risks, identifiers and files renamed, status row; alias points at documents_new, DoD alias bullet); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S2: source aws with roots ~/_AWS and ~/AWS-MBA in S2 item 3 and the symlink checks); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S5: image description added as a must-have work item, DoD bullet and kickoff decision); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S3: topics that need clarification at kickoff — registrar selection, scope incl. a source term, presentation; for /ragnart and /rag)
-updated_at: 2026-11-27--23-24
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: §3 intake cadence; §6 v0.4a items 2, 3, 4 and 12 as built; the "Reduced in v0.4a" rows for commit locking and the marker removal; the risks and the definition-of-done wording a live result contradicted; §9 row done, 2 of 2); Claude Code (Claude Opus 5.5, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant: §3 baseline); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: v0.4 in three parts; new §6 v0.4b Hubs, sessions S1 to S6; v0.4b renamed v0.4c; §1, §2, §8, §9 updated); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: work items, migrations and rollback as built, the definition of done and risks, identifiers and files renamed, status row; alias points at documents_new, DoD alias bullet); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S2: source aws with roots ~/_AWS and ~/AWS-MBA in S2 item 3 and the symlink checks); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S5: image description added as a must-have work item, DoD bullet and kickoff decision); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S3: topics that need clarification at kickoff — registrar selection, scope incl. a source term, presentation; for /ragnart and /rag); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 as built (code) and rollout status; kickoff topics answered; S3 decided; accepted risk recorded; S3b addendum (doc-only); estimated sessions 7)
+updated_at: 2026-11-28--18-41
 context: >
   Versioned, staged implementation plan for RAGNART, a self-hosted RAG
   retrieval service, built out into a nested, three-tier (Archive / Runtime /
@@ -1189,16 +1189,19 @@ AWS-MBA, with the admission policy in shared code (§2.4.1, §2.4.2, §2.4.5).
 **Work items, session S3: clients and authentication.** One step change on both
 registrars, with every client switched in it and no period that accepts an
 unauthenticated call (D58, §2.4.5).
+
+**Status (v0.4b S3, batches 1 to 3, built in the code: commits efadc2f, 0596dd9, cf27aad).** Items 1 to 6 are built in the code and tested offline. Item 7 is the rollout (the S3 home window and the aws switch), not yet run: until it runs, the live registrars still answer without a secret, and the S3 DoD is not met.
+
 1. An `Authenticator` with two modes behind it: `shared-secret`, built now, and
    `oidc` with group claims, which comes when a second principal exists (§6.5).
    An unknown mode in the configuration refuses start (D54, §2.4.3).
 2. A Bearer secret is required on `/v1/search`, `/v1/projects` and `/v1/info`.
-   `/v1/info` exists today only on the ingest API (`ingest_api.py:762-776`); it
+   `/v1/info` exists today only on the ingest API (`ingest_api.py:785`); it
    gains on the search side the informational fields of §2.4.3: the registrar, the
    pipeline version, the models, the retrieval `r1` and `min_relevance`. The
    checks follow the ingest API's own per-source Bearer with `hmac.compare_digest`
-   (`ingest_api.py:186-226`). The routes are `service.py:276-325` (projects)
-   and `service.py:230-238` (search).
+   (`ingest_api.py:200-237`). The routes are `service.py:216` (search), `service.py:334` (projects)
+   and `service.py:389` (info). Built.
 3. `Caller{registrar, client_id, principal, groups}` comes from the authenticator. The
    registrar-level `authorize()` runs first, then `resolve_scope(..., caller)`, the
    seam of D46. Each registry gets a `clients` table through the numbered
@@ -1210,19 +1213,41 @@ unauthenticated call (D58, §2.4.5).
 5. One client command fans a search out to the listed registrars, or to the registrar that
    an `@registrar` prefix in the scope names. Each registrar's verdict stays with that registrar's
    hits, and citations are `registrar/label`, unique because labels are unique per registrar
-   (D56, D31, D47). `/ragnart` and `/rag` use the command. The `/rag` command
-   files move into the repository, and the hard-coded address of the `/ragnart`
-   skill (`skills/ragnart/SKILL.md:22-42`) is removed.
+   (D56, D31, D47). Built: `/ragnart search` and `/ragnart registrar list` use the command. `/rag` is
+   retired (design §8.9) and is removed from both Claude Code copies in the S3 home window. The hard-coded
+   address of the `/ragnart` skill is removed (`skills/ragnart/SKILL.md`).
 6. API versioning by path prefix only: additive changes stay in `/v1`, and a
    breaking change makes `/v2`. A negotiated `api_version` field is not built. A
    client that finds a required field missing refuses to answer (D57).
-7. The maintenance window on home, with root ssh for the timers: stop
+7. (Rollout, not yet run.) The maintenance window on home, with root ssh for the timers: stop
    `ragnart-ingest.timer` and `ragnart-intake.timer`; merge into the live
-   checkout; run the migrations; install the registration cards and the new
-   `/rag` and `/ragnart` on every host; restart `ragnart-search` and
-   `ragnart-ingest-api`; restart the timers; then the smoke test: an old-style
-   call gets 401, a new client searches home, and a new client on the AWS-MBA
-   searches aws and home.
+   checkout; run the writable setup tool `utils/rag_registrar_setup.py` first (it applies migration 7, the
+   `clients` table); then restart `ragnart-ingest-api`, and only then `ragnart-search`, because the search service
+   opens the registry read-only and refuses a registry version it does not expect; install the client cards and the
+   new `/ragnart` skill on every host, and remove `/rag` from both Claude Code copies; restart the timers; then the
+   smoke test: an old-style call gets 401, a new client searches home, and a new client on the AWS-MBA searches aws
+   and home. The aws switch follows the same order on the AWS-MBA. It needs no window (loopback only, operator-only).
+
+**Work items, session S3b: home's Qdrant moves to the home registrar's host.** Added by the operator on
+2026-11-28, as its own maintenance window, right after S3. It is a storage relocation: what is indexed and what is
+returned do not change. It is documented here and not executed in this session.
+1. Stop Qdrant on Server 1. Snapshot its `documents_new` collection; the DR snapshot goes to the NAS, as today.
+2. Restore the snapshot on the home registrar's host, behind the same alias `home--documents`. The collection name and
+   the alias do not change.
+3. Bind that Qdrant's ports (6333 and 6334) to 127.0.0.1 only.
+4. Set `rag.qdrant_url` to `http://127.0.0.1:6333` in the home registrar's `ragnart.yaml` (its private instance
+   repository, D60).
+5. Run the §4 bench gate: the 14 queries, tie-aware, unchanged.
+6. Keep the Server 1 copy, stopped and untouched, as the rollback target. DR snapshots continue onto the NAS.
+7. Consider moving the SQLite stores (`rag_state.db` and the registry) from the NFS data root to the host's local disk,
+   because of the SIGBUS finding: SQLite in WAL mode on NFS. Decided at the S3b kickoff, not here.
+
+**Entry criterion: headroom.** The home registrar's host has 27 GB RAM (about 19 GB available), 258 GB free on local
+NVMe, and a GPU with 6.9 of 12.2 GB in use (measured 2026-11-28). The index is about 3 GB. Qdrant cannot keep its
+RocksDB storage on NFS, so the storage goes to local NVMe.
+
+**Closes the accepted risk.** S3 authenticates the search API. S3b removes the Qdrant port from the LAN, which S3's
+secret alone did not: until S3b, home's Qdrant on Server 1 is reachable on 0.0.0.0 with no `api_key`.
 
 **Work items, session S4: notebooks across registrars, the parity checkpoint.** The
 aws registrar reaches v0.4a parity here (§2.4.4, D59).
@@ -1305,6 +1330,9 @@ and nothing is re-embedded.
 - S3: a numbered registry migration adds the `clients` table to each registrar's
   registry. Rollback: `git revert` and restart, and the home registrar also restores
   the snapshot triple.
+- S3b: no payload, schema or point change, and nothing is re-embedded: a storage relocation only. Rollback: set
+  `rag.qdrant_url` back to Server 1's Qdrant, start that Qdrant (its copy was kept, stopped), then restart
+  `ragnart-ingest-api` and then `ragnart-search`.
 - S4: no database migration. The notebooks of v0.4a on Server 2 gain the index
   registrar and the `registrar` of each row in `.ragnart/index.json` by a one-time rewrite of
   that file, in the format of work item 1; `project.toml` is not changed, and no
@@ -1338,6 +1366,12 @@ and nothing is re-embedded.
   - The client command returns per-registrar verdicts from `aws` and `home` on the
     AWS-MBA, and only `home` on a home host.
   - `/rag` and `/ragnart` work through the client command.
+- S3b:
+  - Bench 14/14 unchanged on the new location (§4, tie-aware).
+  - `lsof` on the home registrar's host shows Qdrant's ports on 127.0.0.1 only.
+  - `lsof` on Server 1 shows no RAGNART-related listener after cutover.
+  - The Server 1 copy still exists, untouched, for rollback.
+  - The accepted risk recorded at S3 is closed in design §2.1 and in this plan's risks.
 - S4:
   - v0.4a's Definition of done is repeated on `aws`.
   - A notebook outside every crawl root on the AWS-MBA indexes on `aws`.
@@ -1365,6 +1399,8 @@ and nothing is re-embedded.
   192.168.1.95:8100), the `utils/` tools, and any SoHoAI path. A caller not
   switched in the window gets 401.
 - S4 is the parity checkpoint: `aws` reaches v0.4a parity there.
+- Accepted risk, recorded at S3: home's Qdrant on Server 1 listens on 0.0.0.0 with no `api_key`, so it is reachable
+  on the home LAN without the search API's secret. S3 does not close it; S3b does (below).
 - The live checkout is the production code, since its services run from it.
   Work happens in a separate clone, and reaches home only by a fast-forward of the
   live checkout inside a maintenance window. The live checkout runs the `raws` branch
@@ -1378,6 +1414,11 @@ parameter a search needs.
 - How a registrar is selected: one, several, or every registrar on the registration card; the `@registrar`
   prefix (D56); a default when none is named; how `/rag` and `/ragnart` take the choice (argument, mode,
   per-session setting).
+  **Answered (operator, 2026-11-27):** `@name` is required and read literally by the CLI; several are allowed
+  (`@aws @home`); `@all` means every registrar on the card and is explicit only; there is no default registrar, so
+  a search with no `@` is refused and the card's registrars are listed. An unreachable registrar gets its own
+  "unreachable" block after a short timeout, and the others still answer. `/rag` is retired, so the choice is made in
+  `/ragnart search @<name> …`. Inside a notebook, `/ragnart ask` keeps targeting its notebook (the index registrar is S4).
 - How the scope is defined: the terms today are `all`, `<source>:<path>` and `<source>:<path>/` (notebooks
   only, on a source with project support), `name:` and `tag:`. Nothing selects a whole source: on `aws`,
   `scope=claude-aws-mba:/` is refused ("has no project support yet"), and the only workaround is the
@@ -1386,18 +1427,27 @@ parameter a search needs.
   sessions on `aws` for CCC backups" reads `@aws source:claude-aws-mba CCC backups`. The other search
   parameters (`file_types`, `top_k`, `rerank`, `max_hits_per_source`, time filters) and how a client
   passes them.
+  **Answered (operator, 2026-11-27):** the new term is `source:<id>`. It filters on the indexed `source_id`, and it
+  combines with `name:`, `tag:` and path terms (design §8.8). The `source:` terms are ORed with each other and ANDed
+  with the other terms, and a bare `source:<id>` selects the whole source. The other search parameters are the CLI's
+  flags, which the skill fills in from the sentence (`ragnart search --help` lists them).
 - How results are presented: per registrar (D56), with each registrar's verdict, `good_hits` and status line;
   `registrar/label` citations; what `/rag search`, `/rag on|only` and `/ragnart ask` show; the `/rag` score
   rule replaced by the API's verdict (§8.7).
+  **Answered (operator, 2026-11-27):** one block per registrar, in the order named. Each block starts with its status
+  line (scope, grounding, good hits) and cites hits as `registrar/label`, or says unreachable, 401, or no good hits.
+  Verdicts are never merged (D56). Free text is used for everything except registrars, and when a phrase maps to no
+  scope term the skill asks instead of guessing (design §8.9). Registrar names `all`, `any`, `none`, `default` and
+  `local` are reserved. The list command is `/ragnart registrar list` (CLI `ragnart registrars`).
 
 **Decisions to confirm at kickoff.**
-- S3: the three topics above (registrar selection, scope, presentation).
+- S3: decided (operator, 2026-11-27) and built: the three topics above, answered in the block above.
 - S4: the registry's `projects` row for a notebook outside every crawl root (today `home_source_id`, design §4.8 "Tables"): record the index registrar and the registering client instead, or keep `home_source_id` empty.
 - S5: the OCR engine that runs on Linux and on macOS (§2.4.5, §13.3).
 - S5: the pipeline-version rule for a new file type (§13.3, D50).
 - S5: the image-description model and where it runs, the same on every registrar (work item 6).
 
-**Estimated sessions.** 6, one for each of S1 to S6.
+**Estimated sessions.** 7, one for each of S1 to S6 and S3b.
 
 #### v0.4c — the rest of project mode
 
