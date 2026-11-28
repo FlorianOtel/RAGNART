@@ -16,12 +16,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi.testclient import TestClient
 
-from conftest import TEST_ALIAS, answer_alias
+from conftest import TEST_ALIAS, answer_alias, authed_client
 import ragnart.service as service
 from ragnart.cli import FatalError
-from ragnart.schema import FIELD_PROJECT_ID, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS
+from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_ID, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS
 
 RAGNART_PATH = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART"
 OTHER_PATH = "/mnt/nfs/Florian/Gin-AI/projects/Other"
@@ -76,7 +75,7 @@ def _nas(path: str) -> str:
 
 def test_search_without_scope_returns_422(seeded, served):
     # scope has no default, so FastAPI rejects the request before the handler runs.
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello"})
 
     assert response.status_code == 422
@@ -84,7 +83,7 @@ def test_search_without_scope_returns_422(seeded, served):
 
 
 def test_search_scope_all_returns_200_and_echoes_global(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 200
@@ -92,6 +91,7 @@ def test_search_scope_all_returns_200_and_echoes_global(seeded, served):
     assert body["scope"] == {
         "all": True,
         "global": True,
+        "sources": [],
         "projects": [
             {"id": "proj-other", "path": OTHER_PATH, "name": "Other", "source_id": SOURCE_ID_NAS},
             {"id": "proj-ragnart", "path": RAGNART_PATH, "name": "RAGNART", "source_id": SOURCE_ID_NAS},
@@ -103,7 +103,7 @@ def test_search_scope_all_returns_200_and_echoes_global(seeded, served):
 
 
 def test_bare_path_scope_returns_422_with_message(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": RAGNART_PATH})
 
     assert response.status_code == 422
@@ -115,7 +115,7 @@ def test_bare_path_scope_returns_422_with_message(seeded, served):
 
 
 def test_unknown_source_scope_returns_422(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": f"nsa:{RAGNART_PATH}"})
 
     assert response.status_code == 422
@@ -124,7 +124,7 @@ def test_unknown_source_scope_returns_422(seeded, served):
 
 
 def test_source_that_cannot_hold_projects_returns_422(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get(
             "/v1/search",
             params={"q": "hello", "scope": f"{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}:{RAGNART_PATH}"},
@@ -136,7 +136,7 @@ def test_source_that_cannot_hold_projects_returns_422(seeded, served):
 
 
 def test_name_scope_resolves_to_the_named_project(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "name:ragnart"})
 
     assert response.status_code == 200
@@ -147,7 +147,7 @@ def test_name_scope_resolves_to_the_named_project(seeded, served):
 
 
 def test_unknown_name_scope_returns_422(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "name:NoSuchProject"})
 
     assert response.status_code == 422
@@ -155,10 +155,11 @@ def test_unknown_name_scope_returns_422(seeded, served):
     assert served.calls == []
 
 
-def test_search_passes_the_request_user_as_the_principal(seeded, served, monkeypatch):
+def test_search_passes_the_caller_principal_not_the_user_parameter(seeded, served, monkeypatch):
     """
-    The handler hands the request's own `user` to resolve_scope as the principal (design D46, P5).
-    The real resolve_scope still runs, so the search itself is unchanged; only the argument is recorded.
+    The handler hands the authenticated caller's principal to resolve_scope (design D46), not the `user`
+    query parameter. Under shared-secret the principal is None (D48), whatever `user` says. The real
+    resolve_scope still runs, so the search itself is unchanged; only the argument is recorded.
     """
     principals: list = []
     real_resolve_scope = service.resolve_scope
@@ -168,17 +169,17 @@ def test_search_passes_the_request_user_as_the_principal(seeded, served, monkeyp
         return real_resolve_scope(scope_terms, registry_db, catalogue, principal)
 
     monkeypatch.setattr(service, "resolve_scope", recording_resolve_scope)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         with_user = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "florian"})
         without_user = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert with_user.status_code == 200
     assert without_user.status_code == 200
-    assert principals == ["florian", None]
+    assert principals == [None, None]
 
 
 def test_search_echoes_resolved_projects(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         exact = client.get(
             "/v1/search", params={"q": "hello", "scope": _nas(RAGNART_PATH)}
         ).json()
@@ -194,6 +195,7 @@ def test_search_echoes_resolved_projects(seeded, served):
     assert exact["scope"] == {
         "all": False,
         "global": False,
+        "sources": [],
         "projects": [
             {"id": "proj-ragnart", "path": RAGNART_PATH, "name": "RAGNART", "source_id": SOURCE_ID_NAS},
         ],
@@ -213,7 +215,7 @@ def test_search_echoes_resolved_projects(seeded, served):
 
 
 def test_subtree_scope_selects_projects_below_path(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         body = client.get(
             "/v1/search",
             params={"q": "hello", "scope": _nas("/mnt/nfs/Florian/Gin-AI/projects/")},
@@ -230,7 +232,7 @@ def test_search_returns_503_when_registry_could_not_be_opened(seeded, served, mo
         raise FatalError("cannot open registry read-only")
 
     monkeypatch.setattr(service, "open_registry_read_only", unavailable)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 503
@@ -243,7 +245,7 @@ def test_path_scope_also_returns_503_when_registry_is_missing(seeded, served, mo
         raise FatalError("cannot open registry read-only")
 
     monkeypatch.setattr(service, "open_registry_read_only", unavailable)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": _nas(RAGNART_PATH)})
 
     assert response.status_code == 503
@@ -264,9 +266,38 @@ def test_search_echoes_the_relevance_verdict_and_results_exactly_as_returned(see
         return returned, True, 2
 
     monkeypatch.setattr(service, "search_rag", fake_search_rag)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         body = client.get("/v1/search", params={"q": "hello", "scope": "all"}).json()
 
     assert body["reranked"] is True
     assert body["good_hits"] == 2
     assert body["results"] == returned
+
+
+def test_search_source_term_filters_on_source_id_and_echoes_the_source(seeded, served):
+    with authed_client(service.app) as client:
+        response = client.get(
+            "/v1/search",
+            params={"q": "hello", "scope": f"source:{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS.upper()}"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["scope"] == {
+        "all": False,
+        "global": False,
+        "projects": [],
+        "sources": [SOURCE_ID_CLAUDE_LINUX_SHARED_NFS],
+    }
+    (condition,) = served.calls[0]["project_filter"].must
+    assert condition.key == FIELD_SOURCE_ID
+    assert condition.match.any == [SOURCE_ID_CLAUDE_LINUX_SHARED_NFS]
+
+
+def test_search_unknown_source_term_returns_422(seeded, served):
+    with authed_client(service.app) as client:
+        response = client.get("/v1/search", params={"q": "hello", "scope": "source:nope"})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "source:nope: unknown source 'nope'"}
+    assert served.calls == []
+

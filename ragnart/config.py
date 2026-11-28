@@ -14,7 +14,8 @@ generic shell scripts under scripts/, which read every deployment value through 
 Required-key audit (v0.4b S2). Every key in _REQUIRED_KEYS is registrar-level infrastructure that a
 registrar needs whichever connectors its catalogue uses: registrar.name, db_base_path, the rag.qdrant_*
 and rag.embedding_model and rag.ollama_url keys, rag.rerank.server_url, rag.ingest_lock,
-rag.nas_ingest.lock and rag.nas_ingest.registrar_url, and sources. rag.opencode_api_url is the one
+rag.nas_ingest.lock and rag.nas_ingest.registrar_url, auth.mode (v0.4b S3: the search API's
+authentication mode, with no default, D54), and sources. rag.opencode_api_url is the one
 connector-specific key, so load_config() requires it only when the catalogue has an opencode source.
 claude_chats.roots and the users/shared blocks are not in _REQUIRED_KEYS: scan_claude_chats degrades
 gracefully when they are absent. That asymmetry predates v0.4b and is left as it is.
@@ -52,6 +53,9 @@ _REQUIRED_KEYS: tuple[str, ...] = (
     "rag.ingest_lock",
     "rag.nas_ingest.lock",
     "rag.nas_ingest.registrar_url",
+    # The search API's authentication mode. There is no default: a configuration must name it (D54).
+    # ragnart/auth.py accepts only 'shared-secret' and refuses any other value when the service starts.
+    "auth.mode",
     "sources",
 )
 

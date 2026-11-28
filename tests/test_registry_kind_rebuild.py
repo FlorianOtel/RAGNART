@@ -4,7 +4,7 @@ Tests for registry migrations 5 and 6 (v0.4b, session S1) in ragnart/registry.py
   - Migration 5 adds the meta table that holds the registrar's name.
   - Migration 6 renames sources.kind 'hub' to 'registrar' by rebuilding the sources table, in one
     transaction (RegistryDB._migrate_v6_sources_kind_rename). The tests check:
-      * a registry at version 4 with 'hub' and 'endpoint' rows ends at version 6, with every row,
+      * a registry at version 4 with 'hub' and 'endpoint' rows ends at version 7, with every row,
         column, default, CHECK and the unique NOCASE index preserved;
       * a failure part-way through the rebuild rolls back, so the original table is left intact.
 
@@ -125,7 +125,7 @@ def test_version_four_registry_with_registrar_and_endpoint_rows_ends_at_version_
     upgraded = RegistryDB(path)
     fresh = RegistryDB(str(tmp_path / "fresh" / "registry.db"))
     try:
-        assert _user_version(path) == 6
+        assert _user_version(path) == 7
 
         # Every row survives. The old 'hub' kind became 'registrar'; the endpoint kind is unchanged.
         kinds = _kind_of(path)
@@ -207,7 +207,7 @@ def test_a_failure_part_way_through_the_rebuild_rolls_back(tmp_path, monkeypatch
 
 
 def test_a_rebuilt_registry_reopens_without_changes(tmp_path, monkeypatch) -> None:
-    # Re-running the migration on a finished registry is harmless: the version is 6, so nothing runs.
+    # Re-running the migration on a finished registry is harmless: the version is 7, so nothing runs.
     path = str(tmp_path / "registry.db")
     _open_at_version(path, 4, monkeypatch).close()
     RegistryDB(path).close()
@@ -215,5 +215,5 @@ def test_a_rebuilt_registry_reopens_without_changes(tmp_path, monkeypatch) -> No
 
     RegistryDB(path).close()
 
-    assert _user_version(path) == 6
+    assert _user_version(path) == 7
     assert _kind_of(path) == before

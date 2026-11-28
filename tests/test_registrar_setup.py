@@ -187,6 +187,7 @@ def test_main_runs_the_setup_against_the_configured_qdrant(setup_tool, monkeypat
                 "registrar_url": "http://registrar.example.invalid:8101",
             },
         },
+        "auth": {"mode": "shared-secret"},
         "sources": {"example-source": {"connector": "filesystem", "projects": False, "owner_binding": "example owner text"}},
     }
     config_path = tmp_path / "ragnart.yaml"

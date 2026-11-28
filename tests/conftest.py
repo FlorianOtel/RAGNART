@@ -8,6 +8,7 @@ on sys.path here. This mirrors the `sys.path.insert(...)` pattern used at the to
 of the `utils/rag_*.py` scripts.
 """
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -79,6 +80,7 @@ def complete_test_config(db_base: Path) -> dict:
                 "registrar_url": "http://127.0.0.1:9",
             },
         },
+        "auth": {"mode": "shared-secret"},
         "sources": copy_test_catalogue(),
     }
 
@@ -117,6 +119,24 @@ def answer_alias(client):
         aliases=[SimpleNamespace(alias_name=TEST_ALIAS, collection_name=TEST_PHYSICAL_COLLECTION)]
     )
     return client
+
+
+# The search API client every service test registers (service_registry_db) and presents (authed_client).
+# The secret is a fixed placeholder; it names no real deployment.
+TEST_CLIENT_ID = "test-client"
+TEST_CLIENT_SECRET = "test-client-secret-placeholder"
+
+
+def authed_client(app):
+    """
+    Return a TestClient for the app that presents the test client's secret on every request.
+
+    The service tests use it wherever they used TestClient(service.app). The client is registered by the
+    service_registry_db fixture, so a test that calls it must request that fixture.
+    """
+    from fastapi.testclient import TestClient
+
+    return TestClient(app, headers={"Authorization": f"Bearer {TEST_CLIENT_SECRET}"})
 
 
 def _deep_merge(base: dict, changes: dict) -> dict:
@@ -178,7 +198,8 @@ def service_registry_db(tmp_path, monkeypatch):
 
     The service's lifespan opens the registry read-only through
     ragnart.service.open_registry_read_only. This fixture creates a writable RegistryDB
-    at tmp_path (migrations applied: the three sources and the global row present), and
+    at tmp_path (migrations applied: the three sources and the global row present, and the test client
+    of TEST_CLIENT_ID registered), and
     replaces the opener so the lifespan opens that same file read-only.
 
     Returns the writable RegistryDB so a test can seed projects and tags through the
@@ -191,6 +212,8 @@ def service_registry_db(tmp_path, monkeypatch):
     db_path = str(tmp_path / "registry.db")
     writable = RegistryDB(db_path)
     writable.check_or_set_identity(TEST_REGISTRAR_NAME)
+    # One search API client, so the authenticated requests of the service tests are accepted (ragnart/auth.py).
+    writable.register_client(TEST_CLIENT_ID, hashlib.sha256(TEST_CLIENT_SECRET.encode("utf-8")).hexdigest())
     monkeypatch.setattr(
         service,
         "open_registry_read_only",

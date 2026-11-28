@@ -42,6 +42,7 @@ def _complete_config() -> dict:
                 "registrar_url": "http://registrar.example.invalid:8101",
             },
         },
+        "auth": {"mode": "shared-secret"},
         "sources": {
             "example-source": {"connector": "filesystem", "projects": False, "owner_binding": "example owner text"},
         },

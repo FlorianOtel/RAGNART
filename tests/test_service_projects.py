@@ -18,13 +18,12 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.models import FacetResponse, FacetValueHit
 
 import ragnart.service as service
 from ragnart.cli import FatalError
-from conftest import TEST_ALIAS, answer_alias
+from conftest import TEST_ALIAS, answer_alias, authed_client
 from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_PATH, GLOBAL_PROJECT_ID, SOURCE_ID_NAS
 
 FLORIAN_RAGNART = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART"
@@ -106,7 +105,7 @@ def seeded(service_state_db, service_registry_db):
 
 
 def test_projects_endpoint_lists_global_and_discovered_projects(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/projects")
 
     assert response.status_code == 200
@@ -146,7 +145,7 @@ def test_projects_endpoint_lists_global_and_discovered_projects(seeded, served):
 
 
 def test_projects_endpoint_filters_by_user(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/projects", params={"user": "florian"})
 
     ids = [p["id"] for p in response.json()["projects"]]
@@ -155,7 +154,7 @@ def test_projects_endpoint_filters_by_user(seeded, served):
 
 
 def test_projects_endpoint_global_is_listed_for_a_user_with_no_projects(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/projects", params={"user": "nobody"})
 
     # Only the global row and la-familia projects are visible to an unknown user.
@@ -164,7 +163,7 @@ def test_projects_endpoint_global_is_listed_for_a_user_with_no_projects(seeded, 
 
 
 def test_projects_endpoint_includes_item_count(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         projects = client.get("/v1/projects").json()["projects"]
 
     counts = {p["id"]: p["item_count"] for p in projects}
@@ -182,7 +181,7 @@ def test_projects_endpoint_includes_item_count(seeded, served):
 
 
 def test_notebook_facet_is_scoped_to_project_and_source_path(seeded, served):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         client.get("/v1/projects")
 
     # Every notebook gets one facet call; the global row never asks Qdrant.
@@ -203,7 +202,7 @@ def test_notebook_facet_is_scoped_to_project_and_source_path(seeded, served):
 def test_global_count_comes_from_the_queue_even_when_qdrant_holds_global_points(seeded, served):
     # Even if Qdrant had points under project_id 'global', the global row keeps the queue count.
     served.facet.side_effect = _facet_answers({**NOTEBOOK_HITS, GLOBAL_PROJECT_ID: [("/x.md", 9)]})
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         projects = client.get("/v1/projects").json()["projects"]
 
     by_id = {p["id"]: p for p in projects}
@@ -228,7 +227,7 @@ def test_global_count_comes_from_the_queue_even_when_qdrant_holds_global_points(
 def test_qdrant_facet_failure_gives_null_notebook_counts_and_200(seeded, served, caplog, error):
     served.facet.side_effect = error
     with caplog.at_level(logging.WARNING, logger="ragnart"):
-        with TestClient(service.app) as client:
+        with authed_client(service.app) as client:
             response = client.get("/v1/projects")
 
     # The listing still answers 200. Notebook counts are unknown, the global count is unchanged.
@@ -244,7 +243,7 @@ def test_qdrant_facet_failure_gives_null_notebook_counts_and_200(seeded, served,
 
 def test_projects_endpoint_filters_by_user_with_counts(seeded, served):
     # The owner filter still decides which notebooks are listed, and those listed get facet counts.
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         projects = client.get("/v1/projects", params={"user": "eva"}).json()["projects"]
 
     counts = {p["id"]: p["item_count"] for p in projects}
@@ -256,7 +255,7 @@ def test_projects_endpoint_returns_503_when_registry_is_missing(seeded, served, 
         raise FatalError("cannot open registry read-only")
 
     monkeypatch.setattr(service, "open_registry_read_only", unavailable)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/projects")
 
     assert response.status_code == 503
@@ -269,7 +268,7 @@ def test_projects_endpoint_returns_503_when_queue_is_missing(seeded, served, mon
         raise FatalError("cannot open queue database read-only")
 
     monkeypatch.setattr(service, "open_queue_read_only", unavailable)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/projects")
 
     assert response.status_code == 503

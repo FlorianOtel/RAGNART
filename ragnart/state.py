@@ -158,6 +158,20 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class StateOutdatedError(RuntimeError):
+    """
+    A queue database whose schema version is newer than the migrations in _MIGRATIONS, opened writable.
+
+    A writable open of an older queue migrates it. A newer one was written by newer code; migrating
+    it with this code would not undo that, so the open is refused and the file is left as it was.
+    """
+
+
+def latest_state_version() -> int:
+    """Return the newest schema version in _MIGRATIONS, the version this code expects."""
+    return _MIGRATIONS[-1][0]
+
+
 class StateDB:
     """Ingestion queue CRUD for the RAG pipeline."""
 
@@ -181,6 +195,16 @@ class StateDB:
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        # A queue newer than this code is refused before WAL, the schema and the migrations run,
+        # so a refused open leaves the file as it was.
+        found = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        latest = latest_state_version()
+        if found > latest:
+            self._conn.close()
+            raise StateOutdatedError(
+                f"ingestion queue {db_path} is at schema version {found}, newer than the {latest} this code "
+                "knows: run the newer RAGNART code that wrote it, or restore an older queue"
+            )
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
         self._apply_migrations()

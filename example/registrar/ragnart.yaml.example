@@ -17,6 +17,12 @@ registrar:
 # The folder that holds every database of this registrar: {db_base_path}/sqlite/rag_state.db.
 db_base_path: "/path/to/your/RAGNART--databases"
 
+# The search API's authentication (v0.4b S3). Every search, projects and info request must carry
+# `Authorization: Bearer <client secret>`, where the secret belongs to a client registered in this
+# registrar's registry (ragnart/auth.py). The mode has no default: a missing or unknown value refuses the start.
+auth:
+  mode: shared-secret                  # the only mode this build implements
+
 #### -- RAG settings -----------------------------------------------------------------
 rag:
   # The embedding model. The pipeline accepts only the model it was built for.

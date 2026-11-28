@@ -10,7 +10,7 @@ This script adds them in place. It never re-embeds: it changes payloads (Qdrant
 
 Usage (run from project root):
     python utils/rag_metadata_backfill.py                          # dry-run (default)
-    python utils/rag_metadata_backfill.py --dry-run --prefix /mnt/nfs/Florian/
+    python utils/rag_metadata_backfill.py --dry-run --prefix /mnt/nas/<user>/
     python utils/rag_metadata_backfill.py --apply [--prefix PATH]
                                           [--assumed-mb-per-sec 50] [--checkpoint-file PATH]
 

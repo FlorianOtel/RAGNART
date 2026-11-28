@@ -9,6 +9,12 @@ The grammar, one term per `scope` value. Repeated terms are unioned.
                               ragnart project below it, in this source
     tag:<key>=<value>         every ragnart project carrying that tag
     name:<name>               the ragnart project with this name (case-insensitive)
+    source:<id>               every item of this source (case-insensitive id); no project restriction
+
+Combination (v0.4b S3): the source: terms are ORed with each other, and the source selection is ANDed with
+the project selection that the other terms make. So `source:claude-aws-mba name:CCC` is the items of project
+CCC that come from that source. A bare `source:<id>` (with no other project term) restricts to the source only.
+`all` is unrestricted by projects: combined with source: terms it means every item of those sources.
 
 A path term names its source first. The text before the first ':' is the source id
 (for example `nas`), and the rest is the path. A path term with no ':' is refused: a
@@ -35,7 +41,7 @@ from qdrant_client.models import FieldCondition, Filter, MatchAny
 
 from .catalogue import has_projects
 from .registry import RegistryDB
-from .schema import FIELD_PROJECT_ID, GLOBAL_PROJECT_ID
+from .schema import FIELD_PROJECT_ID, FIELD_SOURCE_ID, GLOBAL_PROJECT_ID
 
 # The single term that selects everything (global items plus all ragnart projects).
 ALL_TERM = "all"
@@ -45,6 +51,9 @@ TAG_PREFIX = "tag:"
 
 # Prefix of a name term. The text after it is a project name, compared case-insensitively.
 NAME_PREFIX = "name:"
+
+# Prefix of a source term. The text after it is a source id, compared case-insensitively against the catalogue.
+SOURCE_PREFIX = "source:"
 
 
 class ScopeError(ValueError):
@@ -72,20 +81,23 @@ def resolve_scope(
         registry_db: The RegistryDB holding the projects and the tags.
         catalogue:   The `sources` catalogue of the loaded configuration. It names the sources a path
                      term may use, and says which of them can hold projects (ragnart/catalogue.py).
-        principal:   The search request's `user`, or None. Every caller passes it (design
-                     D46, P5), but it is NOT enforced yet: the result does not depend on it.
+        principal:   The authenticated caller's principal (design D46), or None. Under shared-secret it is
+                     always None (D48). It is NOT enforced yet: the result does not depend on it.
                      It is accepted here so that access rules can be added later without
                      changing the callers. Until then, this argument is a forward-compatible no-op.
 
     Returns:
-        (filter, echo). `filter` is None when `all` was one of the terms, which
-        means no project_id restriction. Otherwise it restricts project_id to the
-        matched ids. `echo` is {"all": bool, "global": bool, "projects": [...]},
-        where each project is {"id", "path", "name", "source_id"}.
+        (filter, echo). `filter` is None when `all` was one of the terms and no source term was given,
+        which means no restriction. Otherwise it restricts project_id to the matched projects (when a
+        project term was given) and/or source_id to the matched sources (when a source term was given),
+        the two conditions ANDed. `echo` is {"all": bool, "global": bool, "projects": [...], "sources": [...]},
+        where each project is {"id", "path", "name", "source_id"} and `sources` lists the source ids
+        applied as a restriction (the stored ids, in sorted order; [] when no source term was given).
 
     Raises:
         ScopeError: if there are no terms, a term is empty, a path term is not qualified
-                    by a usable source, or a path, name or tag term matches no ragnart project.
+                    by a usable source, a source term names no configured source, or a path, name
+                    or tag term matches no ragnart project.
     """
     if not scope_terms:
         raise ScopeError(
@@ -100,11 +112,14 @@ def resolve_scope(
     source_ids = {source_id.casefold(): source_id for source_id in catalogue}
 
     select_all = False
+    # The project ids the project terms (tag, name, path) select, and the source ids the source terms select.
     matched_ids: set[str] = set()
+    matched_sources: set[str] = set()
     for term in scope_terms:
         if term.strip() == "":
             raise ScopeError(
-                "empty scope term: use 'all', '<source>:<path>', '<source>:<path>/', or 'tag:<key>=<value>'"
+                "empty scope term: use 'all', '<source>:<path>', '<source>:<path>/', 'tag:<key>=<value>', "
+                "'name:<name>' or 'source:<id>'"
             )
         if term == ALL_TERM:
             select_all = True
@@ -112,26 +127,54 @@ def resolve_scope(
             matched_ids |= _ids_for_tag_term(term, registry_db)
         elif term.startswith(NAME_PREFIX):
             matched_ids |= _ids_for_name_term(term, projects)
+        elif term.startswith(SOURCE_PREFIX):
+            matched_sources.add(_source_for_source_term(term, source_ids))
         else:
             matched_ids |= _ids_for_path_term(term, projects, source_ids, catalogue)
 
+    applied_sources = sorted(matched_sources)
+    source_condition = (
+        [FieldCondition(key=FIELD_SOURCE_ID, match=MatchAny(any=applied_sources))] if matched_sources else []
+    )
+
     if select_all:
-        # `all` searches everything, so there is no project restriction.
-        return None, {
+        # `all` has no project restriction. A source term still restricts the items to those sources.
+        return (Filter(must=source_condition) if source_condition else None), {
             "all": True,
             "global": True,
             "projects": [_echo_project(p) for p in projects],
+            "sources": applied_sources,
         }
 
-    selected = [p for p in projects if p["id"] in matched_ids]
-    query_filter = Filter(
-        must=[FieldCondition(key=FIELD_PROJECT_ID, match=MatchAny(any=sorted(matched_ids)))]
-    )
-    return query_filter, {
+    # The project restriction, when a project term was given; then the source restriction, if any. ANDed.
+    must = []
+    selected = []
+    if matched_ids:
+        must.append(FieldCondition(key=FIELD_PROJECT_ID, match=MatchAny(any=sorted(matched_ids))))
+        selected = [p for p in projects if p["id"] in matched_ids]
+    must.extend(source_condition)
+    return Filter(must=must), {
         "all": False,
         "global": False,
         "projects": [_echo_project(p) for p in selected],
+        "sources": applied_sources,
     }
+
+
+def _source_for_source_term(term: str, source_ids: dict[str, str]) -> str:
+    """
+    Return the stored id of the source that `source:<id>` names, compared case-insensitively.
+
+    The id must be a source of the catalogue; an unknown id, or an empty one, is refused. A bare source term
+    names the whole source, so no path or project is involved here.
+    """
+    typed = term[len(SOURCE_PREFIX):]
+    if not typed.strip():
+        raise ScopeError(f"{term}: source term must be source:<id> with a non-empty id")
+    stored = source_ids.get(typed.casefold())
+    if stored is None:
+        raise ScopeError(f"{term}: unknown source '{typed}'")
+    return stored
 
 
 def _ids_for_path_term(

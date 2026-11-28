@@ -25,11 +25,11 @@ from ragnart import registry as registry_module
 from ragnart.registry import RegistryDB
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
-# The schema version that the newest registry migration produces (migration 6: the registrar kind rename).
-LATEST_VERSION = 6
+# The schema version that the newest registry migration produces (migration 7: the clients table, v0.4b S3).
+LATEST_VERSION = 7
 
-# The seven tables: five from migration 1, intake from migration 2, and meta from migration 5.
-TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake", "meta"}
+# The eight tables: five from migration 1, intake from migration 2, meta from migration 5, and clients from migration 7.
+TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake", "meta", "clients"}
 
 # The three registrar sources that migration 1 seeds.
 REGISTRAR_SOURCE_IDS = {SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11}
@@ -300,6 +300,80 @@ def test_read_only_open_reads_and_refuses_writes(tmp_path) -> None:
         )
         with pytest.raises(sqlite3.OperationalError):
             reader.upsert_project("pid-x", "/nas/x", "X", "tester", SOURCE_ID_NAS)
+    finally:
+        reader.close()
+
+
+def _set_user_version(path: str, version: int) -> None:
+    """Set PRAGMA user_version of a registry file directly, to simulate another schema version."""
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(f"PRAGMA user_version = {int(version)}")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_read_only_open_of_a_v6_registry_refuses_with_the_fix_named(tmp_path) -> None:
+    path = str(tmp_path / "registry.db")
+    RegistryDB(path).close()
+    _set_user_version(path, 6)
+
+    with pytest.raises(registry_module.RegistryOutdatedError) as info:
+        RegistryDB(path, read_only=True)
+
+    message = str(info.value)
+    assert "schema version 6" in message
+    assert f"needs version {LATEST_VERSION}" in message
+    assert "utils/rag_registrar_setup.py" in message
+    assert "restart the ingest API" in message
+    # The refusal never migrates: the file is still at version 6.
+    conn = sqlite3.connect(path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    finally:
+        conn.close()
+
+
+def test_read_only_open_of_a_newer_registry_refuses(tmp_path) -> None:
+    path = str(tmp_path / "registry.db")
+    RegistryDB(path).close()
+    _set_user_version(path, LATEST_VERSION + 1)
+
+    with pytest.raises(registry_module.RegistryOutdatedError, match=f"schema version {LATEST_VERSION + 1}"):
+        RegistryDB(path, read_only=True)
+
+
+def test_writable_open_of_a_newer_registry_refuses_and_leaves_user_version(tmp_path) -> None:
+    path = str(tmp_path / "registry.db")
+    RegistryDB(path).close()
+    _set_user_version(path, LATEST_VERSION + 1)
+
+    with pytest.raises(registry_module.RegistryOutdatedError) as info:
+        RegistryDB(path)
+
+    assert f"schema version {LATEST_VERSION + 1}" in str(info.value)
+    assert f"newer than the {LATEST_VERSION} this code knows" in str(info.value)
+    # The refusal runs before any migration or WAL change: the file is still at LATEST_VERSION + 1.
+    conn = sqlite3.connect(path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == LATEST_VERSION + 1
+    finally:
+        conn.close()
+
+
+def test_writable_open_migrates_a_v6_registry_that_read_only_refuses(tmp_path) -> None:
+    # The refusal's advice is true: a writable open brings the registry to the current version,
+    # after which the read-only open is accepted.
+    path = str(tmp_path / "registry.db")
+    RegistryDB(path).close()
+    _set_user_version(path, 6)
+
+    RegistryDB(path).close()
+    reader = RegistryDB(path, read_only=True)
+    try:
+        assert _user_version(reader) == LATEST_VERSION
+        assert len(reader.list_sources()) == 3
     finally:
         reader.close()
 

@@ -72,7 +72,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.config import load_config, registry_db_path  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
-from ragnart.registry import RegistryDB  # noqa: E402
+from ragnart.registry import RegistryDB, RegistryOutdatedError  # noqa: E402
 from ragnart.schema import validate_source_id  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -155,7 +155,15 @@ def run_apply(
     except ValueError as exc:
         print(f"REFUSED: {exc}")
         return 1
-    if existing_source(registry_path, source_id) is not None:
+    # A writable open first: it migrates an older registry, which a read-only open would refuse.
+    registry = RegistryDB(registry_path)
+    try:
+        # Refuse a registry that belongs to another registrar, before the source is written.
+        registry.check_or_set_identity(registrar_name)
+        already = registry.source_by_id(source_id)
+    finally:
+        registry.close()
+    if already is not None:
         print(f"REFUSED: {source_id!r} is already registered (ids are compared case-insensitively). "
               "Nothing was written.")
         return 1
@@ -172,8 +180,6 @@ def run_apply(
         return 1
 
     registry = RegistryDB(registry_path)
-    # Refuse a registry that belongs to another registrar, before the source is written.
-    registry.check_or_set_identity(registrar_name)
     try:
         registry.register_source(source_id, connector, ENDPOINT_KIND, owner, secret_hash(secret))
     except ValueError as exc:
@@ -210,7 +216,14 @@ def run_rotate_apply(registry_path: str, source_id: str, secret_out: str, regist
     The caller already holds the ingestion lock. Returns the exit code. The secret is never
     printed: only the path is reported.
     """
-    existing = existing_source(registry_path, source_id)
+    # A writable open first: it migrates an older registry, which a read-only open would refuse.
+    registry = RegistryDB(registry_path)
+    try:
+        # Refuse a registry that belongs to another registrar, before the source is written.
+        registry.check_or_set_identity(registrar_name)
+        existing = registry.source_by_id(source_id)
+    finally:
+        registry.close()
     if existing is None:
         print(f"REFUSED: {source_id!r} is not registered. Nothing was written.")
         return 1
@@ -227,8 +240,6 @@ def run_rotate_apply(registry_path: str, source_id: str, secret_out: str, regist
         return 1
 
     registry = RegistryDB(registry_path)
-    # Refuse a registry that belongs to another registrar, before the source is written.
-    registry.check_or_set_identity(registrar_name)
     try:
         updated = registry.set_secret_hash(existing["id"], secret_hash(secret))
     finally:
@@ -243,6 +254,15 @@ def run_rotate_apply(registry_path: str, source_id: str, secret_out: str, regist
           f"connector={existing['connector']} owner={existing['owner']}")
     print(f"secret written to {secret_out}")
     return 0
+
+
+def _refused_if_outdated(dry_run, registry_path: str, *args) -> int:
+    """Run a dry-run; a registry at the wrong schema version is reported as REFUSED, not raised."""
+    try:
+        return dry_run(registry_path, *args)
+    except RegistryOutdatedError as exc:
+        print(f"REFUSED: {exc}")
+        return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -289,13 +309,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.rotate_secret:
         if not args.apply:
             # The dry-run takes no lock and writes nothing.
-            return run_rotate_dry_run(registry_path, args.id)
+            return _refused_if_outdated(run_rotate_dry_run, registry_path, args.id)
         acquire_or_exit(lock_path_from_config(config))
         return run_rotate_apply(registry_path, args.id, args.secret_out, registrar_name)
 
     if not args.apply:
         # The dry-run takes no lock and writes nothing.
-        return run_dry_run(registry_path, args.id, args.connector, args.owner)
+        return _refused_if_outdated(run_dry_run, registry_path, args.id, args.connector, args.owner)
 
     # Apply: take the single-writer ingestion lock before the registry is opened for writing.
     acquire_or_exit(lock_path_from_config(config))

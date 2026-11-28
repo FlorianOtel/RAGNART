@@ -51,7 +51,7 @@ def _parse_ts(line: str) -> float | None:
 # "Starting ingest: 507 files pending"
 _RE_START = re.compile(r'Starting ingest: (\d+) files pending')
 
-# "Processing [270 done / 10 failed]: /mnt/nfs/Florian/.../stockdata2.csv"
+# "Processing [270 done / 10 failed]: /mnt/nas/<user>/.../stockdata2.csv"
 _RE_PROCESSING = re.compile(r'Processing \[(\d+) done / (\d+) failed\]: (.+)')
 
 # "Chunked CFM Radar - 2022 Annual Report.pdf → 33 chunks  strategy=flat  file_type=pdf"

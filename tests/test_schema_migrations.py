@@ -15,7 +15,7 @@ import sqlite3
 
 import pytest
 
-from ragnart.state import StateDB
+from ragnart.state import StateDB, StateOutdatedError
 
 # The schema version that the newest migration produces (5: the request_id column, session B2).
 LATEST_VERSION = 6
@@ -329,3 +329,18 @@ def test_live_shaped_db_migrates_in_place(db_path):
     finally:
         conn.close()
     assert count == 1
+
+
+def test_writable_open_of_a_newer_queue_refuses_and_leaves_user_version(db_path) -> None:
+    StateDB(db_path).close()
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(f"PRAGMA user_version = {LATEST_VERSION + 1}")
+        conn.commit()
+    finally:
+        conn.close()
+
+    with pytest.raises(StateOutdatedError, match=f"schema version {LATEST_VERSION + 1}"):
+        StateDB(db_path)
+
+    assert _user_version(db_path) == LATEST_VERSION + 1

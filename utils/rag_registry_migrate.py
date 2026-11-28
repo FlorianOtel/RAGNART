@@ -69,7 +69,7 @@ from ragnart.lock import (  # noqa: E402
     lock_path_from_config,
     nas_ingest_lock_path_from_config,
 )
-from ragnart.registry import RegistryDB  # noqa: E402
+from ragnart.registry import RegistryDB, RegistryOutdatedError  # noqa: E402
 from ragnart.catalogue import CONNECTOR_FILESYSTEM, single_source_id  # noqa: E402
 from ragnart.state import StateDB  # noqa: E402
 
@@ -417,7 +417,12 @@ def main(argv: list[str] | None = None) -> int:
         # The dry-run never takes the lock and never writes. rag_state.db is opened with a raw
         # read-only connection, so no migration can run. The registry is opened read-only too.
         conn = sqlite3.connect(Path(state_path).absolute().as_uri() + "?mode=ro", uri=True)
-        registry = RegistryDB(registry_path, read_only=True) if Path(registry_path).exists() else None
+        try:
+            registry = RegistryDB(registry_path, read_only=True) if Path(registry_path).exists() else None
+        except RegistryOutdatedError as exc:
+            conn.close()
+            print(f"REFUSED: {exc}")
+            return 1
         try:
             report = dry_run_report(conn, registry)
         finally:

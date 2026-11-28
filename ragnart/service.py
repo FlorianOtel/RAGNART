@@ -17,15 +17,22 @@ import logging
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
+from ragnart.auth import AuthenticationFailed, Caller, authorize, bearer_token, build_authenticator
 from ragnart.cli import FatalError, open_queue_read_only, open_registry_read_only
 from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.config import load_config
 from ragnart.registry import RegistryDB
-from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_PATH, GLOBAL_PROJECT_ID
+from ragnart.schema import (
+    FIELD_PROJECT_ID,
+    FIELD_SOURCE_PATH,
+    GLOBAL_PROJECT_ID,
+    PIPELINE_VERSION_P1,
+    RETRIEVAL_VERSION_R1,
+)
 from ragnart.scope import ScopeError, resolve_scope
 from ragnart.search import resolve_max_hits_per_source, search_rag
 from ragnart.state import StateDB
@@ -119,6 +126,9 @@ async def lifespan(app: FastAPI):
     _config = load_config()
     registrar_name = _config["registrar"]["name"]
 
+    # The authenticator, from auth.mode (ragnart/auth.py). An unknown mode refuses the start, before any store is opened.
+    app.state.authenticator = build_authenticator(_config)
+
     # The source catalogue, used to resolve scope path terms (which sources exist, and which hold projects).
     app.state.catalogue = _config["sources"]
     app.state.rag_cfg = _config["rag"]
@@ -163,7 +173,44 @@ app = FastAPI(
     description="RAG retrieval service — Archive tier search (v0.1)",
     version="0.1.0",
     lifespan=lifespan,
+    # No interactive docs and no schema: the API is not published to browsers.
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
+
+
+# ---------------------------------------------------------------------------
+# Auth: the Bearer client secret (v0.4b S3, ragnart/auth.py)
+# ---------------------------------------------------------------------------
+
+def _unauthorized() -> HTTPException:
+    """The one 401 answer. It does not say whether the secret was absent, malformed or wrong."""
+    return HTTPException(
+        status_code=401,
+        detail="missing or invalid client secret",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def authenticated_caller(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> Caller:
+    """
+    FastAPI dependency for /v1/search, /v1/projects and /v1/info: return the Caller the Bearer secret belongs to.
+
+    A request with no Bearer token is answered 401 before the registry is touched. The clients table is then
+    read from the registry opened at start (503 when that registry is unavailable).
+    """
+    token = bearer_token(authorization)
+    if token is None:
+        raise _unauthorized()
+    registry_db = _require_registry_db()
+    try:
+        return request.app.state.authenticator.authenticate(token, registry_db)
+    except AuthenticationFailed as exc:
+        raise _unauthorized() from exc
 
 
 @app.get("/v1/search")
@@ -186,6 +233,7 @@ async def search(
                                 description="Enable cross-encoder reranking; None=config default"),
     max_hits_per_source: int | None = Query(None, ge=1,
                                             description="Per-source cap on this search's results; None=config default"),
+    caller: Caller = Depends(authenticated_caller),
 ):
     """Retrieve RAG document hits without invoking any LLM. Moved from
     SoHoAI's /v1/rag/search (main.py) on 2026-11-13; same params and
@@ -196,11 +244,13 @@ async def search(
     effective_cap = resolve_max_hits_per_source(max_hits_per_source, app.state.rag_cfg)
 
     # Resolve the scope before any embedding or Qdrant call, so a bad scope fails
-    # fast. The echo says exactly which projects were searched. The request's own
-    # `user` is passed as the principal (design D46, P5): resolve_scope accepts it but
-    # does not enforce anything with it yet.
+    # fast. The echo says exactly which projects were searched. The principal is the
+    # authenticated caller's (design D46): under shared-secret it is None, because a client
+    # is not a principal (D48). The request's `user` parameter does not feed the scope.
+    # authorize() is the v0.4b seam between authenticate and resolve_scope; it enforces nothing yet.
+    authorize(caller)
     try:
-        project_filter, scope_echo = resolve_scope(scope, _require_registry_db(), app.state.catalogue, user)
+        project_filter, scope_echo = resolve_scope(scope, _require_registry_db(), app.state.catalogue, caller.principal)
     except ScopeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -282,7 +332,7 @@ def _count_notebook_items(qdrant_client, collection_name: str, project_id: str) 
 
 
 @app.get("/v1/projects")
-async def projects(user: str | None = Query(None)):
+async def projects(caller: Caller = Depends(authenticated_caller), user: str | None = Query(None)):
     """
     List the RAGNART projects plus the reserved `global` row.
 
@@ -334,6 +384,29 @@ async def projects(user: str | None = Query(None)):
             "item_count": item_count,
         })
     return {"projects": entries}
+
+
+@app.get("/v1/info")
+async def info(caller: Caller = Depends(authenticated_caller)):
+    """
+    Describe this registrar: its name, its pipeline and models, its retrieval version, its relevance threshold
+    and its source catalogue. `min_relevance` is null when rag.rerank.min_relevance is not configured (the
+    search then counts no hit as good). `sources` lists each catalogue source with its connector and whether it
+    can hold projects, which is what a client needs to build a valid `source:` or path scope.
+    """
+    rerank_cfg = app.state.rag_cfg.get("rerank", {})
+    return {
+        "registrar": _config["registrar"]["name"],
+        "pipeline_version": PIPELINE_VERSION_P1,
+        "embedding_model": app.state.rag_cfg["embedding_model"],
+        "reranker_model": rerank_cfg.get("model"),
+        "retrieval_version": RETRIEVAL_VERSION_R1,
+        "min_relevance": rerank_cfg.get("min_relevance"),
+        "sources": [
+            {"id": source_id, "connector": entry["connector"], "projects": entry["projects"]}
+            for source_id, entry in app.state.catalogue.items()
+        ],
+    }
 
 
 def _qdrant_healthy(qdrant_url: str) -> bool:

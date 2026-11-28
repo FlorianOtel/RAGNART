@@ -13,10 +13,11 @@ The registry is one SQLite file, sqlite/registry.db, beside rag_state.db. It hol
 
 The ingestion queue (ingestion_queue) stays in rag_state.db (ragnart/state.py). The two
 files are separate, so each has its own schema version (PRAGMA user_version). The
-registry's schema version is 6; its migrations are in _MIGRATIONS below. Migration 3 added the
+registry's schema version is 7; its migrations are in _MIGRATIONS below. Migration 3 added the
 intake owner, tag and project_id columns, and migration 4 (v0.4a) the unique index on project names.
 Migration 5 adds the meta table (the registrar's name), and migration 6 renames sources.kind 'hub'
-to 'registrar' by rebuilding the sources table.
+to 'registrar' by rebuilding the sources table. Migration 7 (v0.4b, S3) adds the clients table: the
+clients that may call the search API, each with the SHA-256 hash of its shared secret (ragnart/auth.py).
 
 Source ids are case-preserving for storage and display, and every comparison of them is
 case-insensitive. A unique index on sources(id COLLATE NOCASE) makes 'MBP' and 'mbp' the
@@ -191,6 +192,21 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
     # CHECK constraint in place, so the table is rebuilt. This entry carries no statements: the rebuild
     # runs in _migrate_v6_sources_kind_rename(), as one transaction, not through the per-statement loop.
     (6, []),
+    # Migration 7 (v0.4b, session S3): the clients of the search API. A client is a caller that presents a shared
+    # secret (ragnart/auth.py). Only the SHA-256 hex digest of its secret is stored, never the secret. The id is
+    # unique case-insensitively, as the source ids are (migration 3 / sources). principal stays NULL under the
+    # shared-secret mode: a client is not a principal (design D48).
+    (7, [
+        """
+        CREATE TABLE IF NOT EXISTS clients (
+            id          TEXT PRIMARY KEY,
+            secret_hash TEXT NOT NULL,
+            principal   TEXT,
+            created_at  TEXT NOT NULL
+        )
+        """,
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_id_nocase ON clients(id COLLATE NOCASE)",
+    ]),
 ]
 
 # The result columns of an intake row that the registrar's intake worker may set. The request's own
@@ -223,6 +239,34 @@ def _intake_row_to_dict(row: sqlite3.Row) -> dict:
     return data
 
 
+class RegistryOutdatedError(RuntimeError):
+    """
+    A registry whose schema version is not the one this code expects, opened read-only.
+
+    A read-only open never migrates, so a registry below the newest migration would fail later on a
+    missing table. A registry above it was written by newer code. Both are refused at open.
+    """
+
+
+def latest_registry_version() -> int:
+    """Return the newest schema version in _MIGRATIONS, the version this code expects."""
+    return _MIGRATIONS[-1][0]
+
+
+def _outdated_message(db_path: str, found: int, latest: int) -> str:
+    """Return the refusal text for a read-only open of a registry at the wrong schema version."""
+    if found < latest:
+        return (
+            f"registry {db_path} is at schema version {found}, but this code needs version {latest}: "
+            "open it writable once (run utils/rag_registrar_setup.py, or restart the ingest API), "
+            "then start this again"
+        )
+    return (
+        f"registry {db_path} is at schema version {found}, newer than the {latest} this code knows: "
+        "run the newer RAGNART code that wrote it, or restore an older registry"
+    )
+
+
 class RegistryDB:
     """The registry: sources, ragnart projects, their tags, references and grants."""
 
@@ -234,6 +278,11 @@ class RegistryDB:
         written: no directory is created, WAL mode is not set and the migrations do not run.
         A write on a read-only RegistryDB raises sqlite3.OperationalError. A missing file
         raises sqlite3.OperationalError too; it is never created.
+        A read-only open also refuses, with RegistryOutdatedError, any registry whose
+        PRAGMA user_version is not the latest migration version: below it, the schema is
+        missing tables this code reads; above it, the registry was written by newer code.
+        Only a writable open (which migrates) brings an older registry up to date. A writable open
+        refuses, with RegistryOutdatedError and no change to the file, a registry above the latest version.
         """
         self._db_path = db_path
         if read_only:
@@ -241,10 +290,28 @@ class RegistryDB:
             uri = Path(db_path).absolute().as_uri() + "?mode=ro"
             self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
+            try:
+                found = self._conn.execute("PRAGMA user_version").fetchone()[0]
+            except sqlite3.Error:
+                # Not a readable SQLite file: do not leak the connection, let the caller see the error.
+                self._conn.close()
+                raise
+            latest = latest_registry_version()
+            if found != latest:
+                self._conn.close()
+                raise RegistryOutdatedError(_outdated_message(db_path, found, latest))
             return
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        # A writable open refuses a registry newer than this code: migrating would not undo what
+        # the newer code wrote, and the older code must not run against it. Checked before WAL and
+        # the migrations, so a refused open leaves the file as it was.
+        found = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        latest = latest_registry_version()
+        if found > latest:
+            self._conn.close()
+            raise RegistryOutdatedError(_outdated_message(db_path, found, latest))
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._apply_migrations()
 
@@ -472,6 +539,46 @@ class RegistryDB:
         cur = self._conn.execute(
             "SELECT id, connector, owner, secret_hash FROM sources "
             "WHERE secret_hash IS NOT NULL ORDER BY id"
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+    def register_client(self, client_id: str, secret_hash: str, principal: str | None = None) -> None:
+        """
+        Register a client of the search API. Only the SHA-256 hex digest of its secret is stored.
+
+        The id is stored as given (case preserved) and must be unique case-insensitively: a second
+        registration whose id differs only in case is refused here as ValueError, as for the sources.
+
+        Args:
+            client_id:   The client's id, e.g. 'aws-mba'. Must not be empty.
+            secret_hash: The SHA-256 hex digest of the client's shared secret.
+            principal:   Reserved for a later mode. None under shared-secret (design D48).
+
+        Raises:
+            ValueError: the id is empty, or it is already registered in any letter case.
+        """
+        if not client_id or not client_id.strip():
+            raise ValueError("a client id must not be empty")
+        try:
+            self._conn.execute(
+                "INSERT INTO clients (id, secret_hash, principal, created_at) VALUES (?, ?, ?, ?)",
+                (client_id, secret_hash, principal, _now()),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(
+                f"client id {client_id!r} is already registered (ids are compared case-insensitively)"
+            ) from exc
+        self._conn.commit()
+
+    def clients_with_secret(self) -> list[dict]:
+        """
+        Return every registered client as {id, secret_hash, principal}.
+
+        This is the set the search API's authenticator compares a presented secret against. The hash is
+        returned for the comparison only; the search API never returns it to a caller.
+        """
+        cur = self._conn.execute(
+            "SELECT id, secret_hash, principal FROM clients ORDER BY id"
         )
         return [dict(row) for row in cur.fetchall()]
 

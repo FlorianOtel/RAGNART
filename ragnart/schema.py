@@ -122,6 +122,10 @@ def project_name_is_valid(name: str) -> bool:
 # The pipeline version every point and queue row carries from v0.3 on.
 PIPELINE_VERSION_P1 = "p1"
 
+# The retrieval version a search answers with (GET /v1/info on the search side, design §2.4.3). It names the
+# retrieval behaviour of the search API, as the pipeline version names the ingestion behaviour. Purely informational.
+RETRIEVAL_VERSION_R1 = "r1"
+
 # The embedding model each pipeline version was built with. A pipeline is a functionality fact
 # (design D50), so the model it needs is declared here, in code, and not left to a configuration.
 # A configuration may name only this model for a pipeline; any other model is refused at start.
@@ -195,7 +199,7 @@ def derive_owner(file_path: str, user_config: dict) -> str:
     Raises ValueError if the path is not under any configured root.
 
     Args:
-        file_path:   Absolute NFS path (e.g. /mnt/nfs/Florian/docs/cert.pdf)
+        file_path:   Absolute NAS path (e.g. /mnt/nas/<user>/docs/cert.pdf)
         user_config: Top-level config dict — must contain 'users' and 'shared' keys.
 
     Returns:

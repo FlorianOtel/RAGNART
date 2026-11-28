@@ -18,10 +18,9 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
-from conftest import TEST_ALIAS, answer_alias
+from conftest import TEST_ALIAS, answer_alias, authed_client
 import ragnart.service as service
 
 EXPECTED_HEALTHZ_URL = "http://127.0.0.1:9/healthz"  # the fixture configuration's rag.qdrant_url
@@ -80,7 +79,7 @@ def test_client_created_even_when_qdrant_is_unreachable_at_startup(qdrant_client
     qdrant_client.get_aliases = MagicMock(side_effect=ConnectionError("qdrant down"))
 
     with caplog.at_level(logging.WARNING, logger="ragnart.collection"):
-        with TestClient(service.app) as client:
+        with authed_client(service.app) as client:
             # The client exists despite the failure, so it is not None.
             assert service.app.state.qdrant_client is qdrant_client
             assert client.get("/health").status_code == 200
@@ -90,7 +89,7 @@ def test_client_created_even_when_qdrant_is_unreachable_at_startup(qdrant_client
 
 def test_startup_checks_the_registrar_alias_on_success(qdrant_client, monkeypatch, healthz):
     # The service reads through the registrar's alias, and the start checks that the alias exists.
-    with TestClient(service.app):
+    with authed_client(service.app):
         assert service.app.state.collection_name == TEST_ALIAS
 
     assert service.app.state.qdrant_client is qdrant_client
@@ -102,7 +101,7 @@ def test_startup_checks_the_registrar_alias_on_success(qdrant_client, monkeypatc
 
 def test_health_ok_when_healthz_returns_200(qdrant_client, ensure_ok, healthz):
     healthz.response = 200
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         body = client.get("/health").json()
 
     assert body == {"status": "ok", "qdrant": True}
@@ -112,7 +111,7 @@ def test_health_ok_when_healthz_returns_200(qdrant_client, ensure_ok, healthz):
 
 def test_health_degraded_on_non_200(qdrant_client, ensure_ok, healthz):
     healthz.response = 503
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         body = client.get("/health").json()
 
     assert body == {"status": "degraded", "qdrant": False}
@@ -120,7 +119,7 @@ def test_health_degraded_on_non_200(qdrant_client, ensure_ok, healthz):
 
 def test_health_degraded_on_connection_error(qdrant_client, ensure_ok, healthz):
     healthz.response = httpx.ConnectError("connection refused")
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/health")
 
     assert response.status_code == 200
@@ -129,7 +128,7 @@ def test_health_degraded_on_connection_error(qdrant_client, ensure_ok, healthz):
 
 def test_health_degraded_on_timeout(qdrant_client, ensure_ok, healthz):
     healthz.response = httpx.ReadTimeout("slow")
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         body = client.get("/health").json()
 
     assert body == {"status": "degraded", "qdrant": False}
@@ -139,7 +138,7 @@ def test_health_does_not_use_qdrant_client(qdrant_client, ensure_ok, healthz):
     # The old /health called qdrant_client.get_collections() (60 s timeout).
     # The new one must probe /healthz with httpx and leave the client alone.
     healthz.response = 200
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         client.get("/health")
 
     qdrant_client.get_collections.assert_not_called()
@@ -148,7 +147,7 @@ def test_health_does_not_use_qdrant_client(qdrant_client, ensure_ok, healthz):
 def test_health_degraded_when_qdrant_is_unreachable_at_startup_and_healthz_down(qdrant_client, monkeypatch, healthz):
     qdrant_client.get_aliases = MagicMock(side_effect=RuntimeError("qdrant down"))
     healthz.response = httpx.ConnectError("down")
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         body = client.get("/health").json()
 
     assert body == {"status": "degraded", "qdrant": False}
@@ -189,7 +188,7 @@ def _qdrant_http_error(status_code: int) -> UnexpectedResponse:
 def test_search_returns_503_when_qdrant_is_unreachable(qdrant_client, ensure_ok, fake_search):
     # qdrant_client wraps a refused connection (or timeout) in ResponseHandlingException.
     fake_search.error = ResponseHandlingException(httpx.ConnectError("connection refused"))
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 503
@@ -198,7 +197,7 @@ def test_search_returns_503_when_qdrant_is_unreachable(qdrant_client, ensure_ok,
 
 def test_search_returns_503_when_qdrant_answers_5xx(qdrant_client, ensure_ok, fake_search):
     fake_search.error = _qdrant_http_error(503)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 503
@@ -208,7 +207,7 @@ def test_search_returns_503_when_qdrant_answers_5xx(qdrant_client, ensure_ok, fa
 def test_search_passes_qdrant_4xx_through(qdrant_client, ensure_ok, fake_search):
     # A 4xx is a problem with the request, not an outage, so it is not turned into 503.
     fake_search.error = _qdrant_http_error(400)
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         with pytest.raises(UnexpectedResponse):
             client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
@@ -217,13 +216,13 @@ def test_search_does_not_blame_qdrant_for_embedder_errors(qdrant_client, ensure_
     # The embedder (Ollama) is called with plain httpx, not through qdrant_client, so a
     # connection error there must not be reported as "Qdrant unavailable".
     fake_search.error = httpx.ConnectError("ollama down")
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         with pytest.raises(httpx.ConnectError):
             client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
 
 def test_search_success_still_returns_results(qdrant_client, ensure_ok, fake_search):
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         response = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert response.status_code == 200
@@ -231,7 +230,7 @@ def test_search_success_still_returns_results(qdrant_client, ensure_ok, fake_sea
     assert response.json() == {
         "query": "hello",
         "user": None,
-        "scope": {"all": True, "global": True, "projects": []},
+        "scope": {"all": True, "global": True, "projects": [], "sources": []},
         "max_hits_per_source": 3,
         "reranked": False,
         "good_hits": 0,
@@ -242,7 +241,7 @@ def test_search_success_still_returns_results(qdrant_client, ensure_ok, fake_sea
 def test_search_echoes_max_hits_per_source_default_and_override(qdrant_client, ensure_ok, fake_search):
     # Without the parameter the echoed value is the ragnart.yaml default (3).
     # With ?max_hits_per_source=7 the request value wins and is echoed back.
-    with TestClient(service.app) as client:
+    with authed_client(service.app) as client:
         default_body = client.get("/v1/search", params={"q": "hello", "scope": "all"}).json()
         override_body = client.get(
             "/v1/search", params={"q": "hello", "scope": "all", "max_hits_per_source": 7}

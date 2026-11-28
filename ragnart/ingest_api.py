@@ -182,7 +182,15 @@ async def lifespan(app: FastAPI):
     app.state.registry.close()
 
 
-app = FastAPI(title="RAGNART ingestion API", version="0.3.0-b1", lifespan=lifespan)
+app = FastAPI(
+    title="RAGNART ingestion API",
+    version="0.3.0-b1",
+    lifespan=lifespan,
+    # No interactive docs and no schema: the API is not published to browsers.
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 
 # ---------------------------------------------------------------------------

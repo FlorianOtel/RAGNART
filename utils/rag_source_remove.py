@@ -56,7 +56,7 @@ from ragnart.collection import alias_name, check_alias, get_client  # noqa: E402
 from ragnart.config import load_config, registry_db_path  # noqa: E402
 from ragnart.ingest_api import _scroll_source_points, group_points_by_key  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
-from ragnart.registry import RegistryDB  # noqa: E402
+from ragnart.registry import RegistryDB, RegistryOutdatedError  # noqa: E402
 from ragnart.schema import FIELD_SOURCE_ID  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -238,7 +238,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.apply:
         # The dry-run takes no lock and writes nothing: the registry is opened read-only.
-        return run_dry_run(client, alias, registry_path, args.source, args.allow_projects_source)
+        try:
+            return run_dry_run(client, alias, registry_path, args.source, args.allow_projects_source)
+        except RegistryOutdatedError as exc:
+            print(f"REFUSED: {exc}")
+            return 1
 
     # Apply: take the single-writer ingestion lock before the registry or Qdrant is written.
     acquire_or_exit(lock_path_from_config(config))
