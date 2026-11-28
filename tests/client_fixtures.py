@@ -72,6 +72,7 @@ def search_body(
             "file_type": "md",
             "session_title": "",
             "content_hash": f"hash-{index}",
+            **({"rerank_score": round(3.21 - 2.17 * (index - 1), 2)} if reranked else {}),
         })
     return {
         "query": "what is this",

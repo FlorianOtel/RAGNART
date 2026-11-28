@@ -709,6 +709,17 @@ def _preview(content: object) -> str:
     return text if len(text) <= PREVIEW_CHARS else text[:PREVIEW_CHARS] + "…"
 
 
+def _order_figure(hit: dict, reranked: bool) -> str:
+    """
+    The number shown for a hit. A reranked response is ordered by the reranker, so its rerank_score is shown (the
+    service order is kept by the caller); otherwise the fusion/dense score is shown. --json keeps both fields.
+    """
+    if reranked:
+        value = hit.get("rerank_score")
+        return f"rerank {value:.2f}" if isinstance(value, (int, float)) else "rerank n/a"
+    return f"score {hit['score']}"
+
+
 def _search_block(answer: dict) -> list[str]:
     """The lines of one registrar's block in `ragnart search`: a status line, then its hits or its refusal."""
     name = answer["name"]
@@ -729,7 +740,7 @@ def _search_block(answer: dict) -> list[str]:
     for hit in answer["results"]:
         mark = "evidence" if hit["evidence"] else "not evidence"
         citation = f"{name}/{hit['label'] or hit['id']}"
-        lines.append(f"  {citation}  score {hit['score']}  {mark}")
+        lines.append(f"  {citation}  {_order_figure(hit, reranked)}  {mark}")
         lines.append(f"      {hit['source_path']}")
         lines.append(f"      {_preview(hit['content'])}")
     return lines
@@ -965,7 +976,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="ask the registrars named with @ (from the client card), one block per registrar",
         description=(
             "Search the registrars named with @ words: @<name> for one registrar on the client card, @all for every "
-            "registrar on it. Each @ word is read literally; several are allowed. A search with no @ word is refused, "
+            "registrar on it. Each @ word is read literally; several are allowed. Options may come before, between or "
+            "after the words. A search with no @ word is refused, "
             "and the refusal lists the card's registrars: there is no default registrar. The other words, joined, are "
             "the query. The scope defaults to `all` when no --scope is given. Each registrar is asked in parallel: "
             "one block per registrar, in the order named (@all in card order), with a status line that shows the "
@@ -1009,6 +1021,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="read timeout per registrar (default 30)",
     )
     search_cmd.set_defaults(handler=cmd_search)
+    # main() parses `search` through this parser alone, so its options may sit before, between or after the words.
+    parser.intermixed_parsers = {"search": search_cmd}
 
     registrars_cmd = sub.add_parser(
         "registrars",
@@ -1043,6 +1057,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _parse(parser: argparse.ArgumentParser, argv: list[str] | None) -> argparse.Namespace:
+    """
+    Parse the command line. argparse ends a `nargs="*"` positional at the first option, so `search` is parsed by its
+    own parser with parse_intermixed_args: its options work before, between and after the @ and query words. Every
+    other command is parsed as before.
+    """
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words[:1] == ["search"]:
+        namespace = argparse.Namespace(command="search")
+        return parser.intermixed_parsers["search"].parse_intermixed_args(words[1:], namespace)
+    return parser.parse_args(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Run one command and return its exit code. The console script passes this to sys.exit.
@@ -1050,7 +1077,8 @@ def main(argv: list[str] | None = None) -> int:
     Fatal errors are reported on stderr and return 128, so the caller never sees a traceback
     for an expected failure.
     """
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = _parse(parser, argv)
     try:
         return args.handler(args)
     except FatalError as exc:

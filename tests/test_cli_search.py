@@ -163,6 +163,76 @@ def test_flags_may_come_before_or_after_the_words(client_env, monkeypatch, capsy
     assert request.url.params["top_k"] == "3"
 
 
+@pytest.mark.parametrize("argv", [
+    ["search", "@aws", "--scope", "source:x", "CCC", "backup"],
+    ["search", "@aws", "CCC", "--scope", "source:x", "backup"],
+    ["search", "@aws", "CCC", "backup", "--scope", "source:x"],
+])
+def test_a_flag_between_or_after_the_words_keeps_the_query_words(client_env, monkeypatch, capsys, argv):
+    fake = FakeRegistrars(standard_table())
+
+    code, out, err = _run(monkeypatch, fake, capsys, argv)
+
+    assert code == cli.EXIT_OK
+    request = fake.searches()[0]
+    assert request.url.params["q"] == "CCC backup"
+    assert request.url.params.get_list("scope") == ["source:x"]
+
+
+@pytest.mark.parametrize("argv", [
+    ["search", "--top-k", "3", "@aws", "what", "is", "this"],
+    ["search", "@aws", "--top-k", "3", "what", "is", "this"],
+    ["search", "@aws", "what", "--top-k", "3", "is", "this"],
+    ["search", "@aws", "what", "is", "this", "--top-k", "3"],
+])
+def test_the_same_words_and_flags_whatever_the_position(client_env, monkeypatch, capsys, argv):
+    fake = FakeRegistrars(standard_table())
+
+    code, out, err = _run(monkeypatch, fake, capsys, argv)
+
+    assert code == cli.EXIT_OK
+    request = fake.searches()[0]
+    assert request.url.params["q"] == "what is this"
+    assert request.url.params["top_k"] == "3"
+    assert _block_order(out) == ["aws"]
+
+
+def test_other_subcommands_keep_their_parsing(client_env, monkeypatch, capsys):
+    # registrars is not intermixed: its flags still parse, and an unknown word is still an error.
+    install(monkeypatch, FakeRegistrars(standard_table()))
+
+    with pytest.raises(SystemExit):
+        cli.main(["registrars", "extra"])
+    assert cli.main(["registrars", "--names"]) == cli.EXIT_OK
+
+
+def test_a_reranked_hit_shows_its_rerank_score_and_keeps_the_service_order(client_env, monkeypatch, capsys):
+    fake = FakeRegistrars(standard_table(home={"search": search_body(good_hits=2, labels=("Resource-9", "Resource-2"))}))
+
+    _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
+
+    lines = [line for line in out.splitlines() if "home/Resource-" in line]
+    assert lines == [
+        "  home/Resource-9  rerank 3.21  evidence",
+        "  home/Resource-2  rerank 1.04  evidence",
+    ]
+
+
+def test_json_keeps_score_and_rerank_score_as_returned(client_env, monkeypatch, capsys):
+    fake = FakeRegistrars(standard_table(home={"search": search_body(good_hits=1)}))
+
+    _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what", "--json"])
+
+    hit = json.loads(out)["registrars"][0]["results"][0]
+    assert hit["score"] == 0.8
+    assert hit["rerank_score"] == 3.21
+
+
+def test_the_figure_is_the_score_when_not_reranked():
+    assert cli._order_figure({"score": 0.8, "rerank_score": 3.21}, False) == "score 0.8"
+    assert cli._order_figure({"score": 0.8}, True) == "rerank n/a"
+
+
 # ---------------------------------------------------------------------------
 # Request parameters
 # ---------------------------------------------------------------------------
@@ -245,7 +315,7 @@ def test_a_good_answer_prints_the_status_line_and_cited_hits(client_env, monkeyp
     assert code == cli.EXIT_OK
     lines = out.splitlines()
     assert lines[0] == "[ragnart · home · scope all, project notebook-a · good_hits 1 · reranked yes]"
-    assert lines[1].startswith("  home/Resource-3  score 0.8  evidence")
+    assert lines[1].startswith("  home/Resource-3  rerank 3.21  evidence")
     assert lines[2] == "      /nas/notebook/resources/file-1.md"
     # Newlines and runs of spaces in the content collapse to single spaces in the preview.
     assert lines[3] == "      Passage 1 text, with line breaks and spacing."
@@ -257,8 +327,8 @@ def test_only_the_first_good_hits_are_evidence(client_env, monkeypatch, capsys):
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
-    assert "home/Resource-3  score 0.8  evidence" in out
-    assert "home/Resource-7  score 0.7  not evidence" in out
+    assert "home/Resource-3  rerank 3.21  evidence" in out
+    assert "home/Resource-7  rerank 1.04  not evidence" in out
 
 
 def test_a_hit_without_a_label_is_cited_by_its_id(client_env, monkeypatch, capsys):
@@ -267,7 +337,7 @@ def test_a_hit_without_a_label_is_cited_by_its_id(client_env, monkeypatch, capsy
 
     _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
-    assert "home/1  score" in out
+    assert "home/1  rerank 3.21" in out
 
 
 def test_zero_good_hits_prints_no_good_hits_and_no_hits(client_env, monkeypatch, capsys):
