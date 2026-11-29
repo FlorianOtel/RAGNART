@@ -2,6 +2,8 @@
 title: "RAWS -- RAGNART v0.4b (registries) implementation log"
 created_at: 2026-11-28--23-28
 created_by: Claude Code (Claude Opus 5.5)
+updated_by: Claude Code (Claude Opus 5.5, 2026-11-29 -- entry: first scheduled home ingestion after the rename)
+updated_at: 2026-11-29--01-12
 context: >
   The implementation log of the RAWS work: RAGNART v0.4b, the registries (formerly hubs, then
   registrars), developed on branch raws in the clone RAGNART-raws. The entries were moved here,
@@ -15,6 +17,24 @@ context: >
 
 Plan: `docs/Implementation-plan.md` Section 6, v0.4b. Design: `docs/RAGNART-design.md` §2.4 and D48 to D61.
 Earlier versions (v0.1 to v0.4a) are logged in `docs/v0--Implementation-log.md`.
+
+### 2026-11-29--01-15 -- v0.4b: the first scheduled home ingestion after the rename
+
+Checked remotely from the aws registry's host at the operator's request; no change was made.
+
+**What was seen.**
+
+- The 01:00 run finished at 01:09:59 with exit 0. Its poll recorded the 7 requests left by the 19:00 run as completed.
+- The rename's file moves were handled by the normal paths. 3 files were moved with unchanged content, so they kept their points and were not re-embedded. 9 old paths of files whose content changed were tombstoned, with their points kept until the grace period ends. No mass-delete guard tripped.
+- 37 new items were submitted. The intake worker processed all 40 requests by 01:11, every one completed, none failed.
+- The snapshot was skipped (newest pair under 20 h). The pair from the S1 window, with its store copy renamed to `store-<ts>.db`, is still paired. The first newly written store copy comes from a later run.
+- The search service and the ingest API were not restarted (no SIGBUS).
+
+**Open items.**
+
+- Until the tombstones' grace period ends, a renamed file can appear in results under both its old and its new path.
+- The private instance repositories and the working clone of this repository lie under a NAS root, so the home registry indexes them. The instance files carry identifying values, and the clone duplicates the live checkout's documents. Excluding them with `.ragignore` is the operator's decision.
+- This run took about 10 minutes, against about 3.5 for the S1 window's run. Watch the next runs.
 
 ### 2026-11-28--21-57 -- v0.4b terminology rename (2026-11-28)
 
