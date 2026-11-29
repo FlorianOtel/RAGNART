@@ -2,8 +2,8 @@
 title: "RAGNART -- v0 implementation log"
 created_at: 2026-11-13--14-04
 created_by: Claude Code (/brain pipeline -- Claude Opus 5.5 orchestrating, Claude Haiku 5.5 implementing)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1b entry: macOS check of the S1 code); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S2 entry: the aws registrar); Claude Code (Claude Opus 5.5 orchestrating, 2026-11-28 -- v0.4b S1 home window entry); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 batch 4: the S1 home window entry names the home registrar's host, not Server 1 by role); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 entry: clients and authentication, rollout on aws and home); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store; Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5, 2026-11-28 -- v0.4b entries moved to docs/RAWS-Implementation-log.md, pointer left); Claude Code (Claude Haiku 5.5, 2026-11-29 -- RAWS log entries absorbed back into the v0.4 section; docs/RAWS-Implementation-log.md retired); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b close-out entry: N and F workstreams, the parity gate, the aws window); Claude Code (Claude Haiku 5.5, 2026-11-29 -- correction in the v0.4b close-out entry: F1 is not a gate item)
-updated_at: 2026-11-29--21-12
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1b entry: macOS check of the S1 code); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S2 entry: the aws registrar); Claude Code (Claude Opus 5.5 orchestrating, 2026-11-28 -- v0.4b S1 home window entry); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 batch 4: the S1 home window entry names the home registrar's host, not Server 1 by role); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 entry: clients and authentication, rollout on aws and home); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store; Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5, 2026-11-28 -- v0.4b entries moved to a separate registries log file (now absorbed here), pointer left); Claude Code (Claude Haiku 5.5, 2026-11-29 -- registries log entries absorbed back into the v0.4 section; the separate registries log file (now absorbed here) retired); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b close-out entry: N and F workstreams, the parity gate, the aws window); Claude Code (Claude Haiku 5.5, 2026-11-29 -- correction in the v0.4b close-out entry: F1 is not a gate item); Claude Code (Claude Haiku 5.5, 2026-11-29 -- the merge into main: the feature branch's project name removed from the docs and the log history in one pass, by operator decision)
+updated_at: 2026-11-29--21-13
 context: >
   Per-session log for RAGNART's v0 train (v0.1 spin-off through v0.5 tenancy),
   mirroring AYA's docs/v0--Implementation-log.md format. The plan is
@@ -38,15 +38,22 @@ log records what happened, including what diverged.
 
 Plan: `docs/Implementation-plan.md` Section 6, v0.4. Status: **in progress** (see Plan Section 9), in two parts: v0.4a and v0.4b.
 
+### 2026-11-29--21-13 -- the merge into main
+
+- The registries feature branch is fast-forwarded into `main`. The merge follows the close-out below.
+- F1 is taken out of the gate, by operator decision. The gate is P1–P3 and P5, all met. F1 is an ordinary F item on `main`.
+- The project name of the feature branch was removed from the docs and from this log's history in one pass, at the merge, by operator decision.
+- To follow in the same session: the feature branch deleted, both registries' checkouts on `main`, and the temporary working clone archived and deleted. Brain adds the final facts afterwards if needed.
+
 ### 2026-11-29--20-35 -- v0.4b close-out: N and F workstreams, the parity gate, and the aws window
 
 Run through the `/brain` pipeline, with the session directory `.claude/orchestra/sessions/20261129T165949Z-6618`. The
-document steps ran on branch `raws`. The aws window ran from about 19:20 to 20:35 CET, with the operator present.
+document steps ran on the feature branch. The aws window ran from about 19:20 to 20:35 CET, with the operator present.
 
 **What was done.**
 
 - Docs:
-  - The RAWS log entries were absorbed into this log (`4864a90`).
+  - The registries log entries were absorbed into this log (`4864a90`).
   - The plan was restructured into the N and F workstreams: v0.4b closed, S4–S6 → F1–F3, v0.5/v0.6 → F4/F5, v0.4c → N with
     N1–N21 (`bb4ac2f`).
   - The parity definition, the merge gate P1–P5 and the merge definition of done (`b48a4c4`).
@@ -73,7 +80,7 @@ document steps ran on branch `raws`. The aws window ran from about 19:20 to 20:3
 - Leftovers removed (operator-approved): the pre-rename copies on all hosts, the pre-s3b copies, and the restore-source snapshot on the home registry's host. Server 1's Qdrant data is kept.
 - Instance repo commit (private): `d57bef3`.
 
-**Decision.** The merge of `raws` into `main` is gated on registry parity (D63). Parity means the same code, the same behaviour
+**Decision.** The merge of the registries feature branch into `main` is gated on registry parity (D63). Parity means the same code, the same behaviour
 and the same tooling, with only the configuration differing. It is not functional completeness.
 
 **Parity inventory.** Five gaps were found, and the gate items are as follows.
@@ -82,7 +89,7 @@ and the same tooling, with only the configuration differing. It is not functiona
 - P2, no log rotation on aws: closed in the aws window.
 - P3, the `/ragnart` skill missing on the aws registry's host: closed.
 - P4, F1 notebooks across registries: open.
-- P5, the aws install root named after RAWS: closed in the aws window.
+- P5, the aws install root named after the former name: closed in the aws window.
 
 Not gaps: `sqlite_dir` and the admission settings (configuration), the reranker wrapper (deployment), OpenCode
 (host-specific), and OCR (absent on both registries).
@@ -90,7 +97,7 @@ Not gaps: `sqlite_dir` and the admission settings (configuration), the reranker 
 **Open items.**
 
 - P4 (F1) is the last gate item. It has its own session, and the merge follows once F1 passes on both registries.
-- After the merge: rewrite the log history to drop the RAWS name, delete the branch `raws`, retire the temporary clone (tar.gz,
+- After the merge: rewrite the log history to drop the former name, delete the feature branch, retire the temporary working clone (tar.gz,
   then delete), fold the project memory, and do the identity scrub.
 - Operator, later the same day: F1 is not a gate item; the gate is P1–P3, P5, all met, and the merge follows.
 
@@ -99,7 +106,7 @@ Not gaps: `sqlite_dir` and the admission settings (configuration), the reranker 
 Run through the `/brain` pipeline (Claude Haiku 5.5 executing the code and document steps), with the session directory
 `.claude/orchestra/sessions/20261129T102036Z-53159`. Plan Section 6 v0.4b, work items of session S3b. The session was run
 from the aws registry's host, driving the home registry's host over ssh, with the operator present. The window ran from
-about 15:55 to 17:30 CET. Code on branch `raws`: `a4b0c83` (optional `sqlite_dir` key, D62) and `08a2312` (the scripts
+about 15:55 to 17:30 CET. Code on the feature branch: `a4b0c83` (optional `sqlite_dir` key, D62) and `08a2312` (the scripts
 and the metadata backfill use it). Private instance repository: `6b13d18` (Qdrant config on 127.0.0.1, installer storage
 directory, staged configuration) and `f51f828` (the staged configuration, applied in the window).
 
@@ -187,7 +194,7 @@ Checked remotely from the aws registry's host at the operator's request; no chan
 
 Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the session directory
 `.claude/orchestra/sessions/20261128T192712Z-51277`. Terminology only, with no behaviour change beyond the renamed names and
-the refusals below. Two commits on branch `raws`: commit 1, `b5a1499` (pass 1, the store), and commit 2, the commit that
+the refusals below. Two commits on the feature branch: commit 1, `b5a1499` (pass 1, the store), and commit 2, the commit that
 carries this entry (pass 2, the registry). The decision is D61 in §14 of `docs/RAGNART-design.md`.
 
 **What was done.**
@@ -230,8 +237,7 @@ servers and cards keep the old names.
 Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the
 session directory `.claude/orchestra/sessions/20261127T222911Z-47373`. Plan Section 6 v0.4b, work items of
 session S3. The session was run from the aws registry's host, driving the home registry's host over ssh, with
-the operator present. The S1 home window ran first in the same session (its own entry below). Code on branch
-`raws`: `efadc2f`, `0596dd9`, `cf27aad`, `211c5c3` and `e2af109` (HEAD of the rollout).
+the operator present. The S1 home window ran first in the same session (its own entry below). Code on the feature branch: `efadc2f`, `0596dd9`, `cf27aad`, `211c5c3` and `e2af109` (HEAD of the rollout).
 
 **What was done.**
 
@@ -298,7 +304,7 @@ the operator present. The S1 home window ran first in the same session (its own 
 
 Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the
 session directory `.claude/orchestra/sessions/20261127T222911Z-47373`. Plan Section 6, v0.4b: the maintenance
-window that closes session S1 on home, run before S3. Code on branch `raws` at `0b2b601` (includes `df485f9`).
+window that closes session S1 on home, run before S3. Code on the feature branch at `0b2b601` (includes `df485f9`).
 The window was driven from the aws registry's host over ssh, against the home registry's host (its Qdrant on Server 1) and the data
 root. Units and the instance configuration live in the private instance repository, not in this repository.
 
@@ -308,7 +314,7 @@ root. Units and the instance configuration live in the private instance reposito
 - Snapshot triple taken with the pre-S1 code into `qdrant-snapshots/documents/` (rotation kept at 7).
 - Bench before: 14 queries captured (scope all, top_k 5, rerank false).
 - Timers and services stopped.
-- The live checkout's local changes were stashed. It was switched to `raws` by fast-forward to `0b2b601`.
+- The live checkout's local changes were stashed. It was switched to the feature branch by fast-forward to `0b2b601`.
 - The store WAL was checkpointed cleanly, then `hub_registry.db` was renamed to `registry.db` (now `store.db`).
 - `RAGNART_CONFIG` and `RAGNART_PYTHON` exported for interactive use.
 - `utils/rag_registry_setup.py` created the alias `home--documents`, pointing at `documents_new` (the legacy
@@ -337,8 +343,8 @@ root. Units and the instance configuration live in the private instance reposito
 
 Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the
 session directory `.claude/orchestra/sessions/20261127T190724Z-90690`. Plan Section 6 v0.4b, work items of
-session S2. Code on branch `raws`: `7d4a5e8` (part A), `bb179b5` and `df485f9` (fixes found during bring-up).
-The aws registry runs on the AWS-MBA, fully local under `/usr/local/RAWS`, as launchd user agents. Its
+session S2. Code on the feature branch: `7d4a5e8` (part A), `bb179b5` and `df485f9` (fixes found during bring-up).
+The aws registry runs on the AWS-MBA, fully local in the aws registry's install root, as launchd user agents. Its
 configuration, launchd jobs and installer live in the private instance repository, not in this repository.
 
 **What was done.**
@@ -365,7 +371,7 @@ configuration, launchd jobs and installer live in the private instance repositor
   - (F3) GNU-only `df` replaced. The run script's snapshot age check read `qdrant-snapshots/documents`, while the
     snapshot script writes `qdrant-snapshots/<collection>`. After the home window it would have taken a snapshot
     on every run.
-- Bring-up on the macOS host under `/usr/local/RAWS`, as launchd user agents. Every listener is on `127.0.0.1`
+- Bring-up on the macOS host in the aws registry's install root, as launchd user agents. Every listener is on `127.0.0.1`
   (checked with `lsof`):
   - Qdrant 1.17.1 (release checksum verified).
   - Ollama with bge-m3 (digest `790764642607`, the same as home).
@@ -399,16 +405,16 @@ macOS, RapidOCR on Linux. The registry now pins RapidOCR on every host (F2).
 - RapidOCR fetches its `*_mobile.onnx` model files from modelscope.cn into a fresh venv on first use. They are
   byte-identical to the bundled `*_infer.onnx` files, and home uses the same files. Pre-stage them, or point
   RapidOCR at the bundled files (S5).
-- Home window: fast-forward to a `raws` that includes `df485f9`.
+- Home window: fast-forward to a feature branch state that includes `df485f9`.
 - Home's old `qdrant-snapshots/documents` directory is no longer rotated. Decide at the window.
 - The scrub of identifying content in older document text (LAN IPs, real paths in older log entries) remains.
-- Pushes of `raws` are the operator's.
+- Pushes of the feature branch are the operator's.
 
 ### 2026-11-27--18-32 -- v0.4b session S1b: macOS check of the S1 code
 
 Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the
 session directory `.claude/orchestra/sessions/20261127T171437Z-8507`. The macOS follow-up of session S1, against
-Plan Section 6, v0.4b. The code checked is commit `c06c243` on branch `raws`. Nothing was deployed and no service
+Plan Section 6, v0.4b. The code checked is commit `c06c243` on the feature branch. Nothing was deployed and no service
 was started. Test fixes are uncommitted in the clone's working tree at the time of this entry.
 
 **What was done.**
@@ -452,7 +458,7 @@ was started. Test fixes are uncommitted in the clone's working tree at the time 
 
 Run through the `/brain` pipeline (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 executing), with the
 session directory `.claude/orchestra/sessions/20261127T101746Z-2366661`. Plan Section 6, v0.4b, work items of
-session S1, on branch `raws`. Code, tests and docs are uncommitted at the time of this entry. The session is
+session S1, on the feature branch. Code, tests and docs are uncommitted at the time of this entry. The session is
 code complete; it is not marked done in Plan Section 9 until the maintenance window has run.
 
 **What was done.**
