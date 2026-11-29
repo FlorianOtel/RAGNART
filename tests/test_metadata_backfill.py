@@ -659,3 +659,31 @@ def test_main_apply_with_nas_lock_held_exits_75_and_writes_nothing(
         assert row_of(state_db, str(tmp_path / "not-yet-migrated.txt"))["pipeline_version"] is None
     finally:
         state_db.close()
+
+
+# --- default checkpoint file follows sqlite_dir (D62) -------------------------
+
+def test_default_checkpoint_file_follows_sqlite_dir_and_falls_back_to_db_base(
+    backfill, apply_env, ragnart_config, tmp_path, monkeypatch
+):
+    # The locks are not under test here: each stub returns None, as it does under an ancestor's lock.
+    monkeypatch.setattr(backfill, "acquire_or_exit", lambda path: None)
+    monkeypatch.setattr(backfill, "print_apply_summary", lambda summary: None)
+    seen = {}
+
+    def _fake_run_backfill(*args, **kwargs):
+        seen["checkpoint_file"] = kwargs["checkpoint_file"]
+        return {"errors": 0}
+
+    monkeypatch.setattr(backfill, "run_backfill", _fake_run_backfill)
+
+    # Unset: the checkpoint sits in {db_base_path}/sqlite, as before.
+    assert backfill.main(["--apply"]) == 0
+    assert seen["checkpoint_file"] == f"{tmp_path}/sqlite/metadata_backfill.checkpoint"
+
+    # Set: the checkpoint follows the configured folder of the two databases.
+    local_sqlite = tmp_path / "local-sqlite"
+    local_sqlite.mkdir()
+    write_test_config(ragnart_config, {"sqlite_dir": str(local_sqlite)})
+    assert backfill.main(["--apply"]) == 0
+    assert seen["checkpoint_file"] == f"{local_sqlite}/metadata_backfill.checkpoint"

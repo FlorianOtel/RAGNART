@@ -64,10 +64,12 @@ def test_snapshot_dir_is_derived_the_same_way_in_both_scripts():
     snap_text = read_text(SNAPSHOT_SCRIPT)
     run_text = read_text(INGEST_SCRIPT)
 
-    # Both read the physical collection name and the data root through the same config loader.
+    # Both read the physical collection name, the data root and the SQLite folder through the same config loader.
     for text in (snap_text, run_text):
         assert 'config get rag.qdrant_collection)"' in text
         assert 'config get db_base_path)"' in text
+        assert 'config get sqlite_dir)"' in text
+        assert "${DATA_ROOT}/sqlite/" not in text, "the SQLite folder must come from sqlite_dir, not db_base_path"
 
     snap_dir = re.search(r'^SNAPSHOTS_NFS_DIR="([^"]+)"', snap_text, re.MULTILINE)
     run_dir = re.search(r'^SNAP_DIR="([^"]+)"', run_text, re.MULTILINE)

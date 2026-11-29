@@ -27,8 +27,8 @@
 # Usage: bash scripts/sqlite-qdrant-snapshot.sh [--keep N]   (default: keep 7)
 # Required environment (set by the invoking unit; there are no defaults for deployment values):
 #   RAGNART_PYTHON  the venv's python. Used to run `python -m ragnart.config get` and the lock guard.
-#   RAGNART_CONFIG  the registry's ragnart.yaml. The Qdrant URL, the collection name and the data root
-#                   (db_base_path) are read from it.
+#   RAGNART_CONFIG  the registry's ragnart.yaml. The Qdrant URL, the collection name, the data root
+#                   (db_base_path) and the SQLite folder (sqlite_dir, default {db_base_path}/sqlite) are read from it.
 set -euo pipefail
 
 # The venv's python must be named by the invoking unit. There is no default: a missing value stops the run here.
@@ -65,11 +65,13 @@ QDRANT_URL="$("$RAGNART_PYTHON" -m ragnart.config get rag.qdrant_url)"
 # The physical collection name, not an alias: Qdrant's snapshot API is addressed by the name the collection really has.
 COLLECTION="$("$RAGNART_PYTHON" -m ragnart.config get rag.qdrant_collection)"
 DATA_ROOT="$("$RAGNART_PYTHON" -m ragnart.config get db_base_path)"
+# The folder of the two SQLite databases: sqlite_dir when the registry sets it, else {db_base_path}/sqlite (D62).
+SQLITE_DIR="$("$RAGNART_PYTHON" -m ragnart.config get sqlite_dir)"
 SNAPSHOTS_NFS_DIR="${DATA_ROOT}/qdrant-snapshots/${COLLECTION}"
-SQLITE_DB="${DATA_ROOT}/sqlite/rag_state.db"
+SQLITE_DB="${SQLITE_DIR}/rag_state.db"
 # The store (v0.3). It is copied with the pair when the file exists; before the v0.3
 # store migration it does not, and the copy is skipped.
-STORE_DB="${DATA_ROOT}/sqlite/store.db"
+STORE_DB="${SQLITE_DIR}/store.db"
 KEEP=7
 MIN_FREE_GB=60           # ~3x one snapshot (~21 GB); abort below this
 

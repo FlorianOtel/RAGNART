@@ -67,7 +67,7 @@ from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchVa
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.collection import alias_name, get_client  # noqa: E402
-from ragnart.config import load_config, state_db_path  # noqa: E402
+from ragnart.config import load_config, sqlite_dir, state_db_path  # noqa: E402
 from ragnart.hashing import hash_file  # noqa: E402
 from ragnart.lock import (  # noqa: E402
     acquire_or_exit,
@@ -663,7 +663,6 @@ def main(argv: list[str] | None = None) -> int:
     # Refuse a configuration naming another embedding pipeline, before any apply run writes.
     if not dry_run:
         check_pipeline_model(config)
-    db_base = config["db_base_path"]
     db_path = state_db_path(config)
 
     if dry_run:
@@ -688,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
     # The OpenCode password is needed for opencode rows. It is loaded before any write, so a
     # missing password file stops the run with nothing changed.
     oc_password = load_password(config.get("opencode", {}).get("password_env_file"))
-    checkpoint_file = args.checkpoint_file or f"{db_base}/sqlite/metadata_backfill.checkpoint"
+    checkpoint_file = args.checkpoint_file or f"{sqlite_dir(config)}/metadata_backfill.checkpoint"
 
     state_db = StateDB(db_path)
     # Refuse a queue database that belongs to another registry, before anything is re-keyed.

@@ -47,6 +47,8 @@ cd "$PROJECT"
 DATA_ROOT="$("$RAGNART_PYTHON" -m ragnart.config get db_base_path)"
 # The snapshot directory is the one scripts/sqlite-qdrant-snapshot.sh writes to: the same two keys, the same derivation.
 COLLECTION="$("$RAGNART_PYTHON" -m ragnart.config get rag.qdrant_collection)"
+# The folder of the two SQLite databases: sqlite_dir when the registry sets it, else {db_base_path}/sqlite (D62).
+SQLITE_DIR="$("$RAGNART_PYTHON" -m ragnart.config get sqlite_dir)"
 LOGFILE="${RAG_LOGFILE:-${DATA_ROOT}/logs/rag-ingest.log}"
 
 mkdir -p "$(dirname "$LOGFILE")"
@@ -91,7 +93,7 @@ if (( rc != 0 )); then
 fi
 
 log "--- SQLite WAL checkpoint ---"
-DB_PATH="${DATA_ROOT}/sqlite/rag_state.db"
+DB_PATH="${SQLITE_DIR}/rag_state.db"
 sqlite3 "$DB_PATH" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1 | tee -a "$LOGFILE" || \
   log "WARN: WAL checkpoint failed (non-fatal)"
 
@@ -99,7 +101,7 @@ sqlite3 "$DB_PATH" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1 | tee -a "$LOGFILE" |
 # absent, and that is not an error. The intake worker may write the store at the same time, under the
 # index lock this run does not hold. A checkpoint that cannot finish then is not an error either: the
 # snapshot checkpoints the store again under both locks.
-STORE_PATH="${DATA_ROOT}/sqlite/store.db"
+STORE_PATH="${SQLITE_DIR}/store.db"
 if [[ -e "$STORE_PATH" ]]; then
     log "--- store WAL checkpoint ---"
     sqlite3 "$STORE_PATH" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1 | tee -a "$LOGFILE" || \
