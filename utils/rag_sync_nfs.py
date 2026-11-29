@@ -578,7 +578,8 @@ def main() -> None:
         logger.error("refused, the configuration is unusable: %s", exc)
         sys.exit(EXIT_REFUSED)
 
-    # The queue and the store sit side by side under db_base_path (ragnart/config.py builds both paths).
+    # The queue and the store sit side by side in sqlite_dir (ragnart.yaml, D62; default db_base_path/sqlite),
+    # and ragnart/config.py builds both paths.
     db_path = args.state_db or state_db_path(config)
     store_path = store_db_path(config)
 

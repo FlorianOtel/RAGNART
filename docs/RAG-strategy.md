@@ -2,8 +2,8 @@
 title: "RAGNART — RAG strategy"
 created_at: 2026-03-30--00-00
 created_by: Florian Otel
-updated_by: Claude Code (Claude Opus 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion, scan-failure deletion bug, venv exclusions, orchestrator ingest endpoints removed, state DB single-host rule); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state reference); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore inclusion and exclusion, admission, sync guards, rescan tool); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048 and rejection of over-length input); Claude Code (Claude Haiku 5.5, 2026-11-14 -- global and per-directory exclusion files paragraph); Claude Code (Claude Haiku 5.5, 2026-11-14 -- ls-files accepts <path> arguments in §8.3); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: continuous worker pool, max_hits_per_source, OpenCode database backup §9.6); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: schema version and v2 columns §5.1, payload fields §4.3, Claude Code session keys §2.4, metadata backfill runbook §5.7; one item per session uuid §2.4 and §5.3; collision handling and snapshot step §5.7); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: ragnart project markers and attachment §5.1, plan-then-apply sync, moves and tombstones §5.3, scope and GET /v1/projects §6.4, collapse by content_hash §6.1, reconciliation §5.8, La-Familia in every scheduled run §2.1 and §8.2); Claude Code (Claude Fable 5.2, 2026-11-16 -- §-table of state tables: grants version renumbered to v0.6); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved v0.3 session A proposal: §1.3 and §9 restore triples with hub_registry.db, copies inspected with immutable=1); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B1 proposal revised after B2: endpoint host, spool, units, §8.8 sources and secrets, §9.4 restore order); Claude Code (Claude Opus 5.5, 2026-11-19 -- §5.6: reset and the backfill/migrate tools take both locks); Claude Code (Claude Opus 5.5, 2026-11-20 -- §8.8 removal guard: a source that homes a project); Claude Code (Claude Opus 5.5, 2026-11-20 -- Mac runner through RAGNART Ingest.app); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §6.3 and §6.4 response fields `id`, `good_hits`, `reranked`; stale attachment and verdict wording elsewhere); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: `name:` scope term, the `label` response and payload field, `source_type` `collateral`, the managed-file `project_id` and keys, registration in the hub registry, the NAS run's removal and R15 skip, `GET /v1/projects` fields as built, intake cadence every minute); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note, registry file and registrar naming, private instance repository for the units, installers and Qdrant config, retired migration tool removed); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-29 -- v0.4b S3b: D62 sqlite_dir)
-updated_at: 2026-11-29--14-30
+updated_by: Claude Code (Claude Opus 5); Claude Code (Claude Opus 5.5, 2026-11-04 -- OpenCode 2.x ingestion, scan-failure deletion bug, venv exclusions, orchestrator ingest endpoints removed, state DB single-host rule); Claude Code (Claude Haiku 5.5, 2026-11-13 -- RAGNART v0.1 move: name and path corrections only, content unchanged); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- rewritten as a current-state reference); Claude Code (Claude Haiku 5.5, 2026-11-14 -- .ragignore inclusion and exclusion, admission, sync guards, rescan tool); Claude Code (Claude Haiku 5.5, 2026-11-14 -- Ollama context length 2048 and rejection of over-length input); Claude Code (Claude Haiku 5.5, 2026-11-14 -- global and per-directory exclusion files paragraph); Claude Code (Claude Haiku 5.5, 2026-11-14 -- ls-files accepts <path> arguments in §8.3); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A: continuous worker pool, max_hits_per_source, OpenCode database backup §9.6); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B: schema version and v2 columns §5.1, payload fields §4.3, Claude Code session keys §2.4, metadata backfill runbook §5.7; one item per session uuid §2.4 and §5.3; collision handling and snapshot step §5.7); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C: ragnart project markers and attachment §5.1, plan-then-apply sync, moves and tombstones §5.3, scope and GET /v1/projects §6.4, collapse by content_hash §6.1, reconciliation §5.8, La-Familia in every scheduled run §2.1 and §8.2); Claude Code (Claude Fable 5.2, 2026-11-16 -- §-table of state tables: grants version renumbered to v0.6); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved v0.3 session A proposal: §1.3 and §9 restore triples with hub_registry.db, copies inspected with immutable=1); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B2: NAS ingestion on the ingestion API, two locks, reconciliation on the ingestion side, intake worker; operator-approved edits); Claude Code (Claude Opus 5.5, 2026-11-19 -- v0.3 session B1 proposal revised after B2: endpoint host, spool, units, §8.8 sources and secrets, §9.4 restore order); Claude Code (Claude Opus 5.5, 2026-11-19 -- §5.6: reset and the backfill/migrate tools take both locks); Claude Code (Claude Opus 5.5, 2026-11-20 -- §8.8 removal guard: a source that homes a project); Claude Code (Claude Opus 5.5, 2026-11-20 -- Mac runner through RAGNART Ingest.app); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §6.3 and §6.4 response fields `id`, `good_hits`, `reranked`; stale attachment and verdict wording elsewhere); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: `name:` scope term, the `label` response and payload field, `source_type` `collateral`, the managed-file `project_id` and keys, registration in the hub registry, the NAS run's removal and R15 skip, `GET /v1/projects` fields as built, intake cadence every minute); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note, registry file and registrar naming, private instance repository for the units, installers and Qdrant config, retired migration tool removed); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-29 -- v0.4b S3b: D62 sqlite_dir); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b S3b: §9.3 full restore rewritten for the registry's host, loopback Qdrant, sqlite_dir and the home--documents alias)
+updated_at: 2026-11-29--17-30
 context: >
   Current-state reference for RAGNART, the self-hosted RAG retrieval service
   (repository /mnt/nfs/Florian/Gin-AI/projects/RAGNART). It describes how the
@@ -1348,76 +1348,84 @@ the WAL and shows stale data.
 
 ### 9.3 Full restore (Qdrant storage lost or corrupt)
 
-Restores both halves from one pair. Needs shell access to both servers.
+Restores both halves from one pair. Needs shell access to the home registry's host (Server 2) and to the NAS.
+
+The home registry's layout, since v0.4b S3b: its Qdrant runs on Server 2, bound to loopback (`http://127.0.0.1:6333`),
+with the storage in `/var/lib/qdrant/storage` and the snapshots in `/var/lib/qdrant/snapshots` (local NVMe, since
+Qdrant refuses NFS). The two SQLite databases, `rag_state.db` and `store.db`, live in the folder set by the optional
+`sqlite_dir` key of `ragnart.yaml` (D62; the default is `{db_base_path}/sqlite`), on local disk, since SQLite in WAL
+mode is unsafe on NFS. The index is reached through the alias `<registry>--documents`; for the home registry that is
+`home--documents`, over the collection `documents_new`. The legacy alias `documents` is not recreated.
 
 **1. Stop everything that writes or creates the collection (Server 2).** The search service
-calls `ensure_collection()` on every query and would create an empty real `documents`
-collection on a fresh Qdrant.
+calls `ensure_collection()` on every query and would create an empty `documents_new` collection on a fresh Qdrant.
 
 ```bash
 sudo systemctl stop ragnart-ingest.timer ragnart-intake.timer ragnart-ingest.service ragnart-intake.service ragnart-ingest-api.service ragnart-search.service
 systemctl show -p ActiveState ragnart-ingest.service    # must be "inactive"
 ```
 
-**2. Reset Qdrant storage (Server 1).**
+**2. Reset Qdrant storage (Server 2).** Qdrant listens on 127.0.0.1 only, on ports 6333 and 6334. The service
+account is the account that runs the RAGNART services.
 
 ```bash
 sudo systemctl stop qdrant
 sudo rm -rf /var/lib/qdrant/storage
-sudo install -d -o florian -g florian /var/lib/qdrant/storage
+sudo install -d -o <service-account> -g <service-account> /var/lib/qdrant/storage
 sudo systemctl start qdrant
-for i in $(seq 60); do curl -sf http://192.168.1.93:6333/healthz && break; sleep 2; done
+for i in $(seq 60); do curl -sf http://127.0.0.1:6333/healthz && break; sleep 2; done
 ```
 
-**3. Recover the collection from the snapshot (Server 1).** Copy the snapshot to Qdrant's
-local snapshot directory, recover it into `documents_new`, and recreate the alias:
+**3. Recover the collection from the snapshot (Server 2).** Copy the NAS snapshot into Qdrant's local
+snapshot directory, recover it into `documents_new` from that `file://` location, and recreate the alias
+`home--documents`. If `documents_new` already exists (the search service's `ensure_collection()` may have
+created it in between), delete it first with `curl -X DELETE http://127.0.0.1:6333/collections/documents_new`.
 
 ```bash
 SNAP=documents_new-<id>-<ts>.snapshot
-cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/$SNAP /var/lib/qdrant/snapshots/
+cp {db_base_path}/qdrant-snapshots/documents/$SNAP /var/lib/qdrant/snapshots/
 
-curl -X PUT 'http://192.168.1.93:6333/collections/documents_new/snapshots/recover' \
+curl -X PUT 'http://127.0.0.1:6333/collections/documents_new/snapshots/recover' \
   -H 'Content-Type: application/json' \
   -d "{\"location\": \"file:///var/lib/qdrant/snapshots/$SNAP\"}"
 
-curl -X POST 'http://192.168.1.93:6333/collections/aliases' \
+curl -X POST 'http://127.0.0.1:6333/collections/aliases' \
   -H 'Content-Type: application/json' \
-  -d '{"actions": [{"create_alias": {"collection_name": "documents_new", "alias_name": "documents"}}]}'
+  -d '{"actions": [{"create_alias": {"collection_name": "documents_new", "alias_name": "home--documents"}}]}'
 
-watch -n 5 'curl -sf http://192.168.1.93:6333/collections/documents | python3 -m json.tool | grep -E "\"status\"|points_count|optimizer_status"'
+watch -n 5 'curl -sf http://127.0.0.1:6333/collections/documents_new | python3 -m json.tool | grep -E "\"status\"|points_count|optimizer_status"'
 rm /var/lib/qdrant/snapshots/$SNAP
 ```
 
-Wait for `status: green` and `optimizer_status: ok`. If a real collection named `documents`
-exists (something called `ensure_collection()` in between), delete it
-(`curl -X DELETE http://192.168.1.93:6333/collections/documents`) before creating the alias.
+Here `{db_base_path}` is the NAS data root of the registry's configuration. Wait for `status: green` and
+`optimizer_status: ok`. The alias must point at `documents_new` only.
 
-**4. Restore the state DB and the store from the same triple (Server 2).**
+**4. Restore the state DB and the store from the same triple (Server 2).** Both go into `sqlite_dir`
+(`/var/lib/ragnart/sqlite` on Server 2), on local disk, not into the NAS folder.
 
 ```bash
-cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/rag_state-<ts>.db \
-   /mnt/nfs/__Backups/RAGNART--databases/sqlite/rag_state.db
-cp /mnt/nfs/__Backups/RAGNART--databases/qdrant-snapshots/documents/store-<ts>.db \
-   /mnt/nfs/__Backups/RAGNART--databases/sqlite/store.db
-rm -f /mnt/nfs/__Backups/RAGNART--databases/sqlite/{rag_state,store}.db-{wal,shm}
+SQLITE=/var/lib/ragnart/sqlite
+cp {db_base_path}/qdrant-snapshots/documents/rag_state-<ts>.db $SQLITE/rag_state.db
+cp {db_base_path}/qdrant-snapshots/documents/store-<ts>.db $SQLITE/store.db
+rm -f $SQLITE/{rag_state,store}.db-{wal,shm}
 ```
 
-**5. Verify (Server 2).**
+**5. Start the services and verify (Server 2).** Start the ingestion API first, then the search service.
 
 ```bash
+sudo systemctl start ragnart-ingest-api.service
 sudo systemctl start ragnart-search.service
 python utils/rag_status.py                      # completed count vs Qdrant point count
-python utils/rag_smoke_test.py --query "AWS certifications" --user florian --expect "AWS"
-curl -s 'http://192.168.1.95:8100/v1/projects'   # the listing must match the restored store
+python utils/rag_smoke_test.py --query "AWS certifications" --token-file <client-token-file> --expect "AWS"
+curl -s -H "Authorization: Bearer <client-secret>" 'http://127.0.0.1:8100/v1/projects'   # must match the restored store
 ```
 
-**6. Catch up and re-enable (Server 2).** Start the API and the search service, then run the NAS
+**6. Catch up and re-enable (Server 2).** With the API and the search service running from step 5, run the NAS
 ingestion: a sync re-queues everything that changed after `<ts>` (newer mtime, or not in the restored queue)
 and removes what was deleted after `<ts>`, and the reconciliation sends again the items the registry lists
 differently from the restored rows. The intake worker applies the requests with delete-before-insert.
 
 ```bash
-sudo systemctl start ragnart-ingest-api.service ragnart-search.service
 bash scripts/ragnart-ingest-run.sh          # sync, submit the gap
 python -m ragnart.intake_worker             # or wait for ragnart-intake.timer
 sudo systemctl start ragnart-ingest.timer ragnart-intake.timer

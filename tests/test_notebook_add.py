@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from conftest import copy_test_catalogue
+from ragnart.config import state_db_path
 from ragnart.hashing import hash_file
 from ragnart.notebook import TEMP_PREFIX, NotebookError, add, commit, init, provenance_path, read_index
 from ragnart.lock import ENV_HOLDERS
@@ -229,7 +230,7 @@ def test_a_file_from_the_queue_records_the_item_it_came_from(nb):
     # The queue holds a completed row for the original file: its key is the NAS path it was indexed under.
     original = _write(nb.downloads / "plan.md", "plan\n")
     key = "/mnt/nfs/Florian/Notes/plan.md"
-    db = Path(nb.config["db_base_path"]) / "sqlite" / "rag_state.db"
+    db = Path(state_db_path(nb.config))
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db)
     conn.execute("CREATE TABLE ingestion_queue (file_path TEXT PRIMARY KEY, status TEXT, origin_path TEXT)")

@@ -434,7 +434,8 @@ def item_origin_for_path(original: Path, state_db_path: Path, catalogue: dict) -
 
     Args:
         original: The file the operator is adding, as typed or as found.
-        state_db_path: The path of rag_state.db (ragnart.yaml db_base_path/sqlite/rag_state.db).
+        state_db_path: The path of rag_state.db. It lives in sqlite_dir (ragnart.yaml, D62), which defaults to
+            db_base_path/sqlite.
         catalogue: The `sources` mapping of the loaded configuration; it names the row's source from its key.
     """
     db = Path(state_db_path)

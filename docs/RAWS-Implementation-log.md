@@ -2,8 +2,8 @@
 title: "RAWS -- RAGNART v0.4b (registries) implementation log"
 created_at: 2026-11-28--23-28
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5, 2026-11-29 -- entry: first scheduled home ingestion after the rename)
-updated_at: 2026-11-29--01-12
+updated_by: Claude Code (Claude Opus 5.5, 2026-11-29 -- entry: first scheduled home ingestion after the rename); Claude Code (Claude Haiku 5.5, 2026-11-29 -- entry: v0.4b S3b, home's Qdrant and SQLite move to the registry's host; plan reference to D62)
+updated_at: 2026-11-29--17-30
 context: >
   The implementation log of the RAWS work: RAGNART v0.4b, the registries (formerly hubs, then
   registrars), developed on branch raws in the clone RAGNART-raws. The entries were moved here,
@@ -15,8 +15,79 @@ context: >
 
 # RAWS -- RAGNART v0.4b implementation log
 
-Plan: `docs/Implementation-plan.md` Section 6, v0.4b. Design: `docs/RAGNART-design.md` §2.4 and D48 to D61.
+Plan: `docs/Implementation-plan.md` Section 6, v0.4b. Design: `docs/RAGNART-design.md` §2.4 and D48 to D62.
 Earlier versions (v0.1 to v0.4a) are logged in `docs/v0--Implementation-log.md`.
+
+### 2026-11-29--17-30 -- v0.4b S3b: home's Qdrant and SQLite move to the registry's host
+
+Run through the `/brain` pipeline (Claude Haiku 5.5 executing the code and document steps), with the session directory
+`.claude/orchestra/sessions/20261129T102036Z-53159`. Plan Section 6 v0.4b, work items of session S3b. The session was run
+from the aws registry's host, driving the home registry's host over ssh, with the operator present. The window ran from
+about 15:55 to 17:30 CET. Code on branch `raws`: `a4b0c83` (optional `sqlite_dir` key, D62) and `08a2312` (the scripts
+and the metadata backfill use it). Private instance repository: `6b13d18` (Qdrant config on 127.0.0.1, installer storage
+directory, staged configuration) and `f51f828` (the staged configuration, applied in the window).
+
+**What was done.**
+
+- Prep, with no effect on service:
+  - The Qdrant 1.17.1 binary was copied from Server 1 to Server 2 directly, and the sha256 sums are equal.
+  - The config and the unit were installed. An empty Qdrant was started and enabled on Server 2, listening on
+    127.0.0.1:6333 and 127.0.0.1:6334 only.
+- Stop and capture, in order:
+  - The timers were stopped, and no writer was running.
+  - The bench BEFORE was captured: 14 queries, `rerank=false`, `top_k` 5, scope `all`. Search was still serving from
+    Server 1's Qdrant.
+  - Search, the ingest API and the intake worker were stopped. The live checkout was fast-forwarded `4fbab35` → `08a2312`.
+- Data move:
+  - The DR pair was taken with `scripts/sqlite-qdrant-snapshot.sh` against Server 1's Qdrant: snapshot
+    `2026-11-29-15-00-43` (3.0 GiB), with its `rag_state` and `store` copies, on the NAS.
+  - The snapshot was copied into Server 2's local snapshot folder and recovered through `file://` with
+    `PUT /collections/documents_new/snapshots/recover`, in 11 s. The collection is green, with 359,825 points on both sides
+    (exact count). The collection configuration and the payload schema are identical.
+  - The alias is `home--documents` only. The legacy `documents` alias was dropped on Server 2; Server 1's stopped copy keeps both.
+  - SQLite: a WAL checkpoint (TRUNCATE) was run on both databases on the NFS. They were copied to `/var/lib/ragnart/sqlite`,
+    `integrity_check` is ok, and the sha256 sums are equal. The NFS originals were renamed `rag_state.db.pre-s3b` and
+    `store.db.pre-s3b`, and kept for rollback. `metadata_backfill.checkpoint` stays in the old NFS folder: a one-off file,
+    not moved.
+  - The operator stopped and disabled Server 1's Qdrant. Nothing listens on 6333 or 6334 there, and its 3.0 GB storage is
+    untouched (the rollback target).
+- Start and checks:
+  - The ingest API was started, then search. `/health` returns 200.
+  - Host check: Qdrant listens on 127.0.0.1 only. Search and the ingest API hold the databases open from `/var/lib/ragnart/sqlite`.
+  - A search over both registries from the aws registry's host, and a home search from Server 2 and from Server 1, all return home hits.
+  - Same-index gate: the authenticated API against in-process `search_rag` on Server 2's index gives 14 of 14 identical results.
+  - Post-cutover DR proof: the services were stopped briefly, and the snapshot script ran against Server 2's Qdrant and local
+    SQLite. The pair `2026-11-29-16-24-06` was written to the NAS (4 of 7 pairs), rc 0. The services were restarted.
+  - The timers were restarted at 17:25. The first intake run exited 0, with the queue empty.
+- Tests on the working tree after the review nits: macOS 1895 passed, 2 skipped.
+
+**Results.** The bench gate was not met as written. Across the restore, the bench BEFORE against the bench AFTER gives 9 of
+14 tie-aware matches. Queries 2, 3, 7, 10 and 11 differ. The same documents lead in each. The fused scores move a little
+(for example 0.4103 → 0.4048), and one tie flips between two duplicate copies of a file. The data is the same, as the
+proof below shows.
+
+**Deviation.** The bench criterion of the DoD (14 of 14, tie-aware) is not met before against after across a snapshot
+restore. The operator accepted the cutover with this deviation.
+
+The proof that the data is identical, run on Server 1's Qdrant (started again briefly for the diagnosis, then stopped):
+
+- The query embedding is deterministic: 14 of 14.
+- With one fixed query vector, all 28 prefetch lists (14 dense exact, 14 sparse, top 30) have identical scores on every
+  common point (maximum difference 0.0).
+- 27 of the 28 lists have identical point sets. The one difference is two points tied exactly at the 30th place.
+- Cause: RRF fuses by rank. The order of tied points within a prefetch list follows the segment layout, and a snapshot
+  restore does not keep that layout. A before/after bench across a restore therefore cannot be 14 of 14, even with identical data.
+- The earlier `indexed_vectors_count` difference (738,165 against 738,199) was a counter artefact. After its restart,
+  Server 1 reports 738,165 too.
+
+**Open items.**
+
+- Watch the 19:00 ingest run and the first scheduled snapshot on the new layout. Neither had run when this entry was written.
+- Removal of the restore-source snapshot file in Server 2's `/var/lib/qdrant/snapshots/` (3 GB), of the `*.pre-s3b` and
+  `*.pre-rename` copies, and of Server 1's storage and the old `documents_preB` snapshot folder: each only with operator approval.
+- `docs/RAG-strategy.md` §9.4 and `docs/RAG-troubleshoot.md` still describe the old layout. They are left for the identity scrub.
+- A deterministic bench gate for restores could replace the RRF before/after comparison in future relocations. For example,
+  compare the prefetch lists against exact search, which is stable across a restore.
 
 ### 2026-11-29--01-15 -- v0.4b: the first scheduled home ingestion after the rename
 
