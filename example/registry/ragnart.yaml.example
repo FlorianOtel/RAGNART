@@ -17,6 +17,12 @@ registry:
 # The folder that holds every database of this registry: {db_base_path}/sqlite/rag_state.db.
 db_base_path: "/path/to/your/RAGNART--databases"
 
+# optional: the folder of the two SQLite databases, rag_state.db and store.db (D62). Leave it out to keep
+# {db_base_path}/sqlite. SQLite in WAL mode is unsafe on NFS, so a registry whose database folder is on a
+# network share may set a local folder here. Only those two files move: spool, logs, locks and DR
+# snapshots stay under db_base_path.
+# sqlite_dir: "/var/lib/ragnart/sqlite"
+
 # The search API's authentication (v0.4b S3). Every search, projects and info request must carry
 # `Authorization: Bearer <client secret>`, where the secret belongs to a client registered in this
 # registry's store (ragnart/auth.py). The mode has no default: a missing or unknown value refuses the start.

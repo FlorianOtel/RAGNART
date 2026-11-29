@@ -20,6 +20,7 @@ from ragnart.config import (
     load_config,
     store_db_path,
     resolve_config_path,
+    sqlite_dir,
     state_db_path,
 )
 
@@ -162,6 +163,72 @@ def test_store_db_path_is_under_db_base_path():
     assert store_db_path(_complete_config()) == "/data/example-databases/sqlite/store.db"
 
 
+def test_sqlite_dir_defaults_to_db_base_path_sqlite():
+    # Without the optional key, the folder is unchanged: {db_base_path}/sqlite.
+    assert sqlite_dir(_complete_config()) == "/data/example-databases/sqlite"
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_empty_sqlite_dir_falls_back_to_the_default(empty):
+    data = _complete_config()
+    data["sqlite_dir"] = empty
+    assert sqlite_dir(data) == "/data/example-databases/sqlite"
+
+
+def test_configured_sqlite_dir_is_used_by_both_database_paths():
+    data = _complete_config()
+    data["sqlite_dir"] = "/var/lib/ragnart/sqlite"
+    assert state_db_path(data) == "/var/lib/ragnart/sqlite/rag_state.db"
+    assert store_db_path(data) == "/var/lib/ragnart/sqlite/store.db"
+
+
+def test_configured_sqlite_dir_is_optional_and_loads(tmp_path):
+    # sqlite_dir is not a required key: a configuration holding it loads, and so does one without it.
+    data = _complete_config()
+    data["sqlite_dir"] = "/var/lib/ragnart/sqlite"
+    loaded = load_config(_write(tmp_path / "ragnart.yaml", data))
+    assert loaded["sqlite_dir"] == "/var/lib/ragnart/sqlite"
+    assert "sqlite_dir" not in _REQUIRED_KEYS
+
+
+def test_legacy_store_file_refusal_follows_the_configured_folder(tmp_path):
+    # The old store name sits in the configured folder: the start is refused there, and no store.db is created.
+    local = tmp_path / "local-sqlite"
+    local.mkdir()
+    (local / "registry.db").write_bytes(b"")
+    data = _complete_config()
+    data["db_base_path"] = str(tmp_path / "base")
+    data["sqlite_dir"] = str(local)
+
+    with pytest.raises(ConfigError, match="Rename sqlite/registry.db to sqlite/store.db"):
+        store_db_path(data)
+    assert not (local / "store.db").exists()
+
+
+def test_legacy_hub_file_refusal_follows_the_configured_folder(tmp_path):
+    local = tmp_path / "local-sqlite"
+    local.mkdir()
+    (local / "hub_registry.db").write_bytes(b"")
+    data = _complete_config()
+    data["db_base_path"] = str(tmp_path / "base")
+    data["sqlite_dir"] = str(local)
+
+    with pytest.raises(ConfigError, match="hub_registry.db"):
+        store_db_path(data)
+
+
+def test_legacy_file_in_the_default_folder_is_ignored_when_sqlite_dir_is_set(tmp_path):
+    # A legacy file under {db_base_path}/sqlite is not consulted once the store lives in the configured folder.
+    default = tmp_path / "sqlite"
+    default.mkdir()
+    (default / "registry.db").write_bytes(b"")
+    data = _complete_config()
+    data["db_base_path"] = str(tmp_path)
+    data["sqlite_dir"] = str(tmp_path / "local-sqlite")
+
+    assert store_db_path(data) == f"{tmp_path}/local-sqlite/store.db"
+
+
 def test_old_hub_url_key_is_refused_naming_registry_url(tmp_path):
     # A configuration still holding the pre-rename key is refused by name, not as a generic missing key.
     data = copy.deepcopy(_complete_config())
@@ -256,6 +323,20 @@ def test_get_refuses_a_mapping_value(tmp_path, capsys):
     path = _write(tmp_path / "ragnart.yaml", _complete_config())
     assert config_module.main(["get", "rag", "--config", path]) == 1
     assert "not a single value" in capsys.readouterr().err
+
+
+def test_get_sqlite_dir_prints_the_default_when_absent(tmp_path, capsys):
+    path = _write(tmp_path / "ragnart.yaml", _complete_config())
+    assert config_module.main(["get", "sqlite_dir", "--config", path]) == 0
+    assert capsys.readouterr().out == "/data/example-databases/sqlite\n"
+
+
+def test_get_sqlite_dir_prints_the_configured_value(tmp_path, capsys):
+    data = _complete_config()
+    data["sqlite_dir"] = "/var/lib/ragnart/sqlite"
+    path = _write(tmp_path / "ragnart.yaml", data)
+    assert config_module.main(["get", "sqlite_dir", "--config", path]) == 0
+    assert capsys.readouterr().out == "/var/lib/ragnart/sqlite\n"
 
 
 def test_get_refuses_with_neither_config_source(capsys):

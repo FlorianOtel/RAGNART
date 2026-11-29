@@ -10,6 +10,11 @@ With neither set, resolve_config_path() refuses. Nothing falls back to a built-i
 
 Run as `python -m ragnart.config get <dotted.key> [--config PATH]` to print one value, for the
 generic shell scripts under scripts/, which read every deployment value through this command.
+`get sqlite_dir` prints the effective folder, the configured value or the default.
+
+Optional key (v0.4b S3b, D62). sqlite_dir is not in _REQUIRED_KEYS. When it is set, it is the folder that
+holds the two SQLite databases, rag_state.db and store.db, in place of {db_base_path}/sqlite. No other file
+moves: spool, logs, locks and DR snapshots stay under db_base_path. A configuration without the key is unchanged.
 
 Required-key audit (v0.4b S2). Every key in _REQUIRED_KEYS is registry-level infrastructure that a
 registry needs whichever connectors its catalogue uses: registry.name, db_base_path, the rag.qdrant_*
@@ -163,25 +168,39 @@ def load_config(path: str | None = None) -> dict:
     return data
 
 
+def sqlite_dir(config: dict) -> str:
+    """
+    Return the folder of the two SQLite databases: the sqlite_dir key when it is set, else {db_base_path}/sqlite.
+
+    Only rag_state.db and store.db live here. The rest of db_base_path stays where it is, so a registry can
+    keep its databases on local disk (SQLite in WAL mode is unsafe on NFS, D62) without moving anything else.
+    """
+    configured = config.get("sqlite_dir")
+    if configured:
+        return str(configured)
+    return f"{config['db_base_path']}/sqlite"
+
+
 def state_db_path(config: dict) -> str:
-    """Return the ingestion-queue database path: {db_base_path}/sqlite/rag_state.db."""
-    return f"{config['db_base_path']}/sqlite/rag_state.db"
+    """Return the ingestion-queue database path: {sqlite_dir}/rag_state.db (default {db_base_path}/sqlite)."""
+    return f"{sqlite_dir(config)}/rag_state.db"
 
 
 def store_db_path(config: dict) -> str:
     """
-    Return the store database path: {db_base_path}/sqlite/store.db.
+    Return the store database path: {sqlite_dir}/store.db (default {db_base_path}/sqlite).
 
     Every caller goes through this function, so the checks against the old file names live here too.
     A deployment that still holds sqlite/registry.db (the name before the store rename) or
     sqlite/hub_registry.db (the file name used before v0.4b) must be renamed by hand first.
+    The checks look in the same folder as the store (the configured sqlite_dir, if set).
     Refusing here stops any caller from creating an empty store.db beside the old file, which would
     silently start a store with no sources.
     """
-    base = config["db_base_path"]
-    path = f"{base}/sqlite/store.db"
-    legacy_path = f"{base}/sqlite/registry.db"
-    hub_path = f"{base}/sqlite/hub_registry.db"
+    folder = sqlite_dir(config)
+    path = f"{folder}/store.db"
+    legacy_path = f"{folder}/registry.db"
+    hub_path = f"{folder}/hub_registry.db"
     if not os.path.exists(path) and os.path.exists(legacy_path):
         raise ConfigError(
             f"found {legacy_path} but no {path}: the store file was renamed in v0.4b. "
@@ -217,7 +236,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config = load_config(args.config)
-        _print_value(_lookup(config, args.key))
+        if args.key == "sqlite_dir":
+            # The one key with a default: print the folder that is in use, configured or not.
+            _print_value(sqlite_dir(config))
+        else:
+            _print_value(_lookup(config, args.key))
     except ConfigError as exc:
         print(f"ragnart.config: {exc}", file=sys.stderr)
         return 1
