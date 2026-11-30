@@ -2,8 +2,8 @@
 title: "RAGNART -- v0 implementation log"
 created_at: 2026-11-13--14-04
 created_by: Claude Code (/brain pipeline -- Claude Opus 5.5 orchestrating, Claude Haiku 5.5 implementing)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1b entry: macOS check of the S1 code); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S2 entry: the aws registrar); Claude Code (Claude Opus 5.5 orchestrating, 2026-11-28 -- v0.4b S1 home window entry); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 batch 4: the S1 home window entry names the home registrar's host, not Server 1 by role); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 entry: clients and authentication, rollout on aws and home); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store; Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5, 2026-11-28 -- v0.4b entries moved to a separate registries log file (now absorbed here), pointer left); Claude Code (Claude Haiku 5.5, 2026-11-29 -- registries log entries absorbed back into the v0.4 section; the separate registries log file (now absorbed here) retired); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b close-out entry: N and F workstreams, the parity gate, the aws window); Claude Code (Claude Haiku 5.5, 2026-11-29 -- correction in the v0.4b close-out entry: F1 is not a gate item); Claude Code (Claude Haiku 5.5, 2026-11-29 -- the merge into main: the feature branch's project name removed from the docs and the log history in one pass, by operator decision); Claude Code (Claude Haiku 5.5, 2026-11-29 -- merge entry: final facts)
-updated_at: 2026-11-29--21-30
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 post-review doc fixes); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- section pointers updated after the as-is rewrite); Claude Code (Claude Opus 5.5, 2026-11-14 -- design review session entry, v0.2 handover); Claude Code (Claude Haiku 5.5, 2026-11-15 -- bridge session entry, v0.2 handover open items); Claude Code (Claude Fable 5.2, 2026-11-15 -- workflow design session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 session entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session A entry); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 session B entry; decisions as an unlabelled numbered list, session-uuid rule cites `docs/RAGNART-design.md` §14 D11; both point counts stated); Claude Code (Claude Haiku 5.5, 2026-11-16 -- v0.2 session C entry, the closing session; v0.2 closed; `## v0.2` heading added above `## v0.1`; v0.2 session B, A, fix-first item 5 and bridge subsections moved under `## v0.2`; workflow design session subsection moved under `## v0.2`); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- v0.3 section opened with the design review entry); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion entry: the notebook model, from what to how); Claude Code (Claude Opus 5.5, 2026-11-18 -- follow-up entry: persistent `cd` after `init`, session relocation open, how the agent searches, no session state, `session:current`, open, capture hook, collateral, resume and compaction, the web as a scope, relocation tested, the fork verified); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A entry: what was done with commit `969d741`, the four kickoff decisions, deviations, the Part 0 and Part B evidence, open items and the handover to session B); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- v0.3 session A open items: both proposals approved and applied); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1 entry: ingestion API, intake worker, endpoint sources MBP and claude-MBP, live bring-up and DoD, bench and ragignore results; v0.3 status line); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-19 -- B2 follow-up: four tools take both locks); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 section opened with the checkpoint entry: findings, v0.4 in two parts, future considerations); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1 entry: the notebook migration and the relevance verdict; v0.4 status line in progress; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2 entry: the notebook loop as built, deviations, evidence, open items, handover to v0.4b; copy-vs-move marker rule, D33); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1 entry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S1b entry: macOS check of the S1 code); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b session S2 entry: the aws registrar); Claude Code (Claude Opus 5.5 orchestrating, 2026-11-28 -- v0.4b S1 home window entry); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 batch 4: the S1 home window entry names the home registrar's host, not Server 1 by role); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 entry: clients and authentication, rollout on aws and home); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store; Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5, 2026-11-28 -- v0.4b entries moved to a separate registries log file (now absorbed here), pointer left); Claude Code (Claude Haiku 5.5, 2026-11-29 -- registries log entries absorbed back into the v0.4 section; the separate registries log file (now absorbed here) retired); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b close-out entry: N and F workstreams, the parity gate, the aws window); Claude Code (Claude Haiku 5.5, 2026-11-29 -- correction in the v0.4b close-out entry: F1 is not a gate item); Claude Code (Claude Haiku 5.5, 2026-11-29 -- the merge into main: the feature branch's project name removed from the docs and the log history in one pass, by operator decision); Claude Code (Claude Haiku 5.5, 2026-11-29 -- merge entry: final facts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- F1 smoke test, F1 build on f1-notebooks, docs/Open-issues.md, kickoff decisions)
+updated_at: 2026-11-30--17-03
 context: >
   Per-session log for RAGNART's v0 train (v0.1 spin-off through v0.5 tenancy),
   mirroring AYA's docs/v0--Implementation-log.md format. The plan is
@@ -37,6 +37,83 @@ log records what happened, including what diverged.
 ## v0.4 -- Project mode
 
 Plan: `docs/Implementation-plan.md` Section 6, v0.4. Status: **in progress** (see Plan Section 9), in two parts: v0.4a and v0.4b.
+
+### 2026-11-30--17-03 -- F1 notebooks across registries: smoke test, build on `f1-notebooks`, open-issues register
+
+Run through the `/brain` pipeline, with the session directory `.claude/orchestra/sessions/20261129T213532Z-80693`. The
+build ran in a temporary clone of `main` at `beb6e03`, on the branch `f1-notebooks`. The live checkouts were not edited.
+F1 is built but not deployed: deployment, the migration on home, the bench and the definition of done are open.
+
+**What was done.**
+
+- Smoke test of the deployed v0.4a loop (`smoke-test-report.md` in the session folder), before the build:
+  - home ran the whole loop: init, add, commit, status, ls-files, where, and a search hit.
+  - aws ran init, and it published. `add` and `commit` were refused on the host check: the notebook submit path read
+    the literal secret key `nas`, which aws's `ragnart.yaml` does not hold, since it keys secrets by source id.
+  - An init outside every crawl root was refused on aws.
+  - The scratch notebooks were deleted. Their store rows are removed by the scheduled runs, and that removal is to be
+    confirmed.
+- Build, three commits on `beb6e03`, not pushed:
+  - `b3c4633`: `.ragnart/index.json` format 2, with `registry` at the top and on every row; a format 1 index is refused
+    by `read_index`. The owner rule (the crawl-root mapping, else the sole `users:` entry, else a refusal). `init` at any
+    writable path. `ragnart where` prints the name, the folder and the index registry. The host check reads the
+    secret of the filesystem source by its source id. A registry-mismatch guard in `commit` and `add`. `add` admission
+    with "can be added only by reference". The `init` help text.
+  - `7e3aba4`: `/ragnart ask` reads the registry from the third field of `ragnart where`; `--ext` widens the search to `@all`.
+  - `475f354`: `utils/rag_notebook_index_migrate.py` (dry run by default, `--apply` writes, backups `index.json.bak-pre-f1`)
+    and its nine tests.
+  - Tests: 1920 passed, 2 skipped, on the Mac and on the Linux host (Server 2), the same counts on both.
+- Review: PASS, with three minor notes. Minor 1 (two stale "nas crawl root" and "nas secret" docstrings in the notebook
+  tests) is fixed in the docs commit of this session. Minor 2 (the migration rewrites `index.json` with the running
+  user's uid and mode) is a runbook rule, recorded in the docs. Minor 3 (no commit-level test for a republished record
+  after the reorder in `init`) is open.
+- Docs: `docs/Open-issues.md` created, as RAGNART's one register of open issues, with one item in §3. The Implementation
+  plan's F1 block and its §9 row, the design doc's §2 status row, §2.4.4, §4.5, §4.8, D21 and D59, and the workflow's
+  notebook commands are updated to the as-built state. The README links the new register.
+
+**Deviations from the plan.**
+
+- The owner of a notebook outside every crawl root is the sole `users:` entry of `ragnart.yaml`, not the client's
+  principal. It is a stopgap until F5 (decision 1 below).
+- Plan item 3 said a notebook outside every crawl root is not visited by any crawl. That is wrong: the crawl reads every
+  registered project through its registered path (`_nas_registered_projects`), so such a notebook is reconciled, not
+  tombstoned. The plan is corrected.
+- Plan item 6 (commit through the API as a reference kind) and the registry-of-origin part of provenance (D44) are N
+  work, not built.
+
+**Decisions** (operator, 2026-11-30).
+
+1. The owner outside every crawl root is the sole `users:` entry, as a stopgap until F5. When there is not exactly one
+   such entry, `init` refuses and names the ambiguity.
+2. `commit` (and `add`) refuse a notebook whose index belongs to another registry than the host's `registry.name`, before
+   anything is touched.
+3. `add` refuses a file that the index registry's admission does not admit, with the message that it can be added only by
+   reference, also for a notebook outside every crawl root.
+- Settled at kickoff: the store row of a notebook outside every crawl root is homed on the index registry's filesystem
+  source, as for every other notebook of that registry.
+- Open, to be decided in the N design discussion: what decides a notebook's registry at `init`. It is recorded in
+  `docs/Open-issues.md` §3.
+
+**Finding: `ragnart search` requires `@<registry>`.** Since `cf27aad` (v0.4b S3), a search with no `@` is refused. The CDA
+adapter never passed one, and the defect was masked because its query list was empty. It is fixed on the CDA side. No
+RAGNART change.
+
+**Evidence.**
+
+- Smoke test: the aws `add` and `commit` refusals named the literal `nas` secret; the home loop ran end to end, and the
+  home search returned one good hit.
+- Build: 1920 passed, 2 skipped on the Mac and on Server 2, before the docs commit. The docs commit changes docs and two
+  test docstrings only.
+
+**Open items.**
+
+- Deployment, one window per registry: `f1-notebooks` on home and on aws. Not yet done.
+- The migration on home, as the notebook owner: a dry run first, then `--apply`. Not yet run.
+- The bench gate on each registry, and the F1 definition-of-done checks. Not yet run.
+- Review minor 3: a commit-level test for a republished record after the `init` reorder.
+- Merge into `main` after deployment and the checks. Then the temporary clone is retired (a tar.gz if the operator
+  wants it, then deleted).
+- The removal of the Phase A scratch notebooks, to be confirmed after the 2026-11-30 13:00 scheduled runs.
 
 ### 2026-11-29--21-13 -- the merge into main
 

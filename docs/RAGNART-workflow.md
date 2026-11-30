@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8)
-updated_at: 2026-11-28--23-34
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where)
+updated_at: 2026-11-30--17-03
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -69,16 +69,19 @@ instance's configuration: set `RAGNART_CONFIG` to the path of its `ragnart.yaml`
 `where`, `search` and `registries` need no `ragnart.yaml`; the last two read only the client card (§6.1).
 
 ```bash
-cd ~/Notebooks                         # any folder under a nas crawl root of ragnart.yaml
+cd ~/Notebooks                         # any writable folder
 ragnart init ACME-Q2
 ```
 
 `init` does, in order:
 
 1. Checks the name: not empty, no `/`, no `:`, and no folder of that name in the working directory.
-2. Checks the place: the folder must lie under a `nas` crawl root, whose owner becomes the
-   notebook's owner. Notebooks are homed on the `nas` source and worked on from Server 2.
-3. Publishes the notebook's record (id, name, path, owner) to the registry. A name already used by
+2. Checks the owner: a folder under a crawl root of `ragnart.yaml` takes the owner that the crawl root maps
+   to; a folder outside every crawl root takes the one `users:` entry of `ragnart.yaml` (a stopgap until
+   per-principal ownership). When there is not exactly one such entry, `init` refuses and says so.
+   The notebook's index registry is the `registry.name` of `ragnart.yaml`, and it is recorded in
+   `.ragnart/index.json`.
+3. Publishes the notebook's record (id, name, path, owner) to its index registry. A name already used by
    another notebook, compared without regard to case, is refused and nothing is created.
 4. Creates `ACME-Q2/` with `.ragnart/project.toml`, `.ragnart/index.json`,
    `.ragnart/provenance/`, `resources/`, `collateral/` and `inbox/`.
@@ -129,9 +132,8 @@ notebook folder with its context restored. (`docs/RAGNART-design.md` §4.5, §7.
 The skill first finds the notebook's registry, then makes one search request at the notebook's
 scope (`name:ACME-Q2`), through `ragnart search`:
 
-- **Finding the registry** (a stopgap until v0.4b S4 records it in `.ragnart/index.json`): the skill
-  runs `ragnart registries --names`. If the client card names exactly one registry, that registry is
-  used. If it names several, the skill asks which one, and does not choose.
+- **Finding the registry**: the skill runs `ragnart where`. The third field of its line is the
+  notebook's index registry, and the search goes to that registry.
 - starts the answer with the **status line** built from that registry's reply, for example
   `[ragnart · aws · scope name:ACME-Q2 · good_hits 2 · reranked yes]`;
 - answers only from the hits the registry marks as evidence (the first `good_hits`), citing each
@@ -143,8 +145,9 @@ scope (`name:ACME-Q2`), through `ragnart search`:
   No good hits in this scope. You may widen it: /ragnart ask <question> --scope <term>, or /ragnart search @<registry> <question> --scope <term>.
   ```
 
-`/ragnart ask` searches only the notebook's registry. To search other registries, use
-`/ragnart search` (§6.4).
+`/ragnart ask` searches only the notebook's registry. With `--ext`, it searches every registry on the
+client card (`@all`), one block per registry. To search other registries by name, use `/ragnart search`
+(§6.4).
 
 The verdict comes from the registry, not from the model: a hit is good when its rerank score is at or
 above `min_relevance` (`docs/RAGNART-design.md` §9.4). A question whose answer is in the notebook may
@@ -465,9 +468,9 @@ good.
 
 ### 6.7 Inside a notebook
 
-`/ragnart ask` answers from the notebook's own registry, as §3.2 describes. Until v0.4b S4 records
-each notebook's registry, the skill uses the card's only registry, and asks when the card names more
-than one. `/ragnart ask` never searches another registry.
+`/ragnart ask` answers from the notebook's own registry, as §3.2 describes: the registry is the third
+field of `ragnart where`. `/ragnart ask` never searches another registry, unless `--ext` is given, which
+widens the search to every registry on the card.
 
 **Retired and absent.** `/rag` is retired (v0.4b S3); `/ragnart search` replaces `/rag search`. OpenCode
 has no RAG command for now.
@@ -487,7 +490,7 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart init <name>` | Creates a notebook in the working directory and publishes it | Yes |
 | `ragnart add <path>…` | Copies files or folders into `resources/`, then commits | Yes |
 | `ragnart commit` | Indexes the notebook's current files | Yes |
-| `ragnart where` | Names the notebook the working directory is in | No |
+| `ragnart where` | Names the notebook the working directory is in, its folder and its index registry | No |
 | `ragnart status` | Inside a notebook: its files. Elsewhere: queue and index counts | No |
 | `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed NAS files | No |
 | `ragnart check-ignore <path>…` | Which `.ragignore` rule excludes each path | No |
@@ -501,11 +504,12 @@ that cannot be opened.
 
 ```
 $ ragnart init ACME-Q2
-notebook ACME-Q2 created at <nas crawl root>/ACME-Q2 and published to the registry
+notebook ACME-Q2 created at <notebook folder>/ACME-Q2 and published to the registry
 ```
 
-Refused: a name with `/` or `:`; an existing folder; a place outside the `nas` crawl roots; a
-name another notebook holds.
+`init` works at any path the client can write to. Refused: a name with `/` or `:`; an existing folder;
+an owner that cannot be decided (a folder outside every crawl root, when `ragnart.yaml` does not list
+exactly one user); a registry that has no `registry.name`; a name another notebook holds.
 
 #### `ragnart add [--no-commit] [--page-url URL --fetched-at TIME] <path>…`
 
@@ -524,7 +528,10 @@ Resource-2  indexed  resources/zorblax.md
 | `--page-url URL` | The file is a saved web page from URL (one file only) |
 | `--fetched-at TIME` | When the page was fetched, ISO-8601 with a UTC offset |
 
-A path inside the notebook itself is refused.
+A path inside the notebook itself is refused. A file that the notebook's index registry does not admit
+is refused, and nothing is copied: it can be added only by reference (a file of another registry enters
+only by reference, N5). The other files of the same `add` go on. `add` also refuses a notebook whose index
+belongs to another registry than the host's `registry.name`.
 
 #### `ragnart commit`
 
@@ -536,18 +543,21 @@ Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
 commit ACME-Q2: indexed 1, refused 1, failed 0, pending 0, unchanged 2, deleted 1
 ```
 
-Refused: run from a host that is not the notebook's ingestion host (Server 2); the notebook's
-name taken by another notebook. The deletion phase is skipped, and the reason printed, when the
+Refused: run from a host that is not the notebook's ingestion host (the host whose `ragnart.yaml` holds the
+secret of the filesystem source); a notebook whose index belongs to another registry than the host's
+`registry.name` (a refusal that changes nothing); the notebook's name taken by another notebook. The
+deletion phase is skipped, and the reason printed, when the
 folder's `project.toml` no longer carries this notebook's id or a managed folder cannot be read.
 
 #### `ragnart where`
 
 ```
 $ ragnart where
-ACME-Q2	<nas crawl root>/ACME-Q2
+ACME-Q2	<notebook folder>/ACME-Q2	<registry>
 ```
 
-Exit 1 outside a notebook.
+It prints three tab-separated fields: the notebook's name, its folder, and its index registry. Exit 1
+outside a notebook.
 
 #### `ragnart status` and `ragnart ls-files`
 
@@ -555,7 +565,7 @@ Inside a notebook, with no option:
 
 ```
 $ ragnart status
-ragnart project ACME-Q2 at <nas crawl root>/ACME-Q2
+ragnart project ACME-Q2 at <notebook folder>/ACME-Q2
 Resource-1  indexed  resources/RAG-troubleshoot.md
 Resource-2  indexed  resources/zorblax.md
 Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
@@ -694,4 +704,3 @@ python utils/rag_client_register.py --list
 | Coalescing commits; a priority lane for interactive submissions | `docs/RAGNART-design.md` §7.3, §10.6 |
 | OpenCode support | `docs/Implementation-plan.md` §6 v0.4c |
 | Calibration of `min_relevance` with a labelled set | `docs/RAGNART-design.md` §9.3, §9.4 |
-| The notebook's registry recorded in `.ragnart/index.json` (v0.4b S4) | `docs/RAGNART-design.md` §2.4.4 |

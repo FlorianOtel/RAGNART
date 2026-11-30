@@ -162,6 +162,7 @@ Details: [`docs/Implementation-plan.md`](docs/Implementation-plan.md); design: [
 - [`docs/RAG-troubleshoot.md`](docs/RAG-troubleshoot.md): troubleshooting guide (symptom, check, fix)
 - [`docs/v0--Implementation-log.md`](docs/v0--Implementation-log.md): session log for the v0.x versions
 - [`docs/design-history.md`](docs/design-history.md): design decisions over time
+- [`docs/Open-issues.md`](docs/Open-issues.md): open issues, to be decided later (one register)
 
 ## Not to be confused with
 
