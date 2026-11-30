@@ -116,6 +116,7 @@ def _config(crawl: Path, secret: Path) -> dict:
     """A ragnart.yaml dict: one shared nas crawl root owned by 'florian', and the nas secret file of this host."""
     return {
         "sources": copy_test_catalogue(),
+        "registry": {"name": "home"},
         "shared": {"owner": "florian", "nfs_roots": [str(crawl)]},
         "rag": {"nas_ingest": {"secrets": {"nas": str(secret)}}},
     }
@@ -167,6 +168,16 @@ def _holder_child(project_root: str, ready) -> None:
 # ---------------------------------------------------------------------------
 # New, unchanged and changed files
 # ---------------------------------------------------------------------------
+
+def test_a_row_committed_from_a_hand_placed_file_carries_the_index_registry(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+
+    commit(nb.root, nb.registry, nb.config)
+
+    [item] = read_index(nb.root)["items"]
+    assert item["registry"] == "home"
+    assert read_index(nb.root)["registry"] == "home"
+
 
 def test_a_new_resource_is_indexed_with_a_fresh_label_key_and_metadata(nb):
     write(nb.root / "resources" / "notes.md", "hello")
@@ -512,6 +523,47 @@ def test_a_host_without_the_nas_secret_refuses_the_commit(nb):
     assert nb.registry.publishes == []
     assert nb.registry.upserts == []
     assert not Path(commit_lock_path(nb.root)).exists()
+
+
+def _aws_config(nb: Notebook) -> dict:
+    """The config of a host whose filesystem source is 'aws' (not 'nas'), with its secret keyed by that id."""
+    config = copy.deepcopy(nb.config)
+    config["sources"] = {"aws": {"connector": "filesystem", "projects": True, "owner_binding": "test crawl roots"}}
+    config["rag"]["nas_ingest"]["secrets"] = {"aws": nb.config["rag"]["nas_ingest"]["secrets"]["nas"]}
+    return config
+
+
+def test_commit_succeeds_when_the_filesystem_source_is_not_named_nas(nb):
+    # Regression for the smoke-test failure: the secret lookup used the literal key 'nas' and refused on aws.
+    write(nb.root / "resources" / "notes.md", "hello")
+
+    result = commit(nb.root, nb.registry, _aws_config(nb))
+
+    assert result["counts"]["indexed"] == 1
+    assert len(nb.registry.upserts) == 1
+
+
+def test_a_host_without_the_secret_of_its_filesystem_source_refuses_and_names_the_source(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    config = _aws_config(nb)
+    config["rag"]["nas_ingest"]["secrets"]["aws"] = str(nb.root / "no-such-secret")
+
+    with pytest.raises(NotebookError, match="source 'aws'.*rag.nas_ingest.secrets.aws"):
+        commit(nb.root, nb.registry, config)
+
+    assert nb.registry.upserts == []
+
+
+def test_commit_is_refused_when_the_index_belongs_to_another_registry(nb):
+    write(nb.root / "resources" / "notes.md", "hello")
+    config = copy.deepcopy(nb.config)
+    config["registry"]["name"] = "aws"
+
+    with pytest.raises(NotebookError, match="'home'.*'aws'"):
+        commit(nb.root, nb.registry, config)
+
+    assert nb.registry.publishes == []
+    assert nb.registry.upserts == []
 
 
 def test_a_commit_that_finds_the_lock_held_exits_75_before_anything_is_sent(nb, capsys):

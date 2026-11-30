@@ -25,10 +25,10 @@ class FakeRegistry:
 
 @pytest.fixture
 def config(tmp_path) -> dict:
-    """A ragnart.yaml dict with one nas crawl root, which init needs to place the notebook."""
+    """A ragnart.yaml dict with one crawl root (and so one owner), which init uses to place the notebook."""
     crawl = tmp_path / "crawl"
     crawl.mkdir()
-    return {"shared": {"owner": "florian", "nfs_roots": [str(crawl)]}}
+    return {"registry": {"name": "home"}, "shared": {"owner": "florian", "nfs_roots": [str(crawl)]}}
 
 
 @pytest.fixture
@@ -48,7 +48,10 @@ def _write(path: Path, text: str = "x\n") -> Path:
 
 def _item(path: str, label: str, outcome: str, reason: str | None = None) -> dict:
     """An index item as commit writes it, with only the fields the view reads."""
-    return {"path": path, "label": label, "key": None, "content_hash": None, "outcome": outcome, "reason": reason}
+    return {
+        "path": path, "label": label, "registry": "home", "key": None, "content_hash": None,
+        "outcome": outcome, "reason": reason,
+    }
 
 
 def _rows(root: Path) -> list[tuple]:
@@ -61,8 +64,8 @@ def _rows(root: Path) -> list[tuple]:
 # ---------------------------------------------------------------------------
 
 def test_where_names_the_notebook_from_its_folder_and_from_below_it(root):
-    assert where(root) == {"name": "ACME-Q2", "path": str(root)}
-    assert where(root / "resources") == {"name": "ACME-Q2", "path": str(root)}
+    assert where(root) == {"name": "ACME-Q2", "path": str(root), "registry": "home"}
+    assert where(root / "resources") == {"name": "ACME-Q2", "path": str(root), "registry": "home"}
 
 
 def test_where_outside_any_notebook_is_none(tmp_path):
@@ -83,7 +86,8 @@ def test_where_with_an_invalid_marker_is_refused(root):
 def test_an_indexed_file_shows_its_label_and_outcome(root):
     _write(root / "resources" / "notes.md")
     write_index(root, {
-        "format": 1,
+        "format": 2,
+        "registry": "home",
         "next": {"Resource": 2, "Collateral": 1},
         "items": [_item("resources/notes.md", "Resource-1", "indexed")],
     })
@@ -94,7 +98,8 @@ def test_an_indexed_file_shows_its_label_and_outcome(root):
 def test_a_refused_file_shows_the_reason_the_last_commit_recorded(root):
     _write(root / "resources" / "huge.pdf")
     write_index(root, {
-        "format": 1,
+        "format": 2,
+        "registry": "home",
         "next": {"Resource": 2, "Collateral": 1},
         "items": [_item("resources/huge.pdf", "Resource-1", "refused", "file is too large")],
     })
@@ -110,7 +115,8 @@ def test_a_hand_placed_file_is_shown_as_not_indexed(root):
 
 def test_an_item_whose_file_is_gone_is_shown_as_removed_pending_commit(root):
     write_index(root, {
-        "format": 1,
+        "format": 2,
+        "registry": "home",
         "next": {"Resource": 2, "Collateral": 1},
         "items": [_item("resources/gone.md", "Resource-1", "indexed")],
     })
@@ -141,7 +147,8 @@ def test_rows_are_sorted_by_path_and_each_file_appears_once(root):
     _write(root / "resources" / "a.md")
     _write(root / "collateral" / "c.md")
     write_index(root, {
-        "format": 1,
+        "format": 2,
+        "registry": "home",
         "next": {"Resource": 3, "Collateral": 2},
         "items": [
             _item("resources/b.md", "Resource-2", "indexed"),

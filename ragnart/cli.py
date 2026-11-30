@@ -671,12 +671,12 @@ def cmd_commit(args: argparse.Namespace) -> int:
 
 
 def cmd_where(args: argparse.Namespace) -> int:
-    """Print the notebook the working directory is in, as '<name>', a tab, and its folder. Outside one, exit 1."""
+    """Print the notebook the working directory is in: '<name>', a tab, its folder, a tab, and its index registry."""
     found = notebook.where(Path(logical_cwd()))
     if found is None:
         print("ragnart: not inside a ragnart project", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
-    print(f"{found['name']}\t{found['path']}")
+    print(f"{found['name']}\t{found['path']}\t{found['registry']}")
     return EXIT_OK
 
 
@@ -924,8 +924,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="create a notebook folder here and publish it to the registry",
         description=(
             "Create the notebook folder <name> in the working directory, with .ragnart/project.toml, resources/, "
-            "collateral/ and inbox/, and publish its record to the registry. The folder must lie under a nas crawl root of "
-            "ragnart.yaml. Nothing is indexed: use `ragnart add` and then `ragnart commit`."
+            "collateral/ and inbox/, and publish its record to the registry. The owner is the one the crawl root of ragnart.yaml "
+            "that holds the folder maps to; when no crawl root holds it, the one user in ragnart.yaml owns it. "
+            "Nothing is indexed: use `ragnart add` and then `ragnart commit`."
         ),
     )
     init_cmd.add_argument("name", metavar="<name>", help="the notebook's name: no '/' and no ':'")
@@ -967,7 +968,10 @@ def build_parser() -> argparse.ArgumentParser:
     where_cmd = sub.add_parser(
         "where",
         help="name the notebook the working directory is in",
-        description="Print the notebook's name, a tab, and its folder. Exit 1 when the directory is not in a notebook.",
+        description=(
+            "Print the notebook's name, a tab, its folder, and a tab and its index registry. "
+            "Exit 1 when the directory is not in a notebook."
+        ),
     )
     where_cmd.set_defaults(handler=cmd_where)
 

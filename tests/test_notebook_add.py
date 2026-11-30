@@ -8,6 +8,7 @@ made under pytest's tmp_path, and the queue database for the item-origin test is
 
 from __future__ import annotations
 
+import copy
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -80,12 +81,17 @@ class Notebook:
     downloads: Path
 
 
-def _config(crawl: Path, secret: Path, db_base: Path) -> dict:
-    """A ragnart.yaml dict: one nas crawl root owned by 'florian', this host's secret file, and a queue database folder."""
+def _config(crawl: Path, secret: Path, db_base: Path, admitted: Path) -> dict:
+    """
+    A ragnart.yaml dict: two crawl roots owned by the test owner (the notebook's, and the folder the tests take files
+    from, so the filesystem source admits them), this host's secret file under the source id 'nas', and a queue database
+    folder.
+    """
     return {
         "db_base_path": str(db_base),
         "sources": copy_test_catalogue(),
-        "shared": {"owner": "florian", "nfs_roots": [str(crawl)]},
+        "registry": {"name": "home"},
+        "shared": {"owner": "test-owner", "nfs_roots": [str(crawl), str(admitted)]},
         "rag": {"nas_ingest": {"secrets": {"nas": str(secret)}}},
     }
 
@@ -100,7 +106,7 @@ def nb(tmp_path, monkeypatch) -> Notebook:
     secret.write_text("not-a-real-secret", encoding="utf-8")
     downloads = tmp_path / "downloads"
     downloads.mkdir()
-    config = _config(crawl, secret, tmp_path / "db")
+    config = _config(crawl, secret, tmp_path / "db", downloads)
     registry = FakeRegistry()
     init(PROJECT_NAME, crawl, registry, config)
     registry.publishes.clear()
@@ -149,6 +155,17 @@ def test_add_with_commit_submits_the_copy_and_indexes_it(nb):
     assert submitted["metadata"] == {"label": "Resource-1"}
     [item] = read_index(nb.root)["items"]
     assert item["outcome"] == "indexed"
+
+
+def test_an_added_row_carries_the_index_registry(nb):
+    source = _write(nb.downloads / "notes.md", "hello\n")
+
+    add([str(source)], nb.root, nb.registry, nb.config)
+
+    index = read_index(nb.root)
+    assert index["registry"] == "home"
+    [item] = index["items"]
+    assert item["registry"] == "home"
 
 
 def test_same_content_added_again_is_already_present_and_adds_no_item(nb):
@@ -309,6 +326,47 @@ def test_add_on_a_host_without_the_ingestion_secret_is_refused(nb):
     with pytest.raises(NotebookError, match="not the ingestion host"):
         add([str(source)], nb.root, nb.registry, nb.config, no_commit=True)
     assert not (nb.root / "resources" / "notes.md").exists()
+
+
+def test_a_file_outside_the_registry_admission_is_refused_and_nothing_is_copied(nb):
+    outside = _write(nb.downloads.parent / "elsewhere" / "secret.md", "not admitted\n")
+
+    result = add([str(outside)], nb.root, nb.registry, nb.config, no_commit=True)
+
+    [row] = result["copies"]
+    assert row["outcome"] == "refused"
+    assert row["path"] == "resources/secret.md"
+    assert "can be added only by reference" in row["reason"]
+    assert not (nb.root / "resources" / "secret.md").exists()
+    assert read_index(nb.root)["items"] == []
+    assert nb.registry.upserts == []
+
+
+def test_a_refused_file_does_not_stop_the_admitted_files_of_the_same_add(nb):
+    admitted = _write(nb.downloads / "ok.md", "ok\n")
+    outside = _write(nb.downloads.parent / "elsewhere" / "no.md", "no\n")
+
+    result = add([str(outside), str(admitted)], nb.root, nb.registry, nb.config, no_commit=True)
+
+    by_path = {row["path"]: row for row in result["copies"]}
+    assert by_path["resources/no.md"]["outcome"] == "refused"
+    assert "can be added only by reference" in by_path["resources/no.md"]["reason"]
+    assert by_path["resources/ok.md"]["outcome"] == "pending"
+    assert (nb.root / "resources" / "ok.md").read_text(encoding="utf-8") == "ok\n"
+    assert not (nb.root / "resources" / "no.md").exists()
+    assert [item["path"] for item in read_index(nb.root)["items"]] == ["resources/ok.md"]
+
+
+def test_add_is_refused_when_the_ragnart_yaml_registry_is_not_the_index_registry(nb):
+    source = _write(nb.downloads / "notes.md", "hello\n")
+    config = copy.deepcopy(nb.config)
+    config["registry"]["name"] = "aws"
+
+    with pytest.raises(NotebookError, match="'home'.*'aws'"):
+        add([str(source)], nb.root, nb.registry, config, no_commit=True)
+
+    assert not (nb.root / "resources" / "notes.md").exists()
+    assert read_index(nb.root)["items"] == []
 
 
 def _project_id(root: Path) -> str:

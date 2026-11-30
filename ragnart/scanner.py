@@ -243,6 +243,27 @@ def _admit(path: str, admission: _Admission) -> bool:
     return admitted
 
 
+def filesystem_path_refusal(path: str, config: dict) -> str | None:
+    """
+    Return why the filesystem source of `config` does not admit the file at `path`, or None when it admits it.
+
+    This is the crawl's admission (design §2.4.2) applied to one path instead of a walk. The real path must lie under
+    one of the source's real roots, since the crawl never reaches a path outside them, and must pass the source's
+    policy (_admission_verdict). The reason names the real path.
+
+    Raises:
+        CatalogueError: the sources mapping has zero or several filesystem sources.
+    """
+    deny_real_paths, symlinks_outside_roots = admission_for_connector(config["sources"], CONNECTOR_FILESYSTEM)
+    all_roots = [root for root, _owner in nfs_roots_from_config(config, None)]
+    admission = _Admission(all_roots, deny_real_paths, symlinks_outside_roots)
+    real = os.path.realpath(path)
+    if not any(admission.is_within(real, admission.target(root)) for root in all_roots):
+        return f"real path {real} lies outside every crawl root of the filesystem source"
+    admitted, reason = _admission_verdict(path, admission)
+    return None if admitted else reason
+
+
 def _dirpath_is_excluded(matcher: RagIgnoreMatcher, root: str, dirpath: str) -> bool:
     """
     True if the walked directory `dirpath` is excluded by the ignore rules.

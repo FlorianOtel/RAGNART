@@ -806,7 +806,7 @@ def notebook_here(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     (root / ".ragnart" / "index.json").write_text(
-        '{"format": 1, "next": {"Resource": 1, "Collateral": 1}, "items": []}', encoding="utf-8",
+        '{"format": 2, "registry": "home", "next": {"Resource": 1, "Collateral": 1}, "items": []}', encoding="utf-8",
     )
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(root / "resources"))
     return root
@@ -925,7 +925,7 @@ def test_where_names_the_notebook_and_its_folder(notebook_here, capsys):
     rc, out, _ = _run(capsys, "where")
 
     assert rc == 0
-    assert out == f"ACME-Q2\t{notebook_here}\n"
+    assert out == f"ACME-Q2\t{notebook_here}\thome\n"
 
 
 def test_where_outside_a_notebook_exits_one(outside_notebooks, capsys):

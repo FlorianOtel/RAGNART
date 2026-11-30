@@ -2,7 +2,7 @@
 Tests for ragnart/notebook.py init (C.2): the folder layout, the marker, the registry publication order and the refusals.
 
 The registry is a FakeRegistry that records publish_project calls. No live registry is contacted, and every folder is made under
-pytest's tmp_path with a config whose only nas crawl root is a folder under tmp_path.
+pytest's tmp_path with a config whose only crawl root is a folder under tmp_path.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def crawl_root(tmp_path) -> Path:
 @pytest.fixture
 def config(crawl_root) -> dict:
     """A ragnart.yaml dict with one shared nas crawl root (the shape nfs_roots_from_config reads)."""
-    return {"shared": {"owner": "florian", "nfs_roots": [str(crawl_root)]}}
+    return {"registry": {"name": "home"}, "shared": {"owner": "florian", "nfs_roots": [str(crawl_root)]}}
 
 
 def test_init_creates_the_folder_layout_and_the_marker(crawl_root, config):
@@ -77,11 +77,12 @@ def test_init_creates_the_folder_layout_and_the_marker(crawl_root, config):
     assert result["published"] is True
 
 
-def test_init_writes_the_empty_index_and_indexes_nothing(crawl_root, config):
+def test_init_writes_the_empty_index_for_its_registry_and_indexes_nothing(crawl_root, config):
     init("ACME-Q2", crawl_root, FakeRegistry(), config)
 
     assert read_index(crawl_root / "ACME-Q2") == {
-        "format": 1,
+        "format": 2,
+        "registry": "home",
         "next": {"Resource": 1, "Collateral": 1},
         "items": [],
     }
@@ -123,7 +124,46 @@ def test_init_refuses_a_bad_name_and_publishes_nothing(crawl_root, config, name)
     assert list(crawl_root.iterdir()) == []
 
 
-def test_init_refuses_a_folder_outside_the_nas_crawl_roots(tmp_path, config):
+def test_init_outside_every_crawl_root_succeeds_with_the_one_user(tmp_path, crawl_root):
+    # F1 stopgap (operator decision 1): no crawl root holds the folder, so the sole users entry owns it. 'shared' is ignored.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    config = {
+        "registry": {"name": "aws"},
+        "users": {"a@example.test": {"owner": "owner-a", "nfs_roots": [str(crawl_root)]}},
+        "shared": {"owner": "owner-b", "nfs_roots": [str(crawl_root)]},
+    }
+    registry = FakeRegistry()
+
+    result = init("ACME-Q2", elsewhere, registry, config)
+
+    assert result["owner"] == "owner-a"
+    assert registry.calls[0]["owner"] == "owner-a"
+    assert registry.calls[0]["path"] == str(elsewhere / "ACME-Q2")
+    assert (elsewhere / "ACME-Q2" / "resources").is_dir()
+    assert read_index(elsewhere / "ACME-Q2")["registry"] == "aws"
+
+
+def test_init_outside_every_crawl_root_is_refused_with_two_users_and_names_the_ambiguity(tmp_path, crawl_root):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    config = {
+        "registry": {"name": "home"},
+        "users": {
+            "a@example.test": {"owner": "owner-a", "nfs_roots": [str(crawl_root)]},
+            "b@example.test": {"owner": "owner-b", "nfs_roots": [str(crawl_root / "other")]},
+        },
+    }
+    registry = FakeRegistry()
+
+    with pytest.raises(NotebookError, match="ambiguous") as refused:
+        init("ACME-Q2", elsewhere, registry, config)
+    assert "owner-b" in str(refused.value) and "owner-a" in str(refused.value)
+    assert registry.calls == []
+    assert not (elsewhere / "ACME-Q2").exists()
+
+
+def test_init_outside_every_crawl_root_with_no_user_is_refused_and_publishes_nothing(tmp_path, config):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     registry = FakeRegistry()
@@ -134,12 +174,23 @@ def test_init_refuses_a_folder_outside_the_nas_crawl_roots(tmp_path, config):
     assert not (elsewhere / "ACME-Q2").exists()
 
 
+def test_init_refuses_a_config_without_a_registry_name_and_creates_nothing(crawl_root, config):
+    registry = FakeRegistry()
+    config = {key: value for key, value in config.items() if key != "registry"}
+
+    with pytest.raises(NotebookError, match="registry.name"):
+        init("ACME-Q2", crawl_root, registry, config)
+    assert registry.calls == []
+    assert not (crawl_root / "ACME-Q2").exists()
+
+
 def test_init_takes_the_owner_of_the_innermost_crawl_root(tmp_path):
     # Two nested roots with different owners: the deeper root's mapping decides the owner.
     outer = tmp_path / "outer"
     inner = outer / "inner"
     inner.mkdir(parents=True)
     config = {
+        "registry": {"name": "home"},
         "users": {"a@example.test": {"owner": "florian", "nfs_roots": [str(outer)]}},
         "shared": {"owner": "family", "nfs_roots": [str(inner)]},
     }

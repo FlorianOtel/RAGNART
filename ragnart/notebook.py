@@ -42,12 +42,16 @@ from .endpoint_client import RegistryError
 from .hashing import hash_file
 from .lock import acquire_or_exit
 from .projects import parse_project_toml
-from .catalogue import source_id_for_key
+from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id, source_id_for_key
 from .schema import RAGNART_KEY_PREFIX, project_name_is_valid
-from .scanner import PROJECT_MARKER_FILENAME, RAGNART_DIRNAME, nfs_roots_from_config
+from .scanner import PROJECT_MARKER_FILENAME, RAGNART_DIRNAME, filesystem_path_refusal, nfs_roots_from_config
 
 # The format version of every file that `init` and the notebook commands write (design §14 D43).
 PROJECT_FORMAT_VERSION = 1
+
+# The format version of `.ragnart/index.json` (design §4.5, §14 D43). Format 2 adds the notebook's index registry at the
+# top of the file and `registry` on every item row. Format 1 (v0.4a) files need the F1 index migration before they read.
+INDEX_FORMAT_VERSION = 2
 
 # The file names inside `.ragnart/`.
 INDEX_FILENAME = "index.json"
@@ -126,8 +130,8 @@ def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
     """
     Create the notebook folder `<cwd>/<name>` and publish its record to the registry.
 
-    The order is fixed. The name is checked first, then the folder is checked for existence and for a place under a
-    nas crawl root, then the record is published with the planned path, and only after the registry accepts it is the
+    The order is fixed. The name is checked first, then the folder is checked for existence and for an owner
+    (_notebook_owner), then the record is published with the planned path, and only after the registry accepts it is the
     folder created. So a name the registry already holds (409) creates nothing. When the registry cannot be reached (a
     transport error, or a 5xx answer) the folder is created anyway and the result says the record is not published.
     The next commit publishes it (design §4.5).
@@ -139,26 +143,28 @@ def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
         name: The notebook's name. It may not be empty and may not hold '/' or ':' (design §14 D45).
         cwd: The directory the folder is created in. Only where the folder goes; the folder has no other relation to it.
         registry_client: A RegistryClient, or a fake with publish_project(project_id, name, path=, owner=, tags=).
-        config: The loaded ragnart.yaml. Its crawl roots decide where the folder may go and who owns it.
+        config: The loaded ragnart.yaml. Its crawl roots and users decide who owns the notebook, and its registry name
+            becomes the notebook's index registry.
 
     Returns:
         A dict with name, id, path (absolute), owner, published (bool) and message (a line for the operator).
 
     Raises:
-        NotebookError: the name is invalid, the folder exists, the folder is not under a nas crawl root, or the registry
-            refused the name (409). Nothing is created in these cases.
+        NotebookError: the name is invalid, the folder exists, the owner cannot be decided (see _notebook_owner), or the
+            registry refused the name (409). Nothing is created in these cases.
         RegistryError: the registry answered with a 4xx other than the 409 refusal, which is not an unreachable registry.
     """
     _check_name(name)
     folder = Path(os.path.abspath(Path(cwd) / name))
     if os.path.lexists(folder):
         raise NotebookError(f"{folder} already exists; init creates a new folder and never adopts an existing one")
-    owner = _owner_of_crawl_root(folder, config)
+    owner = _notebook_owner(folder, config)
+    registry_name = _index_registry_name(config)
 
     project_id = str(uuid.uuid4())
     published = _publish_before_create(registry_client, project_id, name, folder, owner)
     try:
-        _create_folder(folder, name, project_id)
+        _create_folder(folder, name, project_id, registry_name)
     except BaseException:
         # The registry holds a record with no folder behind it, so the record is removed again before the error goes up.
         if published:
@@ -190,15 +196,12 @@ def _check_name(name: str) -> None:
         raise NotebookError(f"the name {name!r} holds a '/' or a ':', and a notebook name may hold neither")
 
 
-def _owner_of_crawl_root(folder: Path, config: dict) -> str:
+def _crawl_root_owner(folder: Path, config: dict) -> str | None:
     """
-    Return the owner of the innermost nas crawl root that holds `folder`.
+    Return the owner of the innermost crawl root that holds `folder`, or None when no crawl root holds it.
 
-    A notebook is homed on the nas source (design §4.5), and it must lie under one of its crawl roots so the NAS
-    run can reach it. The owner is the one the config maps to that root (ragnart/scanner.py nfs_roots_from_config).
-    With nested roots, the deepest one that holds the folder decides the owner.
-
-    Raises NotebookError when no crawl root holds the folder.
+    The owner is the one the config maps to that root (ragnart/scanner.py nfs_roots_from_config). With nested roots,
+    the deepest one that holds the folder decides the owner.
     """
     best_root: Path | None = None
     best_owner: str | None = None
@@ -208,11 +211,68 @@ def _owner_of_crawl_root(folder: Path, config: dict) -> str:
         if root_path in folder.parents:
             if best_root is None or len(root_path.parts) > len(best_root.parts):
                 best_root, best_owner = root_path, owner
-    if best_owner is None:
-        raise NotebookError(
-            f"{folder} is not under a nas crawl root of ragnart.yaml; a notebook must lie under one so the NAS run can reach it"
-        )
     return best_owner
+
+
+def _notebook_owner(folder: Path, config: dict) -> str:
+    """
+    Return the owner of a notebook at `folder`: the crawl-root mapping when a crawl root holds it, else the one user.
+
+    A folder under a crawl root takes the owner the config maps to that root (_crawl_root_owner). A folder outside
+    every crawl root takes the sole entry of config["users"] (the 'shared' section is ignored). This is a stopgap until
+    per-principal ownership (F5). When there is not exactly one user, the folder has no owner that can be decided, and
+    the refusal says so.
+
+    Raises:
+        NotebookError: no crawl root holds the folder, and config["users"] does not list exactly one user.
+    """
+    owner = _crawl_root_owner(folder, config)
+    if owner is not None:
+        return owner
+    users = config.get("users") or {}
+    owners = [str(entry["owner"]) for entry in users.values() if isinstance(entry, dict) and "owner" in entry]
+    if len(owners) == 1:
+        return owners[0]
+    if not owners:
+        detail = "ragnart.yaml lists no user to own it"
+    else:
+        detail = f"ragnart.yaml lists {len(owners)} users ({', '.join(sorted(set(owners)))}), so the owner is ambiguous"
+    raise NotebookError(
+        f"{folder} is not under a crawl root of ragnart.yaml, and {detail}; "
+        "a notebook outside every crawl root needs exactly one user in ragnart.yaml to own it"
+    )
+
+
+def _index_registry_name(config: dict) -> str:
+    """
+    Return config registry.name, the registry a new notebook's index is written for.
+
+    Raises NotebookError when the config has no registry name.
+    """
+    registry = config.get("registry")
+    name = registry.get("name") if isinstance(registry, dict) else None
+    if not isinstance(name, str) or not name:
+        raise NotebookError("ragnart.yaml has no registry.name, and a notebook's index needs the registry it belongs to")
+    return name
+
+
+def _refuse_registry_mismatch(index: dict, config: dict) -> None:
+    """
+    Refuse to act on a notebook whose index belongs to another registry than this host's ragnart.yaml names.
+
+    A notebook's index names the registry it was made for (where). A commit or add run on a host configured for a
+    different registry would submit the notebook's files to the wrong store, so it is refused before anything is touched.
+
+    Raises:
+        NotebookError: the index's registry differs from config registry.name. The message names both.
+    """
+    index_registry = index.get("registry")
+    config_registry = _index_registry_name(config)
+    if index_registry != config_registry:
+        raise NotebookError(
+            f"this notebook's index belongs to registry {index_registry!r}, but ragnart.yaml on this host names "
+            f"registry {config_registry!r}; run it on the host of registry {index_registry!r}, and nothing was changed"
+        )
 
 
 def _publish_before_create(registry_client, project_id: str, name: str, folder: Path, owner: str) -> bool:
@@ -247,10 +307,10 @@ def _remove_record_best_effort(registry_client, project_id: str) -> None:
         registry_client.remove_project(project_id)
 
 
-def _create_folder(folder: Path, name: str, project_id: str) -> None:
+def _create_folder(folder: Path, name: str, project_id: str, registry_name: str) -> None:
     """
     Create the folder layout and its files: `.ragnart/` (with project.toml, index.json and provenance/) and the
-    three managed folders.
+    three managed folders. The index is written for `registry_name`.
 
     os.mkdir is used for the folder itself, so a folder that appeared in the meantime is an error, never reused.
     """
@@ -264,7 +324,7 @@ def _create_folder(folder: Path, name: str, project_id: str) -> None:
     marker_dir.mkdir()
     (marker_dir / PROVENANCE_DIRNAME).mkdir()
     _write_project_toml(folder, name, project_id)
-    write_index(folder, _empty_index())
+    write_index(folder, _empty_index(registry_name))
 
 
 def _project_toml_text(name: str, project_id: str) -> str:
@@ -300,10 +360,16 @@ def index_path(project_root: Path) -> Path:
     return Path(project_root) / RAGNART_DIRNAME / INDEX_FILENAME
 
 
-def _empty_index() -> dict:
-    """The index `init` writes: no items, and the label counters at 1 (design §4.5)."""
+def _empty_index(registry: str | None = None) -> dict:
+    """
+    The index `init` writes: no items, the label counters at 1 (design §4.5), and the index registry.
+
+    `registry` is the name of the registry the notebook's index belongs to (config registry.name). It is None only for a
+    skeleton that is filled in later.
+    """
     return {
-        "format": PROJECT_FORMAT_VERSION,
+        "format": INDEX_FORMAT_VERSION,
+        "registry": registry,
         "next": {kind: 1 for kind in LABEL_KINDS},
         "items": [],
     }
@@ -313,15 +379,21 @@ def read_index(project_root: Path) -> dict:
     """
     Read `.ragnart/index.json` and return it as a dict.
 
-    Raises NotebookError when the file's format is not PROJECT_FORMAT_VERSION, so an index written by a later
-    RAGNART is never misread.
+    Raises NotebookError when the file's format is not INDEX_FORMAT_VERSION. A format-1 file (written by v0.4a) is
+    refused with a message that names the F1 index migration, and a later RAGNART's file is refused the same way, so
+    an index is never misread.
     """
     path = index_path(project_root)
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
-    if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
-        found = data.get("format") if isinstance(data, dict) else None
-        raise NotebookError(f"{path} has format {found!r}; this RAGNART reads format {PROJECT_FORMAT_VERSION}")
+    found = data.get("format") if isinstance(data, dict) else None
+    if found != INDEX_FORMAT_VERSION:
+        hint = (
+            " (an index written by v0.4a needs the F1 index migration, utils/rag_notebook_index_migrate.py, first)"
+            if found == 1
+            else ""
+        )
+        raise NotebookError(f"{path} has format {found!r}; this RAGNART reads format {INDEX_FORMAT_VERSION}{hint}")
     return data
 
 
@@ -543,7 +615,7 @@ def commit(project_root: Path, registry_client, config: dict) -> dict:
     Args:
         project_root: The notebook folder.
         registry_client: A RegistryClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
-        config: The loaded ragnart.yaml. rag.nas_ingest.secrets.nas proves the host; the crawl roots give the owner.
+        config: The loaded ragnart.yaml. The filesystem source's secret proves the host; the crawl roots give the owner.
 
     Returns:
         A dict with name, id, path; files (one row per file submitted this run: path, label, outcome, reason);
@@ -552,8 +624,8 @@ def commit(project_root: Path, registry_client, config: dict) -> dict:
         run); and counts (the number of rows per outcome, plus unchanged, skipped, deleted and delete_failed).
 
     Raises:
-        NotebookError: this is not the ingestion host, the folder has no readable marker, the folder is not under a
-            nas crawl root, or the registry refused the project record.
+        NotebookError: this is not the ingestion host, the folder has no readable marker, the owner cannot be decided
+            (see _notebook_owner), or the registry refused the project record.
         SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
     """
     root = Path(os.path.abspath(project_root))
@@ -562,12 +634,13 @@ def commit(project_root: Path, registry_client, config: dict) -> dict:
     if marker is None:
         raise NotebookError(f"{root} has no readable .ragnart/project.toml; commit needs a notebook")
     project_id = marker["id"]
-    owner = _owner_of_crawl_root(root, config)
+    owner = _notebook_owner(root, config)
 
     lock_fd = acquire_commit_lock(root)
     try:
-        _publish_record_for_commit(registry_client, marker, root, owner)
         index = read_index(root)
+        _refuse_registry_mismatch(index, config)
+        _publish_record_for_commit(registry_client, marker, root, owner)
         registry_hashes = _registry_hashes(registry_client, project_id)
         files, walk_errors = _list_content_files(root)
         result = _new_result(marker, root)
@@ -587,20 +660,26 @@ def _refuse_off_host(config: dict) -> None:
     """
     Refuse a commit that is not started on the ingestion host (docs/RAGNART-design.md §10.6 R14).
 
-    Only the ingestion host holds the nas secret file, so the host is the ingestion host when that file
-    (rag.nas_ingest.secrets.nas) exists and is readable here. No new config key is needed for this.
+    Only the ingestion host holds the filesystem source's secret file, so the host is the ingestion host when that file
+    (rag.nas_ingest.secrets.<filesystem source id>) exists and is readable here. No new config key is needed for this.
 
     Raises:
-        NotebookError: the secret file is not configured, missing or unreadable on this host.
+        NotebookError: the filesystem source is not single, or its secret file is not configured, missing or unreadable
+            on this host. The message names the source id.
     """
     try:
-        secret = config["rag"]["nas_ingest"]["secrets"]["nas"]
+        source_id = single_source_id(config["sources"], CONNECTOR_FILESYSTEM)
+    except (CatalogueError, KeyError, TypeError) as exc:
+        raise NotebookError(f"ragnart.yaml sources: {exc}") from exc
+    try:
+        secret = config["rag"]["nas_ingest"]["secrets"][source_id]
     except (KeyError, TypeError):
         secret = None
     if not secret or not os.path.isfile(secret) or not os.access(secret, os.R_OK):
         raise NotebookError(
-            "this host is not the ingestion host: the nas secret file (rag.nas_ingest.secrets.nas) is not readable "
-            "here, so commit cannot submit; run commit on the ingestion host"
+            f"this host is not the ingestion host: the secret file of source {source_id!r} "
+            f"(rag.nas_ingest.secrets.{source_id}) is not readable here, so commit cannot submit; "
+            "run commit on the ingestion host"
         )
 
 
@@ -756,13 +835,15 @@ def _new_item(index: dict, rel: str) -> dict:
     """
     Add an index item for a file the index does not know yet, with a fresh label, and return it.
 
-    The label comes from next_label, so it is never a label the index used before. The item's other fields are set
+    The label comes from next_label, so it is never a label the index used before. The item carries the index's
+    registry (the notebook's own registry, the same value as the top of the file). The item's other fields are set
     by _set_fields before the file is submitted.
     """
     kind = _KIND_OF_FOLDER[rel.split("/", 1)[0]]
     item = {
         "path": rel,
         "label": next_label(index, kind),
+        "registry": index.get("registry"),
         "key": None,
         "content_hash": None,
         "outcome": None,
@@ -1118,6 +1199,26 @@ def _add_one(
     return {"path": rel, "label": item["label"], "outcome": "pending", "reason": None}
 
 
+def _refused_by_admission(index: dict, original: Path, rel: str, refusal: str, config: dict) -> dict:
+    """
+    Return the row of a file the index registry's filesystem source does not admit (design §2.4.2, D28). Nothing is copied.
+
+    The file is refused on its own: the other files of the same add go on. The reason says the file can be added only
+    by reference, and names the registry and the cause.
+    """
+    item = _item_for_path(index, rel)
+    registry = index.get("registry", config.get("registry", {}).get("name"))
+    return {
+        "path": rel,
+        "label": item["label"] if item else None,
+        "outcome": "refused",
+        "reason": (
+            f"{original} can be added only by reference: the filesystem source of registry {registry!r} "
+            f"does not admit it ({refusal})"
+        ),
+    }
+
+
 def add(
     paths: list[str],
     project_root: Path,
@@ -1169,7 +1270,12 @@ def add(
     lock_fd = acquire_commit_lock(root)
     try:
         index = read_index(root)
+        _refuse_registry_mismatch(index, config)
         for original, rel in planned:
+            refusal = filesystem_path_refusal(str(original), config)
+            if refusal is not None:
+                rows.append(_refused_by_admission(index, original, rel, refusal, config))
+                continue
             rows.append(
                 _add_one(root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at)
             )
@@ -1190,10 +1296,12 @@ def add(
 
 def where(cwd: Path) -> dict | None:
     """
-    Return the notebook at or above `cwd` as {'name', 'path'}, or None when `cwd` is not inside a notebook.
+    Return the notebook at or above `cwd` as {'name', 'path', 'registry'}, or None when `cwd` is not inside a notebook.
+
+    The registry is the notebook's index registry (`.ragnart/index.json`, the registry its index belongs to).
 
     Raises NotebookError when a notebook is found but its marker cannot be read or is not valid, since then the
-    notebook's name is unknown.
+    notebook's name is unknown, or when its index is missing, unreadable, or not of the format this RAGNART reads.
     """
     root = find_project_root(Path(cwd))
     if root is None:
@@ -1201,7 +1309,13 @@ def where(cwd: Path) -> dict | None:
     marker = _read_marker_or_none(root)
     if marker is None:
         raise NotebookError(f"{_marker_path(root)} is not a valid project marker")
-    return {"name": marker["name"], "path": str(root)}
+    try:
+        index = read_index(root)
+    except (OSError, ValueError) as exc:
+        raise NotebookError(
+            f"{index_path(root)} is missing or unreadable ({exc}); the notebook's index is needed to name its registry"
+        ) from exc
+    return {"name": marker["name"], "path": str(root), "registry": index["registry"]}
 
 
 def _status_row(label: str | None, rel: str, outcome: str, reason: str | None) -> dict:

@@ -24,7 +24,7 @@ def notebook_root(tmp_path):
 
 def _skeleton() -> dict:
     """The index `init` writes, built by hand so the test does not depend on the code under test."""
-    return {"format": 1, "next": {"Resource": 1, "Collateral": 1}, "items": []}
+    return {"format": 2, "registry": "home", "next": {"Resource": 1, "Collateral": 1}, "items": []}
 
 
 def test_write_then_read_round_trips_the_index(notebook_root):
@@ -63,9 +63,31 @@ def test_a_failed_write_keeps_the_old_index_and_removes_its_temporary_file(noteb
 
 
 def test_read_refuses_an_index_of_another_format(notebook_root):
-    (notebook_root / ".ragnart" / "index.json").write_text(json.dumps({"format": 2, "next": {}, "items": []}))
+    (notebook_root / ".ragnart" / "index.json").write_text(json.dumps({"format": 3, "next": {}, "items": []}))
 
-    with pytest.raises(NotebookError, match="format 2"):
+    with pytest.raises(NotebookError, match="format 3"):
+        read_index(notebook_root)
+
+
+def test_read_refuses_a_format_1_index_and_names_the_migration(notebook_root):
+    # A v0.4a index: no registry, format 1. It is refused cleanly, not misread, and the message says what to run.
+    v04a = {"format": 1, "next": {"Resource": 1, "Collateral": 1}, "items": []}
+    (notebook_root / ".ragnart" / "index.json").write_text(json.dumps(v04a))
+
+    with pytest.raises(NotebookError, match="format 1") as refused:
+        read_index(notebook_root)
+    assert "F1 index migration" in str(refused.value)
+
+
+def test_read_refuses_a_format_1_index_with_items_and_no_registry(notebook_root):
+    v04a = {
+        "format": 1,
+        "next": {"Resource": 2, "Collateral": 1},
+        "items": [{"label": "Resource-1", "path": "resources/x.md", "outcome": "indexed"}],
+    }
+    (notebook_root / ".ragnart" / "index.json").write_text(json.dumps(v04a))
+
+    with pytest.raises(NotebookError, match="format 1"):
         read_index(notebook_root)
 
 
