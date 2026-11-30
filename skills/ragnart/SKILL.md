@@ -24,13 +24,10 @@ Rules for the whole skill:
 
 Inside a notebook, the question is asked of the notebook's own registry.
 
-1. Run `ragnart where`. It prints `<name>`, a tab, and the notebook folder. If it fails (exit 1, "not inside a
-   ragnart project"), stop and tell the operator that this folder is not a ragnart project. Do not search.
-2. Find the notebook's registry. Run `ragnart registries --names`: it reads only the client card, makes no request to
-   any registry, and prints one name per line. Count the names.
-   This is a stopgap until S4 records each notebook's registry in `.ragnart/index.json`:
-   - If the card names exactly one registry, that registry is used, without asking.
-   - If it names more than one, ask the operator which one, and stop until they answer. Never choose.
+1. Run `ragnart where`. It prints three tab-separated fields: `<name>`, the notebook folder, and `<registry>`, the
+   registry the notebook's index belongs to. If it fails (exit 1, "not inside a ragnart project"), stop and tell the
+   operator that this folder is not a ragnart project. Do not search.
+2. The notebook's registry is the third field of that line, `<registry>`. Use it directly, without asking.
 3. Make ONE search. The scope is the notebook's own name, `name:<name>`, unless the operator passed `--scope`.
    Never choose another scope yourself. Put the question in double quotes, and do not start it with `@`:
 
@@ -39,6 +36,10 @@ Inside a notebook, the question is asked of the notebook's own registry.
    ```
 
    With an operator `--scope <term>`, pass `--scope <term>` instead of `--scope name:<name>`.
+
+   With `--ext`, the operator asks to widen beyond the notebook's own registry. Then the search covers every registry
+   on the card, and the call is `ragnart search @all --scope name:<name> --json "<question>"`, in place of the
+   single-registry call above. Show the per-registry blocks as in `search`, one for each registry.
 4. Read the JSON: `registries[0]`. If its `status` is not `ok`, show its block as the CLI prints it, `[ragnart ·
    <registry> · unreachable (…)]`, `401 (secret refused)`, or `error (…)`, then stop. Do not answer.
 5. Start the answer with the status line, built from that entry's `echo`, `good_hits` and `reranked`.
