@@ -113,7 +113,7 @@ class Notebook:
 
 
 def _config(crawl: Path, secret: Path) -> dict:
-    """A ragnart.yaml dict: one shared nas crawl root owned by 'florian', and the nas secret file of this host."""
+    """A ragnart.yaml dict: one shared crawl root owned by the test owner, and the secret file of this host's filesystem source."""
     return {
         "sources": copy_test_catalogue(),
         "registry": {"name": "home"},

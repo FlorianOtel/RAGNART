@@ -45,7 +45,7 @@ class FakeRegistry:
 
 @pytest.fixture
 def crawl_root(tmp_path) -> Path:
-    """The nas crawl root of the test config: a folder under tmp_path, owned by 'florian'."""
+    """The crawl root of the test config: a folder under tmp_path, owned by the test owner."""
     root = tmp_path / "crawl"
     root.mkdir()
     return root
@@ -53,7 +53,7 @@ def crawl_root(tmp_path) -> Path:
 
 @pytest.fixture
 def config(crawl_root) -> dict:
-    """A ragnart.yaml dict with one shared nas crawl root (the shape nfs_roots_from_config reads)."""
+    """A ragnart.yaml dict with one shared crawl root (the shape nfs_roots_from_config reads)."""
     return {"registry": {"name": "home"}, "shared": {"owner": "florian", "nfs_roots": [str(crawl_root)]}}
 
 
