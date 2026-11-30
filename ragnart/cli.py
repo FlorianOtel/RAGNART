@@ -365,14 +365,17 @@ def in_scope(file_path: str, targets: list[str] | None) -> bool:
 
 def build_registry_client(config: dict) -> RegistryClient:
     """
-    Make the RegistryClient the notebook commands use: the nas source's client, built as utils/rag_sync_nfs.py builds it.
+    Make the RegistryClient the notebook commands use: the filesystem source's client, built as
+    utils/rag_sync_nfs.py builds it.
 
-    The registry URL is rag.nas_ingest.registry_url and the secret is rag.nas_ingest.secrets.nas. The client is named
-    'ragnart-cli' in the registry's log. utils/rag_sync_nfs.py cannot be imported here: it changes sys.path and configures
-    logging when it is loaded. So the few lines are repeated, and they read the same config keys.
+    The registry URL is rag.nas_ingest.registry_url and the secret is rag.nas_ingest.secrets.<filesystem source id>.
+    The client is named 'ragnart-cli' in the registry's log. utils/rag_sync_nfs.py cannot be imported here: it
+    changes sys.path and configures logging when it is loaded. So the few lines are repeated, and they read the
+    same config keys.
 
     Raises:
-        FatalError: the config lacks the registry URL or the nas secret path, or the secret file cannot be read.
+        FatalError: the config lacks the registry URL or the filesystem source's secret path, or the secret file
+            cannot be read.
     """
     block = (config.get("rag") or {}).get("nas_ingest")
     if not isinstance(block, dict):
