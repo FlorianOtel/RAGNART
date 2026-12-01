@@ -215,6 +215,7 @@ def test_compare_main_refuses_an_empty_token_file_before_any_request(recorder, t
     compare = _load("rag_compare_endpoints")
     path = _token_file(tmp_path, "\n")
     monkeypatch.setattr(sys, "argv", ["rag_compare_endpoints", "--old-url", OLD, "--new-url", NEW,
+                                      "--user", "owner-a", "--queries", str(tmp_path / "queries.txt"),
                                       "--token-file", path])
 
     assert compare.main() == 1

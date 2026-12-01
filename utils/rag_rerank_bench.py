@@ -7,15 +7,16 @@ queries. For each query it measures recall@top_k, wall-clock latency, and rank
 changes, then prints a side-by-side comparison table and summary statistics.
 
 Usage (run from project root):
-    python utils/rag_rerank_bench.py --user florian
-    python utils/rag_rerank_bench.py --user florian --mode dense            # dense only
-    python utils/rag_rerank_bench.py --user florian --mode rerank           # rerank only
-    python utils/rag_rerank_bench.py --user florian --mode hybrid           # hybrid only
-    python utils/rag_rerank_bench.py --user florian --mode hybrid+rerank    # hybrid+rerank only
-    python utils/rag_rerank_bench.py --user florian --top-k 10              # fetch more
-    python utils/rag_rerank_bench.py --user florian --rerank-url http://HOST:8000/v1/rerank
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode dense            # dense only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode rerank           # rerank only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode hybrid           # hybrid only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode hybrid+rerank    # hybrid+rerank only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --top-k 10              # fetch more
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --rerank-url http://HOST:8000/v1/rerank
 
-Queries file format (utils/rag_bench_queries.txt by default):
+--user and --queries are required: the owner and the query corpus are instance values.
+Queries file format (template: utils/rag_bench_queries.txt.example):
     query text | expected_path_substring   # lines starting with # are comments
 
 Comparison modes:
@@ -277,9 +278,9 @@ def _print_summary(rows: list[dict]):
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Reranking benchmark")
-    p.add_argument("--user", default="florian")
-    p.add_argument("--queries", default=str(Path(__file__).parent / "rag_bench_queries.txt"),
-                   help="Path to queries file (query | expected_substring)")
+    p.add_argument("--user", required=True, help="owner filter of every search, e.g. <owner>")
+    p.add_argument("--queries", required=True, metavar="PATH",
+                   help="Path to queries file (query | expected_substring); see utils/rag_bench_queries.txt.example")
     p.add_argument("--top-k", type=int, default=5,
                    help="Number of results to fetch (default: 5)")
     p.add_argument("--mode", choices=["dense", "rerank", "both", "hybrid", "hybrid+rerank"], default="both",
