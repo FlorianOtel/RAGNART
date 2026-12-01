@@ -88,7 +88,9 @@ a separate git worktree, and its merge into `main` in that tree is home's deploy
 **Flagged exceptions to the public-repo rule (operator, 2026-12-01).** Commits of this section's earlier entries name
 the trial notebook, its folder and its public subject (announcements from public sources, nothing sensitive), and an
 install root of the aws registry (`/usr/local/RAGNART`, an example of where a private registry runs). Both are
-accepted as exceptions: the commits are pushed as they are, and the entries use placeholders from `93bc729` on.
+accepted as exceptions: the commits are pushed as they are, and the entries use placeholders from `93bc729` on. A
+third exception covers the owner name and an NFS working-tree path in two of those commits: both were already
+published in the repository's tree and commit metadata, and the D65 work removes them from the tree.
 
 ### 2026-12-01--18-33 -- hot fix 3: an answer from the collateral cites the primary resources
 
