@@ -75,8 +75,11 @@ CLAUDE_FILE_TYPE = "claude_chat"
 
 DEFAULT_GRACE_HOURS = 24
 
-# Hard rule: nothing under /Volumes is walked or submitted. On the Mac the NAS is mounted there.
-VOLUMES_DIR = "/Volumes"
+# The top-level key of endpoint.yaml naming the real paths this endpoint never walks or submits, for every
+# source. It has the name and meaning of the registry catalogue's deny_real_paths (ragnart/catalogue.py). The
+# default is empty: which folders to refuse (for example a mounted-volumes folder where a NAS is mounted, so
+# the NAS is not re-ingested through a client) is an instance value, set in the endpoint's own configuration.
+DENY_REAL_PATHS_KEY = "deny_real_paths"
 
 # Names skipped everywhere in a source tree, whatever a .ragignore file says.
 BUILTIN_EXCLUDED_NAMES = frozenset({".git", ".DS_Store"})
@@ -100,7 +103,9 @@ REQUEST_REFUSED = 422
 # A request is over once it reaches one of these. 'received' and 'processing' are not terminal.
 TERMINAL_STATUSES = ("completed", "ignored", "failed")
 
-_TOP_LEVEL_KEYS = frozenset({"registry_url", "state_db", "log_file", "grace_hours", "sources", "resubmit_batch_size"})
+_TOP_LEVEL_KEYS = frozenset({
+    "registry_url", "state_db", "log_file", "grace_hours", "sources", "resubmit_batch_size", DENY_REAL_PATHS_KEY,
+})
 _SOURCE_KEYS = frozenset({"id", "connector", "root", "secret_file", "ignore_file"})
 
 
@@ -109,7 +114,7 @@ class ConfigError(ValueError):
 
 
 class SourceError(RuntimeError):
-    """A source cannot be walked at all (its root is missing, or lies under /Volumes). Nothing changes for it."""
+    """A source cannot be walked at all (its root is missing, or lies under a denied path). Nothing changes for it."""
 
 
 # ---------------------------------------------------------------------------
@@ -125,6 +130,8 @@ class SourceConfig:
     secret_file: str
     # An optional global ignore file. Without one, only the .ragignore files under the root apply.
     ignore_file: str | None
+    # The real paths never walked or submitted (the endpoint's deny_real_paths key). Empty by default.
+    deny_real_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -244,6 +251,7 @@ def load_config(path: str) -> EndpointConfig:
     if "registrar_url" in raw:
         raise ConfigError(f"{path}: the key 'registrar_url' was renamed to 'registry_url'; rename it in this file")
     _check_known_keys(raw, _TOP_LEVEL_KEYS, path)
+    deny_real_paths = _checked_deny_real_paths(raw.get(DENY_REAL_PATHS_KEY, []), path)
 
     sources_raw = raw.get("sources")
     if not isinstance(sources_raw, list) or not sources_raw:
@@ -277,6 +285,7 @@ def load_config(path: str) -> EndpointConfig:
             root=os.path.expanduser(_required_text(entry, "root", where)),
             secret_file=os.path.expanduser(_required_text(entry, "secret_file", where)),
             ignore_file=os.path.expanduser(ignore_file) if ignore_file is not None else None,
+            deny_real_paths=deny_real_paths,
         ))
 
     log_file = _optional_text(raw, "log_file", path)
@@ -335,30 +344,55 @@ def _configure_logging(log_file: str | None) -> None:
 # Paths: what may be walked
 # ---------------------------------------------------------------------------
 
-def allowed_real_path(real_path: str, root_real: str) -> bool:
+def _checked_deny_real_paths(value: object, where: str) -> tuple[str, ...]:
+    """
+    Return the deny_real_paths value as a tuple of normalised absolute paths, or raise ConfigError.
+
+    The rule is the catalogue's (ragnart/catalogue.py): a list of non-empty, absolute path strings. A leading ~ is
+    expanded, as in every other path of this file.
+    """
+    if not isinstance(value, list) or not all(isinstance(p, str) and p.strip() for p in value):
+        raise ConfigError(f"{where}: {DENY_REAL_PATHS_KEY} must be a list of non-empty path strings, not {value!r}")
+    expanded = [os.path.expanduser(p) for p in value]
+    relative = [p for p in expanded if not os.path.isabs(p)]
+    if relative:
+        raise ConfigError(f"{where}: {DENY_REAL_PATHS_KEY} must hold absolute paths, not the relative {relative!r}")
+    return tuple(os.path.normpath(p) for p in expanded)
+
+
+def _denied(real_path: str, deny_real_paths: tuple[str, ...]) -> str | None:
+    """Return the denied path real_path is (or lies under), or None."""
+    for denied in deny_real_paths:
+        if real_path == denied or real_path.startswith(denied.rstrip(os.sep) + os.sep):
+            return denied
+    return None
+
+
+def allowed_real_path(real_path: str, root_real: str, deny_real_paths: tuple[str, ...] = ()) -> bool:
     """
     True when a real (symlink-resolved) path may be walked or submitted.
 
-    Refused: anything under /Volumes (hard rule), and anything outside the source root. The test is on
-    the real path, so a symlink inside the root cannot lead the walk out of it. Both arguments are real
+    Refused: anything under a denied path (the deny_real_paths key), and anything outside the source root. The
+    test is on the real path, so a symlink inside the root cannot lead the walk out of it. Both paths are real
     paths (already through os.path.realpath).
     """
-    if real_path == VOLUMES_DIR or real_path.startswith(VOLUMES_DIR + os.sep):
+    if _denied(real_path, deny_real_paths) is not None:
         return False
     root_prefix = root_real.rstrip(os.sep) + os.sep
     return real_path == root_real or real_path.startswith(root_prefix)
 
 
-def _checked_root(root: str) -> str:
+def _checked_root(root: str, deny_real_paths: tuple[str, ...] = ()) -> str:
     """
     Return the real path of a source root, or raise SourceError.
 
-    A root under /Volumes is refused outright. A root that is not a directory (an unmounted disk,
+    A root under a denied path is refused outright. A root that is not a directory (an unmounted disk,
     a typo) is refused too: walking it would find nothing, and every item would look vanished.
     """
     real = os.path.realpath(root)
-    if real == VOLUMES_DIR or real.startswith(VOLUMES_DIR + os.sep):
-        raise SourceError(f"root {root} resolves to {real}, under {VOLUMES_DIR}: never walked")
+    denied = _denied(real, deny_real_paths)
+    if denied is not None:
+        raise SourceError(f"root {root} resolves to {real}, under the denied path {denied}: never walked")
     if not os.path.isdir(real):
         raise SourceError(f"root {root} is not a directory: nothing is changed for this source")
     return real
@@ -369,7 +403,9 @@ def _builtin_excluded(name: str) -> bool:
     return name in BUILTIN_EXCLUDED_NAMES or name.startswith(BUILTIN_EXCLUDED_PREFIXES)
 
 
-def _may_enter_folder(dirpath: str, name: str, root_real: str, matcher: RagIgnoreMatcher) -> bool:
+def _may_enter_folder(
+    dirpath: str, name: str, root_real: str, matcher: RagIgnoreMatcher, deny_real_paths: tuple[str, ...] = (),
+) -> bool:
     """True when the walk may descend into dirpath/name."""
     full = os.path.join(dirpath, name)
     # A symlinked folder is never entered, even when it points back inside the root.
@@ -377,7 +413,7 @@ def _may_enter_folder(dirpath: str, name: str, root_real: str, matcher: RagIgnor
         return False
     if _builtin_excluded(name) or matcher.is_dir_excluded(dirpath, name):
         return False
-    return allowed_real_path(os.path.realpath(full), root_real)
+    return allowed_real_path(os.path.realpath(full), root_real, deny_real_paths)
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +452,7 @@ def scan_filesystem(root_real: str, source: SourceConfig, accepted: set[str], ro
     """
     Walk the root and return the accepted files, each with its size, mtime and content hash.
 
-    Skipped: symlinked folders; any path outside the root or under /Volumes (checked on the real path);
+    Skipped: symlinked folders; any path outside the root or under a denied path (checked on the real path);
     built-in names; paths that a .ragignore file excludes; file types the registry does not accept. Only the
     .ragignore files under the root apply, unless the source names a global ignore file.
     """
@@ -429,7 +465,9 @@ def scan_filesystem(root_real: str, source: SourceConfig, accepted: set[str], ro
         root_real, followlinks=False, onerror=lambda error: _log_walk_failure(scan, source.id, error),
     ):
         # Prune in place, so the walk never enters a folder that is refused.
-        dirnames[:] = [name for name in dirnames if _may_enter_folder(dirpath, name, root_real, matcher)]
+        dirnames[:] = [
+            name for name in dirnames if _may_enter_folder(dirpath, name, root_real, matcher, source.deny_real_paths)
+        ]
 
         if os.path.isfile(os.path.join(dirpath, PROJECT_MARKER_DIR, PROJECT_MARKER_FILE)):
             scan.project_dirs.append(dirpath)
@@ -442,8 +480,8 @@ def scan_filesystem(root_real: str, source: SourceConfig, accepted: set[str], ro
             if file_type not in accepted:
                 continue
             real = os.path.realpath(full)
-            if not allowed_real_path(real, root_real):
-                logger.info("%s: skipped %s (its real path %s is outside the root or under /Volumes)", source.id, full, real)
+            if not allowed_real_path(real, root_real, source.deny_real_paths):
+                logger.info("%s: skipped %s (its real path %s is outside the root or under a denied path)", source.id, full, real)
                 continue
             try:
                 scan.found[real] = _describe_file(real, file_type, rows.get(real))
@@ -458,17 +496,17 @@ def scan_filesystem(root_real: str, source: SourceConfig, accepted: set[str], ro
 # Scan (claude_code connector)
 # ---------------------------------------------------------------------------
 
-def _claude_may_enter_folder(dirpath: str, name: str, root_real: str) -> bool:
+def _claude_may_enter_folder(dirpath: str, name: str, root_real: str, deny_real_paths: tuple[str, ...] = ()) -> bool:
     """
     True when the transcript walk may descend into dirpath/name.
 
     No .ragignore applies to transcripts: the registry's Claude Code connector applies none either. A symlinked
-    folder is never entered, and the real path must stay under the root and off /Volumes.
+    folder is never entered, and the real path must stay under the root and off every denied path.
     """
     full = os.path.join(dirpath, name)
     if os.path.islink(full):
         return False
-    return allowed_real_path(os.path.realpath(full), root_real)
+    return allowed_real_path(os.path.realpath(full), root_real, deny_real_paths)
 
 
 def _describe_session(key: str, path: str, row: dict | None) -> FoundFile:
@@ -524,14 +562,16 @@ def scan_claude_code(root_real: str, source: SourceConfig, rows: dict[str, dict]
     for dirpath, dirnames, filenames in os.walk(
         root_real, followlinks=False, onerror=lambda error: _log_walk_failure(scan, source.id, error),
     ):
-        dirnames[:] = [name for name in dirnames if _claude_may_enter_folder(dirpath, name, root_real)]
+        dirnames[:] = [
+            name for name in dirnames if _claude_may_enter_folder(dirpath, name, root_real, source.deny_real_paths)
+        ]
 
         for name in filenames:
             if not name.endswith(".jsonl"):
                 continue
             full = os.path.join(dirpath, name)
-            if os.path.islink(full) or not allowed_real_path(os.path.realpath(full), root_real):
-                logger.info("%s: skipped %s (a symlink, or its real path is outside the root or under /Volumes)", source.id, full)
+            if os.path.islink(full) or not allowed_real_path(os.path.realpath(full), root_real, source.deny_real_paths):
+                logger.info("%s: skipped %s (a symlink, or its real path is outside the root or under a denied path)", source.id, full)
                 continue
             key = claude_jsonl_key(Path(full))
             if key is None:
@@ -902,7 +942,7 @@ def run_source(
     The two connectors differ only in how the walk finds items (scan_filesystem, scan_claude_code). The
     poll, plan, submit, reconcile and publish steps serve both.
     """
-    root_real = _checked_root(source.root)
+    root_real = _checked_root(source.root, source.deny_real_paths)
     rows = state.rows(source.id)
 
     counts: Counter = Counter()
@@ -1081,7 +1121,7 @@ def rebuild_from_registry(config: EndpointConfig, *, source_id: str | None = Non
             items = client.items()
             found: dict[str, FoundFile] = {}
             if source.connector == CONNECTOR_CLAUDE_CODE:
-                scan = scan_claude_code(_checked_root(source.root), source, {})
+                scan = scan_claude_code(_checked_root(source.root, source.deny_real_paths), source, {})
                 if not scan.complete:
                     raise RuntimeError(f"{source.id}: the transcript walk was incomplete; nothing is rebuilt")
                 found = scan.found
