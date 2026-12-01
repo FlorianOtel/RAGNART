@@ -154,7 +154,7 @@ its instance repository.
    7 triples are kept (`docs/RAG-strategy.md` §9.1).
 8. **Services and hosts.** Qdrant at `<qdrant_url>`.
    `ragnart-search.service` (`GET /v1/search`, `GET /health`, port 8100) and
-   `ragnart-ingest.timer` (01:00, 07:00, 13:00, 19:00; the registry's ingestion side, which submits to the ingestion API on loopback with one secret per source, holds the NAS-ingestion lock and never opens a Qdrant client) on the registry host,
+   `ragnart-ingest.timer` (01:00, 07:00, 13:00, 19:00; the registry's ingestion side, which submits to the ingestion API on loopback with one secret per source, holds the ingestion-run lock and never opens a Qdrant client) on the registry host,
    which is the only host that opens `rag_state.db`. Also on the registry host: `ragnart-ingest-api.service` (ingestion API, port 8101; it records requests and never writes Qdrant) and `ragnart-intake.timer` (registry intake worker, every minute, under the index lock, three workers; the only process that writes the index). An endpoint host runs the endpoint runner every 6 hours from a LaunchAgent (§7). The search service reads the store (read-only)
    for scope and the project listing, and `rag_state.db` (read-only) for the `global` item count; a notebook's count comes from a Qdrant facet.
    Client hosts call `<registry url>/v1/search`. The instance repository names each host and address.
