@@ -148,7 +148,7 @@ staleness test after the next pull, and a follow-up. Push `main`.
   tests fail without the change, and that the denied-path test reaches the policy branch. Its one nit, applied in the
   docs commit: `docs/RAGNART-workflow.md` §7.1 states the page exception.
 - Deployment, aws: `/usr/local/RAGNART/src/RAGNART` fast-forwarded to `cb60ea0` from the local `main`. The change is in
-  the CLI only, so no service was restarted. Home runs the CLI, the services and the skill from the NFS working tree of the repository (`/mnt/nfs/Florian/Gin-AI/projects/RAGNART`), so the change was live on home from the moment it was written, ahead of the review and the commit; no service restart was needed, the change being in the CLI only.
+  the CLI only, so no service was restarted. Home runs the CLI, the services and the skill from the NFS working tree of the repository (`/mnt/nfs/Florian/Gin-AI/projects/RAGNART`), so the change was live on home from the moment it was written, ahead of the review and the commit.
 - `docs/Open-issues.md`: the item "`add --page-url` refuses a page saved outside the crawl roots" is resolved here and
   removed from the register.
 
