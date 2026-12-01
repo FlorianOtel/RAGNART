@@ -36,12 +36,12 @@ log records what happened, including what diverged.
 
 ## N0 -- first pilot run
 
-The first trial of the notebook workflow, on the aws registry: the notebook `ReInvent-2026` in `~/_AWS/Sales`. A
+The first trial of the notebook workflow, on the aws registry: a notebook `<notebook>` in `<notebook folder>`. A
 driver session runs the workflow; an observer session checks each step, records issues in `docs/Open-issues.md`, and
 implements the hot fixes for hard blockers. A hot fix is checked against the code, acknowledged to the driver, built,
 acknowledged by an independent reviewer, committed, deployed on both registries in the same step, and handed to the
 driver, whose use of it is the live test after the review; the documentation follows once the driver acknowledges it.
-On aws, deployment is a fast-forward of `/usr/local/RAGNART/src/RAGNART`, where the skill is linked. Home runs from the
+On aws, deployment is a fast-forward of `<install root>/src/RAGNART`, where the skill is linked. Home runs from the
 NFS working tree of the repository, so a change there is live as soon as it is written; a hot fix is therefore built in
 a separate git worktree, and its merge into `main` in that tree is home's deployment.
 
@@ -83,12 +83,11 @@ a separate git worktree, and its merge into `main` in that tree is home's deploy
 
 **What was done.**
 
-- Trial steps 3 and 4 passed: a reusable pull of the What's New and News Blog feeds added Resource-22 and Resource-23
-  (intake 23 completed, 83 points), and the consolidated debrief `collateral/ReInvent-2026--launch-debrief.md` was
+- Trial steps 3 and 4 passed: a reusable pull of pages from two public RSS feeds added Resource-22 and Resource-23
+  (intake 23 completed, 83 points), and the consolidated summary `collateral/<notebook>--summary.md` was
   committed as Collateral-1 (27 points of the notebook's 110, `source_type` `collateral`).
-- Step 5 was blocked: a survey question ("what launched for agentic AI and security, and which customer conversations
-  does it open?") had 0 good hits under `strict`. The right documents ranked first, with rerank scores of -1.53 to
-  -3.46 against `min_relevance` 1.0. The observer re-ran five narrower sub-queries: best 0.34, all with 0 good hits.
+- Step 5 was blocked: a broad overview question across two product areas had 0 good hits under `strict`. The right
+  documents ranked first, with rerank scores of -1.53 to -3.46 against `min_relevance` 1.0. The observer re-ran five narrower sub-queries: best 0.34, all with 0 good hits.
   Single-fact questions passed (best 5.74 and 4.46). The cross-encoder rewards a passage that answers a specific
   question, so a summary or an enumeration never passes.
 - Operator decision: summary and overview answers are the core of librarian chat, so `/ragnart ask` itself answers
@@ -131,10 +130,10 @@ staleness test after the next pull, and a follow-up. Push `main`.
 
 **What was done.**
 
-- Step 1 of the trial, `ragnart init ReInvent-2026` in `~/_AWS/Sales`: passed. The notebook's record is in the aws
-  store (`97a9a99d-98e1-4fb1-b69d-5d1b391f41cd`, owner `florian`, `home_source_id` `aws`), with no index entries; it is
+- Step 1 of the trial, `ragnart init <notebook>` in `<notebook folder>`: passed. The notebook's record is in the aws
+  store (`<notebook id>`, owner `<owner>`, `home_source_id` `aws`), with no index entries; it is
   the first notebook on aws. The issues it raised are in `docs/Open-issues.md`.
-- Step 2, 21 AWS What's New items saved as pages in `/tmp/riv26-stage/` and added with `--page-url`: every add was
+- Step 2, 21 feed items saved as pages in `<staging folder>` under `/tmp` and added with `--page-url`: every add was
   refused, exit 1, with the notebook unchanged. `add` applied the filesystem source's admission, crawl roots
   included, to the page's file before looking at `--page-url`, and `/private/tmp` lies outside both aws crawl roots.
   D28 has a captured page belong to no registry. The same path breaks the `/ragnart` skill's page add (a `mktemp` file),
@@ -147,8 +146,8 @@ staleness test after the next pull, and a follow-up. Push `main`.
 - Review: an independent reviewer subagent, verdict PASS. It found one caller of the function, confirmed that both new
   tests fail without the change, and that the denied-path test reaches the policy branch. Its one nit, applied in the
   docs commit: `docs/RAGNART-workflow.md` §7.1 states the page exception.
-- Deployment, aws: `/usr/local/RAGNART/src/RAGNART` fast-forwarded to `cb60ea0` from the local `main`. The change is in
-  the CLI only, so no service was restarted. Home runs the CLI, the services and the skill from the NFS working tree of the repository (`/mnt/nfs/Florian/Gin-AI/projects/RAGNART`), so the change was live on home from the moment it was written, ahead of the review and the commit.
+- Deployment, aws: `<install root>/src/RAGNART` fast-forwarded to `cb60ea0` from the local `main`. The change is in
+  the CLI only, so no service was restarted. Home runs the CLI, the services and the skill from the NFS working tree of the repository, so the change was live on home from the moment it was written, ahead of the review and the commit.
 - `docs/Open-issues.md`: the item "`add --page-url` refuses a page saved outside the crawl roots" is resolved here and
   removed from the register.
 

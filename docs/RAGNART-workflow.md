@@ -3,7 +3,7 @@ title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
 updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together)
-updated_at: 2026-12-01--19-08
+updated_at: 2026-12-01--19-32
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -127,7 +127,7 @@ notebook folder with its context restored. (`docs/RAGNART-design.md` §4.5, §7.
 
 ```
 /ragnart ask What does the Zorblax tidal calendar list?
-/ragnart ask Give me a summary of what launched for agentic AI and security
+/ragnart ask Give me a summary of the Zorblax notes
 ```
 
 The skill first finds the notebook's registry, then always makes one strict search request at
@@ -138,7 +138,7 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
 - **The route**: the strict search alone answers a specific question. The skill also reads the
   notebook's collateral with `ragnart collateral show` (§7.1) when the search gave 0 good hits,
   or when the request asks for an overview or an enumeration: a summary, an overview, a recap, a
-  list, "what launched", "what was announced". A survey question scores below `min_relevance`
+  list, "what is new", "what changed". A survey question scores below `min_relevance`
   even on the right passages, so the collateral, the notebook's consolidated summary, is what
   answers it (§4.4). With no collateral, the answer is search-only.
 - **The status line** starts every answer and names the route. Search only:
@@ -149,9 +149,9 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
   The collateral part is copied from the status lines of `ragnart collateral show`; the skill does
   not decide it. When the collateral is stale, the answer says so first, and covers the resources
   none of the items read cites from their own text.
-- **Follow-ups**: a follow-up question ("and for storage?") is rewritten into a standalone query
+- **Follow-ups**: a follow-up question ("and for the tides?") is rewritten into a standalone query
   from the conversation, and the query sent is shown under the status line, as
-  `query: "what launched for storage"`.
+  `query: "summary of the Zorblax notes on the tides"`.
 - **The answer** uses only the hits the registry marks as evidence (the first `good_hits`) and
   the `collateral show` output, citing each statement as `[<registry>/<label>]`: the hit's
   label, `Collateral-<n>` for the text of the collateral section it came from, `Resource-<n>` for
@@ -160,11 +160,11 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
   commas); only the labels written in that same entry are used, never inferred ones or ones from
   another entry, and an entry with no label is cited as `[<registry>/Collateral-<n>]`. Every label
   an entry names applies to each statement drawn from it: the entry is the unit of attribution. It gives
-  the announcement URLs the cited text carries, and ends with the list of sources: the
+  the URLs the cited text carries, and ends with the list of sources: the
   collateral's line with its path, and one line per resource cited through the collateral,
   `[<registry>/Resource-<m>] — <URL>`, with the URL as the collateral entry writes it, or the
   label alone when the entry gives none; a resource cited through several entries of one answer
-  has one line, with the URL of any cited entry that writes it; a URL is never built. Customer and pitch questions are
+  has one line, with the URL of any cited entry that writes it; a URL is never built. Questions that go beyond the sources are
   answered only from what the sources say, and what they do not cover is stated plainly.
 - when `good_hits` is 0 (or the reranker did not run) and there is no collateral, it answers with
   the status line and only:
