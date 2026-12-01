@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws)
-updated_at: 2026-12-01--19-22
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
+updated_at: 2026-12-01--20-04
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -487,8 +487,8 @@ in `~/.ragnart/`, written by the setup tool), the variable set by the shell prof
 
 ### 2026-11-30 -- What decides a notebook's registry at init
 
-**What it is:** A notebook is a directory. It lives on one host with its own registry (the Mac, `@aws`), or on the NAS
-(`@home`). A notebook has its own ingestion rules and a `.ragignore` at its top, so what matters is the registry a
+**What it is:** A notebook is a directory. It lives on one host with its own registry, or on a filesystem source shared with
+another registry. A notebook has its own ingestion rules and a `.ragignore` at its top, so what matters is the registry a
 notebook is created on at `init`, and not the crawl roots. As built by F1, `init` records the registry of the host's
 `ragnart.yaml` (`registry.name`) as the notebook's index registry; the store row of the notebook is homed on that
 registry's filesystem source; and the crawl re-reads the notebook through its registered path. To discuss: the
