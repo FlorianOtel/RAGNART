@@ -57,7 +57,7 @@ from ragnart.collection import alias_name, check_alias, get_client  # noqa: E402
 from ragnart.config import load_config, state_db_path  # noqa: E402
 # The admission definitions are imported, not copied, so this tool cannot drift from ingest.
 from ragnart.ingest import fffd_ratio, is_text_like_path  # noqa: E402
-from ragnart.ragignore import RagIgnoreMatcher  # noqa: E402
+from ragnart.ragignore import RagIgnoreMatcher, global_ragignore_path  # noqa: E402
 from ragnart.scanner import is_includable  # noqa: E402
 from ragnart.catalogue import source_id_for_key  # noqa: E402
 from ragnart.schema import FIELD_PARENT_TEXT, FIELD_SOURCE_ID, FIELD_SOURCE_PATH  # noqa: E402
@@ -116,6 +116,8 @@ class Admission:
     max_text_bytes: int
     fffd_threshold: float
     max_chunks: int
+    # The global rules file (rag.global_ragignore), or None when the key is not set.
+    global_ragignore: str | None = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,7 @@ def admission_from_config(config: dict) -> Admission:
         max_text_bytes=int(admission_cfg["max_text_file_size_bytes"]),
         fffd_threshold=float(admission_cfg["fffd_ratio_threshold"]),
         max_chunks=int(admission_cfg["max_chunks_per_item"]),
+        global_ragignore=global_ragignore_path(config),
     )
 
 
@@ -342,7 +345,7 @@ def classify_row(
     # One matcher per root, cached, as the scanner builds one per root.
     matcher = matchers.get(root)
     if matcher is None:
-        matcher = RagIgnoreMatcher(root)
+        matcher = RagIgnoreMatcher(root, admission.global_ragignore)
         matchers[root] = matcher
     if matcher.is_path_excluded(file_path):
         return SKIP_RAGIGNORE, None

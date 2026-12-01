@@ -7,8 +7,8 @@ Used by:
   state DB must only be opened from one host. See main.py's RAG SEARCH ENDPOINT note.)
 
 Inclusion rules come from config["rag"]["scanner"]["include_extensions"] in
-ragnart.yaml. Exclusion rules come from config/ragignore (global) and from
-per-directory .ragignore files; both are applied by ragnart/ragignore.py.
+ragnart.yaml. Exclusion rules come from the global file named by rag.global_ragignore
+(when it is set) and from per-directory .ragignore files; both are applied by ragnart/ragignore.py.
 
 ragnart.yaml must not carry the removed exclude_dir_names, exclude_dir_suffixes
 or exclude_file_patterns keys. A config that still has one of them raises
@@ -27,7 +27,7 @@ from typing import NamedTuple
 from .hashing import hash_file
 from .opencode_client import get_json, load_password
 from .projects import parse_project_toml
-from .ragignore import RagIgnoreMatcher
+from .ragignore import RagIgnoreMatcher, global_ragignore_path
 from .catalogue import (
     CONNECTOR_CLAUDE_CODE,
     CONNECTOR_FILESYSTEM,
@@ -45,7 +45,7 @@ PROJECT_MARKER_FILENAME = "project.toml"
 
 
 # The ragnart.yaml keys that exclusions used to live in. Exclusions now live in
-# config/ragignore and per-directory .ragignore files. A config that still sets
+# the global rag.global_ragignore file and per-directory .ragignore files. A config that still sets
 # one of these keys is refused.
 _REMOVED_EXCLUDE_KEYS = ("exclude_dir_names", "exclude_dir_suffixes", "exclude_file_patterns")
 
@@ -59,7 +59,7 @@ def is_includable(path: str, include_exts: frozenset[str]) -> bool:
     True if the file's extension is on the include whitelist (case-insensitive).
 
     This is the inclusion half of the scanner's rules only. Exclusion rules
-    (config/ragignore and .ragignore files) are not applied here. Callers that
+    (the rag.global_ragignore file and .ragignore files) are not applied here. Callers that
     need them use RagIgnoreMatcher as well.
     """
     return Path(path).suffix.lower() in include_exts
@@ -80,13 +80,13 @@ def include_extensions_from_config(config: dict) -> frozenset[str]:
             "Add include_extensions."
         )
 
-    # Exclusion keys moved to config/ragignore. A stale key would be silently
+    # Exclusion keys moved to ignore files. A stale key would be silently
     # ignored, so refuse to run until it is removed.
     stale = [k for k in _REMOVED_EXCLUDE_KEYS if k in scanner_cfg]
     if stale:
         raise ValueError(
             f"ragnart.yaml rag.scanner still sets removed exclusion key(s): {', '.join(stale)}. "
-            "Exclusions now live in config/ragignore and per-directory .ragignore files. "
+            "Exclusions now live in the rag.global_ragignore file and per-directory .ragignore files. "
             "Remove these keys from ragnart.yaml."
         )
 
@@ -500,7 +500,7 @@ def scan_nfs_roots(
 
         # One matcher per root. Its global rules and per-directory .ragignore files
         # are all interpreted relative to this root.
-        matcher = RagIgnoreMatcher(root)
+        matcher = RagIgnoreMatcher(root, global_ragignore_path(config))
 
         root_count = 0
         logger.info("Scanning %s  (owner=%s)", root, owner)

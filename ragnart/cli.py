@@ -65,7 +65,7 @@ from .collection import alias_name
 from .config import ConfigError, load_config, store_db_path, state_db_path
 from .endpoint_client import RegistryClient, RegistryError
 from .identity import RegistryIdentityError
-from .ragignore import RagIgnoreMatcher, Verdict
+from .ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
 from .store import StoreDB
 from .scanner import include_extensions_from_config, is_includable, nfs_roots_from_config
 from .state import StateDB
@@ -152,9 +152,9 @@ def build_matchers(config: dict) -> dict[str, RagIgnoreMatcher]:
     matchers: dict[str, RagIgnoreMatcher] = {}
     for normalised in configured_roots(config):
         try:
-            matchers[normalised] = RagIgnoreMatcher(normalised)
+            matchers[normalised] = RagIgnoreMatcher(normalised, global_ragignore_path(config))
         except OSError as exc:
-            # The global config/ragignore is read eagerly; a missing file is fatal.
+            # The global file (rag.global_ragignore) is read eagerly; a missing file is fatal.
             raise FatalError(f"cannot read ignore rules for {normalised}: {exc}") from exc
     return matchers
 

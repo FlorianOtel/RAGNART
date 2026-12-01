@@ -45,8 +45,7 @@ ragnart = "ragnart.cli:main"
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
-# Only the `ragnart` package is shipped. `config/ragignore` is deliberately not packaged:
-# ragnart/ragignore.py resolves it at runtime as <repo>/config/ragignore, relative to
-# its own __file__, which an editable install points back at the checkout.
+# Only the `ragnart` package is shipped. No ignore file is packaged: the global rules file is an
+# instance file, named by the rag.global_ragignore key of each registry's ragnart.yaml.
 [tool.setuptools]
 packages = ["ragnart"]

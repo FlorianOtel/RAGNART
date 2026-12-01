@@ -18,10 +18,11 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from ragnart.ragignore import RagIgnoreMatcher, Verdict
+from conftest import EXAMPLE_GLOBAL_RAGIGNORE
+from ragnart.ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
 
 GLOBAL = "GLOBAL"
-"""Marker in an explain expectation meaning 'the global config/ragignore file'."""
+"""Marker in an explain expectation meaning 'the global ignore file'."""
 
 
 @dataclass(frozen=True)
@@ -522,9 +523,9 @@ def test_path_outside_root_is_rejected(tmp_path) -> None:
 
 
 def test_shipped_global_file_excludes_expected_names(tmp_path) -> None:
-    """The real config/ragignore excludes the migrated names and nothing ordinary."""
+    """The shipped global template excludes the tool-generic names and nothing ordinary."""
     (tmp_path / "rag").mkdir()
-    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"), EXAMPLE_GLOBAL_RAGIGNORE)
     root = tmp_path / "rag"
     assert matcher.is_dir_excluded(str(root / "a"), "node_modules") is True
     assert matcher.is_dir_excluded(str(root / "x"), ".git") is True
@@ -532,21 +533,19 @@ def test_shipped_global_file_excludes_expected_names(tmp_path) -> None:
     assert matcher.is_path_excluded(str(root / "x" / "._foo.pptx")) is True
     assert matcher.is_path_excluded(str(root / "x" / "~$foo.pptx")) is True
     assert matcher.is_path_excluded(str(root / "x" / "notes.md")) is False
-    assert matcher.explain(str(root / "x" / "._foo.pptx")).source_file == os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "config", "ragignore")
-    )
+    assert matcher.explain(str(root / "x" / "._foo.pptx")).source_file == os.path.abspath(EXAMPLE_GLOBAL_RAGIGNORE)
 
 
 def test_shipped_global_file_narrowed_sidecar_and_lock_rules(tmp_path) -> None:
     """
-    The real config/ragignore excludes only a LEADING "._" and a LEADING "~$".
+    The shipped global template excludes only a LEADING "._" and a LEADING "~$".
 
     Mid-name "._" and "~$" are real names (the over-match this test guards against
     hid Geoffrey_A._Moore_-_Crossing_the_Chasm.pdf). A directory named "._x" is still
     excluded with its contents; a directory "x._y" is not.
     """
     (tmp_path / "rag").mkdir()
-    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"), EXAMPLE_GLOBAL_RAGIGNORE)
     root = tmp_path / "rag"
     # Excluded: a leading "._" or "~$" at any depth.
     assert matcher.is_path_excluded(str(root / "x" / "._foo.pptx")) is True
@@ -561,7 +560,7 @@ def test_shipped_global_file_narrowed_sidecar_and_lock_rules(tmp_path) -> None:
 
 
 # ----------------------------------------------------------------------------
-# RAGNART project folder: excluded at any depth (config/ragignore)
+# RAGNART project folder: excluded at any depth (the global template)
 # ----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("dirname", [".ragnart"])
@@ -570,10 +569,10 @@ def test_shipped_global_file_excludes_project_folder_at_any_depth(dirname, paren
     """
     A folder named .ragnart is excluded wherever it sits, and so is everything in it.
 
-    The rule has no slash other than its trailing one, so it matches at any depth (config/ragignore's header).
+    The rule has no slash other than its trailing one, so it matches at any depth (the global template's header).
     """
     (tmp_path / "rag").mkdir()
-    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"), EXAMPLE_GLOBAL_RAGIGNORE)
     parent = tmp_path / "rag"
     for part in parent_parts:
         parent = parent / part
@@ -587,7 +586,7 @@ def test_shipped_global_file_excludes_project_folder_at_any_depth(dirname, paren
 def test_shipped_global_file_does_not_exclude_similar_names(name, tmp_path) -> None:
     """Only the exact folder name .ragnart is excluded: a name that merely contains or resembles it is admitted."""
     (tmp_path / "rag").mkdir()
-    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"), EXAMPLE_GLOBAL_RAGIGNORE)
     root = tmp_path / "rag"
 
     assert matcher.is_dir_excluded(str(root / "x"), name) is False
@@ -600,10 +599,10 @@ def test_shipped_global_file_admits_agent_tool_folders(dirname, tmp_path) -> Non
     Operator decision (Checkpoint 3a, 2026-11-21): .opencode/ and .agents/ are NOT excluded.
 
     Excluding them would tombstone the 38 OpenCode definition files already indexed. This is a
-    regression guard: a future edit that re-adds either rule to config/ragignore fails here.
+    regression guard: a future edit that adds either rule to the global template fails here.
     """
     (tmp_path / "rag").mkdir()
-    matcher = RagIgnoreMatcher(str(tmp_path / "rag"))  # default global path
+    matcher = RagIgnoreMatcher(str(tmp_path / "rag"), EXAMPLE_GLOBAL_RAGIGNORE)
     root = tmp_path / "rag"
 
     assert matcher.is_dir_excluded(str(root), dirname) is False
@@ -654,3 +653,45 @@ def test_posix_class_matches_every_ascii_character_like_git(class_name, negated,
         f"{pattern}: only ours={sorted(ours_ignored - git_ignored)!r}, "
         f"only git={sorted(git_ignored - ours_ignored)!r}"
     )
+
+
+# ----------------------------------------------------------------------------
+# The global file comes from rag.global_ragignore, or there is none
+# ----------------------------------------------------------------------------
+
+def test_without_a_global_file_only_ragignore_files_apply(tmp_path) -> None:
+    root = tmp_path / "rag"
+    root.mkdir()
+    (root / ".ragignore").write_text("*.log\n", encoding="utf-8")
+    matcher = RagIgnoreMatcher(str(root), None)
+
+    # node_modules/ is a rule of the global template only: with no global file it is admitted.
+    assert matcher.is_dir_excluded(str(root), "node_modules") is False
+    assert matcher.is_path_excluded(str(root / "x.log")) is True
+    assert matcher.explain(str(root / "notes.md")) == Verdict(False, None, None, None)
+
+
+def test_global_ragignore_path_reads_the_key_and_expands_the_home_folder(monkeypatch) -> None:
+    monkeypatch.setenv("HOME", "/home/owner-a")
+    assert global_ragignore_path({"rag": {"global_ragignore": "~/instance/ragignore"}}) == "/home/owner-a/instance/ragignore"
+    assert global_ragignore_path({"rag": {"global_ragignore": "/srv/instance/ragignore"}}) == "/srv/instance/ragignore"
+
+
+def test_global_ragignore_path_is_none_without_the_key_and_says_so_once(monkeypatch, caplog) -> None:
+    import logging
+
+    import ragnart.ragignore as ragignore
+
+    monkeypatch.setattr(ragignore, "_logged_no_global", False)
+    with caplog.at_level(logging.INFO, logger="ragnart.ragignore"):
+        assert global_ragignore_path({"rag": {}}) is None
+        assert global_ragignore_path({}) is None
+    notices = [r for r in caplog.records if "global_ragignore" in r.getMessage()]
+    assert len(notices) == 1
+    assert notices[0].levelno == logging.INFO
+
+
+def test_a_configured_global_file_that_is_missing_is_refused(tmp_path) -> None:
+    (tmp_path / "rag").mkdir()
+    with pytest.raises(FileNotFoundError):
+        RagIgnoreMatcher(str(tmp_path / "rag"), str(tmp_path / "missing-ragignore"))

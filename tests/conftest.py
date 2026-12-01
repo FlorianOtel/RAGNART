@@ -41,6 +41,10 @@ TEST_CATALOGUE: dict[str, dict] = {
 }
 
 
+# The shipped template of the global ignore file (rag.global_ragignore). Tests that need global rules name it.
+EXAMPLE_GLOBAL_RAGIGNORE = str(REPO_ROOT / "config" / "ragignore.global.example")
+
+
 # The registry name every test configuration uses. It is a placeholder that names no real deployment,
 # and it sets the alias the tests' fake Qdrant clients answer for: 'testregistry--documents'.
 TEST_REGISTRY_NAME = "testregistry"

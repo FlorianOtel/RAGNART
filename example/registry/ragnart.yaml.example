@@ -64,6 +64,11 @@ rag:
     secrets:
       YOUR-SOURCE-ID: "~/.ragnart/secrets/YOUR-SOURCE-ID"
 
+  # optional: the global ignore file of the filesystem crawl (gitignore syntax, lowest precedence, applied
+  # under every crawl root). Keep it in your instance repository; start from config/ragignore.global.example.
+  # Leave it out and no global file is read: only the .ragignore files inside the crawled tree apply.
+  # global_ragignore: "~/path/to/your/instance-repo/ragignore"
+
   # -- Cross-encoder reranking ---------------------------------------------------------
   rerank:
     enabled: true                       # optional; on by default

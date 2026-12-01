@@ -3,7 +3,7 @@ Tests for the read-only `ragnart` CLI (ragnart/cli.py) and `python -m ragnart`.
 
 Every test works on a temporary NAS tree, a temporary config and a temporary SQLite
 database. Qdrant is replaced by a fake for the status tests, so no live service is
-touched. The real config/ragignore is used, because it is part of the repo.
+touched. The global ignore file is the shipped template, config/ragignore.global.example.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import yaml
 # tests/test_cli.py -> parent is tests/, parent.parent is the repo root.
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-from conftest import TEST_REGISTRY_NAME, copy_test_catalogue, write_test_config
+from conftest import EXAMPLE_GLOBAL_RAGIGNORE, TEST_REGISTRY_NAME, copy_test_catalogue, write_test_config
 from ragnart import cli
 from ragnart import notebook as notebook_module
 from ragnart import status as status_module
@@ -56,7 +56,10 @@ def env(tmp_path, ragnart_config):
     db_base = tmp_path / "databases"
     # The fixture configuration (tests/conftest.py) already names db_base under tmp_path; these are this test's values.
     write_test_config(ragnart_config, {
-        "rag": {"scanner": {"include_extensions": [".txt", ".md", ".log"]}},
+        "rag": {
+            "scanner": {"include_extensions": [".txt", ".md", ".log"]},
+            "global_ragignore": EXAMPLE_GLOBAL_RAGIGNORE,
+        },
         "users": {"example-user": {"owner": "florian", "nfs_roots": [str(nas)]}},
         "shared": {"owner": "la-familia", "nfs_roots": []},
     })
@@ -338,7 +341,7 @@ def test_ls_files_ignored_subtree_applies_ancestor_ragignore(env, capsys):
 
 
 def test_ls_files_ignored_subtree_applies_global_config_rules(env, capsys):
-    # config/ragignore excludes `*.dist-info/`. The global file must apply to a subtree walk too.
+    # The global template excludes `*.dist-info/`. The global file must apply to a subtree walk too.
     pkg = env.nas / "pkg.dist-info"
     pkg.mkdir()
     (pkg / "METADATA.txt").write_text("x")

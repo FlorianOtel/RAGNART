@@ -100,7 +100,7 @@ def _gone_reason(path: str, include_exts: frozenset[str]) -> str:
         return "file missing on disk"
     if not is_includable(path, include_exts):
         return "extension no longer in rag.scanner.include_extensions"
-    return "excluded by config/ragignore or a .ragignore, or outside the scanned tree"
+    return "excluded by the global ignore file (rag.global_ragignore) or a .ragignore, or outside the scanned tree"
 
 
 def _plan_projects(
