@@ -15,6 +15,9 @@ holds the folder-level operations the notebook commands build on:
   its provenance, and then (unless asked not to) runs commit (§7.3, §10.6 R3).
 - where and project_status: the project-scoped views that `ragnart where`, `status` and `ls-files` show inside a
   notebook (§7.3). Both only read.
+- collateral_show: the notebook's consolidated collateral, read directly, with its commit and freshness state and the
+  resources it does not cite yet. `/ragnart ask` reads it for overview questions, which the strict search cannot
+  answer (`ragnart collateral show`). It only reads.
 
 Dependencies are injected. The registry is reached only through a RegistryClient the caller passes in, and ragnart.yaml
 is passed in as a dict, so tests use fakes and never contact a live registry. No service imports this module: the
@@ -26,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -1362,3 +1366,188 @@ def project_status(project_root: Path) -> dict:
             rows.append(_status_row(item["label"], item["path"], "removed, pending commit", None))
     rows.sort(key=lambda row: row["path"])
     return {"name": marker["name"], "path": str(root), "files": rows, "errors": errors}
+
+
+# ---------------------------------------------------------------------------
+# The collateral view: `ragnart collateral show`
+# ---------------------------------------------------------------------------
+
+class CollateralChoiceError(NotebookError):
+    """
+    The notebook holds several collateral items and none was named.
+
+    `items` holds their rows ({'label', 'path', 'outcome'}), so the command can list them for the operator to choose
+    from. Nothing is picked on the operator's behalf: the summary an answer is built on must be the one asked for.
+    """
+
+    def __init__(self, message: str, items: list[dict]) -> None:
+        super().__init__(message)
+        self.items = items
+
+
+def _label_number(label: str) -> int:
+    """The number of a label ('Resource-24' gives 24), so labels sort as 2, 10, 24 and not as text."""
+    _kind, _sep, number = label.rpartition("-")
+    return int(number) if number.isdigit() else 0
+
+
+def _label_cited(label: str, text: str) -> bool:
+    """
+    True when `label` appears in `text` as a whole word.
+
+    A plain substring test would count Resource-2 as cited by a collateral that cites only Resource-23, and hide a
+    resource the collateral never covered. The label must not be preceded or followed by a letter or a digit.
+    """
+    return re.search(rf"(?<![A-Za-z0-9_]){re.escape(label)}(?![A-Za-z0-9_])", text) is not None
+
+
+def _read_text_or_none(path: Path) -> str | None:
+    """
+    The file's text, or None when it cannot be read or is binary (a PDF resource, for example).
+
+    A file is binary when its first 8 KB hold a NUL byte, the admission rule for text. A binary file is not dumped into
+    the answer's sources: the caller prints a note in its place, and that resource is reached through the search hits
+    instead. Other bytes that are not UTF-8 are replaced, as for the collateral's own text, so one stray byte does not
+    hide a resource.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:8192]:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def _page_url(project_root: Path, label: str) -> str | None:
+    """
+    The URL of the web page a copy came from, from its provenance file, or None.
+
+    None when the file is missing or unreadable, is not of the provenance format this RAGNART writes
+    (PROJECT_FORMAT_VERSION), or records another kind of origin. A missing URL leaves the line without one; it never
+    stops the view.
+    """
+    try:
+        with open(provenance_path(project_root, label), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+        return None
+    origin = data.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "page":
+        return None
+    url = origin.get("url")
+    return url if isinstance(url, str) and url else None
+
+
+def _in_folder(item: dict, folder: str) -> bool:
+    """True when the index item's path is under `folder`/ of the notebook."""
+    return str(item.get("path", "")).startswith(folder + "/")
+
+
+def _choose_collateral(items: list[dict], choice: str | None) -> dict:
+    """
+    Pick the collateral item to show: the only one, or the one `choice` names by label or by path.
+
+    Raises:
+        NotebookError: the notebook has no collateral, or `choice` names none of its items.
+        CollateralChoiceError: there are several items and `choice` is None.
+    """
+    if not items:
+        raise NotebookError(
+            "this notebook has no committed collateral: write a summary into collateral/ and run `ragnart commit`"
+        )
+    if choice is None:
+        if len(items) == 1:
+            return items[0]
+        rows = [{"label": i["label"], "path": i["path"], "outcome": i.get("outcome")} for i in items]
+        raise CollateralChoiceError(
+            f"this notebook has {len(items)} collateral items: name one, `ragnart collateral show <label>`", rows
+        )
+    wanted = choice.strip()
+    path_form = Path(wanted).as_posix()
+    if path_form.startswith("./"):
+        path_form = path_form[2:]
+    for item in items:
+        if item["label"] == wanted or item["path"] == path_form:
+            return item
+    known = ", ".join(i["label"] for i in items)
+    raise NotebookError(f"{choice!r} is not a collateral item of this notebook (its collateral: {known})")
+
+
+def collateral_show(project_root: Path, choice: str | None = None) -> dict:
+    """
+    Describe one collateral item for `ragnart collateral show`: its text, whether it is committed, and whether it is
+    fresh. Only reads; needs no configuration and no registry.
+
+    The strict search answers specific questions, but an overview question ("give me a summary") scores below
+    min_relevance even on the right passages. The collateral is the notebook's consolidated summary, so `/ragnart ask`
+    reads it directly for those. The state it is read in is reported, so an answer never passes off an edited or
+    out-of-date summary as the committed one:
+
+    - committed: the file's current hash (hash_file, as commit uses) equals the index item's content_hash and the
+      item's outcome is 'indexed'. Otherwise uncommitted.
+    - fresh: every resources/ item's label is cited in the collateral's text as a whole word. Otherwise stale, and
+      each uncited resource is returned with its own text (and its page URL when its provenance records one), so
+      the answer covers it from the resource itself.
+
+    Collateral items are the index items under collateral/ (format 2). A file placed there and never committed has no
+    item and is not shown.
+
+    Args:
+        project_root: The notebook folder.
+        choice: A collateral label ('Collateral-1') or a path relative to the notebook ('collateral/x.md'). None picks
+            the only collateral item.
+
+    Returns:
+        A dict with registry, name, label, path, committed (bool), text, and uncited: a list of {'label', 'path',
+        'url', 'text'} in label order, where text is None for a file that is missing or not UTF-8 text.
+
+    Raises:
+        NotebookError: no readable marker or index, no collateral, an unknown choice, or the collateral file is gone.
+        CollateralChoiceError: several collateral items and no choice.
+    """
+    root = Path(os.path.abspath(project_root))
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{_marker_path(root)} is not a valid project marker")
+    try:
+        index = read_index(root)
+    except (OSError, ValueError) as exc:
+        raise NotebookError(f"{index_path(root)} is missing or unreadable ({exc})") from exc
+
+    items = index.get("items", [])
+    collateral = sorted((i for i in items if _in_folder(i, "collateral")), key=lambda i: _label_number(i["label"]))
+    item = _choose_collateral(collateral, choice)
+
+    path = root / item["path"]
+    try:
+        _size, digest = hash_file(str(path))
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise NotebookError(
+            f"{item['label']} ({item['path']}) cannot be read ({exc}); `ragnart status` shows the notebook's files"
+        ) from exc
+    committed = digest == item.get("content_hash") and item.get("outcome") == "indexed"
+
+    resources = sorted((i for i in items if _in_folder(i, "resources")), key=lambda i: _label_number(i["label"]))
+    uncited = [
+        {
+            "label": res["label"],
+            "path": res["path"],
+            "url": _page_url(root, res["label"]),
+            "text": _read_text_or_none(root / res["path"]),
+        }
+        for res in resources
+        if not _label_cited(res["label"], text)
+    ]
+    return {
+        "registry": index.get("registry"),
+        "name": marker["name"],
+        "label": item["label"],
+        "path": item["path"],
+        "committed": committed,
+        "text": text,
+        "uncited": uncited,
+    }

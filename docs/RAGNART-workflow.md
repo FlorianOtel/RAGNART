@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots)
-updated_at: 2026-12-01--17-52
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show)
+updated_at: 2026-12-01--18-10
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -127,37 +127,59 @@ notebook folder with its context restored. (`docs/RAGNART-design.md` §4.5, §7.
 
 ```
 /ragnart ask What does the Zorblax tidal calendar list?
+/ragnart ask Give me a summary of what launched for agentic AI and security
 ```
 
-The skill first finds the notebook's registry, then makes one search request at the notebook's
-scope (`name:ACME-Q2`), through `ragnart search`:
+The skill first finds the notebook's registry, then always makes one strict search request at
+the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
 
 - **Finding the registry**: the skill runs `ragnart where`. The third field of its line is the
   notebook's index registry, and the search goes to that registry.
-- starts the answer with the **status line** built from that registry's reply, for example
-  `[ragnart · aws · scope name:ACME-Q2 · good_hits 2 · reranked yes]`;
-- answers only from the hits the registry marks as evidence (the first `good_hits`), citing each
-  statement as `[<registry>/<label>]`, for example `[aws/Resource-2]`, and ends with the list of
-  sources;
-- when `good_hits` is 0, or the reranker did not run, answers with the status line and only:
+- **The route**: the strict search alone answers a specific question. The skill also reads the
+  notebook's collateral with `ragnart collateral show` (§7.1) when the search gave 0 good hits,
+  or when the request asks for an overview or an enumeration: a summary, an overview, a recap, a
+  list, "what launched", "what was announced". A survey question scores below `min_relevance`
+  even on the right passages, so the collateral, the notebook's consolidated summary, is what
+  answers it (§4.4). With no collateral, the answer is search-only.
+- **The status line** starts every answer and names the route. Search only:
+  `[ragnart · aws · scope name:ACME-Q2 · good_hits 2 · reranked yes]`. With the collateral:
+  `[ragnart · aws · scope name:ACME-Q2 · good_hits 0 · + Collateral-1 · committed · stale (2 new resources)]`.
+  The collateral part is copied from the status line of `ragnart collateral show`; the skill does
+  not decide it. When the collateral is stale, the answer says so first, and covers the resources
+  it does not cite from their own text.
+- **Follow-ups**: a follow-up question ("and for storage?") is rewritten into a standalone query
+  from the conversation, and the query sent is shown under the status line, as
+  `query: "what launched for storage"`.
+- **The answer** uses only the hits the registry marks as evidence (the first `good_hits`) and
+  the `collateral show` output, citing each statement as `[<registry>/<label>]`: the hit's
+  label, `Collateral-<n>` for the collateral's text, `Resource-<n>` for a resource the collateral
+  does not cite yet. It gives the announcement URLs the cited text carries, and ends with the
+  list of sources. Customer and pitch questions are answered only from what the sources say,
+  and what they do not cover is stated plainly.
+- when `good_hits` is 0 (or the reranker did not run) and there is no collateral, it answers with
+  the status line and only:
 
   ```
   No good hits in this scope. You may widen it: /ragnart ask <question> --scope <term>, or /ragnart search @<registry> <question> --scope <term>.
   ```
+
+  When `good_hits` is 0 and the collateral says nothing on the topic, the answer is that the
+  question is not in this notebook, with nothing made up.
 
 `/ragnart ask` searches only the notebook's registry. With `--ext`, it searches every registry on the
 client card (`@all`), one block per registry. To search other registries by name, use `/ragnart search`
 (§6.4).
 
 The verdict comes from the registry, not from the model: a hit is good when its rerank score is at or
-above `min_relevance` (`docs/RAGNART-design.md` §9.4). A question whose answer is in the notebook may
-still end in "no good hits" if it is phrased far from the text; rephrase it, or widen the scope.
+above `min_relevance` (`docs/RAGNART-design.md` §9.4). A specific question whose answer is in the
+notebook may still end in "no good hits" if it is phrased far from the text; rephrase it, or widen
+the scope.
 
 ### 3.3 Indicators
 
 | Indicator | Where | Built |
 |---|---|---|
-| Status line at the head of every `/ragnart ask` answer | The answer | Yes |
+| Status line at the head of every `/ragnart ask` answer, naming the route (search only, or `+ Collateral-<n>` with its state) | The answer | Yes |
 | `registry/label` on every citation | The answer | Yes |
 | `ragnart status` listing: label, outcome, path, reason | The shell | Yes |
 | Status line in the Claude Code interface: notebook, scope, grounding, uncommitted changes | The harness | **Not built (v0.4c)** (`docs/RAGNART-design.md` §7.4) |
@@ -181,7 +203,8 @@ Scope terms the search API accepts today; repeated terms are unioned. The full g
 | `all` | Everything: every notebook and every `global` item (the NAS, sessions, the Mac) |
 
 Grounding today is always `strict` in `/ragnart ask`: answers come only from the returned
-passages, and a statement without a citation is a fault.
+passages and the notebook's collateral as `ragnart collateral show` prints it, and a statement
+without a citation is a fault.
 
 Toggles:
 
@@ -201,7 +224,7 @@ The agent never widens or narrows the scope, or opens the grounding, on its own 
 
 | Mode | Searches | Answers |
 |---|---|---|
-| `/ragnart ask <question>` | The notebook (`name:<notebook>`), at its registry, or `--scope <term>` | Strict, cited, or "no good hits" |
+| `/ragnart ask <question>` | The notebook (`name:<notebook>`), at its registry, or `--scope <term>`; for overviews and when nothing passes, also the notebook's collateral | Strict, cited, or "no good hits" |
 | `/ragnart search @<registry> … <question>` | The registries named with `@`, at `all` unless `--scope` is given | One block per registry, each with its own verdict (§6) |
 | `ragnart search --json`, or `GET /v1/search` on a registry (port 8100, Bearer secret) | Any scope above | JSON: per registry, `status`, `echo` (the scope applied), `good_hits`, `reranked`, and `results`, each hit with `id`, `label`, `rerank_score` (when reranked), `source_path`, `content` and `evidence` |
 | `/rag search <query>` | — | **Retired** (v0.4b S3). `/ragnart search` replaces it (§6) |
@@ -254,8 +277,16 @@ briefing. Ask the agent to write it from `/ragnart ask` answers into `collateral
 file, then run `ragnart commit`. It is indexed with `source_type = collateral` and a
 `Collateral-<n>` label, so later answers can cite it.
 
+The collateral is what `/ragnart ask` reads for overview and enumeration questions (§3.2), through
+`ragnart collateral show` (§7.1). Write it citing each resource by its label (`Resource-<n>`):
+the freshness check counts the resources whose label the collateral's text does not contain as a
+whole word, from `.ragnart/index.json`, and reports the collateral `stale (N new resources)`.
+It is `uncommitted` when the file's hash differs from the one in the index, or its outcome is not
+`indexed`. Run `ragnart commit` after each edit, and extend the collateral when new resources
+arrive.
+
 **Not built (v0.4c):** the skill's own collateral action; `sources:` in the front matter, with
-stale collateral reported when its sources change; adding collateral back as a resource
+stale collateral reported when its sources change (N17); adding collateral back as a resource
 (`ragnart add collateral/<file>`). (`docs/RAGNART-design.md` §7.3.)
 
 ### 4.5 Referring to other notebooks, sessions and files
@@ -480,7 +511,7 @@ has no RAG command for now.
 ### 7.1 Notebooks
 
 The commands that create, read and index a notebook. They need the instance's configuration
-(`RAGNART_CONFIG` or `--config`), except `ragnart where`. They run on the notebook's ingestion host
+(`RAGNART_CONFIG` or `--config`), except `ragnart where` and `ragnart collateral show`. They run on the notebook's ingestion host
 (Server 2).
 
 `ragnart` (the CLI):
@@ -491,6 +522,7 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart add <path>…` | Copies files or folders into `resources/`, then commits | Yes |
 | `ragnart commit` | Indexes the notebook's current files | Yes |
 | `ragnart where` | Names the notebook the working directory is in, its folder and its index registry | No |
+| `ragnart collateral show [<label-or-path>]` | Prints a collateral item, its committed and fresh state, and the resources it does not cite | No |
 | `ragnart status` | Inside a notebook: its files. Elsewhere: queue and index counts | No |
 | `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed NAS files | No |
 | `ragnart check-ignore <path>…` | Which `.ragignore` rule excludes each path | No |
@@ -561,6 +593,43 @@ ACME-Q2	<notebook folder>/ACME-Q2	<registry>
 It prints three tab-separated fields: the notebook's name, its folder, and its index registry. Exit 1
 outside a notebook.
 
+#### `ragnart collateral show [<label-or-path>]`
+
+```
+$ ragnart collateral show
+[ragnart · aws · ACME-Q2 · summary from Collateral-1 · committed · stale (1 new resources)]
+
+# ACME-Q2 summary
+Agentic AI: … [Resource-1] … [Resource-3]
+
+## Not yet in the collateral (1 resources)
+
+### Resource-4 — resources/launch-notes.md — https://example.org/launch-notes
+
+<the text of resources/launch-notes.md>
+```
+
+It reads the notebook the working directory is in, and nothing else: it needs no configuration.
+The argument is a collateral label (`Collateral-1`) or a path relative to the notebook
+(`collateral/summary.md`); with none, the notebook's only collateral item is shown. The
+collateral items are the index items under `collateral/`.
+
+The output is one status line, the collateral's full text, and, when it is stale, a block headed
+`## Not yet in the collateral (N resources)`, which gives each uncited resource, in label order,
+as a line with its label, its path and, for a saved web page, the page URL from its provenance,
+followed by its text. A resource that is not UTF-8 text gets a note in place of its text.
+
+| Status field | Meaning |
+|---|---|
+| `committed` | The file's hash equals the index's `content_hash` and its outcome is `indexed` |
+| `uncommitted` | The file changed since the commit, or its outcome is not `indexed` |
+| `fresh` | Every `resources/` item's label appears in the collateral's text as a whole word (`Resource-2` does not match inside `Resource-23`) |
+| `stale (N new resources)` | N `resources/` items are not cited |
+
+Exit 1 outside a notebook, with no collateral, for a label or path that is not a collateral
+item, and with several collateral items and no argument: each is listed as
+`<label>  <path>  <outcome>`, to name one.
+
 #### `ragnart status` and `ragnart ls-files`
 
 Inside a notebook, with no option:
@@ -592,7 +661,7 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 
 | Command | Does | Built |
 |---|---|---|
-| `/ragnart ask <question>` | Strict, cited answer from the notebook's registry, or "no good hits" (§3.2) | Yes |
+| `/ragnart ask <question>` | Strict, cited answer from the notebook's registry and, for overviews, its collateral, or "no good hits" (§3.2) | Yes |
 | `/ragnart ask --scope <term> <question>` | The same, at another scope, for one question | Yes |
 | `/ragnart status` | Runs `ragnart status` | Yes |
 | Adding a page on request | WebFetch, save, `ragnart add --page-url` | Yes |
@@ -701,7 +770,7 @@ python utils/rag_client_register.py --list
 | Scope and grounding toggles; `web` as a scope; the default source; defaults at three levels | `docs/RAGNART-design.md` §8.2, §8.4 |
 | References to notebooks and sessions (`Reference-<n>`) | `docs/RAGNART-design.md` §4.5 |
 | Capture into `inbox/`, keep, drop, note, expiry (`Inbox-<n>`) | `docs/RAGNART-design.md` §7.3, §7.5 |
-| The collateral action and stale collateral | `docs/RAGNART-design.md` §7.3 |
+| The collateral action; stale collateral from `sources:` in its front matter (N17) | `docs/RAGNART-design.md` §7.3 |
 | Marker guards (tombstone a notebook whose marker disappears), `mv`, `repair`, rewritten locations | `docs/RAGNART-design.md` §4.5 |
 | Coalescing commits; a priority lane for interactive submissions | `docs/RAGNART-design.md` §7.3, §10.6 |
 | OpenCode support | `docs/Implementation-plan.md` §6 v0.4c |

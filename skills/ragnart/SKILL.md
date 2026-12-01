@@ -13,8 +13,10 @@ Rules for the whole skill:
 - Every registry call is made by the `ragnart` CLI: `ragnart search` and `ragnart registries`. The CLI reads the
   client card and the secret files itself. This skill never reads the card or a secret file, and never puts a secret
   on a command line. A 401 means the secret was refused: report it, and do not look for the secret.
-- Grounding is `strict`: answers come only from good hits in the CLI's output. The verdict (good_hits, the scope
-  echoed, reranked) comes from the registry. Never judge relevance yourself, and never copy a score into a status line.
+- Grounding is `strict`: answers come only from good hits in the CLI's output, and, in `ask`, from the output of
+  `ragnart collateral show` (the notebook's own consolidated summary, read directly). The verdict (good_hits, the
+  scope echoed, reranked) comes from the registry. Never judge relevance yourself, and never copy a score into a
+  status line.
 - Never invent a registry name or a scope term. Use only the names the operator typed, the names
   `ragnart registries --names` lists, and the scope terms of `ragnart search`.
 - Status line format, for every registry: `[ragnart · <registry> · scope <scope> · good_hits N · reranked yes|no]`,
@@ -22,37 +24,74 @@ Rules for the whole skill:
 
 ## ask <question> [--scope <term>]
 
-Inside a notebook, the question is asked of the notebook's own registry.
+Inside a notebook, the question is asked of the notebook's own registry. Specific questions are answered from the
+strict search. Overview questions (a summary, what launched) score below the registry's threshold even on the right
+passages, so they are answered from the notebook's collateral as well, read with `ragnart collateral show`.
 
 1. Run `ragnart where`. It prints three tab-separated fields: `<name>`, the notebook folder, and `<registry>`, the
    registry the notebook's index belongs to. If it fails (exit 1, "not inside a ragnart project"), stop and tell the
    operator that this folder is not a ragnart project. Do not search.
 2. The notebook's registry is the third field of that line, `<registry>`. Use it directly, without asking.
-3. Make ONE search. The scope is the notebook's own name, `name:<name>`, unless the operator passed `--scope`.
-   Never choose another scope yourself. Put the question in double quotes, and do not start it with `@`:
+3. The query. When the question is a follow-up that leans on the conversation ("and for storage?"), rewrite it into a
+   standalone query from the conversation ("what launched for storage"), and use that. Otherwise the query is the
+   question as typed.
+4. Always make the strict search first, ONE search. The scope is the notebook's own name, `name:<name>`, unless the
+   operator passed `--scope`. Never choose another scope yourself. Put the query in double quotes, and do not start
+   it with `@`:
 
    ```bash
-   ragnart search @<registry> --scope name:<name> --json "<question>"
+   ragnart search @<registry> --scope name:<name> --json "<query>"
    ```
 
    With an operator `--scope <term>`, pass `--scope <term>` instead of `--scope name:<name>`.
 
    With `--ext`, the operator asks to widen beyond the notebook's own registry. Then the search covers every registry
-   on the card, and the call is `ragnart search @all --scope name:<name> --json "<question>"`, in place of the
+   on the card, and the call is `ragnart search @all --scope name:<name> --json "<query>"`, in place of the
    single-registry call above. Show the per-registry blocks as in `search`, one for each registry.
-4. Read the JSON: `registries[0]`. If its `status` is not `ok`, show its block as the CLI prints it, `[ragnart ·
+5. Read the JSON: `registries[0]`. If its `status` is not `ok`, show its block as the CLI prints it, `[ragnart ·
    <registry> · unreachable (…)]`, `401 (secret refused)`, or `error (…)`, then stop. Do not answer.
-5. Start the answer with the status line, built from that entry's `echo`, `good_hits` and `reranked`.
-6. If `good_hits` is 0, or `reranked` is false, reply with the status line and exactly this text, then stop:
+   The good hits are the results whose `evidence` is true (the first `good_hits`; the others are not evidence). When
+   `reranked` is false there are no good hits.
+6. Also run `ragnart collateral show` (from the notebook, no argument) when either holds:
+   - the search gave 0 good hits; or
+   - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what launched",
+     "what was announced".
+
+   It prints one status line, `[ragnart · <registry> · <name> · summary from <label> · committed|uncommitted ·
+   fresh|stale (N new resources)]`, then the collateral's full text, then, when stale, a block headed
+   `## Not yet in the collateral (N resources)` with each uncited resource's label, path, page URL (when it has one)
+   and text. Exit 1 means no collateral to read: the notebook has none, or it has several (then it lists them: name
+   them to the operator, and run `ragnart collateral show <label>` only for one the operator names). With several, answer
+   search-only in the same turn, after naming them; do not wait for the choice. With no collateral read, the answer
+   is search-only.
+7. Status line, the first line of every answer, naming the route:
+   - search only: `[ragnart · <registry> · scope name:<name> · good_hits K · reranked yes]` (with `reranked no` when
+     the registry says so, and the operator's scope term when one was passed);
+   - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <Collateral label> ·
+     committed|uncommitted · fresh|stale (N new resources)]`. Copy the collateral part (label, committed state,
+     freshness) from the `collateral show` status line. Never decide it yourself.
+
+   When the query was rewritten in step 3, the next line is `query: "<rewritten>"`.
+8. When the collateral is stale, say so before the answer: the collateral does not cite N resources yet, and those
+   are covered from their own text (the "Not yet in the collateral" block).
+9. If there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
+   text, then stop:
 
    `No good hits in this scope. You may widen it: /ragnart ask <question> --scope <term>, or /ragnart search @<registry> <question> --scope <term>.`
 
-7. Otherwise, answer ONLY from the results whose `evidence` is true (the first `good_hits`; the others are not
-   evidence). Rules:
-   - Cite every statement as `[<registry>/<label>]`. When the hit has no label, cite `[<registry>/<id>]`.
-   - End with a sources list, one line per cited hit: `[<registry>/<label>] — <source_path>`.
-   - Use no outside knowledge. Under `strict`, a statement without a citation is a fault.
-   - If the passages do not answer the question, say so plainly. Do not guess.
+   If there are 0 good hits and the collateral output says nothing about the topic, the question is out of scope:
+   say plainly that it is not in this notebook, and make nothing up.
+10. Otherwise answer ONLY from the good hits and the `collateral show` output. Rules:
+    - Cite every statement as `[<registry>/<label>]`: the collateral's label (`Collateral-N`) for its text, the
+      resource's label (`Resource-N`) for the "Not yet in the collateral" block, and each hit's `label` for a search
+      hit. When a hit has no label, cite `[<registry>/<id>]`.
+    - Give the announcement URLs the cited text itself carries. Never build or guess a URL.
+    - End with a sources list, one line per cited source: `[<registry>/<label>] — <path>`, the hit's `source_path`, or
+      the collateral's or resource's path from the `collateral show` output.
+    - Use no outside knowledge. Under `strict`, a statement without a citation is a fault.
+    - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
+      plainly what they do not cover.
+    - If the sources do not answer the question, say so plainly. Do not guess.
 
 ## search @<registry> … <free text>
 

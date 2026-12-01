@@ -7,8 +7,8 @@ package is installed, `ragnart <command>` runs the same code (pyproject.toml
 
 There are two kinds of command, and they must not be confused.
 
-- Read-only commands: check-ignore, where, search, registries, and ls-files and status when they are run outside a
-  notebook. None of them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro`
+- Read-only commands: check-ignore, where, collateral show, search, registries, and ls-files and status when they
+  are run outside a notebook. None of them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro`
   URI (StateDB(read_only=True)), and the NAS is only listed and read for its metadata. search and registries call a
   registry's search API with GET requests only; they read the client card (ragnart/client_card.py), never ragnart.yaml.
 - Notebook commands: init, add and commit. They write. init creates a notebook folder and publishes its record to
@@ -28,6 +28,8 @@ Commands, each named after the git command it mirrors:
   add <path>    copy files or folders into the notebook            (git add)            writes
   commit        submit the notebook's files to the registry       (git commit)         writes
   where         name the notebook the working directory is in      (no git analogue)    read-only
+  collateral show  print the notebook's collateral, its state, and the resources it does not cite
+                                                                   (no git analogue)    read-only
   search        ask the registries named with @ (client card)      (no git analogue)    read-only
   registries    check each registry on the client card, live      (no git analogue)    read-only
 
@@ -609,7 +611,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Notebook commands: init, add, commit, where
+# Notebook commands: init, add, commit, where, collateral show
 # ---------------------------------------------------------------------------
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -680,6 +682,47 @@ def cmd_where(args: argparse.Namespace) -> int:
         print("ragnart: not inside a ragnart project", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
     print(f"{found['name']}\t{found['path']}\t{found['registry']}")
+    return EXIT_OK
+
+
+def cmd_collateral_show(args: argparse.Namespace) -> int:
+    """
+    Print one collateral item of the notebook the working directory is in, for `/ragnart ask` to answer overviews from.
+
+    The status line comes first, so the skill copies the collateral's state into its own status line instead of
+    deciding it. Then the collateral's full text, then the resources it does not cite yet, each with its own text.
+    Config-free like `where`: only the notebook folder is read. Exit 1 outside a notebook, with no collateral, for an
+    unknown label, and for several collateral items with none named (they are listed, one line each).
+    """
+    root = _notebook_here()
+    try:
+        view = notebook.collateral_show(root, args.choice)
+    except notebook.CollateralChoiceError as exc:
+        for item in exc.items:
+            print(f"{item['label']}  {item['path']}  {item['outcome']}")
+        print(f"ragnart: refused: {exc}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    uncited = view["uncited"]
+    freshness = f"stale ({len(uncited)} new resources)" if uncited else "fresh"
+    state = "committed" if view["committed"] else "uncommitted"
+    print(f"[ragnart · {view['registry']} · {view['name']} · summary from {view['label']} · {state} · {freshness}]")
+    print()
+    text = view["text"]
+    print(text, end="" if text.endswith("\n") else "\n")
+    if uncited:
+        print()
+        print(f"## Not yet in the collateral ({len(uncited)} resources)")
+        for res in uncited:
+            print()
+            line = f"### {res['label']} — {res['path']}"
+            if res["url"]:
+                line += f" — {res['url']}"
+            print(line)
+            print()
+            if res["text"] is None:
+                print("(not readable as text here; reach it through the search hits)")
+            else:
+                print(res["text"], end="" if res["text"].endswith("\n") else "\n")
     return EXIT_OK
 
 
@@ -862,7 +905,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ragnart",
         description=(
-            "RAGNART notebooks and the NAS corpus. check-ignore, ls-files, status and where only read; "
+            "RAGNART notebooks and the NAS corpus. check-ignore, ls-files, status, where and collateral show only read; "
             "init, add and commit create and index a notebook through the registry."
         ),
     )
@@ -978,6 +1021,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     where_cmd.set_defaults(handler=cmd_where)
 
+    collateral_cmd = sub.add_parser(
+        "collateral",
+        help="read the notebook's collateral: `collateral show [<label-or-path>]`",
+        description="Read the notebook's collateral (the files under collateral/). Only reads.",
+    )
+    collateral_sub = collateral_cmd.add_subparsers(dest="collateral_command", required=True, metavar="<action>")
+    collateral_show_cmd = collateral_sub.add_parser(
+        "show",
+        help="print a collateral item, its state, and the resources it does not cite yet",
+        description=(
+            "Print one status line, [ragnart · <registry> · <notebook> · summary from <label> · committed|uncommitted · "
+            "fresh|stale (N new resources)], then the collateral's full text, then, when it is stale, each resource "
+            "whose label it does not cite, with that resource's text. With no argument the notebook's only collateral "
+            "item is shown; with several, they are listed and the command exits 1. Needs no configuration."
+        ),
+    )
+    collateral_show_cmd.add_argument(
+        "choice", nargs="?", default=None, metavar="<label-or-path>",
+        help="a collateral label (Collateral-1) or a path relative to the notebook (collateral/summary.md)",
+    )
+    collateral_show_cmd.set_defaults(handler=cmd_collateral_show)
+
     search_cmd = sub.add_parser(
         "search",
         help="ask the registries named with @ (from the client card), one block per registry",
@@ -1048,11 +1113,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registries_cmd.set_defaults(handler=cmd_registries)
 
-    # Every command except `where`, `search` and `registries` reads the configuration, so each of them takes --config.
-    # `where` stays config-free: it works with neither --config nor RAGNART_CONFIG set. `search` and `registries`
-    # read only the client card, so they take no --config either.
+    # Every command except `where`, `collateral`, `search` and `registries` reads the configuration, so each of them
+    # takes --config. `where` and `collateral show` stay config-free: they read only the notebook folder, and work
+    # with neither --config nor RAGNART_CONFIG set. `search` and `registries` read only the client card, so they take
+    # no --config either.
     for name, subparser in sub.choices.items():
-        if name in ("where", "search", "registries"):
+        if name in ("where", "collateral", "search", "registries"):
             continue
         subparser.add_argument(
             "--config",
