@@ -79,7 +79,7 @@ log "=== RAG ingestion starting ==="
 # SYNC_RC stays 0 while every step succeeds, and keeps the first non-zero code otherwise.
 SYNC_RC=0
 
-# One sync call scans every configured root (La-Familia included), so no per-user loop.
+# One sync call scans every configured root (the shared owner's included), so no per-user loop.
 log "--- rag_sync_nfs.py ---"
 # `|| rc=$?` stops set -e from aborting on a failing sync. pipefail makes the
 # pipeline's status the sync's own exit code, not the exit code of tee.

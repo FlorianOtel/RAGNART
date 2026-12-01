@@ -4,12 +4,12 @@ Show RAG ingestion queue status and Qdrant collection stats.
 
 Usage (run from project root):
     python utils/rag_status.py
-    python utils/rag_status.py --user florian
+    python utils/rag_status.py --user <owner>
     python utils/rag_status.py --ignored                 # detailed listing: ignored files + rationale
     python utils/rag_status.py --watch /tmp/ingest.log   # live monitor
     python utils/rag_status.py --list-pending            # print every pending file path (pipeable)
     python utils/rag_status.py --list-pending 50         # limit to first 50
-    python utils/rag_status.py --list-pending --user florian
+    python utils/rag_status.py --list-pending --user <owner>
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ _RE_PROCESSING = re.compile(r'Processing \[(\d+) done / (\d+) failed\]: (.+)')
 # Group 1: filename, 2: chunk count, 3: strategy, 4: file_type
 _RE_CHUNKED = re.compile(r'Chunked (.+?) → (\d+) chunks\s+strategy=(\S+)\s+file_type=(\S+)')
 
-# "Ingested CFM Radar - 2022 Annual Report.pdf: 33 points  owner=florian  tag=—"
+# "Ingested Example Report.pdf: 33 points  owner=<owner>  tag=—"
 # Group 1: filename, 2: point count
 _RE_INGESTED = re.compile(r'Ingested (.+?): (\d+) points')
 
@@ -337,7 +337,7 @@ def watch_mode(log_path: str, state_db: StateDB, interval: int = 2) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Show RAG pipeline status")
-    parser.add_argument("--user", metavar="OWNER", help="Filter counts by owner (e.g. florian)")
+    parser.add_argument("--user", metavar="OWNER", help="Filter counts by owner (e.g. <owner>)")
     parser.add_argument("--ignored", action="store_true", help="Detailed listing of ignored files with retry count and last error")
     parser.add_argument(
         "--watch", metavar="LOG_FILE",

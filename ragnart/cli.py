@@ -497,7 +497,7 @@ def cmd_check_ignore(args: argparse.Namespace) -> int:
     # leaves stdout empty, as git does.
     decisions: list[tuple[str, Verdict]] = []
     for given in args.paths:
-        # The same resolver as ls-files, so a symlinked spelling such as ~/Gin-AI resolves too.
+        # The same resolver as ls-files, so a symlinked spelling such as ~/projects resolves too.
         absolute = resolve_path(given, roots)
         root = root_for(absolute, roots)
         # A directory is checked as a directory, so a `dir/` rule matches it.
@@ -962,7 +962,7 @@ def build_parser() -> argparse.ArgumentParser:
             "utils/rag_status.py."
         ),
     )
-    status.add_argument("--user", metavar="OWNER", help="filter counts by owner (e.g. florian)")
+    status.add_argument("--user", metavar="OWNER", help="filter counts by owner (e.g. <owner>)")
     status.add_argument("--ignored", action="store_true", help="also list ignored files with retry count and reason")
     status.set_defaults(handler=cmd_status)
 

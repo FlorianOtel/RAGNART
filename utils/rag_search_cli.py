@@ -7,8 +7,8 @@ with cosine similarity scores and source paths — identical to what the
 search service returns from GET /v1/search.
 
 Usage (run from project root):
-    python utils/rag_search_cli.py --query "what certifications do I have" --user florian
-    python utils/rag_search_cli.py --query "family album" --user la-familia --top-k 10
+    python utils/rag_search_cli.py --query "what certifications do I have" --user <owner>
+    python utils/rag_search_cli.py --query "family album" --user <shared-owner> --top-k 10
     python utils/rag_search_cli.py --query "test" --no-filter   # search without owner filter
 """
 
@@ -95,7 +95,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Test RAG search from the command line")
     parser.add_argument("--query", required=True, help="Search query")
     parser.add_argument("--user", metavar="OWNER", default=None,
-                        help="Owner filter, e.g. florian (required unless --no-filter)")
+                        help="Owner filter, e.g. <owner> (required unless --no-filter)")
     parser.add_argument("--no-filter", action="store_true",
                         help="Search all documents regardless of owner")
     parser.add_argument("--top-k", type=int, default=5, help="Number of results (default: 5)")

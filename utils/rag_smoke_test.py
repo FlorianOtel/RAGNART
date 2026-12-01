@@ -91,7 +91,7 @@ def phase1_retrieval(args) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description="RAGNART RAG smoke test")
     parser.add_argument("--query", required=True, help="Search query")
-    parser.add_argument("--user", default=None, help="Owner filter (e.g. florian)")
+    parser.add_argument("--user", default=None, help="Owner filter (e.g. <owner>)")
     parser.add_argument("--no-filter", action="store_true", help="Skip user ownership filter")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="Max retrieval results")
     parser.add_argument("--file-type", action="append", metavar="TYPE", help="Filter by file type (repeatable)")

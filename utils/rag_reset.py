@@ -5,8 +5,8 @@ Reset the RAG pipeline — drop Qdrant collection and reset the ingestion queue.
 Full reset (no --user): drops the entire Qdrant 'documents' collection and
 resets all SQLite rows back to 'pending'.
 
-Partial reset (--user florian): deletes only Florian's Qdrant points and
-resets only Florian's SQLite rows to 'pending'. Other users are untouched.
+Partial reset (--user <owner>): deletes only that owner's Qdrant points and
+resets only that owner's SQLite rows to 'pending'. Other users are untouched.
 
 Alias refusal: if 'documents' resolves to a Qdrant alias (not a real
 collection), a FULL reset refuses with
@@ -19,9 +19,9 @@ file is opened read-only.
 
 Usage (run from project root):
     python utils/rag_reset.py --dry-run                # counts only, full reset
-    python utils/rag_reset.py --user florian --dry-run # counts only, partial reset
+    python utils/rag_reset.py --user <owner> --dry-run # counts only, partial reset
     python utils/rag_reset.py                          # full reset (prompts for confirmation)
-    python utils/rag_reset.py --user florian           # partial reset for one user
+    python utils/rag_reset.py --user <owner>           # partial reset for one user
     python utils/rag_reset.py --yes                    # skip confirmation prompt
 """
 
@@ -166,7 +166,7 @@ def full_reset(qdrant: QdrantClient, conn: sqlite3.Connection, dry_run: bool, ph
 def main() -> None:
     parser = argparse.ArgumentParser(description="Reset the RAG pipeline")
     parser.add_argument("--user", metavar="OWNER",
-                        help="Partial reset: only this owner's data (e.g. florian)")
+                        help="Partial reset: only this owner's data (e.g. <owner>)")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print counts of what would change; change nothing")

@@ -15,7 +15,7 @@ import re
 
 FIELD_TEXT = "text"                 # child chunk content (what was embedded)
 FIELD_PARENT_TEXT = "parent_text"   # parent chunk (what gets returned to LLM)
-FIELD_OWNER = "owner"               # "florian" | "eva" | "annika" | "laura" | "la-familia"
+FIELD_OWNER = "owner"               # an owner name from ragnart.yaml (users.*.owner, shared.owner), e.g. "<owner>"
 FIELD_SOURCE_PATH = "source_path"   # full NFS path — provenance returned to user
 FIELD_FILE_NAME = "file_name"
 FIELD_FILE_TYPE = "file_type"       # pdf | docx | pptx | txt | ipynb | md | yaml
@@ -262,7 +262,7 @@ def derive_owner(file_path: str, user_config: dict) -> str:
         user_config: Top-level config dict — must contain 'users' and 'shared' keys.
 
     Returns:
-        Owner string, e.g. "florian", "eva", "la-familia".
+        Owner string from ragnart.yaml, e.g. "<owner>".
     """
     for _email, cfg in user_config.get("users", {}).items():
         for root in cfg.get("nfs_roots", []):

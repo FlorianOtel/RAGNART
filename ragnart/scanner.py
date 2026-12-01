@@ -418,7 +418,7 @@ def scan_nfs_roots(
     Args:
         state_db:             StateDB instance to populate.
         config:               Full config dict (reads 'users' + 'shared' sections).
-        user_filter:          If set (e.g. "florian"), only scan that owner's NFS roots.
+        user_filter:          If set (e.g. "<owner>"), only scan that owner's NFS roots.
         registered_projects:  {project id: (registered path, owner)} for the projects homed on the
                               nas source, read from the store by the caller (utils/rag_sync_nfs.py).
                               The registered path is non-empty. None means no project is registered.

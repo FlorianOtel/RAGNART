@@ -44,8 +44,8 @@ given with it. The same rules apply:
                                                    in the same operation.
 
 Usage (run from project root):
-    python utils/rag_source_register.py --id MBP --connector filesystem --owner florian
-    python utils/rag_source_register.py --id MBP --connector filesystem --owner florian \\
+    python utils/rag_source_register.py --id MBP --connector filesystem --owner <owner>
+    python utils/rag_source_register.py --id MBP --connector filesystem --owner <owner> \\
         --apply --secret-out /path/to/secrets/MBP
     python utils/rag_source_register.py --rotate-secret --id nas
     python utils/rag_source_register.py --rotate-secret --id nas --apply \\
@@ -274,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--id", required=True, help="The source id, e.g. MBP. Case is kept; comparisons ignore it.")
     # --connector and --owner are needed to register, and must be absent when rotating: a rotation keeps them.
     parser.add_argument("--connector", choices=CONNECTORS, help="The source's connector (register only).")
-    parser.add_argument("--owner", help="The fixed owner of the source's items, e.g. florian (register only).")
+    parser.add_argument("--owner", help="The fixed owner of the source's items, e.g. <owner> (register only).")
     parser.add_argument(
         "--rotate-secret",
         action="store_true",
