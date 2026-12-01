@@ -102,7 +102,7 @@ def qdrant(monkeypatch) -> MagicMock:
 def registry(registry_config, qdrant):
     """The ingestion API with the MBP filesystem source registered. The lifespan has run."""
     store = StoreDB(store_db_path(registry_config))
-    store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", _sha256(MBP_SECRET))
     store.close()
     with TestClient(ingest_api.app) as client:
         yield client

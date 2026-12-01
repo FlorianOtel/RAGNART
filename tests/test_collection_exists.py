@@ -88,7 +88,7 @@ def rag_reset():
 
 @pytest.fixture
 def queue_db(tmp_path):
-    """A real SQLite queue file with three rows: two for florian, one for another owner.
+    """A real SQLite queue file with three rows: two for owner-a, one for another owner.
 
     All rows start 'completed', so any reset is visible as a status change.
     """
@@ -97,8 +97,8 @@ def queue_db(tmp_path):
     state._conn.executemany(
         "INSERT INTO ingestion_queue (file_path, owner, last_modified, status) VALUES (?, ?, ?, ?)",
         [
-            ("/nas/a.pdf", "florian", 1.0, "completed"),
-            ("/nas/b.pdf", "florian", 1.0, "completed"),
+            ("/nas/a.pdf", "owner-a", 1.0, "completed"),
+            ("/nas/b.pdf", "owner-a", 1.0, "completed"),
             ("/nas/c.pdf", "other", 1.0, "completed"),
         ],
     )
@@ -127,7 +127,7 @@ def test_partial_dry_run_counts_only(rag_reset, queue_db):
     client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,), aliases=(TEST_ALIAS,), points=7)
     conn = _read_only(queue_db)
     try:
-        rag_reset.partial_reset(client, conn, "florian", dry_run=True, alias=TEST_ALIAS)
+        rag_reset.partial_reset(client, conn, "owner-a", dry_run=True, alias=TEST_ALIAS)
     finally:
         conn.close()
 
@@ -142,18 +142,18 @@ def test_partial_live_deletes_and_resets_only_owner(rag_reset, queue_db):
     client = _fake_qdrant(real=(TEST_PHYSICAL_COLLECTION,), aliases=(TEST_ALIAS,), points=7)
     conn = sqlite3.connect(queue_db)
     try:
-        rag_reset.partial_reset(client, conn, "florian", dry_run=False, alias=TEST_ALIAS)
+        rag_reset.partial_reset(client, conn, "owner-a", dry_run=False, alias=TEST_ALIAS)
     finally:
         conn.close()
 
     client.delete.assert_called_once()
-    # Florian's rows are reset to pending. The other owner's row stays completed.
+    # owner-a's rows are reset to pending. The other owner's row stays completed.
     conn = sqlite3.connect(queue_db)
     statuses_by_owner = conn.execute(
         "SELECT owner, status FROM ingestion_queue ORDER BY file_path"
     ).fetchall()
     conn.close()
-    assert statuses_by_owner == [("florian", "pending"), ("florian", "pending"), ("other", "completed")]
+    assert statuses_by_owner == [("owner-a", "pending"), ("owner-a", "pending"), ("other", "completed")]
 
 
 # --- full reset ------------------------------------------------------------
@@ -246,7 +246,7 @@ def test_main_dry_run_full_makes_no_changes(rag_reset, queue_db, main_env, monke
 
 
 def test_main_dry_run_partial_makes_no_changes(rag_reset, queue_db, main_env, monkeypatch):
-    monkeypatch.setattr("sys.argv", ["rag_reset.py", "--user", "florian", "--dry-run"])
+    monkeypatch.setattr("sys.argv", ["rag_reset.py", "--user", "owner-a", "--dry-run"])
     rag_reset.main()
 
     main_env.delete.assert_not_called()
@@ -284,7 +284,7 @@ def test_main_with_lock_held_exits_with_constant_and_resets_nothing(
         sys.exit(EXIT_LOCK_HELD)
 
     monkeypatch.setattr(rag_reset, "acquire_or_exit", _held)
-    monkeypatch.setattr("sys.argv", ["rag_reset.py", "--user", "florian", "--yes"])
+    monkeypatch.setattr("sys.argv", ["rag_reset.py", "--user", "owner-a", "--yes"])
 
     with pytest.raises(SystemExit) as exc:
         rag_reset.main()
@@ -301,7 +301,7 @@ def test_main_apply_takes_the_index_lock_then_the_nas_lock(rag_reset, queue_db, 
     # which is what acquire_or_exit returns for a lock an ancestor already holds.
     taken = []
     monkeypatch.setattr(rag_reset, "acquire_or_exit", lambda path: taken.append(path))
-    monkeypatch.setattr("sys.argv", ["rag_reset.py", "--user", "florian", "--yes"])
+    monkeypatch.setattr("sys.argv", ["rag_reset.py", "--user", "owner-a", "--yes"])
 
     rag_reset.main()
 

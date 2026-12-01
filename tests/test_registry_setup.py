@@ -118,13 +118,13 @@ def test_creates_only_the_alias_when_the_collection_exists(setup_tool):
 
 
 def test_refuses_when_the_alias_points_elsewhere_and_changes_nothing(setup_tool):
-    qdrant = _FakeQdrant(collections=["documents", "documents_new"],
-                         aliases={"home--documents": "documents_new"})
+    qdrant = _FakeQdrant(collections=["documents", "physical-1"],
+                         aliases={"home--documents": "physical-1"})
 
-    with pytest.raises(setup_tool.SetupError, match="'documents_new'.*'documents'"):
+    with pytest.raises(setup_tool.SetupError, match="'physical-1'.*'documents'"):
         setup_tool.setup_alias(qdrant, "home--documents", "documents")
 
-    assert qdrant.aliases == {"home--documents": "documents_new"}
+    assert qdrant.aliases == {"home--documents": "physical-1"}
     assert qdrant.alias_ops == []
 
 
@@ -140,30 +140,30 @@ def test_refuses_when_the_alias_name_is_a_real_collection(setup_tool):
 def test_refuses_when_the_physical_name_is_an_alias_and_creates_nothing(setup_tool):
     # The configured physical name is the legacy alias `documents`, not a real collection. Refused
     # before anything is created, so no collection named `documents` is attempted.
-    qdrant = _FakeQdrant(collections=["documents_new"], aliases={"documents": "documents_new"})
+    qdrant = _FakeQdrant(collections=["physical-1"], aliases={"documents": "physical-1"})
 
-    with pytest.raises(setup_tool.SetupError, match="'documents'.*'documents_new'.*rag.qdrant_collection"):
+    with pytest.raises(setup_tool.SetupError, match="'documents'.*'physical-1'.*rag.qdrant_collection"):
         setup_tool.setup_alias(qdrant, "home--documents", "documents")
 
     assert qdrant.created == []
     assert qdrant.alias_ops == []
-    assert qdrant.aliases == {"documents": "documents_new"}
+    assert qdrant.aliases == {"documents": "physical-1"}
 
 
 def test_home_shaped_case_adds_only_the_registry_alias_and_leaves_the_legacy_alias(setup_tool):
-    # Home's live Qdrant: one real collection `documents_new`, legacy alias `documents` -> `documents_new`.
-    # With the physical name set to `documents_new`, only `home--documents` is created.
-    qdrant = _FakeQdrant(collections=["documents_new"], aliases={"documents": "documents_new"})
+    # A live-shaped Qdrant: one real collection `physical-1`, legacy alias `documents` -> `physical-1`.
+    # With the physical name set to `physical-1`, only `home--documents` is created.
+    qdrant = _FakeQdrant(collections=["physical-1"], aliases={"documents": "physical-1"})
 
-    outcome = setup_tool.setup_alias(qdrant, "home--documents", "documents_new")
+    outcome = setup_tool.setup_alias(qdrant, "home--documents", "physical-1")
 
     assert outcome == "created alias"
     assert qdrant.created == []
-    assert qdrant.alias_ops == [("home--documents", "documents_new")]
-    assert qdrant.aliases == {"documents": "documents_new", "home--documents": "documents_new"}
+    assert qdrant.alias_ops == [("home--documents", "physical-1")]
+    assert qdrant.aliases == {"documents": "physical-1", "home--documents": "physical-1"}
 
     # Running it again changes nothing.
-    again = setup_tool.setup_alias(qdrant, "home--documents", "documents_new")
+    again = setup_tool.setup_alias(qdrant, "home--documents", "physical-1")
 
     assert again == "already in place"
     assert len(qdrant.alias_ops) == 1

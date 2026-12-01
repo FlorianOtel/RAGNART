@@ -102,7 +102,7 @@ def qdrant(monkeypatch) -> MagicMock:
 def registry(registry_config, qdrant):
     """The ingestion API with the claude_code source registered. The lifespan has run."""
     store = StoreDB(store_db_path(registry_config))
-    store.register_source(CLAUDE_SOURCE, "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
+    store.register_source(CLAUDE_SOURCE, "claude_code", "endpoint", "owner-a", _sha256(CLAUDE_SECRET))
     store.close()
     with TestClient(ingest_api.app) as client:
         yield client
@@ -181,7 +181,7 @@ def write_transcript(
     session_id: str,
     question: str,
     answer: str = "Run the rotate command.",
-    cwd: str = "/Users/fotel/Gin-AI/projects/demo",
+    cwd: str = "/Users/owner-a/work/projects/demo",
 ) -> Path:
     """
     Write a minimal Claude Code transcript: one user turn and one assistant text turn.
@@ -203,7 +203,7 @@ def write_transcript(
 
 def append_turn(path: Path, session_id: str, text: str, mtime: float) -> None:
     """Append one more assistant turn and set the file's mtime, so the change is seen on any filesystem."""
-    entry = {"type": "assistant", "sessionId": session_id, "cwd": "/Users/fotel/Gin-AI/projects/demo",
+    entry = {"type": "assistant", "sessionId": session_id, "cwd": "/Users/owner-a/work/projects/demo",
              "message": {"role": "assistant", "model": "test-model", "content": [{"type": "text", "text": text}]}}
     with open(path, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry) + "\n")
@@ -278,7 +278,7 @@ def key_of(session_id: str, agent: str | None = None) -> str:
 def test_session_is_submitted_as_text_with_its_chat_metadata(ws, registry_config, sent):
     """A main session is a text upsert under claude-session://<uuid>, with the three chat fields and the file's mtime."""
     uuid = "11111111-aaaa-4bbb-8ccc-000000000001"
-    path = write_transcript(ws.root / "-Users-fotel-demo" / f"{uuid}.jsonl", uuid, "How do I rotate the backup key?")
+    path = write_transcript(ws.root / "-Users-owner-a-demo" / f"{uuid}.jsonl", uuid, "How do I rotate the backup key?")
 
     assert run(ws, now=NOW) == 0
 
@@ -304,10 +304,10 @@ def test_session_is_submitted_as_text_with_its_chat_metadata(ws, registry_config
 def test_subagent_transcripts_get_their_agent_keys(ws, registry_config):
     """A direct subagent and a workflow agent are submitted under the parent session's uuid and their own agent id."""
     uuid = "22222222-aaaa-4bbb-8ccc-000000000002"
-    write_transcript(ws.root / "-Users-fotel-demo" / f"{uuid}.jsonl", uuid, "parent question")
-    write_transcript(ws.root / "-Users-fotel-demo" / uuid / "subagents" / "agent-a1bbf3e4e190989ea.jsonl",
+    write_transcript(ws.root / "-Users-owner-a-demo" / f"{uuid}.jsonl", uuid, "parent question")
+    write_transcript(ws.root / "-Users-owner-a-demo" / uuid / "subagents" / "agent-a1bbf3e4e190989ea.jsonl",
                      uuid, "direct subagent question")
-    write_transcript(ws.root / "-Users-fotel-demo" / uuid / "subagents" / "workflows" / "wf_08ea07fa-b92"
+    write_transcript(ws.root / "-Users-owner-a-demo" / uuid / "subagents" / "workflows" / "wf_08ea07fa-b92"
                      / "agent-b2c3d4.jsonl", uuid, "workflow agent question")
 
     assert run(ws, now=NOW) == 0
@@ -322,8 +322,8 @@ def test_subagent_transcripts_get_their_agent_keys(ws, registry_config):
 def test_workflow_journal_is_never_submitted(ws, registry_config):
     """A workflow journal is an orchestration log: it has no key, and the runner never submits it."""
     uuid = "33333333-aaaa-4bbb-8ccc-000000000003"
-    write_transcript(ws.root / "-Users-fotel-demo" / f"{uuid}.jsonl", uuid, "a real conversation")
-    write_transcript(ws.root / "-Users-fotel-demo" / uuid / "subagents" / "workflows" / "wf_1" / "journal.jsonl",
+    write_transcript(ws.root / "-Users-owner-a-demo" / f"{uuid}.jsonl", uuid, "a real conversation")
+    write_transcript(ws.root / "-Users-owner-a-demo" / uuid / "subagents" / "workflows" / "wf_1" / "journal.jsonl",
                      uuid, "orchestration log")
 
     assert run(ws, now=NOW) == 0
@@ -335,9 +335,9 @@ def test_duplicate_uuid_submits_only_the_newest_copy(ws, registry_config):
     """Two project folders hold one session uuid: only the copy with the newer mtime is submitted, and its metadata is its own."""
     uuid = "44444444-aaaa-4bbb-8ccc-000000000004"
     older = write_transcript(ws.root / "projA" / f"{uuid}.jsonl", uuid, "older copy",
-                             cwd="/Users/fotel/older-proj")
+                             cwd="/Users/owner-a/older-proj")
     newer = write_transcript(ws.root / "projB" / f"{uuid}.jsonl", uuid, "newer copy",
-                             cwd="/Users/fotel/newer-proj")
+                             cwd="/Users/owner-a/newer-proj")
     os.utime(older, (1_700_000_000, 1_700_000_000))
     os.utime(newer, (1_700_000_500, 1_700_000_500))
 

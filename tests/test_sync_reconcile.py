@@ -38,9 +38,9 @@ from ragnart.sync_reconcile import (
     reconcile_source,
 )
 
-NAS_A = "/mnt/nfs/Florian/a.md"
-NAS_B = "/mnt/nfs/Florian/b.md"
-NAS_C = "/mnt/nfs/Florian/c.md"
+NAS_A = "/srv/nas/owner-a/a.md"
+NAS_B = "/srv/nas/owner-a/b.md"
+NAS_C = "/srv/nas/owner-a/c.md"
 CLAUDE_UUID = "11111111-2222-3333-4444-555555555555"
 CLAUDE_KEY = f"claude-session://{CLAUDE_UUID}"
 OPENCODE_KEY = "opencode://ses_abc"
@@ -68,7 +68,7 @@ def registry() -> MagicMock:
     return client
 
 
-def _item(key, *, owner="florian", project_id="global", pipeline_version="p1", content_hash="h",
+def _item(key, *, owner="owner-a", project_id="global", pipeline_version="p1", content_hash="h",
           chunk_count=2, source_type="file", file_type="md", inconsistent=()) -> dict:
     """One item as GET /v1/items returns it (ragnart/ingest_api.py group_points_by_key)."""
     return {
@@ -78,7 +78,7 @@ def _item(key, *, owner="florian", project_id="global", pipeline_version="p1", c
     }
 
 
-def _completed(state: StateDB, key: str, *, source_id=SOURCE_ID_NAS, owner="florian", project_id="global") -> None:
+def _completed(state: StateDB, key: str, *, source_id=SOURCE_ID_NAS, owner="owner-a", project_id="global") -> None:
     """A row as the NAS side leaves it after a successful upsert: completed, with two chunks."""
     state.discover_or_update(key, owner, MTIME, origin_path=key, source_type="file", file_type="md",
                              source_id=source_id)
@@ -88,7 +88,7 @@ def _completed(state: StateDB, key: str, *, source_id=SOURCE_ID_NAS, owner="flor
 def _fill(state: StateDB, count: int) -> None:
     """Completed NAS rows that the registry also lists, so they only raise the completed total (the guard's limit)."""
     for index in range(count):
-        _completed(state, f"/mnt/nfs/Florian/filler-{index}.md")
+        _completed(state, f"/srv/nas/owner-a/filler-{index}.md")
 
 
 def _statuses(state: StateDB) -> dict[str, str]:
@@ -144,7 +144,7 @@ def test_orphans_are_not_deleted_when_the_source_has_no_completed_row(state, reg
 def test_orphans_above_the_mass_delete_limit_are_not_deleted_and_are_counted_at_warning(state, registry, caplog):
     """More orphans than max_delete_fraction of the completed rows: nothing is deleted, and the count is logged."""
     _fill(state, 20)  # limit = 2.0
-    registry.items.return_value = [_item(f"/mnt/nfs/Florian/gone-{i}.md") for i in range(3)]
+    registry.items.return_value = [_item(f"/srv/nas/owner-a/gone-{i}.md") for i in range(3)]
 
     with caplog.at_level(logging.WARNING, logger="ragnart.sync_reconcile"):
         counts = _reconcile(state, registry)
@@ -170,7 +170,7 @@ def test_orphan_guard_uses_the_source_own_completed_count_not_the_global_one(sta
     _fill(state, 10)  # NAS completed rows: limit = 0.10 * 10 = 1.0
     for index in range(90):
         _completed(state, _claude_key(index), source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
-    registry.items.return_value = [_item(f"/mnt/nfs/Florian/gone-{i}.md") for i in range(2)]
+    registry.items.return_value = [_item(f"/srv/nas/owner-a/gone-{i}.md") for i in range(2)]
 
     counts = _reconcile(state, registry)
 
@@ -201,11 +201,11 @@ def test_rows_that_are_pending_processing_or_ignored_are_not_orphans(state, regi
     """A local row in any non-completed status is a row: its registry item is neither an orphan nor missing."""
     _fill(state, 20)
     _completed(state, NAS_A)
-    state.discover_or_update(NAS_B, "florian", MTIME, origin_path=NAS_B, source_id=SOURCE_ID_NAS)  # pending
-    state.discover_or_update(NAS_C, "florian", MTIME, origin_path=NAS_C, source_id=SOURCE_ID_NAS)
+    state.discover_or_update(NAS_B, "owner-a", MTIME, origin_path=NAS_B, source_id=SOURCE_ID_NAS)  # pending
+    state.discover_or_update(NAS_C, "owner-a", MTIME, origin_path=NAS_C, source_id=SOURCE_ID_NAS)
     state.mark_processing(NAS_C, request_id="req-1")
-    ignored = "/mnt/nfs/Florian/ignored.md"
-    state.discover_or_update(ignored, "florian", MTIME, origin_path=ignored, source_id=SOURCE_ID_NAS)
+    ignored = "/srv/nas/owner-a/ignored.md"
+    state.discover_or_update(ignored, "owner-a", MTIME, origin_path=ignored, source_id=SOURCE_ID_NAS)
     state.mark_ignored(ignored, "too large")
     registry.items.return_value = [_item(NAS_B), _item(NAS_C), _item(ignored)]
 
@@ -308,7 +308,7 @@ def test_completed_zero_chunk_row_is_not_resubmitted_on_a_second_run(state, regi
 def test_completed_row_with_null_chunk_count_the_registry_does_not_list_is_resubmitted(state, registry):
     """A NULL chunk_count is an unrecorded count, not zero: the row stays eligible, as before."""
     # discover_or_update then mark_completed without chunk_count leaves the column NULL.
-    state.discover_or_update(NAS_A, "florian", MTIME, origin_path=NAS_A, source_type="file", file_type="md",
+    state.discover_or_update(NAS_A, "owner-a", MTIME, origin_path=NAS_A, source_type="file", file_type="md",
                              source_id=SOURCE_ID_NAS)
     state.mark_completed(NAS_A, pipeline_version="p1", content_hash="h", project_id="global")
     registry.items.return_value = []
@@ -351,7 +351,7 @@ def test_completed_present_row_with_an_older_registry_version_is_resubmitted(sta
 
 def test_version_resubmission_is_capped_by_the_batch_size_and_the_rest_is_deferred(state, registry):
     """Five items on an older version with a batch of two: the first two by key are resubmitted, three are deferred."""
-    keys = [f"/mnt/nfs/Florian/v-{index}.md" for index in range(5)]
+    keys = [f"/srv/nas/owner-a/v-{index}.md" for index in range(5)]
     for key in keys:
         _completed(state, key)
     registry.info.return_value = {"pipeline_version": "p2"}
@@ -425,12 +425,12 @@ def test_a_batch_size_below_one_is_refused_before_anything_is_read(state, regist
 
 def test_registry_owner_that_differs_is_corrected_with_the_local_owner(state, registry):
     """A registry owner that differs from the local row gets change_metadata with the local owner only."""
-    _completed(state, NAS_A, owner="eva")
-    registry.items.return_value = [_item(NAS_A, owner="florian")]
+    _completed(state, NAS_A, owner="owner-b")
+    registry.items.return_value = [_item(NAS_A, owner="owner-a")]
 
     counts = _reconcile(state, registry, present={NAS_A})
 
-    registry.change_metadata.assert_called_once_with(NAS_A, owner="eva")
+    registry.change_metadata.assert_called_once_with(NAS_A, owner="owner-b")
     assert counts["drift_fixed"] == 1
 
 
@@ -446,12 +446,12 @@ def test_registry_project_that_differs_is_corrected_with_the_local_project(state
 
 def test_both_drifted_fields_are_sent_in_one_request(state, registry):
     """When owner and project differ, one change_metadata carries both local values."""
-    _completed(state, NAS_A, owner="eva", project_id="proj-a")
-    registry.items.return_value = [_item(NAS_A, owner="florian", project_id="global")]
+    _completed(state, NAS_A, owner="owner-b", project_id="proj-a")
+    registry.items.return_value = [_item(NAS_A, owner="owner-a", project_id="global")]
 
     _reconcile(state, registry, present={NAS_A})
 
-    registry.change_metadata.assert_called_once_with(NAS_A, owner="eva", project_id="proj-a")
+    registry.change_metadata.assert_called_once_with(NAS_A, owner="owner-b", project_id="proj-a")
 
 
 def test_matching_metadata_sends_nothing(state, registry):
@@ -467,8 +467,8 @@ def test_matching_metadata_sends_nothing(state, registry):
 
 def test_a_pending_row_is_not_checked_for_drift(state, registry):
     """A row not yet applied on the registry has nothing to compare: its upsert carries the local values."""
-    state.discover_or_update(NAS_A, "eva", MTIME, origin_path=NAS_A, source_id=SOURCE_ID_NAS)
-    registry.items.return_value = [_item(NAS_A, owner="florian")]
+    state.discover_or_update(NAS_A, "owner-b", MTIME, origin_path=NAS_A, source_id=SOURCE_ID_NAS)
+    registry.items.return_value = [_item(NAS_A, owner="owner-a")]
 
     _reconcile(state, registry, present={NAS_A})
 
@@ -477,8 +477,8 @@ def test_a_pending_row_is_not_checked_for_drift(state, registry):
 
 def test_a_failed_metadata_change_is_counted_and_retried_next_run(state, registry):
     """A refused change_metadata is counted; the row keeps its local values and the next run checks again."""
-    _completed(state, NAS_A, owner="eva")
-    registry.items.return_value = [_item(NAS_A, owner="florian")]
+    _completed(state, NAS_A, owner="owner-b")
+    registry.items.return_value = [_item(NAS_A, owner="owner-a")]
     registry.change_metadata.side_effect = RegistryError(500, "boom")
 
     counts = _reconcile(state, registry, present={NAS_A})
@@ -489,8 +489,8 @@ def test_a_failed_metadata_change_is_counted_and_retried_next_run(state, registr
 
 def test_dry_run_counts_drift_without_sending(state, registry):
     """Dry run: drift is counted, and no change_metadata is sent."""
-    _completed(state, NAS_A, owner="eva")
-    registry.items.return_value = [_item(NAS_A, owner="florian")]
+    _completed(state, NAS_A, owner="owner-b")
+    registry.items.return_value = [_item(NAS_A, owner="owner-a")]
 
     counts = _reconcile(state, registry, present={NAS_A}, dry_run=True)
 
@@ -548,7 +548,7 @@ def _config(root: Path) -> dict:
     """A config whose one claude root is `root`, as ragnart.yaml describes it."""
     return {
         "sources": copy_test_catalogue(),
-        "claude_chats": {"roots": [{"path": str(root), "owner": "florian"}]},
+        "claude_chats": {"roots": [{"path": str(root), "owner": "owner-a"}]},
     }
 
 
@@ -600,8 +600,8 @@ def _nas_config(*, user_roots=(), shared_roots=()) -> dict:
     """ragnart.yaml's users and shared sections for the NAS crawl (the roots scan_nfs_roots walks), with no claude roots."""
     return {
         "sources": copy_test_catalogue(),
-        "users": {"owner@example.invalid": {"owner": "florian", "nfs_roots": [str(root) for root in user_roots]}},
-        "shared": {"owner": "florian", "nfs_roots": [str(root) for root in shared_roots]},
+        "users": {"owner@example.invalid": {"owner": "owner-a", "nfs_roots": [str(root) for root in user_roots]}},
+        "shared": {"owner": "owner-a", "nfs_roots": [str(root) for root in shared_roots]},
         "claude_chats": {"roots": []},
     }
 
@@ -641,11 +641,11 @@ def test_user_filter_checks_only_that_owners_nas_roots(state, tmp_path):
     config = {
         "sources": copy_test_catalogue(),
         "users": {"owner@example.invalid": {"owner": "someone-else", "nfs_roots": [str(tmp_path / "not-mounted")]}},
-        "shared": {"owner": "florian", "nfs_roots": []},
+        "shared": {"owner": "owner-a", "nfs_roots": []},
         "claude_chats": {"roots": []},
     }
 
-    counts = rebuild_from_registry(state, _clients(), config, user_filter="florian")
+    counts = rebuild_from_registry(state, _clients(), config, user_filter="owner-a")
 
     assert counts["rows_written"] == 0
 
@@ -686,7 +686,7 @@ def test_nas_file_whose_md5_matches_the_registry_is_restored_with_its_fingerprin
     assert (row["size_bytes"], row["content_hash"]) == (5, md5)
     assert row["hashed_at"] is not None
     assert (row["chunk_count"], row["project_id"]) == (3, "proj-a")
-    assert (row["owner"], row["origin_path"], row["source_id"]) == ("florian", key, SOURCE_ID_NAS)
+    assert (row["owner"], row["origin_path"], row["source_id"]) == ("owner-a", key, SOURCE_ID_NAS)
     assert counts["file_on_disk"] == 1
     assert counts["rows_written"] == 1
 
@@ -840,7 +840,7 @@ def test_managed_item_is_never_resubmitted_nor_drift_fixed(state, registry):
     A managed item that is present on disk, older on the registry and owned differently locally is still left alone:
     the rules (b) to (d) never see a ragnart:// key.
     """
-    registry.items.return_value = [_item(MANAGED_KEY, project_id="proj-a", pipeline_version="p0", owner="eva")]
+    registry.items.return_value = [_item(MANAGED_KEY, project_id="proj-a", pipeline_version="p0", owner="owner-b")]
 
     counts = _reconcile(state, registry, present={MANAGED_KEY})
 

@@ -35,7 +35,7 @@ from ragnart.state import StateDB
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OWNER = "tester"
 
-NAS_PATH = "/mnt/nfs/Florian/notes.md"
+NAS_PATH = "/srv/nas/owner-a/notes.md"
 CLAUDE_KEY = "claude-session://u1"
 OPENCODE_KEY = "opencode://ses_1"
 PRESET_KEY = "claude-session://u2"  # queue row that already carries a source_id: must not change

@@ -107,7 +107,7 @@ def test_a_valid_secret_authenticates_its_client(store_db):
 
 def test_the_principal_and_groups_are_empty_under_shared_secret(store_db):
     # A client is not a principal (design D48), even when the row names one.
-    store_db.register_client("with-principal", _digest("other-secret"), principal="florian")
+    store_db.register_client("with-principal", _digest("other-secret"), principal="owner-a")
 
     caller = _authenticator().authenticate("other-secret", store_db)
 

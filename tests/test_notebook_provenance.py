@@ -93,7 +93,7 @@ def test_a_path_origin_records_the_original_path(notebook_root, tmp_path):
 
 
 def test_an_item_origin_is_written_with_its_source_and_key(notebook_root):
-    origin = {"kind": "item", "source_id": SOURCE_ID_NAS, "key": "/mnt/nfs/Florian/notes.md"}
+    origin = {"kind": "item", "source_id": SOURCE_ID_NAS, "key": "/srv/nas/owner-a/notes.md"}
 
     path = write_provenance(notebook_root, "Resource-4", "resources/notes.md", origin, ADDED_AT)
 
@@ -113,7 +113,7 @@ def test_the_item_lookup_finds_a_completed_row_by_its_path(tmp_path):
 
 def test_the_item_lookup_finds_a_completed_row_by_its_origin_path(tmp_path):
     original = tmp_path / "notes.md"
-    key = "/mnt/nfs/elsewhere/notes.md"
+    key = "/srv/nas/elsewhere/notes.md"
     db = _state_db(tmp_path, [(key, "completed", str(original))])
 
     assert item_origin_for_path(original, db)["key"] == key

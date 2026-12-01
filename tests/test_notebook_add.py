@@ -283,7 +283,7 @@ def test_a_page_needs_exactly_one_file_and_both_its_url_and_time(nb):
 def test_a_file_from_the_queue_records_the_item_it_came_from(nb):
     # The queue holds a completed row for the original file: its key is the NAS path it was indexed under.
     original = _write(nb.downloads / "plan.md", "plan\n")
-    key = "/mnt/nfs/Florian/Notes/plan.md"
+    key = "/srv/nas/owner-a/Notes/plan.md"
     db = Path(state_db_path(nb.config))
     db.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db)

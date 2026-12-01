@@ -22,8 +22,8 @@ def resolve_scope(scope_terms, store_db, principal=None):
     """Resolve with the test catalogue: resolve_scope takes the catalogue to name the sources a path term may use."""
     return _resolve_scope(scope_terms, store_db, TEST_CATALOGUE, principal)
 
-ROOT_PATH = "/mnt/nfs/x/proj"
-CHILD_PATH = "/mnt/nfs/x/proj/sub"
+ROOT_PATH = "/srv/nas/x/proj"
+CHILD_PATH = "/srv/nas/x/proj/sub"
 
 
 @pytest.fixture
@@ -75,7 +75,7 @@ def test_invalid_or_reserved_ids_are_refused(source_id: str) -> None:
 # scope terms: the source prefix is matched case-insensitively
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("term", ["nas:/mnt/nfs/x/proj", "NAS:/mnt/nfs/x/proj", "Nas:/mnt/nfs/x/proj"])
+@pytest.mark.parametrize("term", ["nas:/srv/nas/x/proj", "NAS:/srv/nas/x/proj", "Nas:/srv/nas/x/proj"])
 def test_source_prefix_matches_in_any_case_and_echoes_the_stored_id(store, term: str) -> None:
     query_filter, echo = resolve_scope([term], store)
 
@@ -86,7 +86,7 @@ def test_source_prefix_matches_in_any_case_and_echoes_the_stored_id(store, term:
 
 
 def test_subtree_term_matches_in_any_case(store) -> None:
-    _, echo = resolve_scope(["NAS:/mnt/nfs/x/proj/"], store)
+    _, echo = resolve_scope(["NAS:/srv/nas/x/proj/"], store)
 
     assert {p["id"] for p in echo["projects"]} == {"p-root", "p-child"}
     assert {p["source_id"] for p in echo["projects"]} == {"nas"}
@@ -94,9 +94,9 @@ def test_subtree_term_matches_in_any_case(store) -> None:
 
 def test_unknown_source_is_refused_in_any_case(store) -> None:
     with pytest.raises(ScopeError, match="unknown source 'MBP'"):
-        resolve_scope(["MBP:/mnt/nfs/x/proj"], store)
+        resolve_scope(["MBP:/srv/nas/x/proj"], store)
 
 
 def test_a_source_that_cannot_hold_projects_is_refused_in_any_case(store) -> None:
     with pytest.raises(ScopeError, match="has no project support yet"):
-        resolve_scope(["CLAUDE-LINUX-SHARED-NFS:/mnt/nfs/x/proj"], store)
+        resolve_scope(["CLAUDE-LINUX-SHARED-NFS:/srv/nas/x/proj"], store)

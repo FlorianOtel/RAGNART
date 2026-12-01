@@ -24,7 +24,7 @@ from ragnart.schema import SOURCE_ID_NAS
 from ragnart.state import StateDB
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-REPO_PATH = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART"
+REPO_PATH = "/srv/nas/owner-a/work/projects/RAGNART"
 
 
 @pytest.fixture
@@ -69,12 +69,12 @@ def _add_legacy_project(db: StateDB, project_id: str, path: str | None, name: st
 
 def _seed_legacy(db: StateDB) -> None:
     """One marked project with a tag and a grant, plus the seeded 'global' row."""
-    _add_legacy_project(db, "RAGNART", REPO_PATH, "RAGNART", "florian")
+    _add_legacy_project(db, "RAGNART", REPO_PATH, "RAGNART", "owner-a")
     _exec(db, "INSERT INTO project_tags (project_id, key, value) VALUES (?, ?, ?)",
           ("RAGNART", "kind", "repo"))
     _exec(db, "INSERT INTO grants (project_id, principal, role, granted_by, granted_at) "
               "VALUES (?, ?, ?, ?, ?)",
-          ("RAGNART", "eva", "read", "florian", "2026-11-01T00:00:00+00:00"))
+          ("RAGNART", "owner-b", "read", "owner-a", "2026-11-01T00:00:00+00:00"))
 
 
 def _table_exists(db: StateDB, table: str) -> bool:
@@ -104,13 +104,13 @@ def test_happy_path_copies_projects_tags_and_grants_and_verifies(migrate, legacy
     assert _table_exists(legacy, "projects")
 
     assert store.list_projects() == [
-        {"id": "RAGNART", "path": REPO_PATH, "name": "RAGNART", "owner": "florian",
+        {"id": "RAGNART", "path": REPO_PATH, "name": "RAGNART", "owner": "owner-a",
          "home_source_id": SOURCE_ID_NAS},
         {"id": "global", "path": None, "name": "Global", "owner": None, "home_source_id": None},
     ]
     assert store.project_tags("RAGNART") == {"kind": "repo"}
     assert store.list_grants() == [
-        ("RAGNART", "eva", "read", "florian", "2026-11-01T00:00:00+00:00"),
+        ("RAGNART", "owner-b", "read", "owner-a", "2026-11-01T00:00:00+00:00"),
     ]
 
 

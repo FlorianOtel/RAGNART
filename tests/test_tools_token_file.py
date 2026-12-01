@@ -168,7 +168,7 @@ NEW = "http://ragnart.invalid:8100/v1/search"
 def test_compare_without_a_token_sends_no_authorization_header(recorder):
     compare = _load("rag_compare_endpoints")
 
-    row = compare.run_query(1, "hello", OLD, NEW, "florian", 5)
+    row = compare.run_query(1, "hello", OLD, NEW, "owner-a", 5)
 
     assert row.hard_ok is True
     assert len(recorder.calls) == 6
@@ -179,7 +179,7 @@ def test_compare_sends_the_token_to_ragnart_and_not_to_the_legacy_endpoint(recor
     compare = _load("rag_compare_endpoints")
     token = compare.read_token(_token_file(tmp_path, SECRET + "\n"))
 
-    row = compare.run_query(1, "hello", OLD, NEW, "florian", 5, token=token)
+    row = compare.run_query(1, "hello", OLD, NEW, "owner-a", 5, token=token)
 
     assert row.hard_ok is True
     for url, auth in recorder.calls:
@@ -194,7 +194,7 @@ def test_compare_sends_the_token_to_both_sides_when_both_are_ragnart(recorder, t
     compare = _load("rag_compare_endpoints")
     token = compare.read_token(_token_file(tmp_path, SECRET))
 
-    compare.run_query(1, "hello", NEW, NEW, "florian", 5, token=token)
+    compare.run_query(1, "hello", NEW, NEW, "owner-a", 5, token=token)
 
     assert len(recorder.calls) == 6
     assert all(auth == f"Bearer {SECRET}" for _, auth in recorder.calls)
@@ -205,7 +205,7 @@ def test_compare_request_error_is_a_fail_and_leaks_no_token(recorder, tmp_path):
     token = compare.read_token(_token_file(tmp_path, SECRET))
     recorder.fail = True
 
-    row = compare.run_query(1, "hello", OLD, NEW, "florian", 5, token=token)
+    row = compare.run_query(1, "hello", OLD, NEW, "owner-a", 5, token=token)
 
     assert row.hard_ok is False
     assert SECRET not in row.hard_detail

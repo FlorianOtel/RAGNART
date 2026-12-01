@@ -57,7 +57,7 @@ def config(ragnart_config) -> dict:
         },
         # The owner names an upsert or change_metadata may carry for a source with no fixed owner (nas).
         # A placeholder user key: the test configuration names no real account.
-        "users": {"example-user": {"owner": "florian", "nfs_roots": ["/mnt/nfs/Florian"]}},
+        "users": {"example-user": {"owner": "owner-a", "nfs_roots": ["/srv/nas/owner-a"]}},
     }
     write_test_config(ragnart_config, cfg)
     return load_config()
@@ -70,8 +70,8 @@ def seeded(config):
     has no fixed owner (its migration row has a NULL owner), so it may name the owner of each item.
     """
     store = StoreDB(store_db_path(config))
-    store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
-    store.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", _sha256(MBP_SECRET))
+    store.register_source("claude-MBP", "claude_code", "endpoint", "owner-a", _sha256(CLAUDE_SECRET))
     store.set_secret_hash("nas", _sha256(NAS_SECRET))
     store.close()
     return config
@@ -142,7 +142,7 @@ def test_upsert_bytes_streams_the_file_with_the_bearer_secret(mbp, sent, config,
     local = tmp_path / "notes.md"
     local.write_bytes(b"# Notes\n\nstreamed from the local disk\n")
 
-    answer = mbp.upsert_bytes(str(local), "/Users/fotel/MBP/notes.md", "md", modified_at="2023-11-14T22:13:20+00:00")
+    answer = mbp.upsert_bytes(str(local), "/Users/owner-a/src-a/notes.md", "md", modified_at="2023-11-14T22:13:20+00:00")
 
     request = sent[-1]
     assert request.method == "POST"
@@ -155,7 +155,7 @@ def test_upsert_bytes_streams_the_file_with_the_bearer_secret(mbp, sent, config,
     row = _row(config, answer["request_id"])
     assert row["source_id"] == "MBP"
     assert row["kind"] == "upsert"
-    assert row["key"] == "/Users/fotel/MBP/notes.md"
+    assert row["key"] == "/Users/owner-a/src-a/notes.md"
     assert row["file_type"] == "md"
     assert row["modified_at"] == "2023-11-14T22:13:20+00:00"
     assert Path(row["spool_path"]).read_bytes() == b"# Notes\n\nstreamed from the local disk\n"
@@ -166,7 +166,7 @@ def test_upsert_bytes_without_modified_at_stores_none(mbp, config, tmp_path):
     local = tmp_path / "plain.md"
     local.write_bytes(b"plain")
 
-    answer = mbp.upsert_bytes(str(local), "/Users/fotel/MBP/plain.md", "md")
+    answer = mbp.upsert_bytes(str(local), "/Users/owner-a/src-a/plain.md", "md")
 
     assert _row(config, answer["request_id"])["modified_at"] is None
 
@@ -198,50 +198,50 @@ def test_upsert_text_posts_key_text_metadata_and_modified_at(claude, sent, confi
 
 def test_delete_posts_the_key(mbp, sent, config):
     """delete posts {key} to /v1/delete, and the row is a delete of that item."""
-    answer = mbp.delete("/Users/fotel/MBP/gone.md")
+    answer = mbp.delete("/Users/owner-a/src-a/gone.md")
 
     request = sent[-1]
     assert (request.method, request.url.path) == ("POST", "/v1/delete")
     assert request.headers["Authorization"] == f"Bearer {MBP_SECRET}"
-    assert _body(request) == {"key": "/Users/fotel/MBP/gone.md"}
+    assert _body(request) == {"key": "/Users/owner-a/src-a/gone.md"}
     row = _row(config, answer["request_id"])
-    assert (row["kind"], row["key"]) == ("delete", "/Users/fotel/MBP/gone.md")
+    assert (row["kind"], row["key"]) == ("delete", "/Users/owner-a/src-a/gone.md")
 
 
 def test_change_key_posts_both_keys(mbp, sent, config):
     """change_key posts {key, new_key} to /v1/change-key."""
-    answer = mbp.change_key("/Users/fotel/MBP/a.md", "/Users/fotel/MBP/sub/a.md")
+    answer = mbp.change_key("/Users/owner-a/src-a/a.md", "/Users/owner-a/src-a/sub/a.md")
 
     request = sent[-1]
     assert (request.method, request.url.path) == ("POST", "/v1/change-key")
-    assert _body(request) == {"key": "/Users/fotel/MBP/a.md", "new_key": "/Users/fotel/MBP/sub/a.md"}
+    assert _body(request) == {"key": "/Users/owner-a/src-a/a.md", "new_key": "/Users/owner-a/src-a/sub/a.md"}
     row = _row(config, answer["request_id"])
-    assert (row["kind"], row["new_key"]) == ("change_key", "/Users/fotel/MBP/sub/a.md")
+    assert (row["kind"], row["new_key"]) == ("change_key", "/Users/owner-a/src-a/sub/a.md")
 
 
 def test_change_metadata_posts_the_owner_inside_metadata(registry, sent, config, tmp_path):
     """change_metadata posts {key, metadata: {owner}} to /v1/change-metadata; nas has no fixed owner, so it may name one."""
     nas = RegistryClient(BASE_URL, _secret_file(tmp_path, "nas.secret", NAS_SECRET), http_client=registry)
 
-    answer = nas.change_metadata("/mnt/nfs/Florian/a.md", "florian")
+    answer = nas.change_metadata("/srv/nas/owner-a/a.md", "owner-a")
 
     request = sent[-1]
     assert (request.method, request.url.path) == ("POST", "/v1/change-metadata")
-    assert _body(request) == {"key": "/mnt/nfs/Florian/a.md", "metadata": {"owner": "florian"}}
-    assert _row(config, answer["request_id"])["metadata"] == {"owner": "florian"}
+    assert _body(request) == {"key": "/srv/nas/owner-a/a.md", "metadata": {"owner": "owner-a"}}
+    assert _row(config, answer["request_id"])["metadata"] == {"owner": "owner-a"}
 
 
 def test_change_metadata_owner_on_a_fixed_owner_source_is_refused(mbp):
-    """MBP has the fixed owner florian: the registry answers 422 to a change_metadata that names an owner."""
+    """MBP has the fixed owner owner-a: the registry answers 422 to a change_metadata that names an owner."""
     with pytest.raises(RegistryError) as exc_info:
-        mbp.change_metadata("/Users/fotel/MBP/a.md", "florian")
+        mbp.change_metadata("/Users/owner-a/src-a/a.md", "owner-a")
 
     assert exc_info.value.status_code == 422
 
 
 def test_status_gets_the_request_and_refuses_another_sources_request(mbp, claude, sent):
     """status gets /v1/status/<id>; the owning source reads it, another source gets RegistryError 404."""
-    request_id = mbp.delete("/Users/fotel/MBP/a.md")["request_id"]
+    request_id = mbp.delete("/Users/owner-a/src-a/a.md")["request_id"]
 
     status = mbp.status(request_id)
 
@@ -259,7 +259,7 @@ def test_status_gets_the_request_and_refuses_another_sources_request(mbp, claude
 def test_items_gets_the_list_and_returns_only_the_items(mbp, sent, qdrant):
     """items gets /v1/items and returns the list under 'items', derived from this source's points."""
     point = SimpleNamespace(payload={
-        "source_path": "/Users/fotel/MBP/a.md", "content_hash": "h1", "pipeline_version": "p1",
+        "source_path": "/Users/owner-a/src-a/a.md", "content_hash": "h1", "pipeline_version": "p1",
     })
     qdrant.scroll.return_value = ([point], None)
 
@@ -267,7 +267,7 @@ def test_items_gets_the_list_and_returns_only_the_items(mbp, sent, qdrant):
 
     assert (sent[-1].method, sent[-1].url.path) == ("GET", "/v1/items")
     assert items == [{
-        "key": "/Users/fotel/MBP/a.md", "chunk_count": 1, "content_hash": "h1", "pipeline_version": "p1",
+        "key": "/Users/owner-a/src-a/a.md", "chunk_count": 1, "content_hash": "h1", "pipeline_version": "p1",
         "owner": None, "project_id": None, "source_type": None, "file_type": None, "inconsistent": [],
     }]
 
@@ -303,10 +303,10 @@ def test_info_gets_the_pipeline_and_limits(mbp, sent):
 
 def test_publish_project_returns_the_409_refusal_body(mbp, sent):
     """publish_project posts to /v1/projects; the registry's 409 refusal comes back as a dict, not as an error."""
-    refusal = mbp.publish_project("proj-1", "My Project", path="/Users/fotel/MBP/proj")
+    refusal = mbp.publish_project("proj-1", "My Project", path="/Users/owner-a/src-a/proj")
 
     assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/projects")
-    assert _body(sent[-1]) == {"id": "proj-1", "name": "My Project", "path": "/Users/fotel/MBP/proj"}
+    assert _body(sent[-1]) == {"id": "proj-1", "name": "My Project", "path": "/Users/owner-a/src-a/proj"}
     assert refusal["refused"] is True
     assert refusal["reason"].startswith("project records from MBP are not supported yet")
 
@@ -325,7 +325,7 @@ def _seed_project(config: dict, project_id: str, home: str) -> None:
     """Write one project row into the tmp store, homed on `home`."""
     store = StoreDB(store_db_path(config))
     try:
-        store.upsert_project(project_id, "/mnt/nfs/Florian/proj", "My Project", "florian", home)
+        store.upsert_project(project_id, "/srv/nas/owner-a/proj", "My Project", "owner-a", home)
         store.replace_project_tags(project_id, {"kind": "repo"})
     finally:
         store.close()
@@ -338,13 +338,13 @@ def test_upsert_bytes_sends_owner_tag_and_project_id_when_given(nas, sent, confi
     local.write_bytes(b"# item\n")
 
     answer = nas.upsert_bytes(
-        str(local), "/mnt/nfs/Florian/item.md", "md",
-        owner="florian", tag="certifications", project_id="proj-1",
+        str(local), "/srv/nas/owner-a/item.md", "md",
+        owner="owner-a", tag="certifications", project_id="proj-1",
     )
 
     assert sent[-1].url.path == "/v1/upsert/bytes"
     row = _row(config, answer["request_id"])
-    assert (row["owner"], row["tag"], row["project_id"]) == ("florian", "certifications", "proj-1")
+    assert (row["owner"], row["tag"], row["project_id"]) == ("owner-a", "certifications", "proj-1")
 
 
 def test_upsert_bytes_without_the_per_item_fields_stores_none(mbp, config, tmp_path):
@@ -356,7 +356,7 @@ def test_upsert_bytes_without_the_per_item_fields_stores_none(mbp, config, tmp_p
     local = tmp_path / "plain.md"
     local.write_bytes(b"plain")
 
-    answer = mbp.upsert_bytes(str(local), "/Users/fotel/MBP/plain.md", "md")
+    answer = mbp.upsert_bytes(str(local), "/Users/owner-a/src-a/plain.md", "md")
 
     row = _row(config, answer["request_id"])
     assert (row["owner"], row["tag"], row["project_id"]) == (None, None, None)
@@ -384,14 +384,14 @@ def test_upsert_text_sends_tag_and_project_id_when_given(claude, sent, config):
 def test_publish_project_from_nas_sends_owner_and_tags(nas, sent, config):
     """A publish from nas sends the owner and the tag set, and the store row and tags follow."""
     answer = nas.publish_project(
-        "marker-proj", "Marker Project", path="/mnt/nfs/Florian/marker-proj",
-        owner="florian", tags={"kind": "repo"},
+        "marker-proj", "Marker Project", path="/srv/nas/owner-a/marker-proj",
+        owner="owner-a", tags={"kind": "repo"},
     )
 
     assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/projects")
     assert _body(sent[-1]) == {
-        "id": "marker-proj", "name": "Marker Project", "path": "/mnt/nfs/Florian/marker-proj",
-        "owner": "florian", "tags": {"kind": "repo"},
+        "id": "marker-proj", "name": "Marker Project", "path": "/srv/nas/owner-a/marker-proj",
+        "owner": "owner-a", "tags": {"kind": "repo"},
     }
     assert answer == {"published": True, "id": "marker-proj"}
     store = StoreDB(store_db_path(config), read_only=True)
@@ -405,7 +405,7 @@ def test_publish_project_from_nas_refused_for_a_project_homed_elsewhere(nas, con
     """A 409 from a publish is returned as the refusal body, not raised, as for the Mac."""
     _seed_project(config, "mbp-proj", home="MBP")
 
-    refusal = nas.publish_project("mbp-proj", "Hijack", path="/x", owner="florian", tags={})
+    refusal = nas.publish_project("mbp-proj", "Hijack", path="/x", owner="owner-a", tags={})
 
     assert refusal["refused"] is True
     assert "is homed on MBP; a project has one home (D21)" in refusal["reason"]
@@ -460,7 +460,7 @@ def test_other_non_2xx_raises_registry_error_with_the_registry_detail(mbp, tmp_p
     local.write_bytes(b"x")
 
     with pytest.raises(RegistryError) as exc_info:
-        mbp.upsert_bytes(str(local), "/Users/fotel/MBP/a.exe", "exe")
+        mbp.upsert_bytes(str(local), "/Users/owner-a/src-a/a.exe", "exe")
 
     assert exc_info.value.status_code == 422
     assert "not accepted" in exc_info.value.detail
@@ -496,7 +496,7 @@ def test_secret_never_appears_in_repr_errors_or_logs(mbp, tmp_path, caplog):
     local.write_bytes(b"x")
 
     with pytest.raises(RegistryError) as exc_info:
-        mbp.upsert_bytes(str(local), "/Users/fotel/MBP/a.exe", "exe")
+        mbp.upsert_bytes(str(local), "/Users/owner-a/src-a/a.exe", "exe")
     mbp.info()
 
     error = exc_info.value
@@ -552,7 +552,7 @@ def test_upsert_bytes_sends_metadata_as_a_json_form_field(nas, sent, config, tmp
 
     answer = nas.upsert_bytes(
         str(local), "ragnart://proj-1/resources/q2.md", "md",
-        owner="florian", project_id="proj-1", metadata={"label": "Resource-3"},
+        owner="owner-a", project_id="proj-1", metadata={"label": "Resource-3"},
     )
 
     assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/upsert/bytes")

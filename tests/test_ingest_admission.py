@@ -129,7 +129,7 @@ class TestDoclingFailureHandling:
         spool = _spool(tmp_path, b"\x00\x01binary-looking payload")
 
         with pytest.raises(RuntimeError, match="docling failed:"):
-            _upload(None, spool, f"/mnt/nfs/doc.{suffix}", suffix)
+            _upload(None, spool, f"/srv/nas/doc.{suffix}", suffix)
 
     def test_pptx_docling_failure_still_uses_python_pptx(self, monkeypatch, tmp_path):
         # PPTX keeps its python-pptx fallback. This guards against a change above removing that path by mistake.
@@ -155,7 +155,7 @@ class TestAdmissionOrder:
         monkeypatch.setattr(ingest, "_parse_to_text", parse)
         spool = _spool(tmp_path, b"a" * 100)
 
-        result, client = _upload(_cfg(max_text_file_size_bytes=10), spool, "/mnt/nfs/big.txt", "txt")
+        result, client = _upload(_cfg(max_text_file_size_bytes=10), spool, "/srv/nas/big.txt", "txt")
 
         assert result == IngestResult("ignored", "too large: 100 bytes > 10 byte cap", 0, None, "p1")
         parse.assert_not_called()
@@ -168,7 +168,7 @@ class TestAdmissionOrder:
         monkeypatch.setattr(ingest, "_parse_to_text", parse)
         spool = _spool(tmp_path, b"hello\x00world" + b"x" * 100)
 
-        result, _client = _upload(None, spool, "/mnt/nfs/blob.txt", "txt")
+        result, _client = _upload(None, spool, "/srv/nas/blob.txt", "txt")
 
         assert result.status == "ignored"
         assert "NUL" in result.reason
@@ -184,7 +184,7 @@ class TestAdmissionOrder:
         monkeypatch.setattr(ingest, "_select_chunks", select)
         spool = _spool(tmp_path, ("�" * 10 + "a" * 1000).encode("utf-8"))
 
-        result, client = _upload(None, spool, "/mnt/nfs/mojibake.txt", "txt")
+        result, client = _upload(None, spool, "/srv/nas/mojibake.txt", "txt")
 
         assert result.status == "ignored"
         assert "replacement chars" in result.reason
@@ -200,7 +200,7 @@ class TestAdmissionOrder:
         monkeypatch.setattr(ingest, "_select_chunks", select)
         spool = _spool(tmp_path, ("�" + "a" * 999).encode("utf-8"))
 
-        result, _client = _upload(None, spool, "/mnt/nfs/almost-clean.txt", "txt")
+        result, _client = _upload(None, spool, "/srv/nas/almost-clean.txt", "txt")
 
         select.assert_called_once()
         assert result == IngestResult("completed", None, 0, None, "p1")
@@ -224,7 +224,7 @@ class TestAdmissionOrder:
         monkeypatch.setattr(ingest, "_select_chunks", MagicMock(return_value=(three_chunks, "flat")))
         spool = _spool(tmp_path, b"some text")
 
-        result, client = _upload(_cfg(max_chunks_per_item=1), spool, "/mnt/nfs/many.txt", "txt")
+        result, client = _upload(_cfg(max_chunks_per_item=1), spool, "/srv/nas/many.txt", "txt")
 
         assert result == IngestResult("ignored", "too large: 3 chunks > 1 chunk cap", 0, None, "p1")
         _no_live_services.assert_not_awaited()
@@ -239,7 +239,7 @@ class TestAdmissionOrder:
         monkeypatch.setattr(ingest, "_select_chunks", MagicMock(return_value=(three_chunks, "flat")))
         spool = _spool(tmp_path, b"placeholder")
 
-        result, _client = _upload(_cfg(max_chunks_per_item=2), spool, "/mnt/nfs/report.docx", "docx")
+        result, _client = _upload(_cfg(max_chunks_per_item=2), spool, "/srv/nas/report.docx", "docx")
 
         assert result == IngestResult("ignored", "too large: 3 chunks > 2 chunk cap", 0, None, "p1")
         _no_live_services.assert_not_awaited()
@@ -307,7 +307,7 @@ class TestUploadPoints:
         body = b"# Notes\n\nAbout the backup rotation schedule.\n"
         spool = _spool(tmp_path, body)
 
-        result, client = _ingest(rag_cfg=RAG_CFG, source_id=SOURCE_ID_NAS, key="/mnt/nfs/notes.md", owner="tester",
+        result, client = _ingest(rag_cfg=RAG_CFG, source_id=SOURCE_ID_NAS, key="/srv/nas/notes.md", owner="tester",
                                  spool_path=spool, file_type="md", modified_at=MODIFIED_AT)
 
         points = _points(client)
@@ -316,7 +316,7 @@ class TestUploadPoints:
             assert point.payload[FIELD_PROJECT_ID] == GLOBAL_PROJECT_ID
             assert point.payload[FIELD_SOURCE_TYPE] == "file"
             assert point.payload[FIELD_SOURCE_ID] == SOURCE_ID_NAS
-            assert point.payload[FIELD_SOURCE_PATH] == "/mnt/nfs/notes.md"
+            assert point.payload[FIELD_SOURCE_PATH] == "/srv/nas/notes.md"
             assert point.payload[FIELD_PIPELINE_VERSION] == "p1"
             assert point.payload[FIELD_CONTENT_HASH] == hashlib.md5(body).hexdigest()
             assert point.payload[FIELD_MODIFIED_AT] == MODIFIED_AT
@@ -377,7 +377,7 @@ class TestPlainJsonlOutsideClaudeLayout:
         notes = _write_claude_transcript(tmp_path / "nas" / "Dropbox" / "notes.jsonl", cwd="/x")
         spool = _spool(tmp_path, notes.read_bytes())
 
-        result, _client = _upload(None, spool, "/mnt/nfs/Dropbox/notes.jsonl", "jsonl")
+        result, _client = _upload(None, spool, "/srv/nas/Dropbox/notes.jsonl", "jsonl")
 
         assert result.status == "completed"
         assert result.chunk_count > 0

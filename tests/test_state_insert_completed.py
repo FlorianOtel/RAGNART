@@ -25,7 +25,7 @@ def _row(file_path: str, **extra) -> dict:
     """One row as the rebuild builds it. A None value is left out, so the column keeps its default."""
     row = {
         "file_path": file_path,
-        "owner": "florian",
+        "owner": "owner-a",
         "last_modified": 1_700_000_000.0,
         "origin_path": file_path,
         "source_type": "file",
@@ -55,16 +55,16 @@ def _committed_rows(db_path: str) -> dict[str, dict]:
 
 def test_every_row_is_committed_as_completed_and_a_none_value_keeps_the_column_default(state):
     """All rows are written as completed and visible to another connection. project_id None takes its default 'global'."""
-    state.insert_completed_rows([_row("/mnt/nfs/a.md"), _row("/mnt/nfs/b.md", size_bytes=5)])
+    state.insert_completed_rows([_row("/srv/nas/a.md"), _row("/srv/nas/b.md", size_bytes=5)])
 
     rows = _committed_rows(state._db_path)
-    assert set(rows) == {"/mnt/nfs/a.md", "/mnt/nfs/b.md"}
+    assert set(rows) == {"/srv/nas/a.md", "/srv/nas/b.md"}
     for row in rows.values():
         assert row["status"] == "completed"
         assert row["completed_at"] is not None
         assert row["first_seen_at"] == row["completed_at"]
         assert row["project_id"] == "global"
-    assert rows["/mnt/nfs/b.md"]["size_bytes"] == 5
+    assert rows["/srv/nas/b.md"]["size_bytes"] == 5
 
 
 def test_a_failure_midway_writes_no_row_and_the_connection_stays_usable(state):
@@ -73,13 +73,13 @@ def test_a_failure_midway_writes_no_row_and_the_connection_stays_usable(state):
     is committed, and the database accepts a new batch afterwards.
     """
     with pytest.raises(sqlite3.IntegrityError):
-        state.insert_completed_rows([_row("/mnt/nfs/a.md"), _row("/mnt/nfs/a.md")])
+        state.insert_completed_rows([_row("/srv/nas/a.md"), _row("/srv/nas/a.md")])
 
     assert _committed_rows(state._db_path) == {}
     assert state.get_counts()["total"] == 0
 
-    state.insert_completed_rows([_row("/mnt/nfs/c.md")])
-    assert set(_committed_rows(state._db_path)) == {"/mnt/nfs/c.md"}
+    state.insert_completed_rows([_row("/srv/nas/c.md")])
+    assert set(_committed_rows(state._db_path)) == {"/srv/nas/c.md"}
 
 
 def test_an_empty_batch_writes_nothing_and_raises_nothing(state):

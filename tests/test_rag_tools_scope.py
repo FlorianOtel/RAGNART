@@ -89,7 +89,7 @@ def test_smoke_test_sends_scope_all_with_file_type(requested_urls):
     smoke = _load("rag_smoke_test")
     args = SimpleNamespace(
         query="hello",
-        user="florian",
+        user="owner-a",
         no_filter=False,
         top_k=5,
         file_type=["claude_chat"],
@@ -111,7 +111,7 @@ def test_compare_tool_sends_scope_all_to_ragnart_only(requested_urls):
     new_url = "http://ragnart.invalid:8100/v1/search"
 
     # run_query makes six requests: three to each endpoint (HARD, control, rerank).
-    row = compare.run_query(1, "hello", old_url, new_url, "florian", 5)
+    row = compare.run_query(1, "hello", old_url, new_url, "owner-a", 5)
     assert row.hard_ok is True
 
     new_requests = [u for u in requested_urls if u.startswith(new_url)]
@@ -134,7 +134,7 @@ def test_compare_tool_sends_scope_all_when_both_urls_are_ragnart(requested_urls)
     compare = _load("rag_compare_endpoints")
     ragnart_url = "http://ragnart.invalid:8100/v1/search"
 
-    row = compare.run_query(1, "hello", ragnart_url, ragnart_url, "florian", 5)
+    row = compare.run_query(1, "hello", ragnart_url, ragnart_url, "owner-a", 5)
     assert row.hard_ok is True
 
     assert len(requested_urls) == 6

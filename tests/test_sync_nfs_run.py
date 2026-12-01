@@ -275,7 +275,7 @@ def test_a_source_whose_listing_fails_is_skipped_and_the_others_still_reconcile(
 
 def test_a_fixed_owner_refuses_the_run_before_any_scan_or_write(sync_module, state_db, store_db, monkeypatch):
     # The NAS source gets a fixed owner, which the registry would refuse every per-item owner for.
-    store_db._conn.execute("UPDATE sources SET owner = 'florian' WHERE id = ?", (SOURCE_ID_NAS,))
+    store_db._conn.execute("UPDATE sources SET owner = 'owner-a' WHERE id = ?", (SOURCE_ID_NAS,))
     store_db._conn.commit()
     monkeypatch.setattr(sync_module, "scan_nfs_roots", lambda *a, **k: pytest.fail("scan ran before the refusal"))
 
@@ -642,13 +642,13 @@ def test_the_script_loads_no_qdrant_client_and_has_no_apply_step(sync_module):
 def test_nas_registered_projects_maps_only_nas_homed_projects_that_have_a_path(sync_module, store_db):
     # The map handed to scan_nfs_roots: {id: (path, owner)} for nas-homed projects with a path. The
     # reserved 'global' row (no path, no home) and projects homed elsewhere are left out.
-    store_db.upsert_project("nas-proj", "/mnt/nfs/Florian/nb", "NB", "florian", SOURCE_ID_NAS)
+    store_db.upsert_project("nas-proj", "/srv/nas/owner-a/nb", "NB", "owner-a", SOURCE_ID_NAS)
     # home_source_id is compared case-insensitively, as the store compares source ids.
-    store_db.upsert_project("upper-proj", "/mnt/nfs/Florian/up", "Up", "florian", "NAS")
-    store_db.upsert_project("elsewhere-proj", "/Users/x/p", "MBP", "florian", "MBP")
-    store_db.upsert_project("no-path-proj", None, "NoPath", "florian", SOURCE_ID_NAS)
+    store_db.upsert_project("upper-proj", "/srv/nas/owner-a/up", "Up", "owner-a", "NAS")
+    store_db.upsert_project("elsewhere-proj", "/Users/x/p", "MBP", "owner-a", "MBP")
+    store_db.upsert_project("no-path-proj", None, "NoPath", "owner-a", SOURCE_ID_NAS)
 
     assert sync_module._nas_registered_projects(store_db, SOURCE_ID_NAS) == {
-        "nas-proj": ("/mnt/nfs/Florian/nb", "florian"),
-        "upper-proj": ("/mnt/nfs/Florian/up", "florian"),
+        "nas-proj": ("/srv/nas/owner-a/nb", "owner-a"),
+        "upper-proj": ("/srv/nas/owner-a/up", "owner-a"),
     }

@@ -61,8 +61,8 @@ def _no_live_services(monkeypatch):
 def store(tmp_path):
     """A writable store with two endpoint sources, MBP (filesystem) and claude-MBP (claude_code)."""
     db = StoreDB(str(tmp_path / "store.db"))
-    db.register_source("MBP", "filesystem", "endpoint", "florian", hashlib.sha256(b"s1").hexdigest())
-    db.register_source("claude-MBP", "claude_code", "endpoint", "florian", hashlib.sha256(b"s2").hexdigest())
+    db.register_source("MBP", "filesystem", "endpoint", "owner-a", hashlib.sha256(b"s1").hexdigest())
+    db.register_source("claude-MBP", "claude_code", "endpoint", "owner-a", hashlib.sha256(b"s2").hexdigest())
     yield db
     db.close()
 
@@ -110,7 +110,7 @@ class TestUpsert:
         request_id = "req-bytes-1"
         spool = _spool(tmp_path, request_id, body)
         store.insert_intake(
-            "MBP", "upsert", "/Users/fotel/MBP/notes.md",
+            "MBP", "upsert", "/Users/owner-a/src-a/notes.md",
             file_type="md", spool_path=spool, request_id=request_id,
         )
 
@@ -128,14 +128,14 @@ class TestUpsert:
         points = [p for call in qdrant.upsert.call_args_list for p in call.kwargs["points"]]
         assert len(points) == row["chunk_count"]
         assert points[0].payload["source_id"] == "MBP"
-        assert points[0].payload["owner"] == "florian"
+        assert points[0].payload["owner"] == "owner-a"
 
     def test_modified_at_from_the_row_is_written_to_every_point(self, store, qdrant, tmp_path):
         # F1: the endpoint's modification time reaches the points unchanged, for bytes and for text.
         stamp = "2023-11-14T22:13:20+00:00"
         bytes_id = "req-mod-bytes"
         store.insert_intake(
-            "MBP", "upsert", "/Users/fotel/MBP/dated.md", file_type="md",
+            "MBP", "upsert", "/Users/owner-a/src-a/dated.md", file_type="md",
             spool_path=_spool(tmp_path, bytes_id, b"# Dated\n\nA note with a known modification time.\n"),
             modified_at=stamp, request_id=bytes_id,
         )
@@ -176,7 +176,7 @@ class TestUpsert:
         request_id = "req-bin-1"
         spool = _spool(tmp_path, request_id, b"text-ish\x00but binary")
         store.insert_intake(
-            "MBP", "upsert", "/Users/fotel/MBP/bin.txt",
+            "MBP", "upsert", "/Users/owner-a/src-a/bin.txt",
             file_type="txt", spool_path=spool, request_id=request_id,
         )
 
@@ -209,7 +209,7 @@ class TestFailures:
         failing_id = "req-fail-1"
         spool = _spool(tmp_path, failing_id, b"plain text body for the failing upload " * 5)
         store.insert_intake(
-            "MBP", "upsert", "/Users/fotel/MBP/fails.txt",
+            "MBP", "upsert", "/Users/owner-a/src-a/fails.txt",
             file_type="txt", spool_path=spool, request_id=failing_id,
         )
         next_id = "req-after-1"
@@ -256,7 +256,7 @@ class TestFailures:
 class TestDeleteAndChanges:
     def test_delete_filters_by_source_and_key(self, store, qdrant):
         request_id = "req-del-1"
-        store.insert_intake("MBP", "delete", "/Users/fotel/MBP/a.md", request_id=request_id)
+        store.insert_intake("MBP", "delete", "/Users/owner-a/src-a/a.md", request_id=request_id)
 
         _drain(store, qdrant)
 
@@ -264,13 +264,13 @@ class TestDeleteAndChanges:
         qdrant.delete.assert_called_once()
         assert qdrant.delete.call_args.kwargs["wait"] is True
         # Exactly the two conditions. A sibling source holding the same key is not matched.
-        assert _delete_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/fotel/MBP/a.md"}
+        assert _delete_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/owner-a/src-a/a.md"}
 
     def test_change_key_rewrites_key_fields_without_embedding(self, store, qdrant, _no_live_services):
         request_id = "req-move-1"
         store.insert_intake(
-            "MBP", "change_key", "/Users/fotel/MBP/a.md",
-            new_key="/Users/fotel/MBP/sub/b.md", request_id=request_id,
+            "MBP", "change_key", "/Users/owner-a/src-a/a.md",
+            new_key="/Users/owner-a/src-a/sub/b.md", request_id=request_id,
         )
 
         _drain(store, qdrant)
@@ -279,10 +279,10 @@ class TestDeleteAndChanges:
         qdrant.set_payload.assert_called_once()
         call = qdrant.set_payload.call_args
         assert call.kwargs["payload"] == {
-            FIELD_SOURCE_PATH: "/Users/fotel/MBP/sub/b.md",
+            FIELD_SOURCE_PATH: "/Users/owner-a/src-a/sub/b.md",
             FIELD_FILE_NAME: "b.md",
         }
-        assert _set_payload_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/fotel/MBP/a.md"}
+        assert _set_payload_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/owner-a/src-a/a.md"}
         assert call.kwargs["wait"] is True
         # The vectors are kept: nothing is embedded, nothing is re-inserted.
         _no_live_services.assert_not_called()
@@ -294,8 +294,8 @@ class TestDeleteAndChanges:
         qdrant.count.return_value = SimpleNamespace(count=1)
         request_id = "req-collide-1"
         store.insert_intake(
-            "MBP", "change_key", "/Users/fotel/MBP/a.md",
-            new_key="/Users/fotel/MBP/taken.md", request_id=request_id,
+            "MBP", "change_key", "/Users/owner-a/src-a/a.md",
+            new_key="/Users/owner-a/src-a/taken.md", request_id=request_id,
         )
 
         _drain(store, qdrant)
@@ -308,27 +308,27 @@ class TestDeleteAndChanges:
         assert qdrant.count.call_args.kwargs["exact"] is True
         count_filter = qdrant.count.call_args.kwargs["count_filter"]
         assert {c.key: c.match.value for c in count_filter.must} == {
-            "source_id": "MBP", FIELD_SOURCE_PATH: "/Users/fotel/MBP/taken.md",
+            "source_id": "MBP", FIELD_SOURCE_PATH: "/Users/owner-a/src-a/taken.md",
         }
 
     def test_change_metadata_sets_owner_on_the_items_points(self, store, qdrant):
         request_id = "req-owner-1"
         store.insert_intake(
-            "MBP", "change_metadata", "/Users/fotel/MBP/a.md",
-            metadata={"owner": "eva"}, request_id=request_id,
+            "MBP", "change_metadata", "/Users/owner-a/src-a/a.md",
+            metadata={"owner": "owner-b"}, request_id=request_id,
         )
 
         _drain(store, qdrant)
 
         assert store.intake_by_id(request_id)["status"] == "completed"
-        assert qdrant.set_payload.call_args.kwargs["payload"] == {"owner": "eva"}
-        assert _set_payload_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/fotel/MBP/a.md"}
+        assert qdrant.set_payload.call_args.kwargs["payload"] == {"owner": "owner-b"}
+        assert _set_payload_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/owner-a/src-a/a.md"}
 
     def test_change_metadata_refuses_fields_other_than_owner(self, store, qdrant):
         # A source_id change in a row would move points to another source. The worker refuses it.
         request_id = "req-bad-meta"
         store.insert_intake(
-            "MBP", "change_metadata", "/Users/fotel/MBP/a.md",
+            "MBP", "change_metadata", "/Users/owner-a/src-a/a.md",
             metadata={"source_id": "nas"}, request_id=request_id,
         )
 
@@ -387,7 +387,7 @@ class TestOrderAndLock:
     def test_orphaned_processing_rows_are_requeued_and_processed_under_the_lock(self, store, qdrant, monkeypatch, caplog):
         # F5: a row left 'processing' by a crashed run is set back to 'received' by main(), then processed.
         request_id = "req-orphan-1"
-        store.insert_intake("MBP", "delete", "/Users/fotel/MBP/orphan.md", request_id=request_id)
+        store.insert_intake("MBP", "delete", "/Users/owner-a/src-a/orphan.md", request_id=request_id)
         store.update_intake(request_id, status="processing")
         monkeypatch.setattr(intake_worker, "load_config", lambda *args: _INTAKE_TEST_CONFIG)
         monkeypatch.setattr(intake_worker, "acquire_or_exit", lambda _path: None)
@@ -435,13 +435,13 @@ class TestPerItemFields:
         self, store, qdrant, tmp_path,
     ):
         # nas has no fixed owner: the row names the item's owner, and carries its tag and project.
-        store.upsert_project("proj-1", "/mnt/nfs/Florian/proj", "My Project", "florian", "nas")
+        store.upsert_project("proj-1", "/srv/nas/owner-a/proj", "My Project", "owner-a", "nas")
         request_id = "req-nas-fields"
         spool = _spool(tmp_path, request_id, b"# Certificate\n\nA note about a certificate course.\n")
         store.insert_intake(
-            "nas", "upsert", "/mnt/nfs/Florian/proj/cert.md",
+            "nas", "upsert", "/srv/nas/owner-a/proj/cert.md",
             file_type="md", spool_path=spool, request_id=request_id,
-            owner="florian", tag="certifications", project_id="proj-1",
+            owner="owner-a", tag="certifications", project_id="proj-1",
         )
 
         assert _drain(store, qdrant) == 1
@@ -450,7 +450,7 @@ class TestPerItemFields:
         points = [p for call in qdrant.upsert.call_args_list for p in call.kwargs["points"]]
         assert points
         for point in points:
-            assert point.payload["owner"] == "florian"
+            assert point.payload["owner"] == "owner-a"
             assert point.payload["tag"] == "certifications"
             assert point.payload["project_id"] == "proj-1"
             assert point.payload["source_id"] == "nas"
@@ -468,7 +468,7 @@ class TestPerItemFields:
 
         assert store.intake_by_id(request_id)["status"] == "completed"
         points = [p for call in qdrant.upsert.call_args_list for p in call.kwargs["points"]]
-        assert points[0].payload["owner"] == "florian"
+        assert points[0].payload["owner"] == "owner-a"
         assert points[0].payload["tag"] == ""
         assert points[0].payload["project_id"] == "global"
 
@@ -479,7 +479,7 @@ class TestPerItemFields:
             "opencode-k11", "upsert", "opencode://ses_abc",
             text="an opencode session rendered by the sender. " * 20,
             metadata={"session_id": "ses_abc", "session_title": "Planning"},
-            owner="florian", request_id=request_id,
+            owner="owner-a", request_id=request_id,
         )
 
         _drain(store, qdrant)
@@ -494,10 +494,10 @@ class TestPerItemFields:
         assert points[0].payload["content_hash"] is None
 
     def test_change_metadata_project_id_is_set_on_the_items_points(self, store, qdrant):
-        store.upsert_project("proj-1", "/Users/fotel/MBP/proj", "My Project", "florian", "MBP")
+        store.upsert_project("proj-1", "/Users/owner-a/src-a/proj", "My Project", "owner-a", "MBP")
         request_id = "req-proj-1"
         store.insert_intake(
-            "MBP", "change_metadata", "/Users/fotel/MBP/a.md",
+            "MBP", "change_metadata", "/Users/owner-a/src-a/a.md",
             metadata={"project_id": "proj-1"}, request_id=request_id,
         )
 
@@ -505,7 +505,7 @@ class TestPerItemFields:
 
         assert store.intake_by_id(request_id)["status"] == "completed"
         assert qdrant.set_payload.call_args.kwargs["payload"] == {"project_id": "proj-1"}
-        assert _set_payload_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/fotel/MBP/a.md"}
+        assert _set_payload_filter_values(qdrant) == {"source_id": "MBP", FIELD_SOURCE_PATH: "/Users/owner-a/src-a/a.md"}
 
 
 # ---------------------------------------------------------------------------
@@ -593,11 +593,11 @@ class TestWorkerPool:
         # The change_key moves A to B. The later upsert of B is held back until the move is done, so the
         # move's set_payload is recorded before the upsert's points are written.
         store.insert_intake(
-            "MBP", "change_key", "/Users/fotel/MBP/a.md", new_key="/Users/fotel/MBP/b.md", request_id="req-cb-move",
+            "MBP", "change_key", "/Users/owner-a/src-a/a.md", new_key="/Users/owner-a/src-a/b.md", request_id="req-cb-move",
         )
         spool = _spool(tmp_path, "req-cb-upsert", b"# B\n\nThe note that lands on key B after the move.\n")
         store.insert_intake(
-            "MBP", "upsert", "/Users/fotel/MBP/b.md", file_type="md",
+            "MBP", "upsert", "/Users/owner-a/src-a/b.md", file_type="md",
             spool_path=spool, request_id="req-cb-upsert",
         )
 

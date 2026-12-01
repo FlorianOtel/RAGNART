@@ -60,8 +60,8 @@ def env(tmp_path, ragnart_config):
             "scanner": {"include_extensions": [".txt", ".md", ".log"]},
             "global_ragignore": EXAMPLE_GLOBAL_RAGIGNORE,
         },
-        "users": {"example-user": {"owner": "florian", "nfs_roots": [str(nas)]}},
-        "shared": {"owner": "la-familia", "nfs_roots": []},
+        "users": {"example-user": {"owner": "owner-a", "nfs_roots": [str(nas)]}},
+        "shared": {"owner": "shared", "nfs_roots": []},
     })
 
     db_path = db_base / "sqlite" / "rag_state.db"
@@ -74,7 +74,7 @@ def _seed_queue(db_path, rows: dict[str, str]) -> None:
     # A writer stores the registry identity on first use; the read-only commands refuse a queue database without it.
     db.check_or_set_identity(TEST_REGISTRY_NAME)
     for file_path, status in rows.items():
-        db.discover_or_update(file_path, "florian", 1.0)
+        db.discover_or_update(file_path, "owner-a", 1.0)
         if status == "completed":
             db.mark_completed(file_path)
         elif status == "ignored":
@@ -287,7 +287,7 @@ def test_ls_files_refuses_a_queue_database_of_another_registry(env, capsys):
     env.db_path.parent.mkdir(parents=True, exist_ok=True)
     other = StateDB(str(env.db_path))
     other.check_or_set_identity("some-other-registry")
-    other.discover_or_update(str(env.nas / "notes.txt"), "florian", 1.0)
+    other.discover_or_update(str(env.nas / "notes.txt"), "owner-a", 1.0)
     other.mark_completed(str(env.nas / "notes.txt"))
     other.close()
 
@@ -710,11 +710,11 @@ def test_status_prints_counts_and_qdrant_points(env, capsys, fake_qdrant):
 def test_status_user_filter_adds_owner_points(env, capsys, fake_qdrant):
     _seed_queue(env.db_path, {str(env.nas / "notes.txt"): "pending"})
 
-    rc, out, _ = _run(capsys, "status", "--user", "florian")
+    rc, out, _ = _run(capsys, "status", "--user", "owner-a")
 
     assert rc == 0
-    assert "Ingestion queue (owner=florian):" in out
-    assert "  florian         : 3" in out
+    assert "Ingestion queue (owner=owner-a):" in out
+    assert "  owner-a         : 3" in out
 
 
 def test_status_ignored_flag_lists_reason(env, capsys, fake_qdrant):
@@ -895,10 +895,10 @@ def test_status_with_the_queue_options_inside_a_notebook_keeps_the_queue_view(en
     _seed_queue(env.db_path, {str(env.nas / "notes.txt"): "pending"})
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(notebook_here / "resources"))
 
-    rc, out, _ = _run(capsys, "status", "--user", "florian")
+    rc, out, _ = _run(capsys, "status", "--user", "owner-a")
 
     assert rc == 0
-    assert "Ingestion queue (owner=florian):" in out
+    assert "Ingestion queue (owner=owner-a):" in out
 
 
 def test_ls_files_with_a_mode_inside_a_notebook_keeps_the_nas_listing(env, notebook_here, capsys, monkeypatch):

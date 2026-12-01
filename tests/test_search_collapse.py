@@ -212,7 +212,7 @@ def test_search_hit_returns_the_label_it_carries_unchanged(stub_search):
     # A notebook file's point carries its reference label; the hit returns it as stored.
     labelled = SimpleNamespace(
         payload={
-            FIELD_SOURCE_PATH: "/mnt/nfs/Florian/RAGNART-notebooks/ACME-Q2/resources/q2.md",
+            FIELD_SOURCE_PATH: "/srv/nas/owner-a/RAGNART-notebooks/ACME-Q2/resources/q2.md",
             FIELD_PARENT_TEXT: "q2 text",
             FIELD_CONTENT_HASH: "h1",
             FIELD_LABEL: "Resource-3",
@@ -242,7 +242,7 @@ def test_project_filter_is_anded_with_owner_filter(stub_search):
     )
 
     _, qdrant_client = _run_search(
-        [], user_id="florian", limit=10, project_filter=project_filter
+        [], user_id="owner-a", limit=10, project_filter=project_filter
     )
 
     query_filter = qdrant_client.query_points.call_args.kwargs["filter"]
@@ -254,7 +254,7 @@ def test_project_filter_is_anded_with_owner_filter(stub_search):
 
 def test_no_project_filter_leaves_owner_filter_unchanged(stub_search):
 
-    _, qdrant_client = _run_search([], user_id="florian", limit=10)
+    _, qdrant_client = _run_search([], user_id="owner-a", limit=10)
 
     query_filter = qdrant_client.query_points.call_args.kwargs["filter"]
     assert [condition.key for condition in query_filter.must] == [FIELD_OWNER]

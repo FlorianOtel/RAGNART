@@ -41,6 +41,21 @@ TEST_CATALOGUE: dict[str, dict] = {
 }
 
 
+# The placeholder vocabulary of every test fixture. No fixture names a real person, host, path or address:
+# a test that needs an owner, a crawl root or an endpoint root uses these values (or the same shapes, written
+# out), and tests/test_no_instance_values.py refuses the real shapes. The SOURCE_ID_* labels of
+# ragnart/schema.py are the one exception: they are frozen migration content (store migrations 1 and 2).
+OWNER_A = "owner-a"
+OWNER_B = "owner-b"
+OWNER_C = "owner-c"
+SHARED_OWNER = "shared"                            # the shared.owner of a test registry
+NAS_ROOT = "/srv/nas"                              # a registry-side crawl tree: /srv/nas/<owner>/...
+NAS_ROOT_OWNER_A = f"{NAS_ROOT}/{OWNER_A}"
+ENDPOINT_ROOT_A = f"/Users/{OWNER_A}/src-a"        # an endpoint (client-side) source root
+LINUX_HOME_A = f"/home/{OWNER_A}"                  # a Linux home folder
+PHYSICAL_COLLECTION_1 = "physical-1"               # a Qdrant physical collection behind an alias
+
+
 # The shipped template of the global ignore file (rag.global_ragignore). Tests that need global rules name it.
 EXAMPLE_GLOBAL_RAGIGNORE = str(REPO_ROOT / "config" / "ragignore.global.example")
 

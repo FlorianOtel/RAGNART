@@ -101,7 +101,7 @@ class TestTextUpsert:
         key = "claude-session://abc-123"
         meta = {"session_id": "abc-123", "project": "ragnart", "session_title": "Planning chat"}
 
-        result, client = _ingest(connector="claude_code", source_id="claude-MBP", key=key, owner="florian", text=text, chat_meta=meta)
+        result, client = _ingest(connector="claude_code", source_id="claude-MBP", key=key, owner="owner-a", text=text, chat_meta=meta)
 
         assert result.status == "completed"
         assert result.reason is None
@@ -119,7 +119,7 @@ class TestTextUpsert:
             assert payload["file_type"] == "claude_chat"
             assert payload[FIELD_FILE_TYPE] == "claude_chat"
             assert payload[FIELD_FILE_NAME] == "Planning chat"
-            assert payload["owner"] == "florian"
+            assert payload["owner"] == "owner-a"
             assert payload[FIELD_PROJECT_ID] == GLOBAL_PROJECT_ID
             assert payload[FIELD_PIPELINE_VERSION] == PIPELINE_VERSION_P1
             assert payload[FIELD_CONTENT_HASH] == result.content_hash
@@ -129,7 +129,7 @@ class TestTextUpsert:
             assert payload["session_title"] == "Planning chat"
 
     def test_delete_filter_names_source_and_key(self):
-        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="florian",
+        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="owner-a",
                             text="some text " * 20)
 
         assert _delete_filter_values(client) == {FIELD_SOURCE_ID: "claude-MBP", FIELD_SOURCE_PATH: "claude-session://abc"}
@@ -142,18 +142,18 @@ class TestTextUpsert:
         # Defence in depth: the API already refuses these names, but the core must not let them win.
         meta = {"source_id": "nas", "source_path": "/elsewhere", "owner": "mallory", "session_title": "T"}
 
-        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="florian",
+        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="owner-a",
                             text="some text " * 20, chat_meta=meta)
 
         for point in _points(client):
             assert point.payload[FIELD_SOURCE_ID] == "claude-MBP"
             assert point.payload[FIELD_SOURCE_PATH] == "claude-session://abc"
-            assert point.payload["owner"] == "florian"
+            assert point.payload["owner"] == "owner-a"
 
     def test_modified_at_is_written_unchanged_to_every_point(self):
         # The string is written as given: isoformat() of a UTC datetime for the same instant.
         stamp = "2023-11-14T22:13:20+00:00"
-        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="florian",
+        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="owner-a",
                             text="some text " * 20, modified_at=stamp)
 
         for point in _points(client):
@@ -163,7 +163,7 @@ class TestTextUpsert:
         # The NAS side writes datetime.fromtimestamp(ts, utc).isoformat(); the API's stored form must equal it.
         from datetime import datetime, timezone
         stamp = datetime.fromtimestamp(1_700_000_000.0, tz=timezone.utc).isoformat()
-        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="florian",
+        _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc", owner="owner-a",
                             text="some text " * 20, modified_at=stamp)
 
         assert _points(client)[0].payload["modified_at"] == "2023-11-14T22:13:20+00:00"
@@ -177,9 +177,9 @@ class TestBytesUpsert:
     def test_markdown_upload_writes_file_payload(self, tmp_path):
         body = "# Notes\n\nSome plain markdown body text for the endpoint file.\n".encode("utf-8")
         spool = _spool(tmp_path, body)
-        key = "/Users/fotel/MBP/notes/todo.md"
+        key = "/Users/owner-a/src-a/notes/todo.md"
 
-        result, client = _ingest(source_id="MBP", key=key, owner="florian",
+        result, client = _ingest(source_id="MBP", key=key, owner="owner-a",
                                  spool_path=spool, file_type="md")
 
         assert result.status == "completed"
@@ -193,7 +193,7 @@ class TestBytesUpsert:
             assert payload[FIELD_SOURCE_TYPE] == "file"
             assert payload[FIELD_FILE_TYPE] == "md"
             assert payload[FIELD_FILE_NAME] == "todo.md"
-            assert payload["owner"] == "florian"
+            assert payload["owner"] == "owner-a"
             assert payload[FIELD_PROJECT_ID] == GLOBAL_PROJECT_ID
             assert payload[FIELD_PIPELINE_VERSION] == PIPELINE_VERSION_P1
             # No session fields on a file.
@@ -205,14 +205,14 @@ class TestBytesUpsert:
         body = b"plain text body " * 10
         spool = _spool(tmp_path, body)
 
-        _ingest(source_id="MBP", key="/Users/fotel/MBP/a.txt", owner="florian", spool_path=spool, file_type="txt")
+        _ingest(source_id="MBP", key="/Users/owner-a/src-a/a.txt", owner="owner-a", spool_path=spool, file_type="txt")
 
         assert Path(spool).read_bytes() == body
 
     def test_declared_type_is_normalised(self, tmp_path):
         spool = _spool(tmp_path, b"some text body " * 10)
 
-        result, client = _ingest(source_id="MBP", key="/Users/fotel/MBP/a.MD", owner="florian",
+        result, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/a.MD", owner="owner-a",
                                  spool_path=spool, file_type=".MD")
 
         assert result.status == "completed"
@@ -234,7 +234,7 @@ class TestParsingByDeclaredType:
 
         monkeypatch.setattr(ingest, "_parse_to_text", fake_parse)
 
-        result, client = _ingest(source_id="MBP", key="/Users/fotel/MBP/paper.pdf", owner="florian",
+        result, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/paper.pdf", owner="owner-a",
                                  spool_path=spool, file_type="pdf")
 
         assert result.status == "completed"
@@ -256,8 +256,8 @@ class TestAdmission:
         cfg = {**RAG_CFG, "admission": {**RAG_CFG["admission"], "max_text_file_size_bytes": 10}}
         spool = _spool(tmp_path, b"x" * 100)
 
-        result, client = _ingest(rag_cfg=cfg, source_id="MBP", key="/Users/fotel/MBP/big.txt",
-                                 owner="florian", spool_path=spool, file_type="txt")
+        result, client = _ingest(rag_cfg=cfg, source_id="MBP", key="/Users/owner-a/src-a/big.txt",
+                                 owner="owner-a", spool_path=spool, file_type="txt")
 
         assert result == IngestResult("ignored", "too large: 100 bytes > 10 byte cap", 0, None, PIPELINE_VERSION_P1)
         _no_live_services.assert_not_called()
@@ -268,7 +268,7 @@ class TestAdmission:
     def test_nul_byte_in_text_like_upload_is_ignored(self, tmp_path, _no_live_services):
         spool = _spool(tmp_path, b"looks like text\x00but is not")
 
-        result, client = _ingest(source_id="MBP", key="/Users/fotel/MBP/bin.txt", owner="florian",
+        result, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/bin.txt", owner="owner-a",
                                  spool_path=spool, file_type="txt")
 
         assert result.status == "ignored"
@@ -280,7 +280,7 @@ class TestAdmission:
         # 0x80 is not valid UTF-8 on its own, so every byte decodes to U+FFFD.
         spool = _spool(tmp_path, b"\x80" * 300)
 
-        result, client = _ingest(source_id="MBP", key="/Users/fotel/MBP/junk.txt", owner="florian",
+        result, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/junk.txt", owner="owner-a",
                                  spool_path=spool, file_type="txt")
 
         assert result.status == "ignored"
@@ -289,7 +289,7 @@ class TestAdmission:
 
     def test_text_upload_below_printable_gate_is_ignored(self):
         # Rendered text is not parsed, but it still passes the printable gate.
-        result, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://junk", owner="florian",
+        result, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://junk", owner="owner-a",
                                  text="\x01\x02\x03" * 50)
 
         assert result.status == "ignored"
@@ -300,7 +300,7 @@ class TestAdmission:
         cfg = {**RAG_CFG, "admission": {**RAG_CFG["admission"], "max_chunks_per_item": 1}}
 
         result, client = _ingest(connector="claude_code", rag_cfg=cfg, source_id="claude-MBP", key="claude-session://long",
-                                 owner="florian", text="word " * 3000)
+                                 owner="owner-a", text="word " * 3000)
 
         assert result.status == "ignored"
         assert re.fullmatch(r"too large: \d+ chunks > 1 chunk cap", result.reason)
@@ -312,7 +312,7 @@ class TestAdmission:
         spool = _spool(tmp_path, b"\x00\x01binary body")
         monkeypatch.setattr(ingest, "_parse_to_text", lambda _p, _t: "parsed pdf text " * 10)
 
-        result, _ = _ingest(source_id="MBP", key="/Users/fotel/MBP/paper.pdf", owner="florian",
+        result, _ = _ingest(source_id="MBP", key="/Users/owner-a/src-a/paper.pdf", owner="owner-a",
                             spool_path=spool, file_type="pdf")
 
         assert result.status == "completed"
@@ -325,7 +325,7 @@ class TestAdmission:
 class TestEmptyItems:
     @pytest.mark.parametrize("text", ["", "   \n\t  "])
     def test_blank_text_completes_with_no_chunks_and_deletes_stale_points(self, text):
-        result, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://blank", owner="florian", text=text)
+        result, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://blank", owner="owner-a", text=text)
 
         assert result == IngestResult("completed", None, 0, None, PIPELINE_VERSION_P1)
         client.upsert.assert_not_called()
@@ -334,7 +334,7 @@ class TestEmptyItems:
     def test_empty_upload_completes_with_no_chunks(self, tmp_path):
         spool = _spool(tmp_path, b"")
 
-        result, client = _ingest(source_id="MBP", key="/Users/fotel/MBP/empty.md", owner="florian",
+        result, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/empty.md", owner="owner-a",
                                  spool_path=spool, file_type="md")
 
         assert result == IngestResult("completed", None, 0, None, PIPELINE_VERSION_P1)
@@ -349,24 +349,24 @@ class TestEmptyItems:
 class TestArguments:
     def test_neither_content_form_is_refused(self):
         with pytest.raises(ValueError, match="exactly one"):
-            _ingest(source_id="MBP", key="/a.md", owner="florian")
+            _ingest(source_id="MBP", key="/a.md", owner="owner-a")
 
     def test_both_content_forms_are_refused(self, tmp_path):
         spool = _spool(tmp_path, b"body")
         with pytest.raises(ValueError, match="exactly one"):
-            _ingest(source_id="MBP", key="/a.md", owner="florian", spool_path=spool, file_type="md", text="x")
+            _ingest(source_id="MBP", key="/a.md", owner="owner-a", spool_path=spool, file_type="md", text="x")
 
     def test_spool_without_file_type_is_refused(self, tmp_path):
         spool = _spool(tmp_path, b"body")
         with pytest.raises(ValueError, match="file_type"):
-            _ingest(source_id="MBP", key="/a.md", owner="florian", spool_path=spool)
+            _ingest(source_id="MBP", key="/a.md", owner="owner-a", spool_path=spool)
 
     @pytest.mark.parametrize("bad_type", ["../etc", "md/x", "m d", ""])
     def test_file_type_must_be_a_plain_word(self, tmp_path, bad_type):
         # The declared type becomes a file suffix during parsing, so anything but a plain word is refused.
         spool = _spool(tmp_path, b"body")
         with pytest.raises(ValueError, match="invalid file type"):
-            _ingest(source_id="MBP", key="/a.md", owner="florian", spool_path=spool, file_type=bad_type)
+            _ingest(source_id="MBP", key="/a.md", owner="owner-a", spool_path=spool, file_type=bad_type)
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +379,7 @@ class TestConnectorAndPerItemFields:
         text = "an opencode session, rendered by the sender. " * 30
         key = "opencode://ses_abc"
 
-        result, client = _ingest(connector="opencode", source_id="opencode-k11", key=key, owner="florian",
+        result, client = _ingest(connector="opencode", source_id="opencode-k11", key=key, owner="owner-a",
                                  text=text, chat_meta={"session_id": "ses_abc", "session_title": "Planning"})
 
         assert result.status == "completed"
@@ -395,7 +395,7 @@ class TestConnectorAndPerItemFields:
 
     def test_claude_code_text_keeps_the_b1_claude_session_type(self):
         _, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://abc",
-                            owner="florian", text="a claude session. " * 30)
+                            owner="owner-a", text="a claude session. " * 30)
 
         assert {p.payload[FIELD_SOURCE_TYPE] for p in _points(client)} == {"claude_session"}
         assert {p.payload[FIELD_FILE_TYPE] for p in _points(client)} == {"claude_chat"}
@@ -404,7 +404,7 @@ class TestConnectorAndPerItemFields:
         body = "# Certificates\n\nA note about a certificate course.\n".encode("utf-8")
         spool = _spool(tmp_path, body)
 
-        result, client = _ingest(source_id="nas", key="/mnt/nfs/Florian/proj/cert.md", owner="florian",
+        result, client = _ingest(source_id="nas", key="/srv/nas/owner-a/proj/cert.md", owner="owner-a",
                                  spool_path=spool, file_type="md", tag="certifications", project_id="proj-1")
 
         assert result.status == "completed"
@@ -417,7 +417,7 @@ class TestConnectorAndPerItemFields:
     def test_tag_and_project_id_default_to_empty_and_global(self, tmp_path):
         spool = _spool(tmp_path, b"# Plain\n\nA plain note with no tag and no project.\n")
 
-        _, client = _ingest(source_id="MBP", key="/Users/fotel/MBP/plain.md", owner="florian",
+        _, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/plain.md", owner="owner-a",
                             spool_path=spool, file_type="md")
 
         for point in _points(client):
@@ -428,17 +428,17 @@ class TestConnectorAndPerItemFields:
         spool = _spool(tmp_path, b"not a session, but bytes\n")
         for connector in ("claude_code", "opencode"):
             with pytest.raises(ValueError, match="sent as text"):
-                _ingest(connector=connector, source_id="claude-MBP", key="claude-session://x", owner="florian",
+                _ingest(connector=connector, source_id="claude-MBP", key="claude-session://x", owner="owner-a",
                         spool_path=spool, file_type="md")
 
     def test_text_for_a_filesystem_connector_is_refused(self):
         with pytest.raises(ValueError, match="uploaded as bytes"):
-            _ingest(connector="filesystem", source_id="MBP", key="/a.md", owner="florian", text="x " * 30)
+            _ingest(connector="filesystem", source_id="MBP", key="/a.md", owner="owner-a", text="x " * 30)
 
     def test_an_unknown_connector_is_refused(self, tmp_path):
         spool = _spool(tmp_path, b"# Notes\n")
         with pytest.raises(ValueError, match="unknown connector"):
-            _ingest(connector="ftp", source_id="MBP", key="/a.md", owner="florian",
+            _ingest(connector="ftp", source_id="MBP", key="/a.md", owner="owner-a",
                     spool_path=spool, file_type="md")
 
 
@@ -450,7 +450,7 @@ class TestManagedFileSourceTypeAndLabel:
     def test_managed_collateral_key_is_stored_as_collateral(self, tmp_path):
         spool = _spool(tmp_path, b"# Brochure\n\nA piece of collateral for the client.\n")
 
-        result, client = _ingest(source_id="nas", key="ragnart://proj-1/collateral/x.md", owner="florian",
+        result, client = _ingest(source_id="nas", key="ragnart://proj-1/collateral/x.md", owner="owner-a",
                                  spool_path=spool, file_type="md", project_id="proj-1")
 
         assert result.status == "completed"
@@ -462,7 +462,7 @@ class TestManagedFileSourceTypeAndLabel:
     def test_managed_resource_key_is_stored_as_file(self, tmp_path):
         spool = _spool(tmp_path, b"# Notes\n\nA resource the notebook was given.\n")
 
-        _, client = _ingest(source_id="nas", key="ragnart://proj-1/resources/x.md", owner="florian",
+        _, client = _ingest(source_id="nas", key="ragnart://proj-1/resources/x.md", owner="owner-a",
                             spool_path=spool, file_type="md", project_id="proj-1")
 
         assert {p.payload[FIELD_SOURCE_TYPE] for p in _points(client)} == {"file"}
@@ -471,7 +471,7 @@ class TestManagedFileSourceTypeAndLabel:
         """A plain NAS path is 'file' even when a folder named collateral is in its path."""
         spool = _spool(tmp_path, b"# Notes\n\nAn ordinary NAS note.\n")
 
-        _, client = _ingest(source_id="nas", key="/mnt/nfs/Florian/collateral/x.md", owner="florian",
+        _, client = _ingest(source_id="nas", key="/srv/nas/owner-a/collateral/x.md", owner="owner-a",
                             spool_path=spool, file_type="md")
 
         assert {p.payload[FIELD_SOURCE_TYPE] for p in _points(client)} == {"file"}
@@ -480,7 +480,7 @@ class TestManagedFileSourceTypeAndLabel:
         """The label reaches the payload through chat_fields, with no payload-building code of its own."""
         spool = _spool(tmp_path, b"# Notes\n\nA resource with a label. " * 20)
 
-        _, client = _ingest(source_id="nas", key="ragnart://proj-1/resources/Resource-3.md", owner="florian",
+        _, client = _ingest(source_id="nas", key="ragnart://proj-1/resources/Resource-3.md", owner="owner-a",
                             spool_path=spool, file_type="md", project_id="proj-1",
                             chat_meta={"label": "Resource-3"})
 
