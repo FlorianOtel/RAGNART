@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating ReInvent-2026 on aws)
-updated_at: 2026-12-01--17-52
+updated_at: 2026-12-01--18-23
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -99,6 +99,27 @@ another user (F5)
 
 **Tracked:** this register.
 
+### 2026-12-01 17:55 -- `status` inside a notebook repeats `ls-files`
+
+**What it is:** Inside a notebook, `ragnart status` prints its header line and then the same per-file rows as
+`ragnart ls-files` (21 `indexed` rows in the N0 trial). It shows no summary: no count of indexed, pending, refused
+and failed files, and no uncommitted changes. Uncommitted changes counted is N10/N19 work (the hook and the status
+line); the counts need no new state. Fix: `status` prints the counts and only the files that are not `indexed`, as
+`git status` does; `ls-files` stays the full listing.
+
+**Area:** notebook, CLI
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, step 2
+
+**Trigger:** with the item "`status` prints only a header for an empty notebook", the same function; uncommitted
+changes with N10
+
+**Status:** open
+
+**Tracked:** this register; `docs/Implementation-plan.md` N10, N19.
+
 ### 2026-12-01 17:34 -- `status` prints only a header for an empty notebook
 
 **What it is:** In a notebook with no files, `ragnart status` prints `ragnart project <name> at <folder>` and nothing
@@ -163,6 +184,89 @@ a commit added them.
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-01 18:19 -- RAGNART mode in the Claude Code status line, as orchestra mode is shown
+
+**What it is:** A Claude Code session working in a notebook shows nothing of it: not the notebook, its registry,
+the grounding, nor what the skill is doing. The operator wants a RAGNART mode that mirrors the orchestra mode of
+`/brain` and `/duo`: an explicit enter and exit, a badge while the mode is on, and the workflow with its stages listed and
+the current stage marked. The proposal is as follows.
+
+- **Enter:** the first `/ragnart` command in a notebook folder writes a marker for the session. Later, `/ragnart open`
+  and creation from a session (N8, N9) also enter.
+- **Exit:** `/ragnart exit` clears the marker, and so does the end of the session. A transcript-UUID liveness check,
+  as orchestra has, keeps a dead session's badge from showing.
+- **State:** `~/.claude/ragnart/sessions/<session_id>/state.env` holds `RAGNART_MODE=notebook`, `NOTEBOOK`,
+  `NOTEBOOK_PATH`, `REGISTRY`, `GROUNDING`, `WORKFLOW`, `STAGES` and `STAGE`.
+- **Stages:** the skill rewrites `STAGE` before each step. The workflows are ask (query, search @<registry>,
+  collateral, answer, done with good_hits and the route), add (copy k/N, commit, indexed) and commit (submit, wait,
+  indexed). Idle shows the last result.
+- **Badge:** for example `RAGNART · Notebook <name> (<path>) · @<registry> · strict · ask [query ✓ → search ✓ →
+  collateral ▶ → answer]`; when idle, `· <R> R · <C> C · C1 fresh|stale (N)`.
+- **Code:** in the repository, beside the skill. The global status-line script calls it from a sentinel block, as it
+  does for orchestra. The block reads only local files: no network, no Python per refresh.
+
+To decide: entering implicitly or only explicitly. It is N19's status line, brought forward. A `ragnart` command
+typed in a shell does not move the stages.
+
+**Area:** skill, Claude Code integration
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, operator request during step 5
+
+**Trigger:** after the N0 step 5 acceptance run, so the skill does not change under the driver mid-test
+
+**Status:** open; to decide (entry), then build
+
+**Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4.
+
+### 2026-12-01 18:00 -- No supported way to ask a notebook which page URLs it holds
+
+**What it is:** A recurring pull of web pages into a notebook (the N0 trial's feed pull of AWS What's New and the
+News Blog, twice a day) has to skip pages already added. The only record of a page's URL is
+`.ragnart/provenance/<label>.json` (`origin.url`), and `.ragnart/` belongs to RAGNART (design §4.5), so a tool that
+reads it depends on an internal format. `add --page-url` of a URL already present copies the page again under a new
+name and label. To decide: a read-only query (`ragnart ls-files --urls`, or the provenance origin in `ls-files`
+output), and/or `add --page-url` reporting a URL already present, as it reports the same bytes as `already present`.
+Related: no notebook-level feed or subscription source; capture (N15) is the designed route for pages.
+
+**Area:** notebook, CLI
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, step 3 (the reusable feed pull)
+
+**Trigger:** N12 (the rest of the CLI) or N15 (capture), whichever comes first
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/Implementation-plan.md` N12, N15.
+
+### 2026-12-01 17:55 -- A page's URL does not reach the index, so an answer cannot cite it
+
+**What it is:** `ragnart add --page-url` records the URL and fetch time only in the notebook's
+`.ragnart/provenance/<label>.json`. `commit` sends the registry the label alone (intake `metadata` is
+`{"label": "Resource-N"}`), and the Qdrant payload holds `source_path` `ragnart://<id>/resources/<file>`, the label and
+no URL. The skill's citation rule prints `[<registry>/<label>] — <source_path>`, so an answer from a page cites its
+`ragnart://` key, and a reader cannot follow it to the page. The URL is findable today only when the page's file
+holds it in its own text (as the N0 trial's front matter does), or by reading the provenance file on the notebook's
+host. To decide: carry the page origin (`url`, `fetched_at`) in the metadata of the upload and into the payload, and
+have the skill cite the URL for a page; or have the skill read the provenance file. The first changes what is
+indexed for a page (the bench gate applies) and works from any client; the second works only on the notebook's host.
+
+**Area:** notebook, ingestion API, skill
+
+**Concern:** Notebook workflow (N workstream); librarian answers (citations)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, step 2 (21 pages committed; payload checked on aws)
+
+**Trigger:** before the trial's collateral step depends on page citations; at the latest N15 (capture), which adds
+pages in bulk
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/RAGNART-design.md` §4.5 (`provenance/`), §8.
 
 ### 2026-12-01 17:34 -- Creating and opening a notebook from a session comes first in N
 
