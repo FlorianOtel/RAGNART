@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>RAG with Nested Archive, Runtime, and Transient tiers</b><br>
-  A self-hosted retrieval service over a home NAS, AI-assistant chat history, and live project notes.
+  A self-hosted retrieval service over filesystem sources, AI-assistant chat history, and live project notes.
 </p>
 
 ---
@@ -15,7 +15,7 @@
 
 RAGNART is a self-hosted Retrieval-Augmented Generation (RAG) **retrieval
 service**. It indexes everything worth remembering on a home/small-office
-setup (documents on a NAS, the transcripts of Claude Code and OpenCode
+setup (documents on filesystem sources, the transcripts of Claude Code and OpenCode
 sessions, and scratch material captured while working on a project) and
 serves it over a small HTTP API. Any LLM client, such as Claude Code, an
 editor plugin, a script or a notebook UI, can call that API to ground its
@@ -34,7 +34,7 @@ three tiers of material with different lifetimes.
 
 | Tier | What it holds | How it gets in | Lifetime |
 | --- | --- | --- | --- |
-| **Archive** | Files on the NAS: PDF, DOCX, PPTX, Markdown, text, YAML, notebooks, HTML, shell scripts | Periodic incremental scan (systemd timer) | Long-lived; follows the files on disk |
+| **Archive** | Files on filesystem sources: PDF, DOCX, PPTX, Markdown, text, YAML, notebooks, HTML, shell scripts | Periodic incremental scan (systemd timer) | Long-lived; follows the files on disk |
 | **Runtime** | AI-assistant sessions: Claude Code chat logs (`.jsonl`) and OpenCode sessions (through its HTTP API) | The same periodic ingestion | Long-lived; one record per session |
 | **Transient** | Material in flight for the current project: pages the assistant fetched, captured into the project's `inbox/`. A working cache of files, read directly by the assistant; not indexed | Captured as you work, by the assistant skill | Ephemeral: expires after 30 days unless you **keep** it (it then becomes a project resource, which the Archive indexes) or **drop** it |
 
@@ -54,7 +54,7 @@ allowed to see.
 
 ```
                   ┌───────────────────────── ingestion (systemd timer) ─────────────────────────┐
- NAS files ──────▶│ scanner ─▶ docling parse ─▶ parent/child chunking ─▶ bge-m3 dense embeddings │
+ Files ──────────▶│ scanner ─▶ docling parse ─▶ parent/child chunking ─▶ bge-m3 dense embeddings │
  Claude Code logs │            (PDF/DOCX/PPTX/…)   (tiktoken)              + BM25 sparse vectors   │──▶ Qdrant
  OpenCode API ───▶│ state DB (SQLite): queue, retries, crash recovery, deletions               │
                   └──────────────────────────────────────────────────────────────────────────────┘
@@ -63,7 +63,7 @@ allowed to see.
             ◀── ranked chunks ──                 ──▶ cross-encoder rerank (bge-reranker-v2-m3)
 ```
 
-**Ingestion.** A scanner walks the configured NAS roots and assistant
+**Ingestion.** A scanner walks the configured filesystem roots and assistant
 transcripts, honouring include and exclude lists. A SQLite state database
 tracks every source: what is queued, done or failed, and what disappeared.
 New and changed files are parsed with [Docling](https://github.com/docling-project/docling)
@@ -95,7 +95,7 @@ planned, so multi-tenancy does not depend on filesystem permissions.
 | --- | --- |
 | `ragnart/` | The Python package: scanner, chunking/ingestion, embeddings, Qdrant collection, hybrid search, reranking, state DB, OpenCode client, and the FastAPI service (`ragnart/service.py`) |
 | `ragnart.yaml` | Not in this repository. An instance's configuration (model and service URLs, source catalogue, scanner include rules, admission caps, sync guard, rerank and hybrid parameters, users and shared spaces) lives in the registry's own private instance repository, `RAGNART-<role>-<name>`; see `example/registry/` |
-| `config/ragignore` | Global exclusion rules for the NAS crawl (gitignore syntax), applied under every root; per-directory `.ragignore` files add to them |
+| `config/ragignore` | Global exclusion rules for the filesystem crawl (gitignore syntax), applied under every root; per-directory `.ragignore` files add to them |
 | `utils/` | Operator tools: ingestion daemon, NFS sync, search CLI, status, registry setup, corpus maintenance (purge, reset, backfill), smoke and benchmark scripts, endpoint comparison |
 | `scripts/` | Generic scripts only: the ingestion wrapper and the Qdrant + SQLite snapshot script. Both read every value through `RAGNART_CONFIG` and `RAGNART_PYTHON`. An instance's deployment-specific files (systemd units and their installers, Qdrant's installer, logrotate config, OpenCode backup) live in its own private repository; see `example/registry/` and `example/source/` |
 | `example/` | Templates with placeholder values, not read at run time: `example/registry/` (a registry's configuration, service unit and README) and `example/source/` (a source's endpoint configuration and macOS launcher). An instance's private repository starts from these |
@@ -114,7 +114,7 @@ configuration. The configuration of an instance is kept in its own private repos
 
 ```bash
 # from the repo root, in a Python 3.12 env with the dependencies from pyproject.toml
-uvicorn ragnart.service:app --host 0.0.0.0 --port 8100    # start the search service
+uvicorn ragnart.service:app --host 127.0.0.1 --port 8100    # start the search service
 
 curl 'http://localhost:8100/v1/search?q=how+do+snapshots+work&top_k=5&scope=all'
 curl 'http://localhost:8100/health'
@@ -126,7 +126,7 @@ repeatable), `user`
 (owner scope), `top_k`, `file_types`, `score_threshold`, `rerank`, `max_hits_per_source` (per-source
 cap on this search's results). `GET /v1/projects` lists the ragnart projects and `global`.
 
-The `ragnart` command reads the NAS crawl and changes nothing. It is installed by
+The `ragnart` command reads the filesystem crawl and changes nothing. It is installed by
 `pip install -e .` in the project venv; `python -m ragnart` runs the same commands without
 the install.
 

@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together)
-updated_at: 2026-12-01--19-32
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run))
+updated_at: 2026-12-01--20-04
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -42,7 +42,7 @@ ragnart init <name>         create the folder, publish the record to the registr
       ├── /ragnart ask "<question>"    cited answer from the notebook, or "no good hits"
       ├── ragnart status               every file with its label and outcome
       │
-      └── delete the folder            the next NAS run removes the notebook and its index entries
+      └── delete the folder            the next crawl run removes the notebook and its index entries
 ```
 
 Where things live:
@@ -207,10 +207,10 @@ Scope terms the search API accepts today; repeated terms are unioned. The full g
 |---|---|
 | `name:<name>` | One notebook, by name, without regard to case |
 | `source:<id>` | Every item of that source, with no project restriction |
-| `nas:<path>` | The ragnart project at exactly that path |
-| `nas:<path>/` | Every ragnart project at or below that path |
+| `<source>:<path>` | The ragnart project at exactly that path on that filesystem source |
+| `<source>:<path>/` | Every ragnart project at or below that path on that filesystem source |
 | `tag:<key>=<value>` | Every ragnart project carrying that tag |
-| `all` | Everything: every notebook and every `global` item (the NAS, sessions, the Mac) |
+| `all` | Everything: every notebook and every `global` item (every filesystem and session source) |
 
 Grounding today is always `strict` in `/ragnart ask`: answers come only from the returned
 passages and the notebook's collateral as `ragnart collateral show` prints it, and a statement
@@ -323,7 +323,7 @@ Indexing of a notebook happens only when you ask for it.
 | `ragnart add <path>` | Copies, then commits the notebook |
 | `ragnart add --no-commit <path>` | Copies and labels only. The files wait for the next commit |
 | `ragnart commit` | Compares `resources/` and `collateral/` with `.ragnart/index.json` and the registry's listing; submits new and changed files; removes from the index the files that are gone; waits for each outcome |
-| The scheduled NAS run (01:00, 07:00, 13:00, 19:00) | Never enters a notebook folder and never changes a notebook's index entries. It publishes each notebook's record, and removes a notebook whose folder is gone |
+| The scheduled crawl run (on the instance's timer) | Never enters a notebook folder and never changes a notebook's index entries. It publishes each notebook's record, and removes a notebook whose folder is gone |
 | The intake worker (every minute) | Applies submitted requests on the registry. A commit waits on it, so a file is indexed about a minute after it is submitted |
 
 What a commit does with each file:
@@ -361,9 +361,9 @@ lane for interactive submissions; uncommitted changes shown by the status line.
 | Action | Today |
 |---|---|
 | Remove a file | Delete it from `resources/` or `collateral/`, then `ragnart commit` |
-| Remove a notebook | Delete its folder. The next NAS run removes its record and deletes its index entries |
-| Rename or move a notebook on the same host | The next NAS run finds it at the new path by its `id` and updates its record. The index entries keep their keys; their stored locations are not rewritten (**Not built (v0.4c)**) |
-| Copy a notebook folder | The copy is refused with an ERROR in the NAS run log and is not indexed; the original keeps its id |
+| Remove a notebook | Delete its folder. The next crawl run removes its record and deletes its index entries |
+| Rename or move a notebook on the same host | The next crawl run finds it at the new path by its `id` and updates its record. The index entries keep their keys; their stored locations are not rewritten (**Not built (v0.4c)**) |
+| Copy a notebook folder | The copy is refused with an ERROR in the crawl run's log and is not indexed; the original keeps its id |
 | `ragnart mv`, `ragnart repair` | **Not built (v0.4c)** |
 
 ## 6. Searching registries
@@ -426,7 +426,7 @@ registries:
 | `name:<name>` | The notebook with that name, without regard to case |
 | `source:<id>` | Every item of that source, with no project restriction; the id is case-insensitive. The ids are listed by `ragnart registries` |
 | `tag:<key>=<value>` | Every notebook carrying that tag |
-| `<source>:<path>` | The notebook at exactly that path, in that source. Only a source with project support takes a path term (`nas`, today) |
+| `<source>:<path>` | The notebook at exactly that path, in that source. Only a source with project support takes a path term (the filesystem source, today) |
 | `<source>:<path>/` | Every notebook at that path or below it, in that source |
 
 Repeated terms are unioned. `source:` terms are ORed with each other and ANDed with the project
@@ -523,8 +523,7 @@ has no RAG command for now.
 ### 7.1 Notebooks
 
 The commands that create, read and index a notebook. They need the instance's configuration
-(`RAGNART_CONFIG` or `--config`), except `ragnart where` and `ragnart collateral show`. They run on the notebook's ingestion host
-(Server 2).
+(`RAGNART_CONFIG` or `--config`), except `ragnart where` and `ragnart collateral show`. They run on the notebook's index registry host.
 
 `ragnart` (the CLI):
 
@@ -536,7 +535,7 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart where` | Names the notebook the working directory is in, its folder and its index registry | No |
 | `ragnart collateral show [<label-or-path>]` | Prints the collateral items (all, or the one named), each with its committed state, their fresh state, and the resources none of them cites | No |
 | `ragnart status` | Inside a notebook: its files. Elsewhere: queue and index counts | No |
-| `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed NAS files | No |
+| `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed filesystem files | No |
 | `ragnart check-ignore <path>…` | Which `.ragignore` rule excludes each path | No |
 
 Exit codes: 0 success; 1 a file was refused or failed, or the command was refused (the reason is
@@ -683,14 +682,14 @@ Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
 ```
 
 `ls-files` prints the same lines without the header. With an option (`status --user`,
-`status --ignored`, `ls-files --ignored | --others | --stage`, or paths), both show the NAS
+`status --ignored`, `ls-files --ignored | --others | --stage`, or paths), both show the filesystem
 corpus views, as outside a notebook.
 
 #### `ragnart check-ignore [-v] [-n] <path>…`
 
 Without `-v`, prints each excluded path. With `-v`, prints `<rule file>:<line>:<pattern>`, a tab
 and the path, for each path a rule matches; with `-v -n`, also `::`, a tab and the path for each
-path no rule matches. Explains the NAS crawl's exclusions. It does not apply inside a notebook, where
+path no rule matches. Explains the filesystem crawl's exclusions. It does not apply inside a notebook, where
 exclusion rules are not used.
 
 #### `/ragnart` in a notebook (the Claude Code skill)
@@ -794,7 +793,7 @@ python utils/rag_client_register.py --list
 
 - **A client host** needs only `~/.ragnart/client.yaml` and its secret files. There `ragnart search`,
   `ragnart registries` and `/ragnart search` run, with no `ragnart.yaml`.
-- **A notebook's host** (Server 2) runs `ragnart init`, `add` and `commit`, and needs the instance's
+- **A notebook's host** (the notebook's index registry host) runs `ragnart init`, `add` and `commit`, and needs the instance's
   `ragnart.yaml`.
 - **A registry's host** holds that registry's configuration (`ragnart.yaml`), its store and its
   queue database, and runs `utils/rag_client_register.py`. The registry's configuration lives only
