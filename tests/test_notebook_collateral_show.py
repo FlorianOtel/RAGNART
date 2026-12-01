@@ -1,7 +1,8 @@
 """
-Tests for ragnart/notebook.py collateral_show and the `ragnart collateral show` command: the choice of the collateral
-item, its committed state from the index's content hash and outcome, its freshness from the resource labels it cites
-(whole words only), the block of resources it does not cite yet with their page URLs, the refusals, and the exit codes.
+Tests for ragnart/notebook.py collateral_show and the `ragnart collateral show` command: every collateral item shown
+in label order or the one chosen, each item's committed state from the index's content hash and outcome, the freshness
+from the resource labels the items shown cite (whole words only, over all of them), the block of resources none of them
+cites yet with their page URLs, the refusals, and the exit codes.
 
 Every notebook is made under pytest's tmp_path with init, add and commit against a FakeRegistry; no live registry is
 contacted. The CLI tests run with RAGNART_CONFIG unset, as the command needs no configuration.
@@ -19,7 +20,6 @@ from ragnart import cli
 from ragnart.hashing import hash_file
 from ragnart.lock import ENV_HOLDERS
 from ragnart.notebook import (
-    CollateralChoiceError,
     NotebookError,
     add,
     collateral_show,
@@ -132,10 +132,14 @@ def test_a_committed_collateral_that_cites_every_resource_is_fresh(nb):
 
     assert view["registry"] == REGISTRY
     assert view["name"] == PROJECT_NAME
-    assert view["label"] == "Collateral-1"
-    assert view["path"] == "collateral/summary.md"
-    assert view["committed"] is True
-    assert view["text"] == "# Summary\nAlpha [Resource-1]. Beta [Resource-2].\n"
+    assert view["items"] == [
+        {
+            "label": "Collateral-1",
+            "path": "collateral/summary.md",
+            "committed": True,
+            "text": "# Summary\nAlpha [Resource-1]. Beta [Resource-2].\n",
+        }
+    ]
     assert view["uncited"] == []
 
 
@@ -143,10 +147,10 @@ def test_an_edit_after_the_commit_is_uncommitted(nb):
     _two_resources_and_a_summary(nb, "Alpha [Resource-1]. Beta [Resource-2].\n")
     _write(nb.root / "collateral" / "summary.md", "Edited. Resource-1 Resource-2\n")
 
-    view = collateral_show(nb.root)
+    [item] = collateral_show(nb.root)["items"]
 
-    assert view["committed"] is False
-    assert view["text"] == "Edited. Resource-1 Resource-2\n"
+    assert item["committed"] is False
+    assert item["text"] == "Edited. Resource-1 Resource-2\n"
 
 
 def test_an_item_whose_outcome_is_not_indexed_is_uncommitted(nb):
@@ -157,7 +161,7 @@ def test_an_item_whose_outcome_is_not_indexed_is_uncommitted(nb):
             item["outcome"] = "pending"
     write_index(nb.root, index)
 
-    assert collateral_show(nb.root)["committed"] is False
+    assert collateral_show(nb.root)["items"][0]["committed"] is False
 
 
 def test_uncited_resources_make_it_stale_and_carry_their_text_and_page_url(nb):
@@ -196,7 +200,7 @@ def test_a_label_is_cited_only_as_a_whole_word(nb):
 
     view = collateral_show(nb.root)
 
-    assert "Resource-23" in view["text"]
+    assert "Resource-23" in view["items"][0]["text"]
     assert [r["label"] for r in view["uncited"]] == ["Resource-2"]
 
 
@@ -211,16 +215,53 @@ def test_a_provenance_of_another_format_gives_no_url(nb):
     assert uncited["url"] is None
 
 
-def test_several_collateral_items_need_a_choice_and_are_listed(nb):
+def test_several_collateral_items_are_all_shown_in_label_order(nb):
+    for number in range(1, 12):
+        nb.write_collateral(f"c{number:02d}.md", f"text {number}\n")
+
+    items = collateral_show(nb.root)["items"]
+
+    # Label order is numeric: Collateral-2 comes before Collateral-10.
+    assert [i["label"] for i in items] == [f"Collateral-{n}" for n in range(1, 12)]
+    assert [i["text"] for i in items] == [f"text {n}\n" for n in range(1, 12)]
+
+
+def test_a_resource_cited_by_any_shown_item_is_not_new(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.add_resource("c.md", "gamma launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
+
+    view = collateral_show(nb.root)
+
+    assert [i["label"] for i in view["items"]] == ["Collateral-1", "Collateral-2"]
+    assert [r["label"] for r in view["uncited"]] == ["Resource-3"]
+
+
+def test_each_shown_item_has_its_own_committed_state(nb):
     nb.write_collateral("summary.md", "one\n")
     nb.write_collateral("briefing.md", "two\n")
+    _write(nb.root / "collateral" / "briefing.md", "two, edited\n")
 
-    with pytest.raises(CollateralChoiceError) as exc:
-        collateral_show(nb.root)
+    items = collateral_show(nb.root)["items"]
 
-    labels = {row["label"]: row for row in exc.value.items}
-    assert set(labels) == {"Collateral-1", "Collateral-2"}
-    assert all(row["outcome"] == "indexed" for row in exc.value.items)
+    assert [(i["label"], i["path"], i["committed"]) for i in items] == [
+        ("Collateral-1", "collateral/summary.md", True),
+        ("Collateral-2", "collateral/briefing.md", False),
+    ]
+
+
+def test_a_chosen_item_is_shown_alone_and_its_staleness_is_its_own(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
+
+    view = collateral_show(nb.root, "Collateral-1")
+
+    assert [i["label"] for i in view["items"]] == ["Collateral-1"]
+    assert [r["label"] for r in view["uncited"]] == ["Resource-2"]
 
 
 def test_a_collateral_item_is_chosen_by_label_or_by_path(nb):
@@ -228,8 +269,8 @@ def test_a_collateral_item_is_chosen_by_label_or_by_path(nb):
     nb.write_collateral("briefing.md", "two\n")
     labels = {i["path"]: i["label"] for i in read_index(nb.root)["items"]}
 
-    by_label = collateral_show(nb.root, labels["collateral/briefing.md"])
-    by_path = collateral_show(nb.root, "collateral/summary.md")
+    [by_label] = collateral_show(nb.root, labels["collateral/briefing.md"])["items"]
+    [by_path] = collateral_show(nb.root, "collateral/summary.md")["items"]
 
     assert by_label["text"] == "two\n"
     assert by_path["text"] == "one\n"
@@ -300,19 +341,100 @@ def test_cli_prints_the_not_yet_block_when_stale(nb, at, capsys):
     assert "beta launch" in block
 
 
-def test_cli_lists_several_collateral_items_and_exits_1(nb, at, capsys):
-    nb.write_collateral("summary.md", "one\n")
-    nb.write_collateral("briefing.md", "two\n")
+def test_cli_one_item_output_is_exact(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "# Summary\nAlpha [Resource-1].")
+    nb.add_resource("b.md", "beta launch\n", page_url="https://example.test/beta")
     at(nb.root)
     capsys.readouterr()
 
     code = cli.main(["collateral", "show"])
 
-    captured = capsys.readouterr()
-    assert code == cli.EXIT_NOTEBOOK_REFUSED
-    assert len(captured.out.splitlines()) == 2
-    assert all(line.startswith("Collateral-") and line.endswith("indexed") for line in captured.out.splitlines())
-    assert "name one" in captured.err
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == (
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · stale (1 new resources)]\n"
+        "\n"
+        "# Summary\n"
+        "Alpha [Resource-1].\n"
+        "\n"
+        "## Not yet in the collateral (1 resources)\n"
+        "\n"
+        "### Resource-2 — resources/b.md — https://example.test/beta\n"
+        "\n"
+        "beta launch\n"
+    )
+
+
+def test_cli_shows_several_collateral_items_with_the_union_staleness(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.add_resource("c.md", "gamma launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
+    _write(nb.root / "collateral" / "briefing.md", "Beta [Resource-2], edited.\n")
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "show"])
+
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == (
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · stale (1 new resources)]\n"
+        "\n"
+        "Alpha [Resource-1].\n"
+        "\n"
+        "---\n"
+        "\n"
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · uncommitted · stale (1 new resources)]\n"
+        "\n"
+        "Beta [Resource-2], edited.\n"
+        "\n"
+        "## Not yet in the collateral (1 resources)\n"
+        "\n"
+        "### Resource-3 — resources/c.md\n"
+        "\n"
+        "gamma launch\n"
+    )
+
+
+def test_cli_several_items_citing_every_resource_between_them_are_fresh(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "show"])
+
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_OK
+    status_lines = [line for line in out.splitlines() if line.startswith("[ragnart ·")]
+    assert status_lines == [
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · fresh]",
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · committed · fresh]",
+    ]
+    assert "Not yet in the collateral" not in out
+
+
+def test_cli_a_label_shows_that_item_alone(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "show", "Collateral-2"])
+
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_OK
+    assert out.splitlines()[0] == (
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · committed · stale (1 new resources)]"
+    )
+    assert "---" not in out.splitlines()
+    assert "Collateral-1" not in out
+    assert "### Resource-1 — resources/a.md" in out
 
 
 @pytest.mark.parametrize("argv", [["collateral", "show"], ["collateral", "show", "Collateral-9"]])

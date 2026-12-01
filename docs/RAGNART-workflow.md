@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources)
-updated_at: 2026-12-01--18-33
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together)
+updated_at: 2026-12-01--19-08
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -144,16 +144,18 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
 - **The status line** starts every answer and names the route. Search only:
   `[ragnart · aws · scope name:ACME-Q2 · good_hits 2 · reranked yes]`. With the collateral:
   `[ragnart · aws · scope name:ACME-Q2 · good_hits 0 · + Collateral-1 · committed · stale (2 new resources)]`.
-  The collateral part is copied from the status line of `ragnart collateral show`; the skill does
+  It names every collateral item read: `+ Collateral-1, Collateral-2 · committed · fresh`, or,
+  when the items differ in committed state, `+ Collateral-1 committed, Collateral-2 uncommitted · fresh`.
+  The collateral part is copied from the status lines of `ragnart collateral show`; the skill does
   not decide it. When the collateral is stale, the answer says so first, and covers the resources
-  it does not cite from their own text.
+  none of the items read cites from their own text.
 - **Follow-ups**: a follow-up question ("and for storage?") is rewritten into a standalone query
   from the conversation, and the query sent is shown under the status line, as
   `query: "what launched for storage"`.
 - **The answer** uses only the hits the registry marks as evidence (the first `good_hits`) and
   the `collateral show` output, citing each statement as `[<registry>/<label>]`: the hit's
-  label, `Collateral-<n>` for the collateral's text, `Resource-<n>` for a resource the collateral
-  does not cite yet. A statement from a collateral entry that names its resource labels itself
+  label, `Collateral-<n>` for the text of the collateral section it came from, `Resource-<n>` for
+  a resource no collateral item cites yet. A statement from a collateral entry that names its resource labels itself
   cites them too, as `[<registry>/Collateral-<n> → Resource-<m>]` (several labels separated by
   commas); only the labels written in that same entry are used, never inferred ones or ones from
   another entry, and an entry with no label is cited as `[<registry>/Collateral-<n>]`. Every label
@@ -286,12 +288,14 @@ file, then run `ragnart commit`. It is indexed with `source_type = collateral` a
 `Collateral-<n>` label, so later answers can cite it.
 
 The collateral is what `/ragnart ask` reads for overview and enumeration questions (§3.2), through
-`ragnart collateral show` (§7.1). Write it citing each resource by its label (`Resource-<n>`):
-the freshness check counts the resources whose label the collateral's text does not contain as a
-whole word, from `.ragnart/index.json`, and reports the collateral `stale (N new resources)`.
-It is `uncommitted` when the file's hash differs from the one in the index, or its outcome is not
-`indexed`. Run `ragnart commit` after each edit, and extend the collateral when new resources
-arrive.
+`ragnart collateral show` (§7.1), which shows every collateral file of the notebook together. Write
+it citing each resource by its label (`Resource-<n>`): the freshness check counts the resources,
+from `.ragnart/index.json`, whose label no collateral file's text contains as a whole word, and
+reports the collateral `stale (N new resources)`. A resource cited in one collateral file is
+covered, so a second file (a briefing beside the summary) need not repeat the first file's
+citations. Each file is `uncommitted` when its hash differs from the one in the index, or its
+outcome is not `indexed`. Run `ragnart commit` after each edit, and extend the collateral when new
+resources arrive.
 
 **Not built (v0.4c):** the skill's own collateral action; `sources:` in the front matter, with
 stale collateral reported when its sources change (N17); adding collateral back as a resource
@@ -530,7 +534,7 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart add <path>…` | Copies files or folders into `resources/`, then commits | Yes |
 | `ragnart commit` | Indexes the notebook's current files | Yes |
 | `ragnart where` | Names the notebook the working directory is in, its folder and its index registry | No |
-| `ragnart collateral show [<label-or-path>]` | Prints a collateral item, its committed and fresh state, and the resources it does not cite | No |
+| `ragnart collateral show [<label-or-path>]` | Prints the collateral items (all, or the one named), each with its committed state, their fresh state, and the resources none of them cites | No |
 | `ragnart status` | Inside a notebook: its files. Elsewhere: queue and index counts | No |
 | `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed NAS files | No |
 | `ragnart check-ignore <path>…` | Which `.ragignore` rule excludes each path | No |
@@ -617,26 +621,55 @@ Agentic AI: … [Resource-1] … [Resource-3]
 <the text of resources/launch-notes.md>
 ```
 
-It reads the notebook the working directory is in, and nothing else: it needs no configuration.
-The argument is a collateral label (`Collateral-1`) or a path relative to the notebook
-(`collateral/summary.md`); with none, the notebook's only collateral item is shown. The
-collateral items are the index items under `collateral/`.
+With two collateral files:
 
-The output is one status line, the collateral's full text, and, when it is stale, a block headed
-`## Not yet in the collateral (N resources)`, which gives each uncited resource, in label order,
-as a line with its label, its path and, for a saved web page, the page URL from its provenance,
-followed by its text. A resource that is not UTF-8 text gets a note in place of its text.
+```
+$ ragnart collateral show
+[ragnart · aws · ACME-Q2 · summary from Collateral-1 · committed · stale (1 new resources)]
+
+# ACME-Q2 summary
+Agentic AI: … [Resource-1] … [Resource-3]
+
+---
+
+[ragnart · aws · ACME-Q2 · summary from Collateral-2 · uncommitted · stale (1 new resources)]
+
+# ACME-Q2 briefing
+Alpha launch: … [Resource-2]
+
+## Not yet in the collateral (1 resources)
+
+### Resource-4 — resources/launch-notes.md — https://example.org/launch-notes
+
+<the text of resources/launch-notes.md>
+```
+
+It reads the notebook the working directory is in, and nothing else: it needs no configuration.
+The collateral items are the index items under `collateral/`. With no argument, every collateral
+item is shown, in label order. The argument is a collateral label (`Collateral-1`) or a path
+relative to the notebook (`collateral/summary.md`), and shows that item alone.
+
+The output gives each item shown as a section: its status line, then its full text. A `---` line
+separates the sections, so each starts with its status line. After the last section, when the
+collateral is stale, one block headed `## Not yet in the collateral (N resources)` gives each
+resource cited by none of the items shown, in label order, as a line with its label, its path
+and, for a saved web page, the page URL from its provenance, followed by its text. A resource
+that is not UTF-8 text gets a note in place of its text. With a single item, the output is one
+status line, its text and that block.
 
 | Status field | Meaning |
 |---|---|
-| `committed` | The file's hash equals the index's `content_hash` and its outcome is `indexed` |
-| `uncommitted` | The file changed since the commit, or its outcome is not `indexed` |
-| `fresh` | Every `resources/` item's label appears in the collateral's text as a whole word (`Resource-2` does not match inside `Resource-23`) |
-| `stale (N new resources)` | N `resources/` items are not cited |
+| `committed` | The item's file hash equals the index's `content_hash` and its outcome is `indexed` |
+| `uncommitted` | The item's file changed since the commit, or its outcome is not `indexed` |
+| `fresh` | Every `resources/` item's label appears as a whole word in the text of at least one item shown (`Resource-2` does not match inside `Resource-23`) |
+| `stale (N new resources)` | N `resources/` items are cited by none of the items shown |
 
-Exit 1 outside a notebook, with no collateral, for a label or path that is not a collateral
-item, and with several collateral items and no argument: each is listed as
-`<label>  <path>  <outcome>`, to name one.
+The committed state is each item's own. The freshness is shared: every status line carries the
+same N, counted over all the items shown, so with a label or path argument it is counted over that
+item alone.
+
+Exit 1 outside a notebook, with no collateral, and for a label or path that is not a collateral
+item.
 
 #### `ragnart status` and `ragnart ls-files`
 

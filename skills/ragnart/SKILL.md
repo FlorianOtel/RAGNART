@@ -57,22 +57,24 @@ passages, so they are answered from the notebook's collateral as well, read with
    - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what launched",
      "what was announced".
 
-   It prints one status line, `[ragnart · <registry> · <name> · summary from <label> · committed|uncommitted ·
-   fresh|stale (N new resources)]`, then the collateral's full text, then, when stale, a block headed
-   `## Not yet in the collateral (N resources)` with each uncited resource's label, path, page URL (when it has one)
-   and text. Exit 1 means no collateral to read: the notebook has none, or it has several (then it lists them: name
-   them to the operator, and run `ragnart collateral show <label>` only for one the operator names). With several, answer
-   search-only in the same turn, after naming them; do not wait for the choice. With no collateral read, the answer
-   is search-only.
+   It prints one section per collateral item, in label order, separated by a `---` line. Each section starts with
+   its status line, `[ragnart · <registry> · <name> · summary from <label> · committed|uncommitted · fresh|stale (N
+   new resources)]`, then gives that item's full text. Read every section. N is the same on every status line: the
+   resources cited by none of the sections. After the last section, when stale, comes one block headed
+   `## Not yet in the collateral (N resources)` with each of those resources' label, path, page URL (when it has
+   one) and text. Exit 1 means the notebook has no collateral; the answer is then search-only.
 7. Status line, the first line of every answer, naming the route:
    - search only: `[ragnart · <registry> · scope name:<name> · good_hits K · reranked yes]` (with `reranked no` when
      the registry says so, and the operator's scope term when one was passed);
-   - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <Collateral label> ·
-     committed|uncommitted · fresh|stale (N new resources)]`. Copy the collateral part (label, committed state,
-     freshness) from the `collateral show` status line. Never decide it yourself.
+   - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <Collateral labels> ·
+     committed|uncommitted · fresh|stale (N new resources)]`, naming every collateral item read, in the order
+     printed: `+ Collateral-1 · committed · …`, or `+ Collateral-1, Collateral-2 · committed · …`. When the items
+     differ in committed state, give it per label: `+ Collateral-1 committed, Collateral-2 uncommitted · fresh`.
+     Copy the collateral part (labels, committed states, freshness) from the `collateral show` status lines. Never
+     decide it yourself.
 
    When the query was rewritten in step 3, the next line is `query: "<rewritten>"`.
-8. When the collateral is stale, say so before the answer: the collateral does not cite N resources yet, and those
+8. When the collateral is stale, say so before the answer: the collateral read does not cite N resources yet, and those
    are covered from their own text (the "Not yet in the collateral" block).
 9. If there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
    text, then stop:
@@ -82,18 +84,20 @@ passages, so they are answered from the notebook's collateral as well, read with
    If there are 0 good hits and the collateral output says nothing about the topic, the question is out of scope:
    say plainly that it is not in this notebook, and make nothing up.
 10. Otherwise answer ONLY from the good hits and the `collateral show` output. Rules:
-    - Cite every statement as `[<registry>/<label>]`: the collateral's label (`Collateral-N`) for its text, the
-      resource's label (`Resource-N`) for the "Not yet in the collateral" block, and each hit's `label` for a search
-      hit. When a hit has no label, cite `[<registry>/<id>]`.
+    - Cite every statement as `[<registry>/<label>]`: the label of the collateral section it came from
+      (`Collateral-N`, from that section's status line) for a collateral's text, the resource's label (`Resource-N`)
+      for the "Not yet in the collateral" block, and each hit's `label` for a search hit. When a hit has no label,
+      cite `[<registry>/<id>]`.
     - A statement from a collateral entry that names its resource labels itself is cited as
-      `[<registry>/Collateral-N → Resource-M]`, or `[<registry>/Collateral-N → Resource-M, Resource-K]` for several.
+      `[<registry>/Collateral-N → Resource-M]`, or `[<registry>/Collateral-N → Resource-M, Resource-K]` for several,
+      where `Collateral-N` is the label of the section the entry is in.
       Use only the labels written in that same entry. Never infer or guess a label, or carry one over from another
       entry. When the entry names no label, cite `[<registry>/Collateral-N]`. Every label an entry names applies to
       each statement drawn from that entry: the entry, not the sentence, is the unit of attribution.
     - Give the announcement URLs the cited text itself carries. Never build or guess a URL.
     - End with a sources list, one line per cited source: `[<registry>/<label>] — <path>`, the hit's `source_path`, or
-      the collateral's or resource's path from the `collateral show` output. Add one line per resource cited through
-      the collateral: `[<registry>/Resource-M] — <URL>`, the URL as written in the collateral entry; when the entry
+      each cited collateral's or resource's path from the `collateral show` output. Add one line per resource cited
+      through the collateral: `[<registry>/Resource-M] — <URL>`, the URL as written in the collateral entry; when the entry
       gives no URL, the line is `[<registry>/Resource-M]` alone. A resource cited through several entries of the
       same answer gets one line: with the URL when any of those cited entries writes one, taken from that entry, and
       never from an entry the answer does not cite.

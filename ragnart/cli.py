@@ -687,28 +687,29 @@ def cmd_where(args: argparse.Namespace) -> int:
 
 def cmd_collateral_show(args: argparse.Namespace) -> int:
     """
-    Print one collateral item of the notebook the working directory is in, for `/ragnart ask` to answer overviews from.
+    Print the collateral of the notebook the working directory is in, for `/ragnart ask` to answer overviews from.
 
-    The status line comes first, so the skill copies the collateral's state into its own status line instead of
-    deciding it. Then the collateral's full text, then the resources it does not cite yet, each with its own text.
-    Config-free like `where`: only the notebook folder is read. Exit 1 outside a notebook, with no collateral, for an
-    unknown label, and for several collateral items with none named (they are listed, one line each).
+    With no argument every collateral item is printed, in label order; with a label or path, that one. Each item's
+    section starts with its status line, so the skill copies the item's state into its own status line instead of
+    deciding it, then gives the item's full text. Sections are separated by a `---` line. The freshness is the same on
+    every status line: N counts the resources cited by none of the items printed, which follow in one block, each with
+    its own text. Config-free like `where`: only the notebook folder is read. Exit 1 outside a notebook, with no
+    collateral, and for an unknown label.
     """
     root = _notebook_here()
-    try:
-        view = notebook.collateral_show(root, args.choice)
-    except notebook.CollateralChoiceError as exc:
-        for item in exc.items:
-            print(f"{item['label']}  {item['path']}  {item['outcome']}")
-        print(f"ragnart: refused: {exc}", file=sys.stderr)
-        return EXIT_NOTEBOOK_REFUSED
+    view = notebook.collateral_show(root, args.choice)
     uncited = view["uncited"]
     freshness = f"stale ({len(uncited)} new resources)" if uncited else "fresh"
-    state = "committed" if view["committed"] else "uncommitted"
-    print(f"[ragnart · {view['registry']} · {view['name']} · summary from {view['label']} · {state} · {freshness}]")
-    print()
-    text = view["text"]
-    print(text, end="" if text.endswith("\n") else "\n")
+    for number, item in enumerate(view["items"]):
+        if number:
+            print()
+            print("---")
+            print()
+        state = "committed" if item["committed"] else "uncommitted"
+        print(f"[ragnart · {view['registry']} · {view['name']} · summary from {item['label']} · {state} · {freshness}]")
+        print()
+        text = item["text"]
+        print(text, end="" if text.endswith("\n") else "\n")
     if uncited:
         print()
         print(f"## Not yet in the collateral ({len(uncited)} resources)")
@@ -1029,12 +1030,13 @@ def build_parser() -> argparse.ArgumentParser:
     collateral_sub = collateral_cmd.add_subparsers(dest="collateral_command", required=True, metavar="<action>")
     collateral_show_cmd = collateral_sub.add_parser(
         "show",
-        help="print a collateral item, its state, and the resources it does not cite yet",
+        help="print the collateral items, their state, and the resources none of them cites yet",
         description=(
-            "Print one status line, [ragnart · <registry> · <notebook> · summary from <label> · committed|uncommitted · "
-            "fresh|stale (N new resources)], then the collateral's full text, then, when it is stale, each resource "
-            "whose label it does not cite, with that resource's text. With no argument the notebook's only collateral "
-            "item is shown; with several, they are listed and the command exits 1. Needs no configuration."
+            "Print, for each collateral item, one status line, [ragnart · <registry> · <notebook> · summary from "
+            "<label> · committed|uncommitted · fresh|stale (N new resources)], then the item's full text, with a --- "
+            "line between items; then, when stale, each resource whose label none of the items printed cites, with "
+            "that resource's text. With no argument every collateral item is shown, in label order; with a label or "
+            "path, that item alone. Needs no configuration."
         ),
     )
     collateral_show_cmd.add_argument(
