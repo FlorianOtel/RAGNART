@@ -301,3 +301,22 @@ def test_search_unknown_source_term_returns_422(seeded, served):
     assert response.json() == {"detail": "source:nope: unknown source 'nope'"}
     assert served.calls == []
 
+
+
+def test_search_passes_the_configured_shared_owner(ragnart_config, seeded, served):
+    from conftest import write_test_config
+
+    write_test_config(ragnart_config, {"shared": {"owner": "shared", "nfs_roots": []}})
+    with authed_client(service.app) as client:
+        response = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "owner-a"})
+
+    assert response.status_code == 200
+    assert served.calls[-1]["shared_owner"] == "shared"
+
+
+def test_search_passes_no_shared_owner_without_the_key(seeded, served):
+    with authed_client(service.app) as client:
+        response = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "owner-a"})
+
+    assert response.status_code == 200
+    assert served.calls[-1]["shared_owner"] is None

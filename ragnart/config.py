@@ -168,6 +168,20 @@ def load_config(path: str | None = None) -> dict:
     return data
 
 
+def shared_owner(config: dict) -> str | None:
+    """
+    Return the owner whose content every user's search also includes: the optional shared.owner key.
+
+    None when the key (or the shared block) is absent or empty: a search is then filtered on the
+    requesting user's owner only.
+    """
+    shared = config.get("shared")
+    if not isinstance(shared, dict):
+        return None
+    owner = shared.get("owner")
+    return str(owner) if owner else None
+
+
 def sqlite_dir(config: dict) -> str:
     """
     Return the folder of the two SQLite databases: the sqlite_dir key when it is set, else {db_base_path}/sqlite.

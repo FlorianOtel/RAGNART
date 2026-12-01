@@ -23,7 +23,7 @@ from qdrant_client.models import FacetResponse, FacetValueHit
 
 import ragnart.service as service
 from ragnart.cli import FatalError
-from conftest import TEST_ALIAS, answer_alias, authed_client
+from conftest import TEST_ALIAS, answer_alias, authed_client, write_test_config
 from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_PATH, GLOBAL_PROJECT_ID, SOURCE_ID_NAS
 
 FLORIAN_RAGNART = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART"
@@ -144,7 +144,13 @@ def test_projects_endpoint_lists_global_and_discovered_projects(seeded, served):
     }
 
 
-def test_projects_endpoint_filters_by_user(seeded, served):
+@pytest.fixture
+def shared_owner_configured(ragnart_config):
+    """Name la-familia as the registry's shared owner (shared.owner), as a registry with a shared block does."""
+    write_test_config(ragnart_config, {"shared": {"owner": "la-familia", "nfs_roots": []}})
+
+
+def test_projects_endpoint_filters_by_user(seeded, served, shared_owner_configured):
     with authed_client(service.app) as client:
         response = client.get("/v1/projects", params={"user": "florian"})
 
@@ -153,13 +159,22 @@ def test_projects_endpoint_filters_by_user(seeded, served):
     assert ids == [GLOBAL_PROJECT_ID, "proj-other", "proj-ragnart", "proj-shared"]
 
 
-def test_projects_endpoint_global_is_listed_for_a_user_with_no_projects(seeded, served):
+def test_projects_endpoint_global_is_listed_for_a_user_with_no_projects(seeded, served, shared_owner_configured):
     with authed_client(service.app) as client:
         response = client.get("/v1/projects", params={"user": "nobody"})
 
     # Only the global row and la-familia projects are visible to an unknown user.
     ids = [p["id"] for p in response.json()["projects"]]
     assert ids == [GLOBAL_PROJECT_ID, "proj-shared"]
+
+
+def test_projects_endpoint_without_a_shared_owner_lists_the_users_own_projects_only(seeded, served):
+    # The test configuration has no shared block: no owner is visible to every user.
+    with authed_client(service.app) as client:
+        response = client.get("/v1/projects", params={"user": "florian"})
+
+    ids = [p["id"] for p in response.json()["projects"]]
+    assert ids == [GLOBAL_PROJECT_ID, "proj-other", "proj-ragnart"]
 
 
 def test_projects_endpoint_includes_item_count(seeded, served):
@@ -241,7 +256,7 @@ def test_qdrant_facet_failure_gives_null_notebook_counts_and_200(seeded, served,
     assert any("item_count is null" in record.getMessage() for record in caplog.records)
 
 
-def test_projects_endpoint_filters_by_user_with_counts(seeded, served):
+def test_projects_endpoint_filters_by_user_with_counts(seeded, served, shared_owner_configured):
     # The owner filter still decides which notebooks are listed, and those listed get facet counts.
     with authed_client(service.app) as client:
         projects = client.get("/v1/projects", params={"user": "eva"}).json()["projects"]

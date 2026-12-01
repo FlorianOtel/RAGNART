@@ -258,3 +258,24 @@ def test_no_project_filter_leaves_owner_filter_unchanged(stub_search):
 
     query_filter = qdrant_client.query_points.call_args.kwargs["filter"]
     assert [condition.key for condition in query_filter.must] == [FIELD_OWNER]
+
+
+# ---------------------------------------------------------------------------
+# search_rag: the shared owner (shared.owner) is added to the owner filter only when it is set
+# ---------------------------------------------------------------------------
+
+def test_owner_filter_includes_the_shared_owner_when_given(stub_search):
+    _, qdrant_client = _run_search([], user_id="owner-a", limit=10, shared_owner="shared")
+
+    query_filter = qdrant_client.query_points.call_args.kwargs["filter"]
+    (owner_condition,) = query_filter.must
+    assert owner_condition.key == FIELD_OWNER
+    assert owner_condition.match.any == ["owner-a", "shared"]
+
+
+def test_owner_filter_is_the_user_only_without_a_shared_owner(stub_search):
+    _, qdrant_client = _run_search([], user_id="owner-a", limit=10)
+
+    query_filter = qdrant_client.query_points.call_args.kwargs["filter"]
+    (owner_condition,) = query_filter.must
+    assert owner_condition.match.any == ["owner-a"]

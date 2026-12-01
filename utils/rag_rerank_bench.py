@@ -37,7 +37,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from ragnart.config import load_config
+from ragnart.config import load_config, shared_owner
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -128,6 +128,7 @@ def _bar(n: int, total: int, width: int = 5) -> str:
 async def run_dense(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking disabled (Qdrant cosine order)."""
     t0 = time.perf_counter()
@@ -138,6 +139,7 @@ async def run_dense(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         rerank=False,  # Force disable reranking
     )
     return results, time.perf_counter() - t0
@@ -146,6 +148,7 @@ async def run_dense(
 async def run_rerank(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking enabled (cross-encoder rescoring)."""
     t0 = time.perf_counter()
@@ -156,6 +159,7 @@ async def run_rerank(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         rerank=True,  # Force enable reranking
     )
     return results, time.perf_counter() - t0
@@ -164,6 +168,7 @@ async def run_rerank(
 async def run_hybrid(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode enabled (bge-m3 sparse + dense combined, no reranking)."""
     t0 = time.perf_counter()
@@ -174,6 +179,7 @@ async def run_hybrid(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         hybrid=True,  # Enable hybrid search
         rerank=False,  # Disable reranking
     )
@@ -183,6 +189,7 @@ async def run_hybrid(
 async def run_hybrid_rerank(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode and reranking enabled."""
     t0 = time.perf_counter()
@@ -193,6 +200,7 @@ async def run_hybrid_rerank(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         hybrid=True,  # Enable hybrid search
         rerank=True,  # Enable reranking
     )
@@ -284,6 +292,8 @@ def main() -> int:
     config = load_config(args.config)
     rag_cfg = config["rag"]
     alias = alias_name(config["registry"]["name"])
+    # The shared owner (shared.owner) every search also includes, or None.
+    shared = shared_owner(config)
 
     # Override rerank URL if provided
     if args.rerank_url:
@@ -338,11 +348,11 @@ def main() -> int:
 
             # Always run dense for comparison modes; single-mode runs only for their type
             if args.mode in ("dense", "both", "hybrid", "hybrid+rerank"):
-                d_results, d_time = await run_dense(query, args.user, qdrant_client, rag_cfg, alias, args.top_k)
+                d_results, d_time = await run_dense(query, args.user, qdrant_client, rag_cfg, alias, args.top_k, shared)
 
             # Run the right-side variant if in a comparison mode
             if right_runner:
-                r_results, r_time = await right_runner(query, args.user, qdrant_client, rag_cfg, alias, args.top_k)
+                r_results, r_time = await right_runner(query, args.user, qdrant_client, rag_cfg, alias, args.top_k, shared)
 
             d_hit = _recall(d_results, expected) if d_results else False
             r_hit = _recall(r_results, expected) if r_results else False

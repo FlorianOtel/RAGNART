@@ -21,13 +21,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ragnart.config import load_config  # noqa: E402
+from ragnart.config import load_config, shared_owner  # noqa: E402
 
 from ragnart.collection import get_client
 from ragnart.search import resolve_max_hits_per_source, search_rag
 
 
-async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_cfg: dict, collection_name: str, file_types: list[str] | None = None, score_threshold: float = 0.0, rerank: bool | None = None, max_hits_per_source: int | None = None) -> None:
+async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_cfg: dict, collection_name: str, file_types: list[str] | None = None, score_threshold: float = 0.0, rerank: bool | None = None, max_hits_per_source: int | None = None, shared_owner_id: str | None = None) -> None:
     qdrant_client = get_client(qdrant_url)
 
     # search_rag() returns (results, reranked, good_hits). This CLI does not print the verdict yet.
@@ -42,6 +42,7 @@ async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_
         score_threshold=score_threshold,
         rerank=rerank,
         max_hits_per_source=max_hits_per_source,
+        shared_owner=shared_owner_id,
     )
 
     if not results:
@@ -126,7 +127,7 @@ def main() -> None:
     # the one actually applied (CLI flag if given, otherwise ragnart.yaml).
     max_hits = resolve_max_hits_per_source(args.max_hits_per_source, rag_cfg)
 
-    asyncio.run(run(args.query, user_id, args.top_k, rag_cfg["qdrant_url"], rag_cfg, alias, file_types=args.file_types or None, score_threshold=args.score_threshold, rerank=rerank, max_hits_per_source=max_hits))
+    asyncio.run(run(args.query, user_id, args.top_k, rag_cfg["qdrant_url"], rag_cfg, alias, file_types=args.file_types or None, score_threshold=args.score_threshold, rerank=rerank, max_hits_per_source=max_hits, shared_owner_id=shared_owner(config)))
 
 
 if __name__ == "__main__":

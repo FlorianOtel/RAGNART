@@ -93,6 +93,13 @@ users:
     owner: "YOUR_USERNAME"
     nfs_roots: ["/path/to/your/nfs/root"]
 
+# optional: the shared owner. Its files are crawled from its own roots, and every user's search and
+# projects list also include its content (shared.owner). Leave the block out to filter every search
+# on the requesting user's owner only.
+# shared:
+#   owner: YOUR_SHARED_OWNER
+#   nfs_roots: ["/path/to/your/shared/nfs/root"]
+
 # -- Claude Code session ingestion ----------------------------------------------------
 claude_chats:
   roots:
