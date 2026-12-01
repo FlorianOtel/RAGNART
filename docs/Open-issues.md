@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating ReInvent-2026 on aws)
-updated_at: 2026-12-01--18-34
+updated_at: 2026-12-01--18-36
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -36,6 +36,26 @@ Cite an item by this document and its heading title, not by its section number, 
 sections as its state changes, and its title does not change.
 
 ## 1. Bug fixes
+
+### 2026-12-01 18:36 -- A source line for a "Not yet in the collateral" entry gives its path, not its URL
+
+**What it is:** The skill's sources list gives a resource cited through the collateral with its URL, and a resource
+cited from the "Not yet in the collateral" block with its path, `resources/<file>`. The block's entry header
+(`### Resource-N — <path> — <url>`) carries the URL too. One answer therefore lists the primary sources two ways (N0
+trial, step 5, test 5). Fix, in the skill text: a block entry's source line gives the URL its header carries, or the
+path when the header has none.
+
+**Area:** skill
+
+**Concern:** Notebook workflow (N workstream); librarian answers (citations)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, step 5, test 5 (driver's question)
+
+**Trigger:** the next change to the skill's citation rules
+
+**Status:** open
+
+**Tracked:** this register.
 
 ### 2026-12-01 18:27 -- `commit` prints its rows out of label order
 
@@ -157,6 +177,29 @@ Fix: a line such as `no files in resources/ or collateral/`.
 **Tracked:** this register.
 
 ## 2. To test
+
+### 2026-12-01 18:36 -- An invoked skill may not pick up a changed `SKILL.md` within a running session
+
+**What it is:** In the N0 trial, the driver session invoked `/ragnart` again after hot fix 3 had changed
+`skills/ragnart/SKILL.md` (live through the symlink `~/.claude/skills/ragnart`). The text injected into the session was
+the previous version, hot fix 2's; the file on disk had the new rule. Earlier in the same session, after hot fix 2,
+the new text had been picked up on re-invocation. So whether a running Claude Code session reloads a skill's text is
+not reliable, and a skill change is known to reach only a session started after it. To test: the conditions under
+which Claude Code re-reads a skill (mtime, symlink, the session's skill cache), on the client's version. Until then,
+a skill change is announced with "start a new session". The hook and the status-line work of RAGNART mode depend on
+the answer.
+
+**Area:** skill, Claude Code integration
+
+**Concern:** Notebook workflow (N workstream); deployment of skill changes
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, step 5, tests 5 and 6 (driver finding j)
+
+**Trigger:** the next skill change; at the latest when the RAGNART-mode status line is built
+
+**Status:** open; to test
+
+**Tracked:** this register.
 
 ### 2026-12-01 17:34 -- `/ragnart status` and the page add without `RAGNART_CONFIG`
 
