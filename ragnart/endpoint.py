@@ -252,6 +252,10 @@ def load_config(path: str) -> EndpointConfig:
         raise ConfigError(f"{path}: the key 'registrar_url' was renamed to 'registry_url'; rename it in this file")
     _check_known_keys(raw, _TOP_LEVEL_KEYS, path)
     deny_real_paths = _checked_deny_real_paths(raw.get(DENY_REAL_PATHS_KEY, []), path)
+    if not deny_real_paths:
+        # Before this key existed, /Volumes was refused unconditionally. Say so when nothing is denied, so an
+        # endpoint.yaml written before the key is noticed instead of silently walking what is mounted there.
+        logger.info("%s: no %s: no real path is denied to this endpoint's sources", path, DENY_REAL_PATHS_KEY)
 
     sources_raw = raw.get("sources")
     if not isinstance(sources_raw, list) or not sources_raw:

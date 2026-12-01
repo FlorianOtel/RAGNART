@@ -74,6 +74,18 @@ def test_deny_real_paths_defaults_to_none(tmp_path):
     assert config.sources[0].deny_real_paths == ()
 
 
+def test_no_deny_real_paths_is_logged(tmp_path, caplog):
+    with caplog.at_level("INFO", logger="ragnart.endpoint"):
+        endpoint.load_config(_minimal_config(tmp_path))
+    assert "no real path is denied" in caplog.text
+
+
+def test_a_deny_real_paths_list_is_not_logged_as_empty(tmp_path, caplog):
+    with caplog.at_level("INFO", logger="ragnart.endpoint"):
+        endpoint.load_config(_minimal_config(tmp_path, deny_real_paths=["/srv/nas"]))
+    assert "no real path is denied" not in caplog.text
+
+
 def test_deny_real_paths_applies_to_every_source_normalised(tmp_path):
     config = endpoint.load_config(_minimal_config(tmp_path, deny_real_paths=["/Volumes/", "/srv/nas"]))
     assert config.sources[0].deny_real_paths == ("/Volumes", "/srv/nas")
