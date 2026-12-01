@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
-updated_at: 2026-12-02--00-38
+updated_at: 2026-12-02--00-50
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -297,7 +297,20 @@ same. The skill's citation rules read the URL from the text; their wording becom
 **Trigger:** after the workflows restructure (D66) lands, since it touches the same skill and workflow text; a planned
 change, not a hot fix, and it needs a new session to pick up the skill
 
-**Status:** open; requirements stated; the no-URL link target to decide
+**Decisions (operator, 2026-12-02):**
+- Who builds it: decided after the status-line work (D66) is done.
+- A resource without a page URL links to its notebook file, relative to the collateral file:
+  `[Resource-N](../resources/<file>)`.
+- Strict: a bare label, a label without a link, an unknown label or a link that does not match the label's provenance is
+  a consistency error, not a warning. The check exits 1 and a commit of such collateral is refused. Which plain-label
+  passages are allowed (front matter, a coverage line naming label ranges) is part of the format.
+- No retroactive fixes: existing collateral is converted by hand where needed.
+- Citations may sit inline in a line, as long as each is a link, so the rendered Markdown shows it as one.
+- Answers cite as links too: every reference, in collateral and in `/ragnart ask` answers, is a URL.
+- A skill change is tested in scratch sessions, never by retrofitting a long-running session; a durable scheduled task
+  surviving a session restart is tested on a scratch job.
+
+**Status:** open; requirements and decisions stated; the builder to decide after D66
 
 **Tracked:** this register; `docs/Implementation-plan.md` N17, N18.
 
