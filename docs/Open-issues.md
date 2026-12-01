@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws)
-updated_at: 2026-12-01--18-45
+updated_at: 2026-12-01--19-22
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -223,28 +223,50 @@ in the session's environment. The result moves this item to §1 or closes it, an
 
 **Tracked:** this register.
 
-### 2026-12-01 17:34 -- The first scheduled NAS run with a notebook on aws
-
-**What it is:** The trial notebook is the first notebook homed on the aws registry (`store.db` `projects` held only
-`Global` before it). The scheduled NAS run (01:00, 07:00, 13:00, 19:00) is to publish the notebook's record again,
-never enter the folder, and add no index entry for it (`docs/RAGNART-workflow.md` §5). To check after the next
-run: the run log has no ERROR for the notebook; the `projects` row is unchanged (id, path, name, owner `<owner>`,
-`home_source_id` `aws`); the registry's Qdrant collection has no point with its `project_id` and none under its path, unless
-a commit added them.
-
-**Area:** notebook, NAS ingestion
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial (creating its notebook on aws)
-
-**Trigger:** the aws registry's next scheduled NAS run, 2026-12-01 19:00
-
-**Status:** open; to test
-
-**Tracked:** this register.
-
 ## 3. Future / to decide
+
+### 2026-12-01 19:22 -- A label mentioned in a collateral counts as cited
+
+**What it is:** `ragnart collateral show` decides that a collateral cites a resource when the resource's label occurs
+in the collateral's text as a whole word (`_label_cited` in `ragnart/notebook.py`). Any mention counts, including one
+that says the resource is not covered: a collateral whose coverage line names the first and last label of a range
+"used elsewhere" counts those two as cited and the labels between them as new. The freshness count is then wrong in
+both directions. To decide: count only labels written in citation form (`[Resource-N]`, or a `Source:`/`Sources:`
+line), with the collateral convention documented; or keep "a mention counts" and document it for collateral writers.
+The first changes what collateral writers must do, the second keeps a known false "cited".
+
+**Area:** notebook, CLI
+
+**Concern:** Notebook workflow (N workstream); stale collateral (N17)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, the first scheduled refresh (driver finding k)
+
+**Trigger:** N17 (`sources:` in the front matter), which replaces label matching with declared sources
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/Implementation-plan.md` N17.
+
+### 2026-12-01 19:22 -- Freshness over several collateral files is a union
+
+**What it is:** With several collateral files, `ragnart collateral show` counts a resource as new only when no
+collateral file cites it, so that an overview answer reaches every resource through one collateral or another. A
+resource that belongs in the scope of one collateral (a running summary) but is cited only by another (a deep dive)
+does not flag the first as stale. A notebook that keeps a running summary needs its own rule for what the summary
+must cover; the pull that adds the resources knows which are new. To decide with N17: per-collateral scope, declared
+in the collateral's front matter.
+
+**Area:** notebook, CLI
+
+**Concern:** Notebook workflow (N workstream); stale collateral (N17)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, hot fix 4 (several collateral files)
+
+**Trigger:** N17
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/Implementation-plan.md` N17.
 
 ### 2026-12-01 18:45 -- A recurring collateral refresh needs a live Claude Code session
 
