@@ -175,7 +175,7 @@ curl -sf -X DELETE "${QDRANT_URL}/collections/${COLLECTION}/snapshots/${NAME}" >
 log "Qdrant local copy deleted"
 
 # Copy rag_state.db alongside the Qdrant snapshot with a matching timestamp.
-# NAME is e.g. documents_new-8393594205839792-2026-11-13-12-10-48.snapshot
+# NAME is e.g. mycollection-8393594205839792-2026-11-13-12-10-48.snapshot
 SNAP_TS="${NAME#*-*-}"          # -> 2026-11-13-12-10-48.snapshot
 SNAP_TS="${SNAP_TS%.snapshot}"  # -> 2026-11-13-12-10-48
 SQLITE_DST="${SNAPSHOTS_NFS_DIR}/rag_state-${SNAP_TS}.db"
