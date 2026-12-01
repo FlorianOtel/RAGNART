@@ -127,7 +127,7 @@ notebook folder with its context restored. (`docs/RAGNART-design.md` §4.5, §7.
 
 ```
 /ragnart ask What does the Zorblax tidal calendar list?
-/ragnart ask Give me a summary of what launched for agentic AI and security
+/ragnart ask Give me a summary of the Zorblax notes
 ```
 
 The skill first finds the notebook's registry, then always makes one strict search request at
@@ -138,7 +138,7 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
 - **The route**: the strict search alone answers a specific question. The skill also reads the
   notebook's collateral with `ragnart collateral show` (§7.1) when the search gave 0 good hits,
   or when the request asks for an overview or an enumeration: a summary, an overview, a recap, a
-  list, "what launched", "what was announced". A survey question scores below `min_relevance`
+  list, "what is new", "what changed". A survey question scores below `min_relevance`
   even on the right passages, so the collateral, the notebook's consolidated summary, is what
   answers it (§4.4). With no collateral, the answer is search-only.
 - **The status line** starts every answer and names the route. Search only:
@@ -147,9 +147,9 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
   The collateral part is copied from the status line of `ragnart collateral show`; the skill does
   not decide it. When the collateral is stale, the answer says so first, and covers the resources
   it does not cite from their own text.
-- **Follow-ups**: a follow-up question ("and for storage?") is rewritten into a standalone query
+- **Follow-ups**: a follow-up question ("and for the tides?") is rewritten into a standalone query
   from the conversation, and the query sent is shown under the status line, as
-  `query: "what launched for storage"`.
+  `query: "summary of the Zorblax notes on the tides"`.
 - **The answer** uses only the hits the registry marks as evidence (the first `good_hits`) and
   the `collateral show` output, citing each statement as `[<registry>/<label>]`: the hit's
   label, `Collateral-<n>` for the collateral's text, `Resource-<n>` for a resource the collateral
@@ -158,11 +158,11 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
   commas); only the labels written in that same entry are used, never inferred ones or ones from
   another entry, and an entry with no label is cited as `[<registry>/Collateral-<n>]`. Every label
   an entry names applies to each statement drawn from it: the entry is the unit of attribution. It gives
-  the announcement URLs the cited text carries, and ends with the list of sources: the
+  the URLs the cited text carries, and ends with the list of sources: the
   collateral's line with its path, and one line per resource cited through the collateral,
   `[<registry>/Resource-<m>] — <URL>`, with the URL as the collateral entry writes it, or the
   label alone when the entry gives none; a resource cited through several entries of one answer
-  has one line, with the URL of any cited entry that writes it; a URL is never built. Customer and pitch questions are
+  has one line, with the URL of any cited entry that writes it; a URL is never built. Questions that go beyond the sources are
   answered only from what the sources say, and what they do not cover is stated plainly.
 - when `good_hits` is 0 (or the reranker did not run) and there is no collateral, it answers with
   the status line and only:
@@ -608,7 +608,7 @@ $ ragnart collateral show
 [ragnart · aws · ACME-Q2 · summary from Collateral-1 · committed · stale (1 new resources)]
 
 # ACME-Q2 summary
-Agentic AI: … [Resource-1] … [Resource-3]
+Tidal calendar: … [Resource-1] … [Resource-3]
 
 ## Not yet in the collateral (1 resources)
 
