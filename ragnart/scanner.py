@@ -243,13 +243,17 @@ def _admit(path: str, admission: _Admission) -> bool:
     return admitted
 
 
-def filesystem_path_refusal(path: str, config: dict) -> str | None:
+def filesystem_path_refusal(path: str, config: dict, *, under_crawl_root: bool = True) -> str | None:
     """
     Return why the filesystem source of `config` does not admit the file at `path`, or None when it admits it.
 
     This is the crawl's admission (design §2.4.2) applied to one path instead of a walk. The real path must lie under
     one of the source's real roots, since the crawl never reaches a path outside them, and must pass the source's
     policy (_admission_verdict). The reason names the real path.
+
+    With under_crawl_root=False the crawl-root test is skipped and only the source's policy applies. That is the check
+    for a saved web page: a page belongs to no registry (D28), so where its file was saved does not matter, but a file
+    under a denied real path is still refused.
 
     Raises:
         CatalogueError: the sources mapping has zero or several filesystem sources.
@@ -258,7 +262,7 @@ def filesystem_path_refusal(path: str, config: dict) -> str | None:
     all_roots = [root for root, _owner in nfs_roots_from_config(config, None)]
     admission = _Admission(all_roots, deny_real_paths, symlinks_outside_roots)
     real = os.path.realpath(path)
-    if not any(admission.is_within(real, admission.target(root)) for root in all_roots):
+    if under_crawl_root and not any(admission.is_within(real, admission.target(root)) for root in all_roots):
         return f"real path {real} lies outside every crawl root of the filesystem source"
     admitted, reason = _admission_verdict(path, admission)
     return None if admitted else reason

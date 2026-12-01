@@ -229,6 +229,43 @@ def test_a_page_records_its_url_and_fetch_time(nb):
     assert record["path"] == "resources/report.md"
 
 
+def test_a_page_saved_outside_every_crawl_root_is_admitted(nb):
+    # The skill saves a fetched page to a temporary file (D28: a page belongs to no registry).
+    page = _write(nb.downloads.parent / "tmp" / "page.md", "page text\n")
+
+    result = add(
+        [str(page)], nb.root, nb.registry, nb.config, no_commit=True,
+        page_url="https://example.test/page", fetched_at="2026-12-01T16:39:33+00:00",
+    )
+
+    [row] = result["copies"]
+    assert row["outcome"] == "pending"
+    assert (nb.root / "resources" / "page.md").read_text(encoding="utf-8") == "page text\n"
+    record = json.loads(provenance_path(nb.root, row["label"]).read_text(encoding="utf-8"))
+    assert record["origin"]["kind"] == "page"
+    assert record["origin"]["url"] == "https://example.test/page"
+
+
+def test_a_page_under_a_denied_real_path_is_refused(nb):
+    denied = nb.downloads.parent / "denied"
+    page = _write(denied / "page.md", "page text\n")
+    config = copy.deepcopy(nb.config)
+    for entry in config["sources"].values():
+        if entry["connector"] == "filesystem":
+            entry["deny_real_paths"] = [str(denied)]
+
+    result = add(
+        [str(page)], nb.root, nb.registry, config, no_commit=True,
+        page_url="https://example.test/page", fetched_at="2026-12-01T16:39:33+00:00",
+    )
+
+    [row] = result["copies"]
+    assert row["outcome"] == "refused"
+    assert "denied real path" in row["reason"]
+    assert not (nb.root / "resources" / "page.md").exists()
+    assert read_index(nb.root)["items"] == []
+
+
 def test_a_page_needs_exactly_one_file_and_both_its_url_and_time(nb):
     first = _write(nb.downloads / "a.md", "a\n")
     second = _write(nb.downloads / "b.md", "b\n")

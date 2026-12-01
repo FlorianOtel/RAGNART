@@ -1272,7 +1272,8 @@ def add(
         index = read_index(root)
         _refuse_registry_mismatch(index, config)
         for original, rel in planned:
-            refusal = filesystem_path_refusal(str(original), config)
+            # A saved web page belongs to no registry (D28): it is admitted from anywhere but a denied real path.
+            refusal = filesystem_path_refusal(str(original), config, under_crawl_root=page_url is None)
             if refusal is not None:
                 rows.append(_refused_by_admission(index, original, rel, refusal, config))
                 continue
