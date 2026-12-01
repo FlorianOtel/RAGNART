@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
-updated_at: 2026-12-01--23-22
+updated_at: 2026-12-01--23-35
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -422,7 +422,7 @@ feeds, twice a day) has to skip pages already added. The only record of a page's
 reads it depends on an internal format. `add --page-url` of a URL already present copies the page again under a new
 name and label. To decide: a read-only query (`ragnart ls-files --urls`, or the provenance origin in `ls-files`
 output), and/or `add --page-url` reporting a URL already present, as it reports the same bytes as `already present`.
-Related: no notebook-level feed or subscription source; capture (N15) is the designed route for pages.
+Related: no notebook-level feed or subscription source; capture (N15) is the designed route for pages. A recurring pull must deduplicate by URL, not by publish time: a feed can publish an item with an earlier publish time than the last pull (seen in the N0 trial).
 
 **Area:** notebook, CLI
 
