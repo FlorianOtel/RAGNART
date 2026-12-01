@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating ReInvent-2026 on aws)
-updated_at: 2026-12-01--18-23
+updated_at: 2026-12-01--18-28
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -36,6 +36,24 @@ Cite an item by this document and its heading title, not by its section number, 
 sections as its state changes, and its title does not change.
 
 ## 1. Bug fixes
+
+### 2026-12-01 18:27 -- `commit` prints its rows out of label order
+
+**What it is:** `ragnart commit` prints one row per file in the order the uploads complete, not by label: the N0
+trial's third pull printed Resource-30, Resource-28, Resource-34 and so on. The summary line is correct. Fix: sort
+the rows by label number before printing, as `collateral show` orders its entries.
+
+**Area:** notebook, CLI
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, feed pull 3 (Resource-24 to Resource-41)
+
+**Trigger:** any change to `commit`; cosmetic
+
+**Status:** open
+
+**Tracked:** this register.
 
 ### 2026-12-01 17:46 -- An `add` refusal names a copy that does not exist and a way that is not built
 
@@ -185,6 +203,27 @@ a commit added them.
 
 ## 3. Future / to decide
 
+### 2026-12-01 18:27 -- `collateral show` grows with every resource the collateral does not cite
+
+**What it is:** `ragnart collateral show` prints the full text of every resource the collateral does not cite, so
+that an overview answer covers new material. Its output, which the skill reads whole into the session, grows with
+the gap: in the N0 trial, 18 uncited What's New items made it 693 lines and 69 KB. A notebook that adds pages in bulk
+(a feed, capture N15) and regenerates its collateral rarely can reach a size the session cannot hold. To decide: a cap
+on the block (the newest first, the rest named only), a summary form of each uncited resource, or a prompt to
+regenerate the collateral above a threshold.
+
+**Area:** notebook, CLI, skill
+
+**Concern:** Notebook workflow (N workstream); librarian answers
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, before test 5 (staleness)
+
+**Trigger:** the first notebook whose uncited block passes about 100 KB; at the latest N15 (capture)
+
+**Status:** open; to decide
+
+**Tracked:** this register.
+
 ### 2026-12-01 18:19 -- RAGNART mode in the Claude Code status line, as orchestra mode is shown
 
 **What it is:** A Claude Code session working in a notebook shows nothing of it: not the notebook, its registry,
@@ -192,21 +231,46 @@ the grounding, nor what the skill is doing. The operator wants a RAGNART mode th
 `/brain` and `/duo`: an explicit enter and exit, a badge while the mode is on, and the workflow with its stages listed and
 the current stage marked. The proposal is as follows.
 
-- **Enter:** the first `/ragnart` command in a notebook folder writes a marker for the session. Later, `/ragnart open`
-  and creation from a session (N8, N9) also enter.
-- **Exit:** `/ragnart exit` clears the marker, and so does the end of the session. A transcript-UUID liveness check,
+- **Enter, implicitly (operator decision):** a session whose working directory is in a notebook folder is in
+  RAGNART mode.
+  - The status-line block finds the notebook on every refresh, by walking up from the session's `cwd` to the nearest
+    `.ragnart/project.toml`. A session started afresh in a notebook folder therefore shows the badge at once, with no
+    `/ragnart` command.
+  - A session-start hook (N19's hook, brought forward) writes the session's marker, and tells the model that the
+    session is in a notebook under `strict`, so that a plain question is answered through `/ragnart ask`.
+  - `/ragnart open` and creation from a session (N8, N9) also enter.
+- **Exit:** `/ragnart exit` marks the session exited: the block hides the badge for that session even inside the
+  folder, and the hook does not enter it again on a resume. A new session in the folder enters again. The end of the
+  session clears the marker. A transcript-UUID liveness check,
   as orchestra has, keeps a dead session's badge from showing.
 - **State:** `~/.claude/ragnart/sessions/<session_id>/state.env` holds `RAGNART_MODE=notebook`, `NOTEBOOK`,
   `NOTEBOOK_PATH`, `REGISTRY`, `GROUNDING`, `WORKFLOW`, `STAGES` and `STAGE`.
 - **Stages:** the skill rewrites `STAGE` before each step. The workflows are ask (query, search @<registry>,
   collateral, answer, done with good_hits and the route), add (copy k/N, commit, indexed) and commit (submit, wait,
   indexed). Idle shows the last result.
-- **Badge:** for example `RAGNART · Notebook <name> (<path>) · @<registry> · strict · ask [query ✓ → search ✓ →
-  collateral ▶ → answer]`; when idle, `· <R> R · <C> C · C1 fresh|stale (N)`.
+- **Badge:** one line per kind of notebook content, each with its states spelled out in the words of the CLI's
+  `commit` and `status` output:
+
+  ```
+  RAGNART · Notebook <name> (<path>) · @<registry> · strict · ask [query ✓ → search ✓ → collateral ▶ → answer]
+  Resources   23 · indexed 23 · pending 0 · refused 0 · failed 0 · uncommitted 0
+  Collateral   1 · Collateral-1: committed · fresh
+  ```
+
+  When idle, line 1 ends with the last result (`· last: ask · good_hits K · via Collateral-1`).
+  - indexed, pending, refused and failed are the item's outcome in `index.json`.
+  - uncommitted is a file the index does not know, or whose mtime is newer than its entry.
+  - removed, shown only when not zero, is an entry whose file is gone.
+  - Each collateral file shows committed or uncommitted, and fresh or `stale (N: Resource-24, …)` (three named,
+    then `+k`), as `ragnart collateral show` reports. Several collateral files show three, then `+k more`.
+  - The Resources and Collateral lines always show. An Inbox line (N14) and a References line (N4, N5) show only
+    when they hold something.
+  - To verify at build time: that the Claude Code version renders a multi-line status line. If not, the same fields
+    go on one line, separated by `‖`.
 - **Code:** in the repository, beside the skill. The global status-line script calls it from a sentinel block, as it
   does for orchestra. The block reads only local files: no network, no Python per refresh.
 
-To decide: entering implicitly or only explicitly. It is N19's status line, brought forward. A `ragnart` command
+It is N19's status line and session-start hook, brought forward. A `ragnart` command
 typed in a shell does not move the stages.
 
 **Area:** skill, Claude Code integration
@@ -215,9 +279,9 @@ typed in a shell does not move the stages.
 
 **Discovered:** 2026-12-01, N0 first-notebook trial, operator request during step 5
 
-**Trigger:** after the N0 step 5 acceptance run, so the skill does not change under the driver mid-test
+**Trigger:** not a blocker (operator, 2026-12-01): built asynchronously to the N0 trial, after the step 5 acceptance run
 
-**Status:** open; to decide (entry), then build
+**Status:** open; layout and implicit entry agreed with the operator; to build
 
 **Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4.
 
