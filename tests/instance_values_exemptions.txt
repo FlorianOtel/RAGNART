@@ -1,0 +1,4 @@
+# Exemptions of tests/test_no_instance_values.py: one per line, `path:pattern  # rationale`.
+# path: a repository-relative path (fnmatch wildcards allowed). pattern: a regular expression searched in the
+# matched text. Every entry needs a rationale. Keep this file small.
+tests/test_example_no_identifiers.py:^(127\.0\.0\.10|10\.0\.0\.1|192\.168\.1\.1)$  # sample addresses the example/ guard must refuse; they are test data, not a deployment address

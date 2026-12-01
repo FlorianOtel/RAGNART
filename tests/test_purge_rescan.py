@@ -97,7 +97,7 @@ def _config(root: Path, max_text_bytes: int = 1000, max_chunks: int = 5000) -> d
 @pytest.fixture
 def nfs_root(tmp_path) -> Path:
     """A temporary NFS root with one .ragignore rule and one file of each interesting kind."""
-    root = tmp_path / "nfs" / "Florian"
+    root = tmp_path / "nfs" / "owner-a"
     root.mkdir(parents=True)
     (root / ".ragignore").write_text("secret.md\n")
     (root / "paper.pdf").write_bytes(b"%PDF-1.4 stub")

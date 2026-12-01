@@ -62,12 +62,12 @@ def _store(env) -> StoreDB:
 
 
 def _apply_args(env, source_id: str, secret_out: Path, connector: str = "filesystem") -> list[str]:
-    return ["--id", source_id, "--connector", connector, "--owner", "florian",
+    return ["--id", source_id, "--connector", connector, "--owner", "owner-a",
             "--apply", "--secret-out", str(secret_out)]
 
 
 def _dry_args(source_id: str, connector: str = "filesystem") -> list[str]:
-    return ["--id", source_id, "--connector", connector, "--owner", "florian"]
+    return ["--id", source_id, "--connector", connector, "--owner", "owner-a"]
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +79,7 @@ def test_dry_run_writes_nothing_and_takes_no_lock(tool, env, capsys):
     rc = tool.main(_dry_args("MBP"))
 
     assert rc == 0
-    assert "would register: id=MBP kind=endpoint connector=filesystem owner=florian" in capsys.readouterr().out
+    assert "would register: id=MBP kind=endpoint connector=filesystem owner=owner-a" in capsys.readouterr().out
     assert not Path(store_db_path(env["config"])).exists()
     assert list((env["tmp"] / "secrets").iterdir()) == []
     assert env["lock_calls"] == []
@@ -88,7 +88,7 @@ def test_dry_run_writes_nothing_and_takes_no_lock(tool, env, capsys):
 def test_dry_run_refuses_an_id_already_registered_in_another_case(tool, env, capsys):
     """A dry-run reports a case-only duplicate as a refusal, and writes nothing."""
     store = _store(env)
-    store.register_source("mbp", "filesystem", "endpoint", "florian", "0" * 64)
+    store.register_source("mbp", "filesystem", "endpoint", "owner-a", "0" * 64)
     store.close()
 
     rc = tool.main(_dry_args("MBP"))
@@ -130,7 +130,7 @@ def test_apply_stores_the_hash_of_the_file_content(tool, env):
     assert row["id"] == "MBP"
     assert row["kind"] == "endpoint"
     assert row["connector"] == "filesystem"
-    assert row["owner"] == "florian"
+    assert row["owner"] == "owner-a"
     assert row["secret_hash"] == hashlib.sha256(secret.encode("utf-8")).hexdigest()
     assert len(env["lock_calls"]) == 1
 
@@ -199,7 +199,7 @@ def test_failed_registration_removes_the_secret_file(tool, env, monkeypatch):
 def test_apply_without_secret_out_is_a_usage_error(tool, env):
     """--apply needs --secret-out. argparse exits with 2 and nothing is taken or written."""
     with pytest.raises(SystemExit) as exc:
-        tool.main(["--id", "MBP", "--connector", "filesystem", "--owner", "florian", "--apply"])
+        tool.main(["--id", "MBP", "--connector", "filesystem", "--owner", "owner-a", "--apply"])
     assert exc.value.code == 2
     assert env["lock_calls"] == []
 
@@ -227,14 +227,14 @@ def test_stdout_and_stderr_never_contain_the_secret(tool, env, capsys):
     assert secret not in captured.out
     assert secret not in captured.err
     assert f"secret written to {secret_file}" in captured.out
-    assert "id=MBP kind=endpoint connector=filesystem owner=florian" in captured.out
+    assert "id=MBP kind=endpoint connector=filesystem owner=owner-a" in captured.out
 
 
 # ---------------------------------------------------------------------------
 # Secret rotation (--rotate-secret)
 # ---------------------------------------------------------------------------
 
-def _seed_endpoint(env, source_id: str = "MBP", connector: str = "filesystem", owner: str = "florian") -> str:
+def _seed_endpoint(env, source_id: str = "MBP", connector: str = "filesystem", owner: str = "owner-a") -> str:
     """Register an endpoint source directly in the store, with a known hash. Returns the hash."""
     known_hash = "e" * 64
     store = _store(env)
@@ -268,7 +268,7 @@ def test_rotate_dry_run_writes_nothing_and_takes_no_lock(tool, env, capsys):
     rc = tool.main(_rotate_args("MBP"))
 
     assert rc == 0
-    assert "would rotate the secret of: id=MBP kind=endpoint connector=filesystem owner=florian" in capsys.readouterr().out
+    assert "would rotate the secret of: id=MBP kind=endpoint connector=filesystem owner=owner-a" in capsys.readouterr().out
     assert _stored_hash(env, "MBP") == old_hash
     assert list((env["tmp"] / "secrets").iterdir()) == []
     assert env["lock_calls"] == []
@@ -373,7 +373,7 @@ def test_rotate_removes_the_new_file_when_the_hash_is_not_replaced(tool, env, mo
     assert _stored_hash(env, "MBP") == old_hash
 
 
-@pytest.mark.parametrize("extra", [["--connector", "filesystem"], ["--owner", "eva"]])
+@pytest.mark.parametrize("extra", [["--connector", "filesystem"], ["--owner", "owner-b"]])
 def test_rotate_with_connector_or_owner_is_a_usage_error(tool, env, extra):
     """A rotation keeps the source's connector and owner, so passing either is a usage error."""
     with pytest.raises(SystemExit) as exc:
@@ -393,7 +393,7 @@ def test_rotate_apply_without_secret_out_is_a_usage_error(tool, env):
 def test_register_without_connector_or_owner_is_a_usage_error(tool, env):
     """Registering still needs --connector and --owner, now checked after parsing."""
     with pytest.raises(SystemExit) as exc:
-        tool.main(["--id", "MBP", "--owner", "florian"])
+        tool.main(["--id", "MBP", "--owner", "owner-a"])
     assert exc.value.code == 2
 
 

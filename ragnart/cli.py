@@ -65,7 +65,7 @@ from .collection import alias_name
 from .config import ConfigError, load_config, store_db_path, state_db_path
 from .endpoint_client import RegistryClient, RegistryError
 from .identity import RegistryIdentityError
-from .ragignore import RagIgnoreMatcher, Verdict
+from .ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
 from .store import StoreDB
 from .scanner import include_extensions_from_config, is_includable, nfs_roots_from_config
 from .state import StateDB
@@ -152,9 +152,9 @@ def build_matchers(config: dict) -> dict[str, RagIgnoreMatcher]:
     matchers: dict[str, RagIgnoreMatcher] = {}
     for normalised in configured_roots(config):
         try:
-            matchers[normalised] = RagIgnoreMatcher(normalised)
+            matchers[normalised] = RagIgnoreMatcher(normalised, global_ragignore_path(config))
         except OSError as exc:
-            # The global config/ragignore is read eagerly; a missing file is fatal.
+            # The global file (rag.global_ragignore) is read eagerly; a missing file is fatal.
             raise FatalError(f"cannot read ignore rules for {normalised}: {exc}") from exc
     return matchers
 
@@ -497,7 +497,7 @@ def cmd_check_ignore(args: argparse.Namespace) -> int:
     # leaves stdout empty, as git does.
     decisions: list[tuple[str, Verdict]] = []
     for given in args.paths:
-        # The same resolver as ls-files, so a symlinked spelling such as ~/Gin-AI resolves too.
+        # The same resolver as ls-files, so a symlinked spelling such as ~/projects resolves too.
         absolute = resolve_path(given, roots)
         root = root_for(absolute, roots)
         # A directory is checked as a directory, so a `dir/` rule matches it.
@@ -962,7 +962,7 @@ def build_parser() -> argparse.ArgumentParser:
             "utils/rag_status.py."
         ),
     )
-    status.add_argument("--user", metavar="OWNER", help="filter counts by owner (e.g. florian)")
+    status.add_argument("--user", metavar="OWNER", help="filter counts by owner (e.g. <owner>)")
     status.add_argument("--ignored", action="store_true", help="also list ignored files with retry count and reason")
     status.set_defaults(handler=cmd_status)
 

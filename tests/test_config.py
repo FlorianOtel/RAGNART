@@ -394,3 +394,17 @@ def test_opencode_source_with_a_valid_url_still_loads(tmp_path):
     loaded = load_config(_write(tmp_path / "ragnart.yaml", data))
 
     assert loaded["rag"]["opencode_api_url"] == "http://opencode.example.invalid:4096"
+
+
+def test_shared_owner_reads_the_shared_owner_key():
+    from ragnart.config import shared_owner
+
+    assert shared_owner({"shared": {"owner": "shared", "nfs_roots": []}}) == "shared"
+
+
+def test_shared_owner_is_none_when_the_key_is_absent_or_empty():
+    from ragnart.config import shared_owner
+
+    assert shared_owner({}) is None
+    assert shared_owner({"shared": {}}) is None
+    assert shared_owner({"shared": {"owner": ""}}) is None

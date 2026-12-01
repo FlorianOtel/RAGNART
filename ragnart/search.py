@@ -153,13 +153,14 @@ async def search_rag(
     hybrid: bool | None = None,
     max_hits_per_source: int | None = None,
     project_filter: Filter | None = None,
+    shared_owner: str | None = None,
 ) -> tuple[list[dict], bool, int]:
     """
-    Semantic search over the user's documents + shared (la-familia) content.
+    Semantic search over the user's documents + the shared owner's content (shared.owner).
 
     Steps:
       1. Embed the query via Ollama (bge-m3); optionally compute sparse vectors (BM25).
-      2. Build a Qdrant filter scoped to user_id + "la-familia", ANDed with the
+      2. Build a Qdrant filter scoped to user_id (+ shared_owner when set), ANDed with the
          optional project_filter and file_types conditions.
       3. query_points() → ranked ScoredPoint list (hybrid RRF or dense-only).
       4. Optionally rerank via cross-encoder. Records whether the rerank succeeded.
@@ -173,7 +174,7 @@ async def search_rag(
 
     Args:
         query:           User's question or search string.
-        user_id:         Owner string (e.g. "florian") from the authenticated session,
+        user_id:         Owner string (e.g. "<owner>") from the authenticated session,
                          or None to search without an ownership filter.
         limit:           Max number of results to return.
         qdrant_client:   Shared Qdrant client (created once at app startup).
@@ -190,6 +191,9 @@ async def search_rag(
         project_filter:  Optional Qdrant Filter for project scoping. Only its `must`
                          conditions are read; they are ANDed with the owner and file_types
                          conditions. None = no project scoping.
+        shared_owner:    The owner whose content every user's search also includes: the
+                         registry's shared.owner key (ragnart/config.py shared_owner()).
+                         None = filter on user_id only.
 
     Returns:
         A tuple (results, reranked, good_hits):
@@ -244,10 +248,12 @@ async def search_rag(
     # -- 2. Build filter (ownership + optional file_types + optional project) ----
     must: list = []
     if user_id:
+        # The shared owner's content is visible to every user, when the registry names one.
+        owners = [user_id] if not shared_owner or shared_owner == user_id else [user_id, shared_owner]
         must.append(
             FieldCondition(
                 key=FIELD_OWNER,
-                match=MatchAny(any=[user_id, "la-familia"]),
+                match=MatchAny(any=owners),
             )
         )
     if file_types:

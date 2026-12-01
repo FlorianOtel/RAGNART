@@ -37,8 +37,8 @@ OPENCODE_SECRET = "opencode-secret-for-tests"
 WRONG = "not-a-secret-the-registry-knows"
 
 # The owners configured in the tmp ragnart.yaml: one per-user owner and the shared owner.
-CONFIGURED_OWNER = "florian"
-SHARED_OWNER = "la-familia"
+CONFIGURED_OWNER = "owner-a"
+SHARED_OWNER = "shared"
 
 # A project that exists in the seeded store.
 PROJECT_ID = "proj-1"
@@ -69,9 +69,9 @@ def config(ragnart_config) -> dict:
         },
         # A placeholder user key. The test config names no real account.
         "users": {
-            "example-user": {"owner": CONFIGURED_OWNER, "nfs_roots": ["/mnt/nfs/Florian"]},
+            "example-user": {"owner": CONFIGURED_OWNER, "nfs_roots": ["/srv/nas/owner-a"]},
         },
-        "shared": {"owner": SHARED_OWNER, "nfs_roots": ["/mnt/nfs/La-Familia"]},
+        "shared": {"owner": SHARED_OWNER, "nfs_roots": ["/srv/nas/shared"]},
     }
     write_test_config(ragnart_config, cfg)
     # Return the whole configuration as the API will load it, so db_base_path and the required keys are there too.
@@ -91,12 +91,12 @@ def seeded(config):
     proj-1 is a project in the store, so an upsert may attach to it.
     """
     store = StoreDB(store_db_path(config))
-    store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
-    store.register_source("claude-MBP", "claude_code", "endpoint", "florian", _sha256(CLAUDE_SECRET))
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", _sha256(MBP_SECRET))
+    store.register_source("claude-MBP", "claude_code", "endpoint", "owner-a", _sha256(CLAUDE_SECRET))
     store.register_source("legacy-src", "filesystem", "registry", None, _sha256(REGISTRY_SECRET))
     store.set_secret_hash(SOURCE_ID_NAS, _sha256(NAS_SECRET))
     store.set_secret_hash(SOURCE_ID_OPENCODE_K11, _sha256(OPENCODE_SECRET))
-    store.upsert_project(PROJECT_ID, "/mnt/nfs/Florian/proj", "My Project", "florian", SOURCE_ID_NAS)
+    store.upsert_project(PROJECT_ID, "/srv/nas/owner-a/proj", "My Project", "owner-a", SOURCE_ID_NAS)
     store.close()
     return config
 
@@ -150,7 +150,7 @@ def test_bytes_upsert_is_accepted_and_spooled(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"hello world", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md"},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md"},
     )
 
     assert response.status_code == 202
@@ -169,7 +169,7 @@ def test_bytes_upsert_is_accepted_and_spooled(api, config):
     assert row["status"] == "received"
     assert row["kind"] == "upsert"
     assert row["source_id"] == "MBP"
-    assert row["key"] == "/Users/fotel/MBP/a.md"
+    assert row["key"] == "/Users/owner-a/src-a/a.md"
     assert row["file_type"] == "md"
     assert row["spool_path"] == str(spool_file)
 
@@ -180,7 +180,7 @@ def test_bytes_upsert_metadata_is_stored_when_allowed(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md", "metadata": json.dumps({"project": "p"})},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md", "metadata": json.dumps({"project": "p"})},
     )
 
     store = _store(config)
@@ -219,17 +219,17 @@ def test_text_upsert_is_stored_inline_with_metadata(api, config):
 
 def test_delete_change_key_and_change_metadata_return_202(api, config):
     """The three other writes each record one row of their kind and return 202."""
-    delete = api.post("/v1/delete", headers=_auth(MBP_SECRET), json={"key": "/Users/fotel/MBP/a.md"})
+    delete = api.post("/v1/delete", headers=_auth(MBP_SECRET), json={"key": "/Users/owner-a/src-a/a.md"})
     rename = api.post(
         "/v1/change-key",
         headers=_auth(MBP_SECRET),
-        json={"key": "/Users/fotel/MBP/a.md", "new_key": "/Users/fotel/MBP/b.md"},
+        json={"key": "/Users/owner-a/src-a/a.md", "new_key": "/Users/owner-a/src-a/b.md"},
     )
     # nas has no fixed owner, so it is the source that may name an owner in a change_metadata.
     owner = api.post(
         "/v1/change-metadata",
         headers=_auth(NAS_SECRET),
-        json={"key": "/mnt/nfs/Florian/b.md", "metadata": {"owner": CONFIGURED_OWNER}},
+        json={"key": "/srv/nas/owner-a/b.md", "metadata": {"owner": CONFIGURED_OWNER}},
     )
 
     assert [delete.status_code, rename.status_code, owner.status_code] == [202, 202, 202]
@@ -278,7 +278,7 @@ def test_body_cannot_name_a_source(api, config):
     response = api.post(
         "/v1/delete",
         headers=_auth(MBP_SECRET),
-        json={"key": "/Users/fotel/MBP/a.md", "source_id": "claude-MBP"},
+        json={"key": "/Users/owner-a/src-a/a.md", "source_id": "claude-MBP"},
     )
     store = _store(config)
     try:
@@ -298,7 +298,7 @@ def test_oversize_text_like_upload_is_413_and_not_spooled(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("big.md", b"a" * (TEXT_CAP_BYTES + 1), "text/markdown")},
-        data={"key": "/Users/fotel/MBP/big.md", "file_type": "md"},
+        data={"key": "/Users/owner-a/src-a/big.md", "file_type": "md"},
     )
 
     assert response.status_code == 413
@@ -311,7 +311,7 @@ def test_oversize_docling_upload_is_not_capped_here(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("big.pdf", b"%PDF" + b"a" * TEXT_CAP_BYTES, "application/pdf")},
-        data={"key": "/Users/fotel/MBP/big.pdf", "file_type": "pdf"},
+        data={"key": "/Users/owner-a/src-a/big.pdf", "file_type": "pdf"},
     )
     assert response.status_code == 202
     assert len(_spool_files(config)) == 1
@@ -324,7 +324,7 @@ def test_file_type_is_canonicalised_and_stored(api, config, file_type, stored):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.x", b"x", "application/octet-stream")},
-        data={"key": "/Users/fotel/MBP/a.x", "file_type": file_type},
+        data={"key": "/Users/owner-a/src-a/a.x", "file_type": file_type},
     )
 
     assert response.status_code == 202
@@ -343,7 +343,7 @@ def test_file_type_outside_include_extensions_is_422_and_not_spooled(api, config
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.x", b"x", "application/octet-stream")},
-        data={"key": "/Users/fotel/MBP/a.x", "file_type": file_type},
+        data={"key": "/Users/owner-a/src-a/a.x", "file_type": file_type},
     )
 
     assert response.status_code == 422
@@ -356,7 +356,7 @@ def test_bytes_upsert_stores_modified_at_in_utc(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md", "modified_at": "2023-11-14T23:13:20+01:00"},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md", "modified_at": "2023-11-14T23:13:20+01:00"},
     )
 
     assert response.status_code == 202
@@ -393,7 +393,7 @@ def test_malformed_or_naive_modified_at_is_422_and_not_spooled(api, config, valu
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md", "modified_at": value},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md", "modified_at": value},
     )
     text_response = api.post(
         "/v1/upsert/text",
@@ -429,7 +429,7 @@ def test_text_upsert_from_filesystem_source_is_422(api):
     response = api.post(
         "/v1/upsert/text",
         headers=_auth(MBP_SECRET),
-        json={"key": "/Users/fotel/MBP/a.md", "text": "x"},
+        json={"key": "/Users/owner-a/src-a/a.md", "text": "x"},
     )
     assert response.status_code == 422
 
@@ -451,9 +451,9 @@ def test_bytes_upsert_from_claude_source_is_422(api):
     # A claude_code key must carry the session prefix.
     ("/v1/upsert/text", CLAUDE_SECRET, {"key": "/abs/path.md", "text": "x"}),
     # change-key checks the new key as well as the old one.
-    ("/v1/change-key", MBP_SECRET, {"key": "/Users/fotel/MBP/a.md", "new_key": "claude-session://x"}),
+    ("/v1/change-key", MBP_SECRET, {"key": "/Users/owner-a/src-a/a.md", "new_key": "claude-session://x"}),
     # change-metadata checks its key too.
-    ("/v1/change-metadata", MBP_SECRET, {"key": "x", "metadata": {"owner": "eva"}}),
+    ("/v1/change-metadata", MBP_SECRET, {"key": "x", "metadata": {"owner": "owner-b"}}),
 ])
 def test_key_outside_source_namespace_is_422(api, path, secret, body):
     """A key outside the source's namespace is refused with 422."""
@@ -475,12 +475,12 @@ def test_bytes_upsert_with_relative_key_is_422(api, config):
 def test_change_metadata_with_non_owner_field_is_422(api):
     """Only owner and project_id may change. Any other field, alone or beside owner, is refused."""
     url = "/v1/change-metadata"
-    key = "/mnt/nfs/Florian/a.md"
+    key = "/srv/nas/owner-a/a.md"
     assert api.post(url, headers=_auth(NAS_SECRET),
                     json={"key": key, "metadata": {"owner": CONFIGURED_OWNER}}).status_code == 202
     assert api.post(url, headers=_auth(NAS_SECRET),
                     json={"key": key, "metadata": {"owner": CONFIGURED_OWNER, "tag": "x"}}).status_code == 422
-    key = "/Users/fotel/MBP/a.md"
+    key = "/Users/owner-a/src-a/a.md"
     assert api.post(url, headers=_auth(MBP_SECRET),
                     json={"key": key, "metadata": {"tag": "x"}}).status_code == 422
 
@@ -501,7 +501,7 @@ def test_upsert_metadata_outside_chat_fields_is_422(api):
 
 def test_status_of_own_request_is_200_and_another_sources_is_404(api):
     """A source reads its own request's status. Another source's request, or an unknown id, is 404."""
-    posted = api.post("/v1/delete", headers=_auth(MBP_SECRET), json={"key": "/Users/fotel/MBP/a.md"})
+    posted = api.post("/v1/delete", headers=_auth(MBP_SECRET), json={"key": "/Users/owner-a/src-a/a.md"})
     request_id = posted.json()["request_id"]
 
     own = api.get(f"/v1/status/{request_id}", headers=_auth(MBP_SECRET))
@@ -536,20 +536,20 @@ def _point(source_path: str, content_hash: str, pipeline_version: str = "p1", **
 
 def test_items_groups_only_this_sources_points(api, qdrant):
     """Points are grouped by source_path, and the scroll filter carries the authenticated source id."""
-    fields = {"owner": "florian", "project_id": "global", "source_type": "file", "file_type": "md"}
+    fields = {"owner": "owner-a", "project_id": "global", "source_type": "file", "file_type": "md"}
     qdrant.scroll.side_effect = [
-        ([_point("/Users/fotel/MBP/a.md", "h1", **fields), _point("/Users/fotel/MBP/a.md", "h1", **fields)], "page-2"),
-        ([_point("/Users/fotel/MBP/b.md", "h2", **fields)], None),
+        ([_point("/Users/owner-a/src-a/a.md", "h1", **fields), _point("/Users/owner-a/src-a/a.md", "h1", **fields)], "page-2"),
+        ([_point("/Users/owner-a/src-a/b.md", "h2", **fields)], None),
     ]
 
     response = api.get("/v1/items", headers=_auth(MBP_SECRET))
 
     assert response.status_code == 200
     assert response.json() == {"items": [
-        {"key": "/Users/fotel/MBP/a.md", "chunk_count": 2, "content_hash": "h1", "pipeline_version": "p1",
-         "owner": "florian", "project_id": "global", "source_type": "file", "file_type": "md", "inconsistent": []},
-        {"key": "/Users/fotel/MBP/b.md", "chunk_count": 1, "content_hash": "h2", "pipeline_version": "p1",
-         "owner": "florian", "project_id": "global", "source_type": "file", "file_type": "md", "inconsistent": []},
+        {"key": "/Users/owner-a/src-a/a.md", "chunk_count": 2, "content_hash": "h1", "pipeline_version": "p1",
+         "owner": "owner-a", "project_id": "global", "source_type": "file", "file_type": "md", "inconsistent": []},
+        {"key": "/Users/owner-a/src-a/b.md", "chunk_count": 1, "content_hash": "h2", "pipeline_version": "p1",
+         "owner": "owner-a", "project_id": "global", "source_type": "file", "file_type": "md", "inconsistent": []},
     ]}
 
     # Every page is filtered on this source's id, and no vectors are read.
@@ -578,15 +578,15 @@ def test_items_read_the_item_fields_and_no_others(api, qdrant):
 def test_items_points_that_disagree_keep_the_first_value_and_name_the_field(api, qdrant):
     """When a later point of an item carries another owner, the first point's owner stays and 'owner' is flagged."""
     qdrant.scroll.return_value = ([
-        _point("/Users/fotel/MBP/a.md", "h1", owner="florian", project_id="global"),
-        _point("/Users/fotel/MBP/a.md", "h1", owner="eva", project_id="global"),
+        _point("/Users/owner-a/src-a/a.md", "h1", owner="owner-a", project_id="global"),
+        _point("/Users/owner-a/src-a/a.md", "h1", owner="owner-b", project_id="global"),
     ], None)
 
     items = api.get("/v1/items", headers=_auth(MBP_SECRET)).json()["items"]
 
     assert items == [{
-        "key": "/Users/fotel/MBP/a.md", "chunk_count": 2, "content_hash": "h1", "pipeline_version": "p1",
-        "owner": "florian", "project_id": "global", "source_type": None, "file_type": None,
+        "key": "/Users/owner-a/src-a/a.md", "chunk_count": 2, "content_hash": "h1", "pipeline_version": "p1",
+        "owner": "owner-a", "project_id": "global", "source_type": None, "file_type": None,
         "inconsistent": ["owner"],
     }]
 
@@ -617,7 +617,7 @@ def test_project_publish_is_refused_and_logged(api, caplog):
         response = api.post(
             "/v1/projects",
             headers=_auth(MBP_SECRET),
-            json={"id": "fresh-proj", "name": "My Project", "path": "/Users/fotel/MBP/proj"},
+            json={"id": "fresh-proj", "name": "My Project", "path": "/Users/owner-a/src-a/proj"},
         )
 
     assert response.status_code == 409
@@ -640,7 +640,7 @@ def _seed_project(config, project_id: str, home: str | None, owner: str | None =
     """Write one project row into the tmp store, homed on `home`, with one tag."""
     store = StoreDB(store_db_path(config))
     try:
-        store.upsert_project(project_id, f"/mnt/nfs/Florian/{project_id}", project_id, owner, home)
+        store.upsert_project(project_id, f"/srv/nas/owner-a/{project_id}", project_id, owner, home)
         store.replace_project_tags(project_id, {"kind": "seed"})
     finally:
         store.close()
@@ -651,7 +651,7 @@ def _publish_body(**overrides) -> dict:
     body = {
         "id": "marker-proj",
         "name": "Marker Project",
-        "path": "/mnt/nfs/Florian/marker-proj",
+        "path": "/srv/nas/owner-a/marker-proj",
         "owner": CONFIGURED_OWNER,
         "tags": {"kind": "repo", "area": "home"},
     }
@@ -670,7 +670,7 @@ def test_nas_publish_writes_the_project_row_and_its_tags(api, config):
         project = next(p for p in store.list_projects() if p["id"] == "marker-proj")
         assert project == {
             "id": "marker-proj",
-            "path": "/mnt/nfs/Florian/marker-proj",
+            "path": "/srv/nas/owner-a/marker-proj",
             "name": "Marker Project",
             "owner": CONFIGURED_OWNER,
             "home_source_id": SOURCE_ID_NAS,
@@ -960,7 +960,7 @@ def test_filesystem_source_cannot_send_text(api):
     response = api.post(
         "/v1/upsert/text",
         headers=_auth(NAS_SECRET),
-        json={"key": "/mnt/nfs/Florian/a.md", "text": "x", "owner": CONFIGURED_OWNER},
+        json={"key": "/srv/nas/owner-a/a.md", "text": "x", "owner": CONFIGURED_OWNER},
     )
     assert response.status_code == 422
 
@@ -993,7 +993,7 @@ def test_no_fixed_owner_source_stores_the_configured_owner_it_names(api, config)
         "/v1/upsert/bytes",
         headers=_auth(NAS_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/mnt/nfs/Florian/a.md", "file_type": "md", "owner": CONFIGURED_OWNER},
+        data={"key": "/srv/nas/owner-a/a.md", "file_type": "md", "owner": CONFIGURED_OWNER},
     )
 
     assert response.status_code == 202
@@ -1012,7 +1012,7 @@ def test_no_fixed_owner_source_may_name_the_shared_owner(api):
         "/v1/upsert/bytes",
         headers=_auth(NAS_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/mnt/nfs/La-Familia/a.md", "file_type": "md", "owner": SHARED_OWNER},
+        data={"key": "/srv/nas/shared/a.md", "file_type": "md", "owner": SHARED_OWNER},
     )
     assert response.status_code == 202
 
@@ -1023,7 +1023,7 @@ def test_no_fixed_owner_source_without_an_owner_is_422_and_not_spooled(api, conf
         "/v1/upsert/bytes",
         headers=_auth(NAS_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/mnt/nfs/Florian/a.md", "file_type": "md"},
+        data={"key": "/srv/nas/owner-a/a.md", "file_type": "md"},
     )
     assert response.status_code == 422
     assert _spool_files(config) == []
@@ -1035,7 +1035,7 @@ def test_owner_outside_the_configured_names_is_422_and_not_spooled(api, config):
         "/v1/upsert/bytes",
         headers=_auth(NAS_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/mnt/nfs/Florian/a.md", "file_type": "md", "owner": "mallory"},
+        data={"key": "/srv/nas/owner-a/a.md", "file_type": "md", "owner": "mallory"},
     )
     assert response.status_code == 422
     assert _spool_files(config) == []
@@ -1052,12 +1052,12 @@ def test_owner_on_a_text_upsert_is_checked_the_same_way(api):
 
 
 def test_fixed_owner_source_refuses_an_owner_in_the_request(api, config):
-    """MBP has the fixed owner florian: naming any owner in an upsert is 422, nothing recorded."""
+    """MBP has the fixed owner owner-a: naming any owner in an upsert is 422, nothing recorded."""
     response = api.post(
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md", "owner": CONFIGURED_OWNER},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md", "owner": CONFIGURED_OWNER},
     )
     assert response.status_code == 422
     assert _spool_files(config) == []
@@ -1079,7 +1079,7 @@ def test_fixed_owner_source_stores_no_owner_on_the_row(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md"},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md"},
     )
     assert response.status_code == 202
     store = _store(config)
@@ -1100,7 +1100,7 @@ def test_bytes_upsert_stores_tag_and_project_id(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md", "tag": "cisco", "project_id": PROJECT_ID},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md", "tag": "cisco", "project_id": PROJECT_ID},
     )
 
     assert response.status_code == 202
@@ -1136,7 +1136,7 @@ def test_upsert_with_unknown_project_is_422_and_not_spooled(api, config):
         "/v1/upsert/bytes",
         headers=_auth(MBP_SECRET),
         files={"file": ("a.md", b"x", "text/markdown")},
-        data={"key": "/Users/fotel/MBP/a.md", "file_type": "md", "project_id": "no-such-project"},
+        data={"key": "/Users/owner-a/src-a/a.md", "file_type": "md", "project_id": "no-such-project"},
     )
     assert response.status_code == 422
     assert _spool_files(config) == []
@@ -1159,7 +1159,7 @@ def test_text_upsert_with_unknown_project_is_422(api):
 def test_change_metadata_project_id_must_name_a_store_project(api):
     """project_id is changeable; an existing project and 'global' are accepted, an unknown one is 422."""
     url = "/v1/change-metadata"
-    key = "/Users/fotel/MBP/a.md"
+    key = "/Users/owner-a/src-a/a.md"
     assert api.post(url, headers=_auth(MBP_SECRET),
                     json={"key": key, "metadata": {"project_id": PROJECT_ID}}).status_code == 202
     assert api.post(url, headers=_auth(MBP_SECRET),
@@ -1171,7 +1171,7 @@ def test_change_metadata_project_id_must_name_a_store_project(api):
 def test_change_metadata_project_id_must_be_a_string(api):
     """A non-string project_id, null included, is refused with 422."""
     url = "/v1/change-metadata"
-    key = "/Users/fotel/MBP/a.md"
+    key = "/Users/owner-a/src-a/a.md"
     for value in (None, 7, ["proj-1"]):
         response = api.post(url, headers=_auth(MBP_SECRET), json={"key": key, "metadata": {"project_id": value}})
         assert response.status_code == 422, value
@@ -1182,7 +1182,7 @@ def test_change_metadata_project_id_and_owner_together_are_both_accepted(api, co
     response = api.post(
         "/v1/change-metadata",
         headers=_auth(NAS_SECRET),
-        json={"key": "/mnt/nfs/Florian/a.md", "metadata": {"project_id": PROJECT_ID, "owner": CONFIGURED_OWNER}},
+        json={"key": "/srv/nas/owner-a/a.md", "metadata": {"project_id": PROJECT_ID, "owner": CONFIGURED_OWNER}},
     )
     assert response.status_code == 202
     store = _store(config)
@@ -1195,11 +1195,11 @@ def test_change_metadata_project_id_and_owner_together_are_both_accepted(api, co
 
 
 def test_change_metadata_owner_on_a_fixed_owner_source_is_422_and_records_nothing(api, config):
-    """MBP has the fixed owner florian: a change_metadata that names an owner is refused, as an upsert is."""
+    """MBP has the fixed owner owner-a: a change_metadata that names an owner is refused, as an upsert is."""
     response = api.post(
         "/v1/change-metadata",
         headers=_auth(MBP_SECRET),
-        json={"key": "/Users/fotel/MBP/a.md", "metadata": {"owner": CONFIGURED_OWNER}},
+        json={"key": "/Users/owner-a/src-a/a.md", "metadata": {"owner": CONFIGURED_OWNER}},
     )
     assert response.status_code == 422
     assert _change_metadata_rows(config, "MBP") == []
@@ -1210,7 +1210,7 @@ def test_change_metadata_unconfigured_owner_on_a_no_fixed_owner_source_is_422(ap
     response = api.post(
         "/v1/change-metadata",
         headers=_auth(NAS_SECRET),
-        json={"key": "/mnt/nfs/Florian/a.md", "metadata": {"owner": "mallory"}},
+        json={"key": "/srv/nas/owner-a/a.md", "metadata": {"owner": "mallory"}},
     )
     assert response.status_code == 422
     assert _change_metadata_rows(config, SOURCE_ID_NAS) == []
@@ -1220,7 +1220,7 @@ def test_accepted_write_logs_route_source_user_agent_and_request_id(api, caplog)
     """One INFO line per accepted write: route, source id, User-Agent (cut to 200 chars) and request id."""
     headers = {**_auth(MBP_SECRET), "User-Agent": "ragnart-endpoint/9.9 (source MBP)" + "x" * 300}
     with caplog.at_level("INFO", logger="ragnart.ingest_api"):
-        response = api.post("/v1/delete", headers=headers, json={"key": "/Users/fotel/MBP/a.md"})
+        response = api.post("/v1/delete", headers=headers, json={"key": "/Users/owner-a/src-a/a.md"})
 
     assert response.status_code == 202
     request_id = response.json()["request_id"]
@@ -1333,7 +1333,7 @@ def test_label_is_accepted_on_a_managed_key(api, config):
 
 def test_label_is_refused_on_a_plain_path_key(api, config):
     """A plain NAS path may not carry a label: only a managed file has one."""
-    response = _post_nas_bytes(api, "/mnt/nfs/Florian/a.md", metadata={"label": "Resource-1"})
+    response = _post_nas_bytes(api, "/srv/nas/owner-a/a.md", metadata={"label": "Resource-1"})
 
     assert response.status_code == 422
     assert _spool_files(config) == []
@@ -1400,7 +1400,7 @@ def test_republishing_a_project_under_its_own_name_is_not_a_clash(api, config):
     """The holder of the name is the same id: a re-publish under the same name is accepted."""
     response = api.post(
         "/v1/projects", headers=_auth(NAS_SECRET),
-        json=_publish_body(id=PROJECT_ID, name="My Project", path="/mnt/nfs/Florian/proj", owner=CONFIGURED_OWNER),
+        json=_publish_body(id=PROJECT_ID, name="My Project", path="/srv/nas/owner-a/proj", owner=CONFIGURED_OWNER),
     )
 
     assert response.status_code == 200

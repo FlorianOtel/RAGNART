@@ -2,8 +2,8 @@
 rag_compare_endpoints.py — old-vs-new retrieval regression check (tie-aware).
 
 Compares SoHoAI's legacy endpoint (GET /v1/rag/search on :8000) with RAGNART's
-endpoint (GET /v1/search on :8100) for every query in
-utils/rag_bench_queries.txt.
+endpoint (GET /v1/search on :8100) for every query in the file named by
+--queries (template: utils/rag_bench_queries.txt.example).
 
 Why ordered equality is NOT used
 --------------------------------
@@ -53,10 +53,11 @@ old-vs-new comparison).
 
 Usage
 -----
-    python utils/rag_compare_endpoints.py
-    python utils/rag_compare_endpoints.py --user florian --top-k 5
     python utils/rag_compare_endpoints.py --old-url http://HOST:8000/v1/rag/search \
-        --new-url http://HOST:8100/v1/search
+        --new-url http://HOST:8100/v1/search --user <owner> --queries PATH [--top-k 5]
+
+--user and --queries are required: the owner and the query corpus are instance
+values, so the tool has no default for either.
 
 Exit code: 0 if every HARD check passes, 1 otherwise.
 """
@@ -71,7 +72,6 @@ from pathlib import Path
 
 
 
-DEFAULT_USER = "florian"
 DEFAULT_TOP_K = 5
 
 # Scope sent with every RAGNART GET /v1/search request. `all` covers every ragnart
@@ -84,10 +84,6 @@ TIMEOUT_SECONDS = 120
 
 # Two scores closer than this are treated as equal (tie groups, multiset check).
 TOLERANCE = 1e-6
-
-# Query file lives next to this script, so the tool works from any cwd.
-QUERY_FILE = Path(__file__).resolve().parent / "rag_bench_queries.txt"
-
 
 def parse_queries(path: Path) -> list[str]:
     """Return the real queries from the bench file, in file order.
@@ -345,7 +341,9 @@ def main() -> int:
                         help="legacy endpoint base URL (SoHoAI)")
     parser.add_argument("--new-url", required=True,
                         help="new endpoint base URL (RAGNART)")
-    parser.add_argument("--user", default=DEFAULT_USER, help="user filter sent to both endpoints")
+    parser.add_argument("--user", required=True, help="owner filter sent to both endpoints, e.g. <owner>")
+    parser.add_argument("--queries", required=True, metavar="PATH",
+                        help="queries file (query | expected_substring); see utils/rag_bench_queries.txt.example")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K,
                         help="top_k sent to both endpoints")
     parser.add_argument("--token-file", default=None, metavar="PATH",
@@ -358,8 +356,9 @@ def main() -> int:
         print(f"ragnart: cannot use the token file: {exc}", file=sys.stderr)
         return 1
 
-    queries = parse_queries(QUERY_FILE)
-    print(f"Queries parsed: {len(queries)} (from {QUERY_FILE.name})")
+    query_file = Path(args.queries)
+    queries = parse_queries(query_file)
+    print(f"Queries parsed: {len(queries)} (from {query_file.name})")
     print(f"OLD: {args.old_url}")
     print(f"NEW: {args.new_url}")
     print(f"user={args.user} top_k={args.top_k} tolerance={TOLERANCE}\n")

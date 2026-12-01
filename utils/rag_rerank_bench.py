@@ -7,15 +7,16 @@ queries. For each query it measures recall@top_k, wall-clock latency, and rank
 changes, then prints a side-by-side comparison table and summary statistics.
 
 Usage (run from project root):
-    python utils/rag_rerank_bench.py --user florian
-    python utils/rag_rerank_bench.py --user florian --mode dense            # dense only
-    python utils/rag_rerank_bench.py --user florian --mode rerank           # rerank only
-    python utils/rag_rerank_bench.py --user florian --mode hybrid           # hybrid only
-    python utils/rag_rerank_bench.py --user florian --mode hybrid+rerank    # hybrid+rerank only
-    python utils/rag_rerank_bench.py --user florian --top-k 10              # fetch more
-    python utils/rag_rerank_bench.py --user florian --rerank-url http://HOST:8000/v1/rerank
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode dense            # dense only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode rerank           # rerank only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode hybrid           # hybrid only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --mode hybrid+rerank    # hybrid+rerank only
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --top-k 10              # fetch more
+    python utils/rag_rerank_bench.py --user <owner> --queries PATH --rerank-url http://HOST:8000/v1/rerank
 
-Queries file format (utils/rag_bench_queries.txt by default):
+--user and --queries are required: the owner and the query corpus are instance values.
+Queries file format (template: utils/rag_bench_queries.txt.example):
     query text | expected_path_substring   # lines starting with # are comments
 
 Comparison modes:
@@ -37,7 +38,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from ragnart.config import load_config
+from ragnart.config import load_config, shared_owner
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -128,6 +129,7 @@ def _bar(n: int, total: int, width: int = 5) -> str:
 async def run_dense(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking disabled (Qdrant cosine order)."""
     t0 = time.perf_counter()
@@ -138,6 +140,7 @@ async def run_dense(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         rerank=False,  # Force disable reranking
     )
     return results, time.perf_counter() - t0
@@ -146,6 +149,7 @@ async def run_dense(
 async def run_rerank(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with reranking enabled (cross-encoder rescoring)."""
     t0 = time.perf_counter()
@@ -156,6 +160,7 @@ async def run_rerank(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         rerank=True,  # Force enable reranking
     )
     return results, time.perf_counter() - t0
@@ -164,6 +169,7 @@ async def run_rerank(
 async def run_hybrid(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode enabled (bge-m3 sparse + dense combined, no reranking)."""
     t0 = time.perf_counter()
@@ -174,6 +180,7 @@ async def run_hybrid(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         hybrid=True,  # Enable hybrid search
         rerank=False,  # Disable reranking
     )
@@ -183,6 +190,7 @@ async def run_hybrid(
 async def run_hybrid_rerank(
     query: str, user_id: str | None,
     qdrant_client, rag_cfg: dict, collection_name: str, top_k: int,
+    shared_owner_id: str | None = None,
 ) -> tuple[list[dict], float]:
     """Run retrieval with hybrid mode and reranking enabled."""
     t0 = time.perf_counter()
@@ -193,6 +201,7 @@ async def run_hybrid_rerank(
         qdrant_client=qdrant_client,
         collection_name=collection_name,
         rag_cfg=rag_cfg,
+        shared_owner=shared_owner_id,
         hybrid=True,  # Enable hybrid search
         rerank=True,  # Enable reranking
     )
@@ -269,9 +278,9 @@ def _print_summary(rows: list[dict]):
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Reranking benchmark")
-    p.add_argument("--user", default="florian")
-    p.add_argument("--queries", default=str(Path(__file__).parent / "rag_bench_queries.txt"),
-                   help="Path to queries file (query | expected_substring)")
+    p.add_argument("--user", required=True, help="owner filter of every search, e.g. <owner>")
+    p.add_argument("--queries", required=True, metavar="PATH",
+                   help="Path to queries file (query | expected_substring); see utils/rag_bench_queries.txt.example")
     p.add_argument("--top-k", type=int, default=5,
                    help="Number of results to fetch (default: 5)")
     p.add_argument("--mode", choices=["dense", "rerank", "both", "hybrid", "hybrid+rerank"], default="both",
@@ -284,6 +293,8 @@ def main() -> int:
     config = load_config(args.config)
     rag_cfg = config["rag"]
     alias = alias_name(config["registry"]["name"])
+    # The shared owner (shared.owner) every search also includes, or None.
+    shared = shared_owner(config)
 
     # Override rerank URL if provided
     if args.rerank_url:
@@ -338,11 +349,11 @@ def main() -> int:
 
             # Always run dense for comparison modes; single-mode runs only for their type
             if args.mode in ("dense", "both", "hybrid", "hybrid+rerank"):
-                d_results, d_time = await run_dense(query, args.user, qdrant_client, rag_cfg, alias, args.top_k)
+                d_results, d_time = await run_dense(query, args.user, qdrant_client, rag_cfg, alias, args.top_k, shared)
 
             # Run the right-side variant if in a comparison mode
             if right_runner:
-                r_results, r_time = await right_runner(query, args.user, qdrant_client, rag_cfg, alias, args.top_k)
+                r_results, r_time = await right_runner(query, args.user, qdrant_client, rag_cfg, alias, args.top_k, shared)
 
             d_hit = _recall(d_results, expected) if d_results else False
             r_hit = _recall(r_results, expected) if r_results else False

@@ -19,7 +19,7 @@ through the ingestion API (ragnart/sync_submit.py for NAS items).
 Usage (run from project root):
     python utils/rag_purge_corrupt.py
     python utils/rag_purge_corrupt.py --threshold 0.8
-    python utils/rag_purge_corrupt.py --user florian
+    python utils/rag_purge_corrupt.py --user <owner>
     python utils/rag_purge_corrupt.py --source nas
     python utils/rag_purge_corrupt.py --save /tmp/corrupt_paths.txt
 """
@@ -171,7 +171,7 @@ def main() -> None:
     parser.add_argument(
         "--user",
         metavar="OWNER",
-        help="Filter to a specific owner (e.g. florian)",
+        help="Filter to a specific owner (e.g. <owner>)",
     )
     parser.add_argument(
         "--source",

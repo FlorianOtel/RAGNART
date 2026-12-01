@@ -28,7 +28,7 @@ def config(tmp_path) -> dict:
     """A ragnart.yaml dict with one crawl root (and so one owner), which init uses to place the notebook."""
     crawl = tmp_path / "crawl"
     crawl.mkdir()
-    return {"registry": {"name": "home"}, "shared": {"owner": "florian", "nfs_roots": [str(crawl)]}}
+    return {"registry": {"name": "home"}, "shared": {"owner": "owner-a", "nfs_roots": [str(crawl)]}}
 
 
 @pytest.fixture

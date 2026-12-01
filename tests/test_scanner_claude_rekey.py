@@ -59,9 +59,9 @@ def test_claude_dot_claude_dir_main_and_workflow_depth() -> None:
 
 def test_claude_dot_claude_dir_ignores_earlier_projects_components() -> None:
     """A `projects` directory above `.claude` must not be mistaken for the anchor."""
-    path = Path(f"/home/projects/work/.claude/projects/-mnt-x/{UUID}.jsonl")
+    path = Path(f"/home/owner-a/work/.claude/projects/-mnt-x/{UUID}.jsonl")
 
-    assert claude_dot_claude_dir(path) == Path("/home/projects/work/.claude")
+    assert claude_dot_claude_dir(path) == Path("/home/owner-a/work/.claude")
 
 
 # ----------------------------------------------------------------------------

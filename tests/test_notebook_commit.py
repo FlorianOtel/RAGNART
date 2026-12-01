@@ -117,7 +117,7 @@ def _config(crawl: Path, secret: Path) -> dict:
     return {
         "sources": copy_test_catalogue(),
         "registry": {"name": "home"},
-        "shared": {"owner": "florian", "nfs_roots": [str(crawl)]},
+        "shared": {"owner": "owner-a", "nfs_roots": [str(crawl)]},
         "rag": {"nas_ingest": {"secrets": {"nas": str(secret)}}},
     }
 
@@ -188,7 +188,7 @@ def test_a_new_resource_is_indexed_with_a_fresh_label_key_and_metadata(nb):
     upsert = nb.registry.upserts[0]
     assert upsert["key"] == key_of(nb.root, "resources/notes.md")
     assert upsert["file_type"] == "md"
-    assert upsert["owner"] == "florian"
+    assert upsert["owner"] == "owner-a"
     assert upsert["project_id"] == project_id(nb.root)
     assert upsert["metadata"] == {"label": "Resource-1"}
     assert upsert["modified_at"].endswith("+00:00")
@@ -507,7 +507,7 @@ def test_every_commit_publishes_the_project_record(nb):
         "id": project_id(nb.root),
         "name": PROJECT_NAME,
         "path": str(nb.root),
-        "owner": "florian",
+        "owner": "owner-a",
         "tags": {},
     }]
 

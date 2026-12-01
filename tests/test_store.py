@@ -149,10 +149,10 @@ def test_remove_project_deletes_its_tags_references_grants_and_row(store) -> Non
         ],
     )
     store._conn.execute(
-        "INSERT INTO grants (project_id, principal, role) VALUES ('pid-a', 'eva', 'reader')"
+        "INSERT INTO grants (project_id, principal, role) VALUES ('pid-a', 'owner-b', 'reader')"
     )
     store._conn.execute(
-        "INSERT INTO grants (project_id, principal, role) VALUES ('pid-b', 'eva', 'reader')"
+        "INSERT INTO grants (project_id, principal, role) VALUES ('pid-b', 'owner-b', 'reader')"
     )
     store._conn.commit()
 
@@ -173,8 +173,8 @@ def test_remove_project_deletes_its_tags_references_grants_and_row(store) -> Non
 # ---------------------------------------------------------------------------
 
 def _register_mbp(store: StoreDB) -> None:
-    """Register the endpoint source 'MBP' with a fixed hash, owned by florian."""
-    store.register_source("MBP", "filesystem", "endpoint", "florian", "hash-mbp")
+    """Register the endpoint source 'MBP' with a fixed hash, owned by owner-a."""
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", "hash-mbp")
 
 
 def test_register_source_stores_the_id_in_its_case(store) -> None:
@@ -192,7 +192,7 @@ def test_source_by_id_is_case_insensitive_and_returns_the_stored_id(store) -> No
         "id": "MBP",
         "connector": "filesystem",
         "kind": "endpoint",
-        "owner": "florian",
+        "owner": "owner-a",
         "secret_hash": "hash-mbp",
     }
 
@@ -221,25 +221,25 @@ def test_list_sources_never_returns_the_secret_hash(store) -> None:
 @pytest.mark.parametrize("source_id", ["Nas", "NAS", "claude-LINUX-shared-nfs"])
 def test_registering_a_case_only_duplicate_of_a_seeded_source_is_refused(store, source_id) -> None:
     with pytest.raises(ValueError, match="already registered"):
-        store.register_source(source_id, "filesystem", "endpoint", "florian", "hash-x")
+        store.register_source(source_id, "filesystem", "endpoint", "owner-a", "hash-x")
 
 
 def test_registering_a_case_only_duplicate_of_an_endpoint_source_is_refused(store) -> None:
     _register_mbp(store)
 
     with pytest.raises(ValueError, match="already registered"):
-        store.register_source("mbp", "filesystem", "endpoint", "florian", "hash-y")
+        store.register_source("mbp", "filesystem", "endpoint", "owner-a", "hash-y")
 
 
 @pytest.mark.parametrize("source_id", ["TAG", "Global", "has:colon", "has_underscore", ""])
 def test_registering_an_invalid_or_reserved_id_is_refused(store, source_id) -> None:
     with pytest.raises(ValueError):
-        store.register_source(source_id, "filesystem", "endpoint", "florian", "hash-z")
+        store.register_source(source_id, "filesystem", "endpoint", "owner-a", "hash-z")
 
 
 def test_registering_an_unknown_kind_is_refused(store) -> None:
     with pytest.raises(ValueError, match="unknown source kind"):
-        store.register_source("MBP", "filesystem", "bogus", "florian", "hash-z")
+        store.register_source("MBP", "filesystem", "bogus", "owner-a", "hash-z")
 
 
 # ---------------------------------------------------------------------------
@@ -248,8 +248,8 @@ def test_registering_an_unknown_kind_is_refused(store) -> None:
 
 def test_intake_round_trip_keeps_the_payload_and_starts_received(store) -> None:
     request_id = store.insert_intake(
-        "MBP", "upsert", "/Users/fotel/MBP/a.md",
-        file_type="md", text="hello", metadata={"owner": "florian"},
+        "MBP", "upsert", "/Users/owner-a/src-a/a.md",
+        file_type="md", text="hello", metadata={"owner": "owner-a"},
     )
 
     row = store.intake_by_id(request_id)
@@ -258,10 +258,10 @@ def test_intake_round_trip_keeps_the_payload_and_starts_received(store) -> None:
     assert row["id"] == request_id
     assert row["source_id"] == "MBP"
     assert row["kind"] == "upsert"
-    assert row["key"] == "/Users/fotel/MBP/a.md"
+    assert row["key"] == "/Users/owner-a/src-a/a.md"
     assert row["file_type"] == "md"
     assert row["text"] == "hello"
-    assert row["metadata"] == {"owner": "florian"}
+    assert row["metadata"] == {"owner": "owner-a"}
     assert row["status"] == "received"
     assert row["created_at"] == row["updated_at"]
 
@@ -271,14 +271,14 @@ def test_intake_by_id_returns_none_for_an_unknown_request(store) -> None:
 
 
 def test_intake_metadata_none_stays_none(store) -> None:
-    request_id = store.insert_intake("MBP", "delete", "/Users/fotel/MBP/a.md")
+    request_id = store.insert_intake("MBP", "delete", "/Users/owner-a/src-a/a.md")
 
     assert store.intake_by_id(request_id)["metadata"] is None
 
 
 def test_intake_rejects_an_unknown_kind(store) -> None:
     with pytest.raises(sqlite3.IntegrityError):
-        store.insert_intake("MBP", "rename", "/Users/fotel/MBP/a.md")
+        store.insert_intake("MBP", "rename", "/Users/owner-a/src-a/a.md")
 
 
 def test_next_intake_claims_in_insertion_order_and_marks_processing(store) -> None:
@@ -348,19 +348,19 @@ def test_insert_intake_uses_the_caller_request_id(store) -> None:
 def test_insert_intake_stores_owner_tag_and_project_id(store) -> None:
     """The B2 upsert fields are stored on the row as given; when absent they read back as None."""
     with_fields = store.insert_intake(
-        "nas", "upsert", "/mnt/nfs/Florian/a.md", owner="florian", tag="cisco", project_id="global",
+        "nas", "upsert", "/srv/nas/owner-a/a.md", owner="owner-a", tag="cisco", project_id="global",
     )
-    without = store.insert_intake("nas", "upsert", "/mnt/nfs/Florian/b.md")
+    without = store.insert_intake("nas", "upsert", "/srv/nas/owner-a/b.md")
 
     row = store.intake_by_id(with_fields)
-    assert (row["owner"], row["tag"], row["project_id"]) == ("florian", "cisco", "global")
+    assert (row["owner"], row["tag"], row["project_id"]) == ("owner-a", "cisco", "global")
     bare = store.intake_by_id(without)
     assert (bare["owner"], bare["tag"], bare["project_id"]) == (None, None, None)
 
 
 def test_sources_with_secret_lists_every_kind_that_holds_a_hash(store) -> None:
     """sources_with_secret covers registry and endpoint sources alike, and leaves out rows without a hash."""
-    store.register_source("MBP", "filesystem", "endpoint", "florian", "f" * 64)
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", "f" * 64)
     # The seeded registry sources have no secret, so they are not listed until one is stored.
     assert [row["id"] for row in store.sources_with_secret()] == ["MBP"]
 
@@ -396,7 +396,7 @@ def test_set_secret_hash_for_an_unknown_id_changes_nothing(store) -> None:
 
 def test_register_source_without_owner_binding_stores_none(store) -> None:
     """An earlier caller passes no owner_binding: the column is NULL, as before the new keyword."""
-    store.register_source("MBP", "filesystem", "endpoint", "florian", "hash-mbp")
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", "hash-mbp")
 
     rows = {row["id"]: row for row in store.sources_full()}
     assert rows["MBP"]["owner_binding"] is None
@@ -423,7 +423,7 @@ def test_register_source_stores_owner_binding_and_no_secret(store) -> None:
 
 
 def test_sources_full_returns_every_column_sorted_by_id(store) -> None:
-    store.register_source("MBP", "filesystem", "endpoint", "florian", "hash-mbp", owner_binding=None)
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", "hash-mbp", owner_binding=None)
 
     rows = store.sources_full()
 

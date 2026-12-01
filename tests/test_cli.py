@@ -3,7 +3,7 @@ Tests for the read-only `ragnart` CLI (ragnart/cli.py) and `python -m ragnart`.
 
 Every test works on a temporary NAS tree, a temporary config and a temporary SQLite
 database. Qdrant is replaced by a fake for the status tests, so no live service is
-touched. The real config/ragignore is used, because it is part of the repo.
+touched. The global ignore file is the shipped template, config/ragignore.global.example.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import yaml
 # tests/test_cli.py -> parent is tests/, parent.parent is the repo root.
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-from conftest import TEST_REGISTRY_NAME, copy_test_catalogue, write_test_config
+from conftest import EXAMPLE_GLOBAL_RAGIGNORE, TEST_REGISTRY_NAME, copy_test_catalogue, write_test_config
 from ragnart import cli
 from ragnart import notebook as notebook_module
 from ragnart import status as status_module
@@ -56,9 +56,12 @@ def env(tmp_path, ragnart_config):
     db_base = tmp_path / "databases"
     # The fixture configuration (tests/conftest.py) already names db_base under tmp_path; these are this test's values.
     write_test_config(ragnart_config, {
-        "rag": {"scanner": {"include_extensions": [".txt", ".md", ".log"]}},
-        "users": {"example-user": {"owner": "florian", "nfs_roots": [str(nas)]}},
-        "shared": {"owner": "la-familia", "nfs_roots": []},
+        "rag": {
+            "scanner": {"include_extensions": [".txt", ".md", ".log"]},
+            "global_ragignore": EXAMPLE_GLOBAL_RAGIGNORE,
+        },
+        "users": {"example-user": {"owner": "owner-a", "nfs_roots": [str(nas)]}},
+        "shared": {"owner": "shared", "nfs_roots": []},
     })
 
     db_path = db_base / "sqlite" / "rag_state.db"
@@ -71,7 +74,7 @@ def _seed_queue(db_path, rows: dict[str, str]) -> None:
     # A writer stores the registry identity on first use; the read-only commands refuse a queue database without it.
     db.check_or_set_identity(TEST_REGISTRY_NAME)
     for file_path, status in rows.items():
-        db.discover_or_update(file_path, "florian", 1.0)
+        db.discover_or_update(file_path, "owner-a", 1.0)
         if status == "completed":
             db.mark_completed(file_path)
         elif status == "ignored":
@@ -284,7 +287,7 @@ def test_ls_files_refuses_a_queue_database_of_another_registry(env, capsys):
     env.db_path.parent.mkdir(parents=True, exist_ok=True)
     other = StateDB(str(env.db_path))
     other.check_or_set_identity("some-other-registry")
-    other.discover_or_update(str(env.nas / "notes.txt"), "florian", 1.0)
+    other.discover_or_update(str(env.nas / "notes.txt"), "owner-a", 1.0)
     other.mark_completed(str(env.nas / "notes.txt"))
     other.close()
 
@@ -338,7 +341,7 @@ def test_ls_files_ignored_subtree_applies_ancestor_ragignore(env, capsys):
 
 
 def test_ls_files_ignored_subtree_applies_global_config_rules(env, capsys):
-    # config/ragignore excludes `*.dist-info/`. The global file must apply to a subtree walk too.
+    # The global template excludes `*.dist-info/`. The global file must apply to a subtree walk too.
     pkg = env.nas / "pkg.dist-info"
     pkg.mkdir()
     (pkg / "METADATA.txt").write_text("x")
@@ -707,11 +710,11 @@ def test_status_prints_counts_and_qdrant_points(env, capsys, fake_qdrant):
 def test_status_user_filter_adds_owner_points(env, capsys, fake_qdrant):
     _seed_queue(env.db_path, {str(env.nas / "notes.txt"): "pending"})
 
-    rc, out, _ = _run(capsys, "status", "--user", "florian")
+    rc, out, _ = _run(capsys, "status", "--user", "owner-a")
 
     assert rc == 0
-    assert "Ingestion queue (owner=florian):" in out
-    assert "  florian         : 3" in out
+    assert "Ingestion queue (owner=owner-a):" in out
+    assert "  owner-a         : 3" in out
 
 
 def test_status_ignored_flag_lists_reason(env, capsys, fake_qdrant):
@@ -892,10 +895,10 @@ def test_status_with_the_queue_options_inside_a_notebook_keeps_the_queue_view(en
     _seed_queue(env.db_path, {str(env.nas / "notes.txt"): "pending"})
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(notebook_here / "resources"))
 
-    rc, out, _ = _run(capsys, "status", "--user", "florian")
+    rc, out, _ = _run(capsys, "status", "--user", "owner-a")
 
     assert rc == 0
-    assert "Ingestion queue (owner=florian):" in out
+    assert "Ingestion queue (owner=owner-a):" in out
 
 
 def test_ls_files_with_a_mode_inside_a_notebook_keeps_the_nas_listing(env, notebook_here, capsys, monkeypatch):

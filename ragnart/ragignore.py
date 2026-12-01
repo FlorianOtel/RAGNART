@@ -3,8 +3,9 @@ Gitignore-compatible exclusion rules for the NAS crawl (`.ragignore`).
 
 Rules come from two sources, lowest precedence first:
 
-1. The global file ``config/ragignore`` (analogous to git's ``core.excludesFile``).
-   Its patterns are matched relative to the crawled root.
+1. The global file named by the registry's ``rag.global_ragignore`` key (analogous
+   to git's ``core.excludesFile``), when the key is set. Its patterns are matched
+   relative to the crawled root. Without the key no global file is read.
 2. ``.ragignore`` files inside the crawled tree. A file in directory ``D`` applies
    only to paths under ``D``, and its patterns are matched relative to ``D``,
    exactly as git matches a ``.gitignore`` relative to its own directory.
@@ -29,6 +30,7 @@ called.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -37,13 +39,31 @@ from typing import NamedTuple
 RAGIGNORE_FILENAME = ".ragignore"
 """The name of a per-directory ignore file inside the crawled tree."""
 
-DEFAULT_GLOBAL_PATH = os.path.join(
-    # This module lives at <repo>/ragnart/ragignore.py, so the repo is one level up.
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "config",
-    "ragignore",
-)
-"""The global rules file, <repo>/config/ragignore."""
+GLOBAL_RAGIGNORE_KEY = "global_ragignore"
+"""The key under ``rag:`` in ragnart.yaml that names the global rules file. Optional."""
+
+logger = logging.getLogger(__name__)
+
+# The "no global file" notice is logged once per process, not once per crawl root.
+_logged_no_global = False
+
+
+def global_ragignore_path(config: dict) -> str | None:
+    """
+    Return the global rules file named by ``rag.global_ragignore``, with ``~`` expanded, or None.
+
+    The file is an instance value: it lives in the operator's instance repository, not in this
+    repository. When the key is absent or empty, no global file is read, and that is logged once at INFO.
+    """
+    global _logged_no_global
+    rag = config.get("rag")
+    value = rag.get(GLOBAL_RAGIGNORE_KEY) if isinstance(rag, dict) else None
+    if value:
+        return os.path.expanduser(str(value))
+    if not _logged_no_global:
+        logger.info("rag.%s is not set: no global ignore file is read", GLOBAL_RAGIGNORE_KEY)
+        _logged_no_global = True
+    return None
 
 
 class Verdict(NamedTuple):
@@ -365,12 +385,17 @@ class RagIgnoreMatcher:
     deciding pattern for logging.
     """
 
-    def __init__(self, root: str, global_path: str = DEFAULT_GLOBAL_PATH) -> None:
+    def __init__(self, root: str, global_path: str | None) -> None:
+        """
+        ``global_path`` is the global rules file (see global_ragignore_path), or None for none.
+
+        There is no default: every caller passes the configured file, or None explicitly.
+        """
         self.root = os.path.normpath(root)
         # The global file is parsed eagerly. A missing file raises
         # FileNotFoundError here, instead of silently dropping the global
         # exclusions.
-        self._global = _IgnoreFile(os.path.abspath(global_path))
+        self._global = _IgnoreFile(os.path.abspath(global_path)) if global_path is not None else None
         # Caches keep a large NAS crawl from re-reading the same ignore file or
         # re-resolving the same directory for every file under it.
         self._ignore_files: dict[str, _IgnoreFile | None] = {}
@@ -450,6 +475,8 @@ class RagIgnoreMatcher:
                 return Verdict(rule.include, ignore_file.path, rule.lineno, rule.text)
 
         # The global file is the lowest precedence, so it is checked last.
+        if self._global is None:
+            return None
         rule = self._global.last_match(self._relative_to(path, self.root), is_dir)
         if rule is not None:
             return Verdict(rule.include, self._global.path, rule.lineno, rule.text)

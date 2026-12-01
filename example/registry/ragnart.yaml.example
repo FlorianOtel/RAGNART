@@ -64,6 +64,11 @@ rag:
     secrets:
       YOUR-SOURCE-ID: "~/.ragnart/secrets/YOUR-SOURCE-ID"
 
+  # optional: the global ignore file of the filesystem crawl (gitignore syntax, lowest precedence, applied
+  # under every crawl root). Keep it in your instance repository; start from config/ragignore.global.example.
+  # Leave it out and no global file is read: only the .ragignore files inside the crawled tree apply.
+  # global_ragignore: "~/path/to/your/instance-repo/ragignore"
+
   # -- Cross-encoder reranking ---------------------------------------------------------
   rerank:
     enabled: true                       # optional; on by default
@@ -92,6 +97,13 @@ users:
   YOUR_GOOGLE_ACCOUNT:
     owner: "YOUR_USERNAME"
     nfs_roots: ["/path/to/your/nfs/root"]
+
+# optional: the shared owner. Its files are crawled from its own roots, and every user's search and
+# projects list also include its content (shared.owner). Leave the block out to filter every search
+# on the requesting user's owner only.
+# shared:
+#   owner: YOUR_SHARED_OWNER
+#   nfs_roots: ["/path/to/your/shared/nfs/root"]
 
 # -- Claude Code session ingestion ----------------------------------------------------
 claude_chats:

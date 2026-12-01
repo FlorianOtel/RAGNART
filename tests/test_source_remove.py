@@ -82,11 +82,11 @@ def tool(monkeypatch):
 def qdrant_points():
     """The points the fake Qdrant starts with: two items of MBP, one of claude-MBP, one of nas."""
     return [
-        ("MBP", "/Users/fotel/MBP/notes/a.md"),
-        ("MBP", "/Users/fotel/MBP/notes/a.md"),
-        ("MBP", "/Users/fotel/MBP/b.pdf"),
+        ("MBP", "/Users/owner-a/src-a/notes/a.md"),
+        ("MBP", "/Users/owner-a/src-a/notes/a.md"),
+        ("MBP", "/Users/owner-a/src-a/b.pdf"),
         ("claude-MBP", "claude-session://s1"),
-        ("nas", "/mnt/nfs/Florian/x.md"),
+        ("nas", "/srv/nas/owner-a/x.md"),
     ]
 
 
@@ -110,8 +110,8 @@ def env(tmp_path, tool, monkeypatch, qdrant_points, ragnart_config):
     cfg = load_config()
     store_path = store_db_path(cfg)
     store = StoreDB(store_path)
-    store.register_source("MBP", "filesystem", "endpoint", "florian", hashlib.sha256(b"s1").hexdigest())
-    store.register_source("claude-MBP", "claude_code", "endpoint", "florian", hashlib.sha256(b"s2").hexdigest())
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", hashlib.sha256(b"s1").hexdigest())
+    store.register_source("claude-MBP", "claude_code", "endpoint", "owner-a", hashlib.sha256(b"s2").hexdigest())
 
     # Intake rows: MBP has a bytes upload (spooled) and a delete; claude-MBP has a bytes upload too.
     spool_dir = tmp_path / "db" / "spool"
@@ -120,9 +120,9 @@ def env(tmp_path, tool, monkeypatch, qdrant_points, ragnart_config):
     mbp_spool.write_bytes(b"mbp bytes")
     claude_spool = spool_dir / "req-claude-1"
     claude_spool.write_bytes(b"claude bytes")
-    store.insert_intake("MBP", "upsert", "/Users/fotel/MBP/b.pdf", file_type="pdf",
+    store.insert_intake("MBP", "upsert", "/Users/owner-a/src-a/b.pdf", file_type="pdf",
                            spool_path=str(mbp_spool), request_id="req-mbp-1")
-    store.insert_intake("MBP", "delete", "/Users/fotel/MBP/old.md", request_id="req-mbp-2")
+    store.insert_intake("MBP", "delete", "/Users/owner-a/src-a/old.md", request_id="req-mbp-2")
     store.insert_intake("claude-MBP", "upsert", "claude-session://s1", file_type="md",
                            spool_path=str(claude_spool), request_id="req-claude-1")
     store.close()
@@ -141,7 +141,7 @@ def _home_project(env, source_id: str) -> None:
     """Give the store one project homed on source_id."""
     store = StoreDB(env["store_path"])
     try:
-        store.upsert_project("proj-1", "/some/path", "Project One", "florian", source_id)
+        store.upsert_project("proj-1", "/some/path", "Project One", "owner-a", source_id)
     finally:
         store.close()
 
@@ -161,10 +161,10 @@ def test_dry_run_lists_exactly_that_sources_items_and_writes_nothing(tool, env, 
 
     assert rc == 0
     assert env["qdrant"].scroll_sources == ["MBP"]
-    assert "/Users/fotel/MBP/notes/a.md" in out
-    assert "/Users/fotel/MBP/b.pdf" in out
+    assert "/Users/owner-a/src-a/notes/a.md" in out
+    assert "/Users/owner-a/src-a/b.pdf" in out
     assert "claude-session://s1" not in out
-    assert "/mnt/nfs/Florian/x.md" not in out
+    assert "/srv/nas/owner-a/x.md" not in out
     assert "items: 2, points: 3, intake rows: 2" in out
     # Nothing written: no delete, no lock, every point and intake row still there.
     assert env["qdrant"].delete_sources == []
@@ -213,7 +213,7 @@ def test_projects_source_is_listed_with_the_flag_and_applied_only_with_it(tool, 
     """With --allow-projects-source the dry-run lists nas, and apply removes nas points only."""
     _home_project(env, "nas")
     assert tool.main(["--source", "nas", "--allow-projects-source"]) == 0
-    assert "/mnt/nfs/Florian/x.md" in capsys.readouterr().out
+    assert "/srv/nas/owner-a/x.md" in capsys.readouterr().out
 
     assert tool.main(["--source", "nas", "--allow-projects-source", "--apply"]) == 0
     assert env["qdrant"].delete_sources == ["nas"]
@@ -233,7 +233,7 @@ def test_a_source_homing_a_project_is_refused_whatever_its_name(tool, env, capsy
 def test_nas_with_no_project_in_the_store_is_not_refused(tool, env, capsys):
     """nas homes no project in this fixture, so the dry-run lists it with no flag."""
     assert tool.main(["--source", "nas"]) == 0
-    assert "/mnt/nfs/Florian/x.md" in capsys.readouterr().out
+    assert "/srv/nas/owner-a/x.md" in capsys.readouterr().out
 
 
 def test_a_registry_kind_source_that_holds_no_projects_is_not_refused_without_the_flag(tool, env, capsys):
@@ -285,7 +285,7 @@ def test_apply_deletes_only_that_sources_points_intake_rows_and_spool_files(tool
     assert env["qdrant"].delete_wait == [True]
     assert env["qdrant"].points == [
         ("claude-MBP", "claude-session://s1"),
-        ("nas", "/mnt/nfs/Florian/x.md"),
+        ("nas", "/srv/nas/owner-a/x.md"),
     ]
     assert "points 3 (items 2), intake rows 2, spool files 1" in out
     assert "stays registered" in out

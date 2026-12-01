@@ -11,8 +11,8 @@ from __future__ import annotations
 from ragnart.state import StateDB
 
 OWNER = "tester"
-FILE_A = "/mnt/nfs/x/a.md"
-FILE_B = "/mnt/nfs/x/b.md"
+FILE_A = "/srv/nas/x/a.md"
+FILE_B = "/srv/nas/x/b.md"
 HASH_A = "a" * 32
 HASH_B = "b" * 32
 
@@ -111,14 +111,14 @@ def test_rows_for_attachment_returns_launch_dir_for_sessions(tmp_path) -> None:
     try:
         key = "claude-session://abc"
         state_db.discover_or_update(key, OWNER, 1000.0, origin_path="/x/abc.jsonl", source_type="claude_session")
-        state_db.mark_completed(key, chunk_count=2, launch_dir="/mnt/nfs/x/proj")
+        state_db.mark_completed(key, chunk_count=2, launch_dir="/srv/nas/x/proj")
 
         rows = state_db.rows_for_attachment()
         assert rows == [{
             "file_path": key,
             "project_id": "global",
             "source_type": "claude_session",
-            "launch_dir": "/mnt/nfs/x/proj",
+            "launch_dir": "/srv/nas/x/proj",
         }]
     finally:
         state_db.close()
@@ -173,8 +173,8 @@ def test_rows_missing_since_before_uses_iso_ordering(tmp_path) -> None:
 
 def test_rename_key_moves_the_row_and_keeps_chunk_count(tmp_path) -> None:
     state_db = _new_db(tmp_path)
-    old_path = "/mnt/nfs/x/old.md"
-    new_path = "/mnt/nfs/x/new.md"
+    old_path = "/srv/nas/x/old.md"
+    new_path = "/srv/nas/x/new.md"
     try:
         _completed(state_db, old_path, chunk_count=7)
 
@@ -198,7 +198,7 @@ def test_completed_rows_with_content_hash_excludes_null_and_blank(tmp_path) -> N
         state_db.mark_completed(FILE_A, chunk_count=1)
         state_db.discover_or_update(FILE_B, OWNER, 1000.0)
         state_db.mark_completed(FILE_B, chunk_count=1)
-        blank = "/mnt/nfs/x/c.md"
+        blank = "/srv/nas/x/c.md"
         state_db.discover_or_update(blank, OWNER, 1000.0, content_hash="")
         state_db.mark_completed(blank, chunk_count=1)
 
@@ -223,9 +223,9 @@ def test_completed_rows_with_content_hash_ignores_pending_rows(tmp_path) -> None
 def test_item_counts_by_project_counts_only_completed_rows(tmp_path) -> None:
     state_db = _new_db(tmp_path)
     try:
-        completed_a = "/mnt/nfs/x/proj/a.md"
-        completed_b = "/mnt/nfs/x/proj/b.md"
-        pending_c = "/mnt/nfs/x/proj/c.md"
+        completed_a = "/srv/nas/x/proj/a.md"
+        completed_b = "/srv/nas/x/proj/b.md"
+        pending_c = "/srv/nas/x/proj/c.md"
         for file_path in (completed_a, completed_b, pending_c):
             state_db.discover_or_update(file_path, OWNER, 1000.0, origin_path=file_path)
         state_db.mark_completed(completed_a, chunk_count=2, completed_at="2026-01-01T00:00:00+00:00")
@@ -251,7 +251,7 @@ def test_item_counts_by_project_empty_when_nothing_completed(tmp_path) -> None:
 # ----------------------------------------------------------------------
 # count_global_completed_with_prefix (read by the scanner's marker rule)
 
-FOLDER_PREFIX = "/mnt/nfs/x/notebook/"
+FOLDER_PREFIX = "/srv/nas/x/notebook/"
 
 
 def test_count_global_completed_zero_when_no_rows(tmp_path) -> None:
@@ -273,9 +273,9 @@ def test_count_global_completed_counts_only_completed_global_rows_under_prefix(t
         _completed(state_db, FOLDER_PREFIX + "other-project.md")
         state_db.set_project_id(FOLDER_PREFIX + "other-project.md", "p-x")
         # Not counted: completed and global, but outside the folder.
-        _completed(state_db, "/mnt/nfs/x/elsewhere/d.md")
+        _completed(state_db, "/srv/nas/x/elsewhere/d.md")
         # Not counted: a sibling folder whose name starts with the same letters. The prefix ends in '/'.
-        _completed(state_db, "/mnt/nfs/x/notebook2/e.md")
+        _completed(state_db, "/srv/nas/x/notebook2/e.md")
 
         assert state_db.count_global_completed_with_prefix(FOLDER_PREFIX) == 1
     finally:

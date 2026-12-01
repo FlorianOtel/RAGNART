@@ -32,7 +32,7 @@ def test_field_names_and_constants_have_the_documented_values():
 
 
 def test_nas_path_maps_to_the_filesystem_source():
-    key = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART/docs/notes.md"
+    key = "/srv/nas/owner-a/work/projects/RAGNART/docs/notes.md"
 
     assert source_id_for_key(key, TEST_CATALOGUE) == SOURCE_ID_NAS
 

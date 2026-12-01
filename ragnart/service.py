@@ -24,7 +24,7 @@ from qdrant_client.models import FieldCondition, Filter, MatchValue
 from ragnart.auth import AuthenticationFailed, Caller, authorize, bearer_token, build_authenticator
 from ragnart.cli import FatalError, open_queue_read_only, open_store_read_only
 from ragnart.collection import alias_name, check_alias, get_client
-from ragnart.config import load_config
+from ragnart.config import load_config, shared_owner
 from ragnart.schema import (
     FIELD_PROJECT_ID,
     FIELD_SOURCE_PATH,
@@ -52,9 +52,6 @@ _config: dict | None = None
 # dead Qdrant makes /health answer quickly instead of hanging for the 60 s
 # client timeout used by the qdrant_client calls.
 _HEALTH_TIMEOUT_S = 2.0
-
-# The owner value that every search also includes (shared La-Familia content).
-_SHARED_OWNER = "la-familia"
 
 # A notebook's item count is one exact facet over its project_id. Qdrant returns at most this many
 # distinct values per facet, so a notebook with more distinct items than this is undercounted.
@@ -132,6 +129,8 @@ async def lifespan(app: FastAPI):
     # The source catalogue, used to resolve scope path terms (which sources exist, and which hold projects).
     app.state.catalogue = _config["sources"]
     app.state.rag_cfg = _config["rag"]
+    # The owner whose content every user's search and projects list also include (shared.owner), or None.
+    app.state.shared_owner = shared_owner(_config)
     _oc_cfg = _config.get("opencode", {})
     app.state.rag_cfg["opencode_api_url"] = _oc_cfg.get("api_url", "http://localhost:4096")
     app.state.rag_cfg["opencode_password_env_file"] = _oc_cfg.get("password_env_file")
@@ -269,6 +268,7 @@ async def search(
             rerank=rerank,
             max_hits_per_source=effective_cap,
             project_filter=project_filter,
+            shared_owner=getattr(app.state, "shared_owner", None),
         )
     except ResponseHandlingException as exc:
         # qdrant_client wraps every transport failure raised by its HTTP layer
@@ -347,7 +347,7 @@ async def projects(caller: Caller = Depends(authenticated_caller), user: str | N
     answer; the endpoint still answers 200.
 
     `global` has no path and is always listed. Other projects are listed only
-    when their owner is `user` or `la-familia`; with no `user`, every project is
+    when their owner is `user` or the shared owner (shared.owner, when it is set); with no `user`, every project is
     listed. Order: `global` first, then by path.
 
     Plain `async def` on purpose: the Qdrant calls are blocking, so each one runs in a
@@ -358,11 +358,13 @@ async def projects(caller: Caller = Depends(authenticated_caller), user: str | N
     # Since v0.4a every rag_state row is `global`, so this is the global count only.
     global_item_count = state_db.item_counts_by_project().get(GLOBAL_PROJECT_ID, 0)
 
+    shared = getattr(app.state, "shared_owner", None)
+    visible_owners = {user, shared} if shared else {user}
     visible = [
         p for p in store_db.list_projects()
         if user is None
         or p["id"] == GLOBAL_PROJECT_ID
-        or p["owner"] in (user, _SHARED_OWNER)
+        or p["owner"] in visible_owners
     ]
     visible.sort(key=lambda p: (p["id"] != GLOBAL_PROJECT_ID, p["path"] or ""))
 

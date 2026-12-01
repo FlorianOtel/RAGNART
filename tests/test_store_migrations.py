@@ -407,7 +407,7 @@ def test_migration_three_adds_the_columns_and_keeps_existing_rows(tmp_path, monk
         # The version-2 table has no owner, tag or project_id, so the row is written with the old columns.
         old._conn.execute(
             "INSERT INTO intake (id, source_id, kind, key, status, created_at, updated_at) "
-            "VALUES ('row-1', 'MBP', 'delete', '/Users/fotel/MBP/a.md', 'received', "
+            "VALUES ('row-1', 'MBP', 'delete', '/Users/owner-a/src-a/a.md', 'received', "
             "'2026-11-19T00:00:00', '2026-11-19T00:00:00')"
         )
         old._conn.commit()
@@ -419,7 +419,7 @@ def test_migration_three_adds_the_columns_and_keeps_existing_rows(tmp_path, monk
         names = {column[1] for column in _table_columns(upgraded, "intake")}
         assert set(INTAKE_B2_COLUMNS) <= names
         row = upgraded.intake_by_id("row-1")
-        assert row["key"] == "/Users/fotel/MBP/a.md"
+        assert row["key"] == "/Users/owner-a/src-a/a.md"
         assert [row[name] for name in INTAKE_B2_COLUMNS] == [None, None, None]
     finally:
         upgraded.close()
@@ -468,7 +468,7 @@ def test_v7_store_with_registry_and_endpoint_rows_and_name_ends_at_v8(tmp_path, 
     )
     seed._conn.execute(
         "INSERT INTO sources (id, connector, owner_binding, secret_hash, kind, owner) "
-        "VALUES ('MBP', 'filesystem', NULL, 'hash-m', 'endpoint', 'florian')"
+        "VALUES ('MBP', 'filesystem', NULL, 'hash-m', 'endpoint', 'owner-a')"
     )
     seed._conn.execute("INSERT INTO meta (key, value) VALUES ('registrar_name', 'X')")
     seed._conn.commit()

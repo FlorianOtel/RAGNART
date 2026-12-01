@@ -23,26 +23,26 @@ from qdrant_client.models import FacetResponse, FacetValueHit
 
 import ragnart.service as service
 from ragnart.cli import FatalError
-from conftest import TEST_ALIAS, answer_alias, authed_client
+from conftest import TEST_ALIAS, answer_alias, authed_client, write_test_config
 from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_PATH, GLOBAL_PROJECT_ID, SOURCE_ID_NAS
 
-FLORIAN_RAGNART = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART"
-FLORIAN_OTHER = "/mnt/nfs/Florian/Gin-AI/projects/Other"
-EVA_PROJECT = "/mnt/nfs/Eva/projects/Notes"
-SHARED_PROJECT = "/mnt/nfs/la-familia/Shared"
+OWNER_A_RAGNART = "/srv/nas/owner-a/work/projects/RAGNART"
+OWNER_A_OTHER = "/srv/nas/owner-a/work/projects/Other"
+OWNER_B_PROJECT = "/srv/nas/owner-b/projects/Notes"
+SHARED_PROJECT = "/srv/nas/shared/Shared"
 
 # What the Qdrant facet answers for each project_id: (source_path value, point count) pairs.
 # The zero-count value is a leftover of deleted points and must not be counted, so proj-ragnart
-# has two items, not three. proj-eva has two items, while its rag_state row shows one.
+# has two items, not three. proj-owner-b has two items, while its rag_state row shows one.
 NOTEBOOK_HITS = {
     "proj-ragnart": [
         ("ragnart://proj-ragnart/notes.md", 4),
         ("ragnart://proj-ragnart/resources/spec.pdf", 2),
         ("ragnart://proj-ragnart/old.md", 0),
     ],
-    "proj-eva": [
-        ("/mnt/nfs/Eva/projects/Notes/c.md", 1),
-        ("/mnt/nfs/Eva/projects/Notes/d.md", 5),
+    "proj-owner-b": [
+        ("/srv/nas/owner-b/projects/Notes/c.md", 1),
+        ("/srv/nas/owner-b/projects/Notes/d.md", 5),
     ],
 }
 
@@ -85,22 +85,22 @@ def _seed_completed(db, file_path: str, owner: str, project_id: str) -> None:
 
 @pytest.fixture
 def seeded(service_state_db, service_store_db):
-    """Projects owned by florian, eva and la-familia, with completed rag_state rows in some of them."""
+    """Projects owned by owner-a, owner-b and shared, with completed rag_state rows in some of them."""
     store = service_store_db
-    store.upsert_project("proj-ragnart", FLORIAN_RAGNART, "RAGNART", "florian", SOURCE_ID_NAS)
+    store.upsert_project("proj-ragnart", OWNER_A_RAGNART, "RAGNART", "owner-a", SOURCE_ID_NAS)
     store.replace_project_tags("proj-ragnart", {"kind": "code", "lang": "python"})
-    store.upsert_project("proj-other", FLORIAN_OTHER, "Other", "florian", SOURCE_ID_NAS)
-    store.upsert_project("proj-eva", EVA_PROJECT, "Notes", "eva", SOURCE_ID_NAS)
-    store.upsert_project("proj-shared", SHARED_PROJECT, "Shared", "la-familia", SOURCE_ID_NAS)
+    store.upsert_project("proj-other", OWNER_A_OTHER, "Other", "owner-a", SOURCE_ID_NAS)
+    store.upsert_project("proj-owner-b", OWNER_B_PROJECT, "Notes", "owner-b", SOURCE_ID_NAS)
+    store.upsert_project("proj-shared", SHARED_PROJECT, "Shared", "shared", SOURCE_ID_NAS)
 
     # rag_state rows for the notebooks differ from the Qdrant facet on purpose: the notebook
     # counts must come from the facet, so these rows show as 1 and 1 but the counts are 2 and 2.
     # The pending file must not count anywhere. The global row is the only count from rag_state.
     db = service_state_db
-    _seed_completed(db, "/mnt/nfs/Florian/Gin-AI/projects/RAGNART/a.md", "florian", "proj-ragnart")
-    _seed_completed(db, "/mnt/nfs/Eva/projects/Notes/c.md", "eva", "proj-eva")
-    _seed_completed(db, "/mnt/nfs/Florian/Gin-AI/projects/global.md", "florian", GLOBAL_PROJECT_ID)
-    db.discover_or_update("/mnt/nfs/Florian/Gin-AI/projects/RAGNART/pending.md", "florian", 1000.0)
+    _seed_completed(db, "/srv/nas/owner-a/work/projects/RAGNART/a.md", "owner-a", "proj-ragnart")
+    _seed_completed(db, "/srv/nas/owner-b/projects/Notes/c.md", "owner-b", "proj-owner-b")
+    _seed_completed(db, "/srv/nas/owner-a/work/projects/global.md", "owner-a", GLOBAL_PROJECT_ID)
+    db.discover_or_update("/srv/nas/owner-a/work/projects/RAGNART/pending.md", "owner-a", 1000.0)
     return store
 
 
@@ -111,12 +111,12 @@ def test_projects_endpoint_lists_global_and_discovered_projects(seeded, served):
     assert response.status_code == 200
     projects = response.json()["projects"]
 
-    # Every row is listed: the global row plus all four ragnart projects.
+    # Every row is listed: the global row plus all four ragnart projects, then by path.
     assert [p["id"] for p in projects] == [
         GLOBAL_PROJECT_ID,
-        "proj-eva",
         "proj-other",
         "proj-ragnart",
+        "proj-owner-b",
         "proj-shared",
     ]
 
@@ -135,31 +135,46 @@ def test_projects_endpoint_lists_global_and_discovered_projects(seeded, served):
     # Its item_count comes from the Qdrant facet (2), not from its rag_state row.
     assert by_id["proj-ragnart"] == {
         "id": "proj-ragnart",
-        "path": FLORIAN_RAGNART,
+        "path": OWNER_A_RAGNART,
         "name": "RAGNART",
-        "owner": "florian",
+        "owner": "owner-a",
         "source_id": SOURCE_ID_NAS,
         "tags": {"kind": "code", "lang": "python"},
         "item_count": 2,
     }
 
 
-def test_projects_endpoint_filters_by_user(seeded, served):
+@pytest.fixture
+def shared_owner_configured(ragnart_config):
+    """Name shared as the registry's shared owner (shared.owner), as a registry with a shared block does."""
+    write_test_config(ragnart_config, {"shared": {"owner": "shared", "nfs_roots": []}})
+
+
+def test_projects_endpoint_filters_by_user(seeded, served, shared_owner_configured):
     with authed_client(service.app) as client:
-        response = client.get("/v1/projects", params={"user": "florian"})
+        response = client.get("/v1/projects", params={"user": "owner-a"})
 
     ids = [p["id"] for p in response.json()["projects"]]
-    # Florian's own projects and la-familia are listed; Eva's is not. Global is always listed.
+    # owner-a's own projects and shared are listed; owner-b's is not. Global is always listed.
     assert ids == [GLOBAL_PROJECT_ID, "proj-other", "proj-ragnart", "proj-shared"]
 
 
-def test_projects_endpoint_global_is_listed_for_a_user_with_no_projects(seeded, served):
+def test_projects_endpoint_global_is_listed_for_a_user_with_no_projects(seeded, served, shared_owner_configured):
     with authed_client(service.app) as client:
         response = client.get("/v1/projects", params={"user": "nobody"})
 
-    # Only the global row and la-familia projects are visible to an unknown user.
+    # Only the global row and shared projects are visible to an unknown user.
     ids = [p["id"] for p in response.json()["projects"]]
     assert ids == [GLOBAL_PROJECT_ID, "proj-shared"]
+
+
+def test_projects_endpoint_without_a_shared_owner_lists_the_users_own_projects_only(seeded, served):
+    # The test configuration has no shared block: no owner is visible to every user.
+    with authed_client(service.app) as client:
+        response = client.get("/v1/projects", params={"user": "owner-a"})
+
+    ids = [p["id"] for p in response.json()["projects"]]
+    assert ids == [GLOBAL_PROJECT_ID, "proj-other", "proj-ragnart"]
 
 
 def test_projects_endpoint_includes_item_count(seeded, served):
@@ -169,11 +184,11 @@ def test_projects_endpoint_includes_item_count(seeded, served):
     counts = {p["id"]: p["item_count"] for p in projects}
     # Notebooks: distinct source_path values with a point count above zero, from Qdrant.
     #   proj-ragnart: 2 (the zero-count old.md is not counted; the rag_state row says 1).
-    #   proj-eva: 2 (the rag_state row says 1).
+    #   proj-owner-b: 2 (the rag_state row says 1).
     # Global: the one completed rag_state row. The pending file is not counted.
     assert counts == {
         GLOBAL_PROJECT_ID: 1,
-        "proj-eva": 2,
+        "proj-owner-b": 2,
         "proj-other": 0,
         "proj-ragnart": 2,
         "proj-shared": 0,
@@ -187,7 +202,7 @@ def test_notebook_facet_is_scoped_to_project_and_source_path(seeded, served):
     # Every notebook gets one facet call; the global row never asks Qdrant.
     calls = served.facet.call_args_list
     asked_for = {c.kwargs["facet_filter"].must[0].match.value for c in calls}
-    assert asked_for == {"proj-eva", "proj-other", "proj-ragnart", "proj-shared"}
+    assert asked_for == {"proj-owner-b", "proj-other", "proj-ragnart", "proj-shared"}
 
     for call in calls:
         # The collection the search uses, the item key field, and a project_id filter.
@@ -234,20 +249,20 @@ def test_qdrant_facet_failure_gives_null_notebook_counts_and_200(seeded, served,
     assert response.status_code == 200
     by_id = {p["id"]: p for p in response.json()["projects"]}
     assert by_id["proj-ragnart"]["item_count"] is None
-    assert by_id["proj-eva"]["item_count"] is None
+    assert by_id["proj-owner-b"]["item_count"] is None
     assert by_id["proj-other"]["item_count"] is None
     assert by_id["proj-shared"]["item_count"] is None
     assert by_id[GLOBAL_PROJECT_ID]["item_count"] == 1
     assert any("item_count is null" in record.getMessage() for record in caplog.records)
 
 
-def test_projects_endpoint_filters_by_user_with_counts(seeded, served):
+def test_projects_endpoint_filters_by_user_with_counts(seeded, served, shared_owner_configured):
     # The owner filter still decides which notebooks are listed, and those listed get facet counts.
     with authed_client(service.app) as client:
-        projects = client.get("/v1/projects", params={"user": "eva"}).json()["projects"]
+        projects = client.get("/v1/projects", params={"user": "owner-b"}).json()["projects"]
 
     counts = {p["id"]: p["item_count"] for p in projects}
-    assert counts == {GLOBAL_PROJECT_ID: 1, "proj-eva": 2, "proj-shared": 0}
+    assert counts == {GLOBAL_PROJECT_ID: 1, "proj-owner-b": 2, "proj-shared": 0}
 
 
 def test_projects_endpoint_returns_503_when_store_is_missing(seeded, served, monkeypatch):

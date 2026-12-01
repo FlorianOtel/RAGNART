@@ -31,12 +31,12 @@ from conftest import write_test_config
 from ragnart.config import load_config
 
 from ragnart.ragignore import (
-    DEFAULT_GLOBAL_PATH,
     NO_MATCH,
     RAGIGNORE_FILENAME,
     RagIgnoreMatcher,
     Verdict,
     _compile_line,
+    global_ragignore_path,
 )
 from ragnart.scanner import include_extensions_from_config, is_includable
 
@@ -462,8 +462,8 @@ def test_pitfall_directory_then_negation_does_not_reinclude(tmp_path: Path) -> N
 def test_scanner_reads_only_dot_ragignore_and_the_global_file(tmp_path: Path) -> None:
     """A copy named like the template, with an active rule, is not read as an ignore file."""
     assert RAGIGNORE_FILENAME == ".ragignore"
-    assert Path(DEFAULT_GLOBAL_PATH).resolve() == (REPO_ROOT / "config" / "ragignore").resolve()
-    assert Path(DEFAULT_GLOBAL_PATH).resolve() != EXAMPLE_PATH.resolve()
+    # No global file is read by default: it comes only from rag.global_ragignore.
+    assert global_ragignore_path({"rag": {}}) is None
 
     root = tmp_path / "rag"
     _build_tree(root, {"": "*\n"}, "ragignore.example")

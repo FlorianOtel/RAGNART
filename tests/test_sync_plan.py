@@ -435,8 +435,8 @@ def test_removed_marker_is_planned_as_removal_and_reattaches_its_items(state_db,
 
 
 def test_removal_is_limited_to_the_scanned_owner(state_db, store_db):
-    """A --user run scanned only florian. La-Familia's project is not scanned, so it is not removed."""
-    store_db.upsert_project("pid-laf", "/nas/shared/proj", "Shared", "la-familia", SOURCE_ID_NAS)
+    """A --user run scanned only owner-a. shared's project is not scanned, so it is not removed."""
+    store_db.upsert_project("pid-laf", "/nas/shared/proj", "Shared", "shared", SOURCE_ID_NAS)
 
     plan = build_sync_plan(state_db, store_db, _scan(), _config(), NOW, owners=[OWNER])
 
@@ -506,7 +506,7 @@ def test_format_plan_lists_moves_and_counts_each_category(state_db, store_db):
 def test_purge_is_limited_to_the_scanned_owner(state_db, store_db):
     """A --user run must not purge another owner's expired tombstone, even though that row is not seen."""
     shared = "/nas/shared/expired.md"
-    _tombstone(state_db, shared, EXPIRED, owner="la-familia")
+    _tombstone(state_db, shared, EXPIRED, owner="shared")
     own = "/nas/own/expired.md"
     _tombstone(state_db, own, EXPIRED, owner=OWNER)
 

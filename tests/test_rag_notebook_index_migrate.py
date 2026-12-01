@@ -81,7 +81,7 @@ def make_notebook(root: Path) -> bytes:
 
 def seed_project(store: StoreDB, project_id: str, root: Path, home: str) -> None:
     """Register a notebook in the store, homed on the given source."""
-    store.upsert_project(project_id, str(root), project_id, "florian", home)
+    store.upsert_project(project_id, str(root), project_id, "owner-a", home)
 
 
 def _backup(root: Path) -> Path:

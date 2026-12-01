@@ -2,8 +2,9 @@
 Tests for the scanner's use of RagIgnoreMatcher (ragnart/scanner.py scan_nfs_roots).
 
 Each test builds a small NFS-shaped tree in tmp_path and runs the real scanner over it,
-with a real StateDB on a temporary SQLite file. The global rules are the shipped
-config/ragignore, and the nested rules are .ragignore files written into the tree.
+with a real StateDB on a temporary SQLite file. The global rules are the shipped template
+config/ragignore.global.example (named by rag.global_ragignore), and the nested rules are .ragignore
+files written into the tree.
 No live NFS, Qdrant or OpenCode is contacted: the config has no opencode or
 claude_chats section, so those scans return at once.
 """
@@ -14,7 +15,7 @@ import os
 
 import pytest
 
-from conftest import copy_test_catalogue
+from conftest import EXAMPLE_GLOBAL_RAGIGNORE, copy_test_catalogue
 from ragnart.scanner import is_includable, scan_nfs_roots
 from ragnart.state import StateDB
 
@@ -33,7 +34,7 @@ def _config(root, include=INCLUDE, **scanner_extra) -> dict:
     scanner = {"include_extensions": list(include), **scanner_extra}
     return {
         "sources": copy_test_catalogue(),
-        "rag": {"scanner": scanner},
+        "rag": {"scanner": scanner, "global_ragignore": EXAMPLE_GLOBAL_RAGIGNORE},
         "users": {"tester@example.com": {"owner": "tester", "nfs_roots": [str(root)]}},
     }
 
@@ -65,7 +66,7 @@ def test_scan_admits_only_non_excluded_included_files(tmp_path) -> None:
     _write(str(root / "b.pdf"))
     _write(str(root / "photo.jpg"))              # extension not on the whitelist
     _write(str(root / "node_modules" / "x.md"))  # global rule: node_modules/
-    _write(str(root / "Library" / "y.md"))        # global rule: Library/
+    _write(str(root / ".git" / "y.md"))           # global rule: .git/
     _write(str(root / "._foo.pptx"))              # global rule: ._*
     _write(str(root / "~$lock.docx"))             # global rule: ~$*
 
@@ -78,7 +79,7 @@ def test_scan_admits_only_non_excluded_included_files(tmp_path) -> None:
 
 def test_ragnart_folders_are_never_admitted_at_any_depth(tmp_path) -> None:
     """
-    The crawl never ingests a .ragnart/ folder (config/ragignore), at the top or deep down.
+    The crawl never ingests a .ragnart/ folder (the global template), at the top or deep down.
 
     A .ragnart/ folder is pruned unconditionally by the scanner, so its files are never admitted either.
     The .md files here would be admitted if they sat anywhere else.
@@ -98,7 +99,7 @@ def test_agent_tool_folders_are_admitted_like_other_content(tmp_path) -> None:
     .opencode/ and .agents/ content is ingested like any other file (operator decision, Checkpoint 3a, 2026-11-21).
 
     Excluding them would tombstone the 38 OpenCode definition files already indexed. This is a
-    regression guard for config/ragignore: re-adding either rule makes this test fail.
+    regression guard for the global template: adding either rule makes this test fail.
     """
     root = tmp_path / "nas"
     _write(str(root / ".opencode" / "skill.md"))             # top level
@@ -192,7 +193,7 @@ def test_removed_exclude_key_raises_and_names_it(tmp_path, key) -> None:
 
     message = str(info.value)
     assert key in message
-    assert "config/ragignore" in message
+    assert "rag.global_ragignore" in message
     assert ".ragignore" in message
 
 
@@ -249,10 +250,16 @@ def test_is_includable(path, expected) -> None:
 # ----------------------------------------------------------------------------
 
 
-def test_default_global_rules_resolve_to_repo_config_not_cwd(tmp_path, monkeypatch) -> None:
-    """The shipped config/ragignore is found from the package, whatever the working directory."""
-    from ragnart.ragignore import DEFAULT_GLOBAL_PATH
+def test_scan_without_a_global_file_applies_only_the_tree_rules(tmp_path) -> None:
+    """With no rag.global_ragignore key, the scanner reads no global file: only .ragignore files apply."""
+    root = tmp_path / "nas"
+    _write(str(root / "a.md"))
+    _write(str(root / "node_modules" / "x.md"))   # a global-template rule only, so admitted here
+    _write(str(root / "sub" / ".ragignore"), "*.md\n")
+    _write(str(root / "sub" / "b.md"))
+    config = _config(root)
+    del config["rag"]["global_ragignore"]
 
-    monkeypatch.chdir(tmp_path)
-    assert os.path.isfile(DEFAULT_GLOBAL_PATH)
-    assert os.path.normpath(DEFAULT_GLOBAL_PATH).endswith(os.path.join("config", "ragignore"))
+    _, admitted = _scan(tmp_path, root, config)
+
+    assert _rel(root, admitted) == {"a.md", "node_modules/x.md"}

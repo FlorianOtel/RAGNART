@@ -102,7 +102,7 @@ def qdrant(monkeypatch) -> MagicMock:
 def registry(registry_config, qdrant):
     """The ingestion API with the MBP filesystem source registered. The lifespan has run."""
     store = StoreDB(store_db_path(registry_config))
-    store.register_source("MBP", "filesystem", "endpoint", "florian", _sha256(MBP_SECRET))
+    store.register_source("MBP", "filesystem", "endpoint", "owner-a", _sha256(MBP_SECRET))
     store.close()
     with TestClient(ingest_api.app) as client:
         yield client
@@ -152,7 +152,8 @@ def ws(tmp_path, registry, monkeypatch) -> SimpleNamespace:
 
 
 def write_config(ws: SimpleNamespace, *, grace_hours: float = 24, ignore_file: Path | None = None,
-                 connector: str = "filesystem", root: Path | None = None) -> Path:
+                 connector: str = "filesystem", root: Path | None = None,
+                 deny_real_paths: list[str] | None = None) -> Path:
     """Write endpoint.yaml for the MBP source. Options are changed per test."""
     entry = {
         "id": "MBP",
@@ -169,6 +170,8 @@ def write_config(ws: SimpleNamespace, *, grace_hours: float = 24, ignore_file: P
         "grace_hours": grace_hours,
         "sources": [entry],
     }
+    if deny_real_paths is not None:
+        cfg["deny_real_paths"] = deny_real_paths
     ws.config.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     return ws.config
 
@@ -567,26 +570,50 @@ def test_symlinks_out_of_the_root_are_not_followed(ws, registry_config):
     assert upserted_keys(registry_config) == set()
 
 
-def test_volumes_paths_are_never_walked(ws, registry_config):
-    """The /Volumes guard refuses a real path under /Volumes, and a path that only shares a prefix with the root."""
-    assert endpoint.allowed_real_path("/Volumes/NFS Disks/Florian/x.md", "/") is False
-    assert endpoint.allowed_real_path("/Volumes", "/") is False
-    assert endpoint.allowed_real_path("/Volumes/x", "/Volumes") is False
-    assert endpoint.allowed_real_path("/Users/fotel/MBP/a.md", "/Users/fotel/MBP") is True
-    assert endpoint.allowed_real_path("/Users/fotel/MBP-old/a.md", "/Users/fotel/MBP") is False
+def test_denied_paths_are_never_walked(ws, registry_config):
+    """The deny_real_paths guard refuses a real path under a denied path, and a path that only shares a prefix with the root."""
+    deny = ("/Volumes",)
+    assert endpoint.allowed_real_path("/Volumes/NAS/owner-a/x.md", "/", deny) is False
+    assert endpoint.allowed_real_path("/Volumes", "/", deny) is False
+    assert endpoint.allowed_real_path("/Volumes/x", "/Volumes", deny) is False
+    assert endpoint.allowed_real_path("/Users/owner-a/src-a/a.md", "/Users/owner-a/src-a", deny) is True
+    assert endpoint.allowed_real_path("/Users/owner-a/src-a-old/a.md", "/Users/owner-a/src-a", deny) is False
+    # A name that merely starts like a denied path is not under it.
+    assert endpoint.allowed_real_path("/VolumesX/a.md", "/", deny) is True
     with pytest.raises(endpoint.SourceError, match="never walked"):
-        endpoint._checked_root("/Volumes/NFS Disks/Florian")
+        endpoint._checked_root("/Volumes/NAS/owner-a", deny)
 
 
-def test_a_source_rooted_under_volumes_is_refused_before_any_registry_call(ws, registry_config, sent, caplog):
-    """A root under /Volumes fails its source: the run logs it, returns EXIT_FAILED, and sends no request."""
-    write_config(ws, root=Path("/Volumes/NFS Disks/Florian"))
+def test_no_path_is_denied_by_default(ws, registry_config):
+    """With no deny_real_paths key nothing is denied: the code holds no folder of its own."""
+    assert endpoint.allowed_real_path("/Volumes/NAS/owner-a/x.md", "/") is True
+    write_config(ws)
+    assert all(source.deny_real_paths == () for source in endpoint.load_config(str(ws.config)).sources)
+
+
+def test_a_source_rooted_under_a_denied_path_is_refused_before_any_registry_call(ws, registry_config, sent, caplog):
+    """A root under a denied path fails its source: the run logs it, returns EXIT_FAILED, and sends no request."""
+    write_config(ws, deny_real_paths=[str(ws.root.parent)])
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
 
     assert run(ws, now=NOW) == endpoint.EXIT_FAILED
 
     assert sent == []
     assert "never walked" in caplog.text
+
+
+def test_a_folder_under_a_denied_path_is_skipped_by_the_walk(ws, registry_config, sent):
+    """A folder whose real path lies under a denied path is not entered; the rest of the root is walked."""
+    (ws.root / "mounted").mkdir()
+    (ws.root / "mounted" / "nas.md").write_text("a mounted share")
+    (ws.root / "own.md").write_text("an own file")
+    write_config(ws, deny_real_paths=[os.path.realpath(ws.root / "mounted")])
+    config = endpoint.load_config(str(ws.config))
+    (source,) = config.sources
+
+    scan = endpoint.scan_filesystem(os.path.realpath(ws.root), source, {"md"}, {})
+
+    assert {os.path.basename(key) for key in scan.found} == {"own.md"}
 
 
 def test_missing_root_changes_no_state(ws, registry_config, qdrant):

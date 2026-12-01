@@ -59,8 +59,8 @@ def test_check_alias_refuses_a_missing_alias():
 
 
 def test_check_alias_refuses_an_alias_that_points_elsewhere():
-    client = _fake_qdrant({"home--documents": "documents_new"})
-    with pytest.raises(AliasError, match="'documents_new'.*'documents'"):
+    client = _fake_qdrant({"home--documents": "physical-1"})
+    with pytest.raises(AliasError, match="'physical-1'.*'documents'"):
         check_alias(client, "home--documents", "documents")
 
 

@@ -368,7 +368,7 @@ def test_user_sync_leaves_other_owners_rows_alone(sync_module, state_db, store_d
 
     # A shared row owned by another user. Its file is not part of this user's scan.
     shared_path = str(tmp_path / "shared" / "laf.md")
-    state_db.discover_or_update(shared_path, "la-familia", 0.0)
+    state_db.discover_or_update(shared_path, "shared", 0.0)
     state_db.mark_completed(shared_path)
 
     os.remove(paths[0])
@@ -382,19 +382,19 @@ def test_user_sync_leaves_other_owners_rows_alone(sync_module, state_db, store_d
 
 
 def test_find_deleted_scopes_to_owners(state_db) -> None:
-    florian_gone = "/nas/florian/gone.md"
+    owner_a_gone = "/nas/owner-a/gone.md"
     shared_gone = "/nas/shared/gone.md"
-    state_db.discover_or_update(florian_gone, OWNER, 0.0)
-    state_db.mark_completed(florian_gone)
-    state_db.discover_or_update(shared_gone, "la-familia", 0.0)
+    state_db.discover_or_update(owner_a_gone, OWNER, 0.0)
+    state_db.mark_completed(owner_a_gone)
+    state_db.discover_or_update(shared_gone, "shared", 0.0)
     state_db.mark_completed(shared_gone)
 
     completed_gone, all_gone = state_db.find_deleted(set(), owners=[OWNER])
-    assert completed_gone == [florian_gone]
-    assert all_gone == [florian_gone]
+    assert completed_gone == [owner_a_gone]
+    assert all_gone == [owner_a_gone]
 
     completed_gone, all_gone = state_db.find_deleted(set(), owners=None)
-    assert sorted(completed_gone) == sorted([florian_gone, shared_gone])
+    assert sorted(completed_gone) == sorted([owner_a_gone, shared_gone])
 
 
 def test_find_deleted_with_empty_owner_list_considers_nothing(state_db) -> None:

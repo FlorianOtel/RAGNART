@@ -54,7 +54,7 @@ def crawl_root(tmp_path) -> Path:
 @pytest.fixture
 def config(crawl_root) -> dict:
     """A ragnart.yaml dict with one shared crawl root (the shape nfs_roots_from_config reads)."""
-    return {"registry": {"name": "home"}, "shared": {"owner": "florian", "nfs_roots": [str(crawl_root)]}}
+    return {"registry": {"name": "home"}, "shared": {"owner": "owner-a", "nfs_roots": [str(crawl_root)]}}
 
 
 def test_init_creates_the_folder_layout_and_the_marker(crawl_root, config):
@@ -73,7 +73,7 @@ def test_init_creates_the_folder_layout_and_the_marker(crawl_root, config):
     assert marker["capture"] is True
     assert uuid.UUID(result["id"]).version == 4
     assert result["path"] == str(folder)
-    assert result["owner"] == "florian"
+    assert result["owner"] == "owner-a"
     assert result["published"] is True
 
 
@@ -99,7 +99,7 @@ def test_init_publishes_the_planned_path_with_the_id_name_and_owner(crawl_root, 
             "id": result["id"],
             "name": "ACME-Q2",
             "path": str(crawl_root / "ACME-Q2"),
-            "owner": "florian",
+            "owner": "owner-a",
             "tags": {},
         }
     ]
@@ -191,7 +191,7 @@ def test_init_takes_the_owner_of_the_innermost_crawl_root(tmp_path):
     inner.mkdir(parents=True)
     config = {
         "registry": {"name": "home"},
-        "users": {"a@example.test": {"owner": "florian", "nfs_roots": [str(outer)]}},
+        "users": {"a@example.test": {"owner": "owner-a", "nfs_roots": [str(outer)]}},
         "shared": {"owner": "family", "nfs_roots": [str(inner)]},
     }
     registry = FakeRegistry()

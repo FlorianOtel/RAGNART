@@ -27,7 +27,7 @@ from ragnart.state import StateDB
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-OWNER = "florian"
+OWNER = "owner-a"
 COMPLETED_AT = "2026-01-02T03:04:05+00:00"
 LAST_MODIFIED = 1_700_000_000.0
 MODIFIED_AT = datetime.fromtimestamp(LAST_MODIFIED, tz=timezone.utc).isoformat()
@@ -104,7 +104,7 @@ def write_claude_transcript(claude_root: Path) -> Path:
     path = claude_root / "-mnt-x" / f"{SESSION_UUID}.jsonl"
     path.write_text(
         '{"type": "summary", "summary": "no cwd here"}\n'
-        '{"type": "user", "cwd": "/home/florian/Gin-AI/projects/RAGNART", "message": "hi"}\n'
+        '{"type": "user", "cwd": "/home/owner-a/work/projects/RAGNART", "message": "hi"}\n'
         '{"type": "assistant", "cwd": "/somewhere/else"}\n',
         encoding="utf-8",
     )
@@ -128,7 +128,7 @@ def test_classify_distinguishes_all_four_kinds(backfill, claude_root):
     assert backfill.classify(OC_KEY, roots) == "opencode"
     assert backfill.classify(main_session, roots) == "claude"
     assert backfill.classify(str(journal_path(claude_root)), roots) == "claude_journal_skip"
-    assert backfill.classify("/mnt/nfs/Florian/docs/notes.md", roots) == "nas"
+    assert backfill.classify("/srv/nas/owner-a/docs/notes.md", roots) == "nas"
 
 
 def test_classify_does_not_match_a_sibling_root_with_a_shared_prefix(backfill, claude_root):
@@ -254,7 +254,7 @@ def test_claude_row_is_renamed_in_both_systems(backfill, state_db, qdrant, confi
     row = row_of(state_db, new_key)
     assert row["pipeline_version"] == "p1"
     assert row["origin_path"] == old_key
-    assert row["launch_dir"] == "/home/florian/Gin-AI/projects/RAGNART"
+    assert row["launch_dir"] == "/home/owner-a/work/projects/RAGNART"
     assert row["content_hash"] == hashlib.md5(transcript.read_bytes()).hexdigest()
     assert row["file_type"] == "claude_chat"
 

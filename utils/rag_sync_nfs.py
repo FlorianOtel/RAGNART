@@ -51,7 +51,7 @@ Exit codes:
 Usage (run from project root):
     python utils/rag_sync_nfs.py
     python utils/rag_sync_nfs.py --dry-run
-    python utils/rag_sync_nfs.py --user florian
+    python utils/rag_sync_nfs.py --user <owner>
     python utils/rag_sync_nfs.py --allow-mass-delete
     python utils/rag_sync_nfs.py --rebuild-from-registry
 """
@@ -540,7 +540,7 @@ def _run_against_registry(config: dict, db_path: str, store_path: str, clients: 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Scan the NAS-side sources and submit their changes to the ingestion API")
-    parser.add_argument("--user", metavar="OWNER", help="Scan only this owner's roots (e.g. florian)")
+    parser.add_argument("--user", metavar="OWNER", help="Scan only this owner's roots (e.g. <owner>)")
     parser.add_argument(
         "--allow-mass-delete",
         action="store_true",

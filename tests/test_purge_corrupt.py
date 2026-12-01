@@ -27,11 +27,11 @@ GARBAGE = "\x01\x02\x03\x04\x05" * 40
 CLEAN = "A perfectly ordinary sentence about the backup rotation schedule."
 THRESHOLD = 0.8
 
-NAS_PATH = "/nas/Florian/gone.pdf"
-ENDPOINT_PATH = "/Users/fotel/MBP/gone.md"
+NAS_PATH = "/nas/owner-a/gone.pdf"
+ENDPOINT_PATH = "/Users/owner-a/src-a/gone.md"
 
 
-def _point(source_id: str, path: str, text: str, owner: str = "florian") -> dict:
+def _point(source_id: str, path: str, text: str, owner: str = "owner-a") -> dict:
     """The payload of one point, as the scroll returns it."""
     return {
         FIELD_SOURCE_ID: source_id,
@@ -116,12 +116,12 @@ def test_source_filter_is_the_only_condition_and_reports_that_source_alone(purge
 
 def test_user_and_source_filters_are_anded(purge_corrupt):
     client = FilteringQdrant([
-        _point("nas", NAS_PATH, GARBAGE, owner="florian"),
-        _point("nas", "/nas/Eva/other.pdf", GARBAGE, owner="eva"),
-        _point("MBP", ENDPOINT_PATH, GARBAGE, owner="florian"),
+        _point("nas", NAS_PATH, GARBAGE, owner="owner-a"),
+        _point("nas", "/nas/owner-b/other.pdf", GARBAGE, owner="owner-b"),
+        _point("MBP", ENDPOINT_PATH, GARBAGE, owner="owner-a"),
     ])
 
-    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, collection_name=TEST_ALIAS, user_filter="florian", source_filter="nas")
+    result = purge_corrupt.scan_qdrant_for_corrupt(client, THRESHOLD, collection_name=TEST_ALIAS, user_filter="owner-a", source_filter="nas")
 
     assert [c.key for c in client.last_filter.must] == [FIELD_SOURCE_ID, FIELD_OWNER]
     assert set(result["corrupt_paths"]) == {NAS_PATH}

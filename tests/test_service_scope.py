@@ -22,8 +22,8 @@ import ragnart.service as service
 from ragnart.cli import FatalError
 from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_ID, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS
 
-RAGNART_PATH = "/mnt/nfs/Florian/Gin-AI/projects/RAGNART"
-OTHER_PATH = "/mnt/nfs/Florian/Gin-AI/projects/Other"
+RAGNART_PATH = "/srv/nas/owner-a/work/projects/RAGNART"
+OTHER_PATH = "/srv/nas/owner-a/work/projects/Other"
 
 
 @pytest.fixture(autouse=True)
@@ -51,10 +51,10 @@ def served(monkeypatch):
 
 @pytest.fixture
 def seeded(service_store_db):
-    """Two ragnart projects owned by florian, both homed in nas; RAGNART carries the tag kind=code."""
-    service_store_db.upsert_project("proj-ragnart", RAGNART_PATH, "RAGNART", "florian", SOURCE_ID_NAS)
+    """Two ragnart projects owned by owner-a, both homed in nas; RAGNART carries the tag kind=code."""
+    service_store_db.upsert_project("proj-ragnart", RAGNART_PATH, "RAGNART", "owner-a", SOURCE_ID_NAS)
     service_store_db.replace_project_tags("proj-ragnart", {"kind": "code"})
-    service_store_db.upsert_project("proj-other", OTHER_PATH, "Other", "florian", SOURCE_ID_NAS)
+    service_store_db.upsert_project("proj-other", OTHER_PATH, "Other", "owner-a", SOURCE_ID_NAS)
     return service_store_db
 
 
@@ -170,7 +170,7 @@ def test_search_passes_the_caller_principal_not_the_user_parameter(seeded, serve
 
     monkeypatch.setattr(service, "resolve_scope", recording_resolve_scope)
     with authed_client(service.app) as client:
-        with_user = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "florian"})
+        with_user = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "owner-a"})
         without_user = client.get("/v1/search", params={"q": "hello", "scope": "all"})
 
     assert with_user.status_code == 200
@@ -218,7 +218,7 @@ def test_subtree_scope_selects_projects_below_path(seeded, served):
     with authed_client(service.app) as client:
         body = client.get(
             "/v1/search",
-            params={"q": "hello", "scope": _nas("/mnt/nfs/Florian/Gin-AI/projects/")},
+            params={"q": "hello", "scope": _nas("/srv/nas/owner-a/work/projects/")},
         ).json()
 
     assert [p["id"] for p in body["scope"]["projects"]] == ["proj-other", "proj-ragnart"]
@@ -301,3 +301,22 @@ def test_search_unknown_source_term_returns_422(seeded, served):
     assert response.json() == {"detail": "source:nope: unknown source 'nope'"}
     assert served.calls == []
 
+
+
+def test_search_passes_the_configured_shared_owner(ragnart_config, seeded, served):
+    from conftest import write_test_config
+
+    write_test_config(ragnart_config, {"shared": {"owner": "shared", "nfs_roots": []}})
+    with authed_client(service.app) as client:
+        response = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "owner-a"})
+
+    assert response.status_code == 200
+    assert served.calls[-1]["shared_owner"] == "shared"
+
+
+def test_search_passes_no_shared_owner_without_the_key(seeded, served):
+    with authed_client(service.app) as client:
+        response = client.get("/v1/search", params={"q": "hello", "scope": "all", "user": "owner-a"})
+
+    assert response.status_code == 200
+    assert served.calls[-1]["shared_owner"] is None

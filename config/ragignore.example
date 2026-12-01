@@ -2,13 +2,14 @@
 # RAGNART .ragignore template (config/ragignore.example)
 # =============================================================================
 # TWO FILES, TWO ROLES
-#   config/ragignore is the LIVE global exclusion list. It applies to every NAS
-#   root on every scan, with the lowest precedence. It is versioned with the
-#   code, like git's core.excludesFile, and holds system-wide rules such as
-#   .git/, node_modules/ and .venv/.
+#   The global exclusion list is the file named by the rag.global_ragignore key
+#   of ragnart.yaml (template: config/ragignore.global.example). It applies to
+#   every crawled root on every scan, with the lowest precedence, like git's
+#   core.excludesFile, and holds system-wide rules such as .git/, node_modules/
+#   and .venv/. It lives in the operator's instance repository.
 #   This file is an INERT template. Everything in it is commented out, so it
 #   excludes nothing. Copy it into a NAS directory as `.ragignore` for that
-#   directory's own rules. Do not copy config/ragignore as a template: that
+#   directory's own rules. Do not copy the global file as a template: that
 #   would duplicate the global rules.
 #
 # WHAT THIS IS
@@ -27,7 +28,7 @@
 #   - Patterns are relative to the directory that holds the .ragignore file.
 #   - A .ragignore in a deeper directory takes precedence over one in a
 #     shallower directory.
-#   - config/ragignore, the global file, has the lowest precedence. Its
+#   - The global file (rag.global_ragignore) has the lowest precedence. Its
 #     patterns are relative to the crawled root.
 #   - Within one file, the last matching pattern wins.
 #   - A path inside an excluded directory cannot be re-included.
@@ -165,7 +166,7 @@
 # Per-file opt-out by exact name
 # -----------------------------------------------------------------------------
 # A .ragignore in a deeper directory can re-include one file by its exact name,
-# when a shallower .ragignore or config/ragignore excludes it. The deeper file
+# when a shallower .ragignore or the global file excludes it. The deeper file
 # has higher precedence, so its line wins for that file only.
 #> !README.md
 

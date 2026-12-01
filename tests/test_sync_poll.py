@@ -29,7 +29,7 @@ def poll_outstanding(state, clients):
     return _poll_outstanding(state, clients, TEST_CATALOGUE)
 
 
-NAS_FILE = "/mnt/nfs/Florian/a.md"
+NAS_FILE = "/srv/nas/owner-a/a.md"
 CLAUDE_KEY = "claude-session://11111111-2222-3333-4444-555555555555"
 OPENCODE_KEY = "opencode://ses_abc"
 MTIME = 1_700_000_000.0
@@ -54,7 +54,7 @@ def clients() -> dict:
 
 def _submitted(state: StateDB, key: str, request_id: str, source_id: str = SOURCE_ID_NAS) -> None:
     """A row as the submit step leaves it: pending from the scan, then processing with its request id."""
-    state.discover_or_update(key, "florian", MTIME, origin_path=key, source_type="file",
+    state.discover_or_update(key, "owner-a", MTIME, origin_path=key, source_type="file",
                              file_type="md", source_id=source_id)
     state.mark_processing(key, request_id=request_id)
 
@@ -96,9 +96,9 @@ def test_completed_records_the_registries_chunk_count_pipeline_and_hash(state, c
 def test_completed_keeps_the_fields_the_registry_does_not_report(state, clients):
     """launch_dir and project_id, stored at submission, survive completion: the registry does not report them."""
     key = CLAUDE_KEY
-    state.discover_or_update(key, "florian", MTIME, origin_path="/x/s.jsonl", source_type="claude_session",
+    state.discover_or_update(key, "owner-a", MTIME, origin_path="/x/s.jsonl", source_type="claude_session",
                              source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
-    state.set_launch_dir(key, "/mnt/nfs/Florian/proj")
+    state.set_launch_dir(key, "/srv/nas/owner-a/proj")
     state.set_project_id(key, "proj-1")
     state.mark_processing(key, request_id="req-c")
     clients[SOURCE_ID_CLAUDE_LINUX_SHARED_NFS].status.return_value = {
@@ -109,7 +109,7 @@ def test_completed_keeps_the_fields_the_registry_does_not_report(state, clients)
 
     row = _row(state, key)
     assert row["status"] == "completed"
-    assert row["launch_dir"] == "/mnt/nfs/Florian/proj"
+    assert row["launch_dir"] == "/srv/nas/owner-a/proj"
     assert row["project_id"] == "proj-1"
     assert row["source_type"] == "claude_session"
 
@@ -237,9 +237,9 @@ def test_an_unknown_status_leaves_the_row_alone(state, clients):
 def test_each_row_is_asked_of_the_client_of_its_own_source(state, clients):
     """A file goes to the nas client, a claude session to its client, an OpenCode session to its client."""
     _submitted(state, NAS_FILE, "req-n")
-    state.discover_or_update(CLAUDE_KEY, "florian", MTIME, source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
+    state.discover_or_update(CLAUDE_KEY, "owner-a", MTIME, source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
     state.mark_processing(CLAUDE_KEY, request_id="req-c")
-    state.discover_or_update(OPENCODE_KEY, "florian", MTIME, source_id=SOURCE_ID_OPENCODE_K11)
+    state.discover_or_update(OPENCODE_KEY, "owner-a", MTIME, source_id=SOURCE_ID_OPENCODE_K11)
     state.mark_processing(OPENCODE_KEY, request_id="req-o")
     for source_id in (SOURCE_ID_NAS, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_OPENCODE_K11):
         clients[source_id].status.return_value = {"status": "received"}
@@ -253,9 +253,9 @@ def test_each_row_is_asked_of_the_client_of_its_own_source(state, clients):
 
 def test_rows_without_a_request_or_already_terminal_are_not_asked(state, clients):
     """A processing row with no request id, and a completed row, have nothing for the poll to ask."""
-    state.discover_or_update(NAS_FILE, "florian", MTIME, source_id=SOURCE_ID_NAS)
+    state.discover_or_update(NAS_FILE, "owner-a", MTIME, source_id=SOURCE_ID_NAS)
     state.mark_processing(NAS_FILE)  # processing, no request id
-    done = "/mnt/nfs/Florian/done.md"
+    done = "/srv/nas/owner-a/done.md"
     _submitted(state, done, "req-done")
     state.mark_completed(done, chunk_count=1)
 

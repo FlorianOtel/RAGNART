@@ -1,0 +1,12 @@
+# RAG benchmark queries: TEMPLATE. Format:  query | expected_path_substring
+#
+# Copy this file into your instance repository, replace the placeholder lines with
+# queries drawn from your own corpus, and pass the copy with --queries to
+# utils/rag_rerank_bench.py and utils/rag_compare_endpoints.py.
+#
+# The expected substring is matched (case-insensitively) against source_path in the
+# top-k results. Lines that are blank or start with '#' are skipped.
+
+how do I rotate the service credentials | runbook-credentials
+quarterly planning summary | planning/quarterly
+installation steps for the example tool | example-tool/README

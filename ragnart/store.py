@@ -108,6 +108,9 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         """,
         # The three sources built in v0.3. The values are the SOURCE_ID_* constants and fixed
         # text, not input. owner_binding says where the source's owner mapping is configured.
+        # Instance-value exemption: these are the home registry's source ids, seeded into every new store.
+        # This is frozen migration content (an applied migration never changes), kept as it is on purpose;
+        # it is tracked as an open item (seeded source rows of store migrations 1 and 2).
         f"INSERT OR IGNORE INTO sources (id, connector, owner_binding) "
         f"VALUES ('{SOURCE_ID_NAS}', 'filesystem', 'crawl roots mapping in ragnart.yaml')",
         f"INSERT OR IGNORE INTO sources (id, connector, owner_binding) "
@@ -134,6 +137,7 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_id_nocase ON sources(id COLLATE NOCASE)",
         # The three sources built in v0.3 are registry sources. Set explicitly, although the default
         # already gives them 'hub'. The values are the SOURCE_ID_* constants, not input.
+        # Frozen migration content, like the seed of migration 1; tracked as an open item.
         "UPDATE sources SET kind = 'hub' "
         f"WHERE id IN ('{SOURCE_ID_NAS}', '{SOURCE_ID_CLAUDE_LINUX_SHARED_NFS}', '{SOURCE_ID_OPENCODE_K11}')",
         # One row per request from an endpoint source. kind says what to do, status says how far

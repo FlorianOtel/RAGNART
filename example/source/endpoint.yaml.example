@@ -20,6 +20,12 @@ grace_hours: 24
 # Optional: the most rule-(c) resubmissions per run.
 resubmit_batch_size: 200
 
+# Optional: real (symlink-resolved) absolute paths this endpoint never walks or submits, for every source.
+# A root under one of them is refused, and a file or folder whose real path lies under one is skipped.
+# Empty when left out. On macOS a NAS is typically mounted under /Volumes: refusing it here keeps the NAS
+# from being re-ingested through this client, since the registry already ingests the NAS on its own side.
+deny_real_paths: ["/Volumes"]
+
 # One entry per local source this endpoint submits. Each id must be unique (ids compare case-insensitively).
 sources:
   - id: "YOUR-SOURCE-ID"

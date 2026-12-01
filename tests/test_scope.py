@@ -8,9 +8,9 @@ upsert_project / replace_project_tags calls, the same ones the marker sync uses.
 Seeded layout (the reserved 'global' row is present from the migrations). Every
 project is homed in the `nas` source:
 
-    /mnt/nfs/x/proj          id p-root   tags kind=customer
-    /mnt/nfs/x/proj/sub      id p-child  tags kind=internal
-    /mnt/nfs/y/other         id p-other  tags kind=customer
+    /srv/nas/x/proj          id p-root   tags kind=customer
+    /srv/nas/x/proj/sub      id p-child  tags kind=internal
+    /srv/nas/y/other         id p-other  tags kind=customer
 """
 
 from __future__ import annotations
@@ -36,9 +36,9 @@ def resolve_scope(scope_terms, store_db, principal=None):
     return _resolve_scope(scope_terms, store_db, TEST_CATALOGUE, principal)
 
 OWNER = "tester"
-ROOT_PATH = "/mnt/nfs/x/proj"
-CHILD_PATH = "/mnt/nfs/x/proj/sub"
-OTHER_PATH = "/mnt/nfs/y/other"
+ROOT_PATH = "/srv/nas/x/proj"
+CHILD_PATH = "/srv/nas/x/proj/sub"
+OTHER_PATH = "/srv/nas/y/other"
 
 
 def _new_db(tmp_path) -> StoreDB:
@@ -136,7 +136,7 @@ def test_unknown_path_raises_scope_error(tmp_path):
     store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="no ragnart project at this path"):
-        resolve_scope([_nas("/mnt/nfs/x/not-a-project")], store_db)
+        resolve_scope([_nas("/srv/nas/x/not-a-project")], store_db)
 
 
 # ----------------------------------------------------------------------
@@ -152,19 +152,19 @@ def test_trailing_slash_term_matches_project_and_descendants(tmp_path):
 
 
 def test_trailing_slash_term_on_non_project_base_returns_projects_below(tmp_path):
-    # /mnt/nfs/x is not itself a ragnart project, but two projects sit below it.
+    # /srv/nas/x is not itself a ragnart project, but two projects sit below it.
     store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([_nas("/mnt/nfs/x/")], store_db)
+    query_filter, echo = resolve_scope([_nas("/srv/nas/x/")], store_db)
 
     assert sorted(_filter_ids(query_filter)) == ["p-child", "p-root"]
     assert _selected_ids(echo) == {"p-root", "p-child"}
 
 
 def test_trailing_slash_does_not_match_sibling_with_shared_prefix(tmp_path):
-    # /mnt/nfs/x/proj/ must not match a sibling named /mnt/nfs/x/proj-extra.
+    # /srv/nas/x/proj/ must not match a sibling named /srv/nas/x/proj-extra.
     store_db = _new_db(tmp_path)
-    store_db.upsert_project("p-sibling", "/mnt/nfs/x/proj-extra", "Sibling", OWNER, SOURCE_ID_NAS)
+    store_db.upsert_project("p-sibling", "/srv/nas/x/proj-extra", "Sibling", OWNER, SOURCE_ID_NAS)
 
     _, echo = resolve_scope([_nas(f"{ROOT_PATH}/")], store_db)
 
@@ -175,13 +175,13 @@ def test_trailing_slash_term_with_no_projects_below_raises(tmp_path):
     store_db = _new_db(tmp_path)
 
     with pytest.raises(ScopeError, match="no ragnart project at or below"):
-        resolve_scope([_nas("/mnt/nfs/nowhere/")], store_db)
+        resolve_scope([_nas("/srv/nas/nowhere/")], store_db)
 
 
 # ----------------------------------------------------------------------
 # Source qualification: bare paths, unknown sources, sources that hold no projects
 
-@pytest.mark.parametrize("bare_term", [ROOT_PATH, f"{ROOT_PATH}/", "/mnt/nfs/x/"])
+@pytest.mark.parametrize("bare_term", [ROOT_PATH, f"{ROOT_PATH}/", "/srv/nas/x/"])
 def test_bare_path_term_is_refused_as_unqualified(tmp_path, bare_term):
     store_db = _new_db(tmp_path)
 
@@ -208,11 +208,11 @@ def test_path_term_only_matches_projects_homed_in_its_source(tmp_path):
     # A project homed in another source is not matched by a nas: term, even at the same path.
     store_db = _new_db(tmp_path)
     store_db.upsert_project(
-        "p-elsewhere", "/mnt/nfs/x/elsewhere", "Elsewhere", OWNER, SOURCE_ID_OPENCODE_K11,
+        "p-elsewhere", "/srv/nas/x/elsewhere", "Elsewhere", OWNER, SOURCE_ID_OPENCODE_K11,
     )
 
     with pytest.raises(ScopeError, match="no ragnart project at this path"):
-        resolve_scope([_nas("/mnt/nfs/x/elsewhere")], store_db)
+        resolve_scope([_nas("/srv/nas/x/elsewhere")], store_db)
 
 
 # ----------------------------------------------------------------------
@@ -282,7 +282,7 @@ def test_principal_is_accepted_and_does_not_change_the_result(tmp_path):
     store_db = _new_db(tmp_path)
 
     without = resolve_scope(["tag:kind=customer"], store_db)
-    with_principal = resolve_scope(["tag:kind=customer"], store_db, principal="florian")
+    with_principal = resolve_scope(["tag:kind=customer"], store_db, principal="owner-a")
 
     assert sorted(_filter_ids(with_principal[0])) == sorted(_filter_ids(without[0]))
     assert with_principal[1] == without[1]
@@ -352,7 +352,7 @@ def test_selection_terms_never_include_global(tmp_path):
     selections = [
         [_nas(ROOT_PATH)],
         [_nas(f"{ROOT_PATH}/")],
-        [_nas("/mnt/nfs/x/")],
+        [_nas("/srv/nas/x/")],
         ["tag:kind=customer"],
         [_nas(ROOT_PATH), "tag:kind=customer"],
     ]
@@ -433,7 +433,7 @@ def test_source_term_id_is_case_insensitive_and_echoes_the_stored_id(tmp_path, t
     assert echo["sources"] == [SOURCE_ID_NAS]
 
 
-@pytest.mark.parametrize("term", ["source:nope", "source:nas-typo", "source:nas:/mnt/nfs/x"])
+@pytest.mark.parametrize("term", ["source:nope", "source:nas-typo", "source:nas:/srv/nas/x"])
 def test_unknown_source_term_raises_scope_error(tmp_path, term):
     store_db = _new_db(tmp_path)
 
@@ -498,7 +498,7 @@ def test_source_term_is_anded_with_an_exact_path_term(tmp_path):
 def test_source_term_is_anded_with_a_subtree_path_term(tmp_path):
     store_db = _new_db(tmp_path)
 
-    query_filter, echo = resolve_scope([f"{SOURCE_ID_NAS}:/mnt/nfs/x/", f"source:{SOURCE_ID_NAS}"], store_db)
+    query_filter, echo = resolve_scope([f"{SOURCE_ID_NAS}:/srv/nas/x/", f"source:{SOURCE_ID_NAS}"], store_db)
 
     assert _project_ids_in(query_filter) == ["p-child", "p-root"]
     assert _source_ids_in(query_filter) == [SOURCE_ID_NAS]

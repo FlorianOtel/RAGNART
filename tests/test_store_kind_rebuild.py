@@ -116,7 +116,7 @@ def test_version_four_store_with_registry_and_endpoint_rows_ends_at_the_latest_v
     )
     seed._conn.execute(
         "INSERT INTO sources (id, connector, owner_binding, secret_hash, kind, owner) "
-        "VALUES ('MBP', 'filesystem', NULL, 'hash-m', 'endpoint', 'florian')"
+        "VALUES ('MBP', 'filesystem', NULL, 'hash-m', 'endpoint', 'owner-a')"
     )
     seed._conn.commit()
     seed.close()
