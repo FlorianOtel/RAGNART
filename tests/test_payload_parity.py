@@ -20,6 +20,9 @@ Every payload key is compared except ingested_at, which is the time of the write
 count are compared too. A difference must be listed in EXPECTED_DIFFERENCES, or the test fails.
 
 To regenerate the stored file, the previous ingest_file() code is needed (git history, before session B2 A.13).
+The fixture's paths and owner are placeholders (/srv/nas/owner-a, owner-a). They replaced the captured values with
+strings of the same length, so the length-derived test vectors are unchanged; the one value derived from an input's
+bytes, the claude_session content_hash (the MD5 of the .jsonl file, as ingest_file wrote it), was recomputed.
 """
 
 from __future__ import annotations
@@ -48,7 +51,7 @@ from ragnart.schema import (
     SOURCE_ID_OPENCODE_K11,
 )
 
-OWNER = "florian"
+OWNER = "owner-a"
 TAG_CERTIFICATIONS = "certifications"
 
 # The modification time of every fixture, in UNIX seconds (what the queue row holds). The same instant, as
@@ -162,7 +165,7 @@ class _FakeResponse:
 OPENCODE_SESSION = {
     "data": {
         "title": "Certificate renewal",
-        "location": {"directory": "/mnt/nfs/Florian/proj"},
+        "location": {"directory": "/srv/nas/owner-a/proj"},
         "time": {"created": 1_700_000_000_000},
     },
 }
@@ -246,13 +249,13 @@ def _claude_session(root: Path) -> Path:
 
     The .claude directory is found by anchoring on the 'projects' component, so it is under root.
     """
-    project_dir = root / "home" / ".claude" / "projects" / "-mnt-nfs-Florian-proj"
+    project_dir = root / "home" / ".claude" / "projects" / "-srv-nas-owner-a-proj"
     project_dir.mkdir(parents=True, exist_ok=True)
     path = project_dir / f"{CLAUDE_SESSION_ID}.jsonl"
     lines = [
-        {"type": "user", "sessionId": CLAUDE_SESSION_ID, "cwd": "/mnt/nfs/Florian/proj",
+        {"type": "user", "sessionId": CLAUDE_SESSION_ID, "cwd": "/srv/nas/owner-a/proj",
          "timestamp": "2026-11-18T10:00:00Z", "message": {"role": "user", "content": "Summarise the renewal steps."}},
-        {"type": "assistant", "sessionId": CLAUDE_SESSION_ID, "cwd": "/mnt/nfs/Florian/proj",
+        {"type": "assistant", "sessionId": CLAUDE_SESSION_ID, "cwd": "/srv/nas/owner-a/proj",
          "message": {"model": "claude-test", "content": [{"type": "text", "text": "Here are the renewal steps."}]}},
         {"type": "user", "sessionId": CLAUDE_SESSION_ID, "message": {"role": "user", "content": "Thanks."}},
     ]
@@ -418,7 +421,7 @@ def test_claude_session_content_hash_is_the_recorded_exception(tmp_path):
         content_args = _build_content_args("claude_session", root)
         points, _vectors, result = _run_content(content_args)
 
-    session_file = root / "home" / ".claude" / "projects" / "-mnt-nfs-Florian-proj" / f"{CLAUDE_SESSION_ID}.jsonl"
+    session_file = root / "home" / ".claude" / "projects" / "-srv-nas-owner-a-proj" / f"{CLAUDE_SESSION_ID}.jsonl"
     stored_hash = STORED["claude_session"]["points"][0]["content_hash"]
     text_hash = hashlib.md5(content_args["text"].encode("utf-8")).hexdigest()
 
