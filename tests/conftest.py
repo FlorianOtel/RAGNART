@@ -50,9 +50,9 @@ OWNER_B = "owner-b"
 OWNER_C = "owner-c"
 SHARED_OWNER = "shared"                            # the shared.owner of a test registry
 NAS_ROOT = "/srv/nas"                              # a registry-side crawl tree: /srv/nas/<owner>/...
-NAS_ROOT_OWNER_A = f"{NAS_ROOT}/{OWNER_A}"
-ENDPOINT_ROOT_A = f"/Users/{OWNER_A}/src-a"        # an endpoint (client-side) source root
-LINUX_HOME_A = f"/home/{OWNER_A}"                  # a Linux home folder
+NAS_ROOT_OWNER_A = "/srv/nas/owner-a"
+ENDPOINT_ROOT_A = "/Users/owner-a/src-a"           # an endpoint (client-side) source root
+LINUX_HOME_A = "/home/owner-a"                     # a Linux home folder
 PHYSICAL_COLLECTION_1 = "physical-1"               # a Qdrant physical collection behind an alias
 
 
