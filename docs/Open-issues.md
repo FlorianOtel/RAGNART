@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
-updated_at: 2026-12-02--00-15
+updated_at: 2026-12-02--00-38
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -268,6 +268,38 @@ in the session's environment. The result moves this item to §1 or closes it, an
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-02 00:38 -- No defined collateral format; citations are not links
+
+**What it is:** Nothing in RAGNART defines how a collateral file is written. Workflow §4.4 asks only that a collateral
+cite each resource by its label, and the skill has no collateral action (not built). In the N0 trial the driver
+invented an entry form (`Sources: Resource-N · <URL>`), and a second style (a bare `[Resource-N]`) appeared in other
+files. Neither is a Markdown link, so a reader cannot click through to a source, and two styles live in one notebook.
+The form then got fixed in place by the observer's acknowledgement, by hot fix 3's rule ("the URL as written in the
+collateral entry") and by the driver's refresh prompt. The pilot user's requirement:
+- A standard layout, defined by the skill's collateral action and referenced from workflow §4.4: a `Sources:` list
+  per entry, one `- [Resource-N](<url>)` per source; inline citations in the same form; never a bare label or a label
+  without a link.
+- A resource with no page URL links to its notebook path, `[Resource-N](resources/<file>)` (to decide).
+- The rules used so far by hand written down with it: the front matter, the "(inferred)" mark, attribution of a claim
+  to its vendor.
+- A lint: `ragnart commit` or a `ragnart collateral check` warns about bare labels and labels without a link.
+Compatibility, checked against the deployed code: `[Resource-12](<url>)` counts as citing Resource-12 (whole-word
+match), and `Resource-1` does not match inside it, so freshness and the "Not yet in the collateral" block behave the
+same. The skill's citation rules read the URL from the text; their wording becomes "the link target".
+
+**Area:** skill, notebook, CLI
+
+**Concern:** Notebook workflow (N workstream); librarian answers (citations); collateral (N17)
+
+**Discovered:** 2026-12-02, N0 first-notebook trial, the pilot user reading the collateral
+
+**Trigger:** after the workflows restructure (D66) lands, since it touches the same skill and workflow text; a planned
+change, not a hot fix, and it needs a new session to pick up the skill
+
+**Status:** open; requirements stated; the no-URL link target to decide
+
+**Tracked:** this register; `docs/Implementation-plan.md` N17, N18.
 
 ### 2026-12-01 23:40 -- Collateral design assumes several collateral files per notebook
 
