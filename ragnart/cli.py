@@ -702,8 +702,8 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
     freshness = f"stale ({len(uncited)} new resources)" if uncited else "fresh"
     for number, item in enumerate(view["items"]):
         if number:
-            print()
-            print("---")
+            # The status line is the only boundary between sections: a `---` here could not be told apart from a
+            # horizontal rule or a front-matter fence inside the collateral's own text.
             print()
         state = "committed" if item["committed"] else "uncommitted"
         print(f"[ragnart · {view['registry']} · {view['name']} · summary from {item['label']} · {state} · {freshness}]")

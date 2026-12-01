@@ -383,8 +383,6 @@ def test_cli_shows_several_collateral_items_with_the_union_staleness(nb, at, cap
         "\n"
         "Alpha [Resource-1].\n"
         "\n"
-        "---\n"
-        "\n"
         f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · uncommitted · stale (1 new resources)]\n"
         "\n"
         "Beta [Resource-2], edited.\n"
@@ -395,6 +393,29 @@ def test_cli_shows_several_collateral_items_with_the_union_staleness(nb, at, cap
         "\n"
         "gamma launch\n"
     )
+
+
+def test_a_collateral_file_never_committed_is_not_shown(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    _write(nb.root / "collateral" / "draft.md", "Not committed yet.\n")
+
+    view = collateral_show(nb.root)
+
+    assert [item["label"] for item in view["items"]] == ["Collateral-1"]
+
+
+def test_a_rule_inside_a_collateral_text_is_printed_as_text(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Part one [Resource-1].\n\n---\n\nPart two.\n")
+    nb.write_collateral("briefing.md", "Briefing [Resource-1].\n")
+    at(nb.root)
+    capsys.readouterr()
+
+    assert cli.main(["collateral", "show"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert out.count("[ragnart · ") == 2
+    assert out.splitlines().count("---") == 1
 
 
 def test_cli_several_items_citing_every_resource_between_them_are_fresh(nb, at, capsys):

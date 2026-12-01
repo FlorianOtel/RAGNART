@@ -649,8 +649,8 @@ The collateral items are the index items under `collateral/`. With no argument, 
 item is shown, in label order. The argument is a collateral label (`Collateral-1`) or a path
 relative to the notebook (`collateral/summary.md`), and shows that item alone.
 
-The output gives each item shown as a section: its status line, then its full text. A `---` line
-separates the sections, so each starts with its status line. After the last section, when the
+The output gives each item shown as a section: its status line, then its full text. The status
+line is the only boundary between sections; a `---` line is part of a collateral's own text. After the last section, when the
 collateral is stale, one block headed `## Not yet in the collateral (N resources)` gives each
 resource cited by none of the items shown, in label order, as a line with its label, its path
 and, for a saved web page, the page URL from its provenance, followed by its text. A resource

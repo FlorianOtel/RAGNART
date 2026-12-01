@@ -54,11 +54,11 @@ passages, so they are answered from the notebook's collateral as well, read with
    `reranked` is false there are no good hits.
 6. Also run `ragnart collateral show` (from the notebook, no argument) when either holds:
    - the search gave 0 good hits; or
-   - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what launched",
-     "what was announced".
+   - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what is new",
+     "what changed".
 
-   It prints one section per collateral item, in label order, separated by a `---` line. Each section starts with
-   its status line, `[ragnart · <registry> · <name> · summary from <label> · committed|uncommitted · fresh|stale (N
+   It prints one section per collateral item, in label order. Each section starts with
+   its status line, and the status line is the only section boundary (a `---` line belongs to the text): `[ragnart · <registry> · <name> · summary from <label> · committed|uncommitted · fresh|stale (N
    new resources)]`, then gives that item's full text. Read every section. N is the same on every status line: the
    resources cited by none of the sections. After the last section, when stale, comes one block headed
    `## Not yet in the collateral (N resources)` with each of those resources' label, path, page URL (when it has
