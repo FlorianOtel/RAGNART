@@ -85,9 +85,18 @@ passages, so they are answered from the notebook's collateral as well, read with
     - Cite every statement as `[<registry>/<label>]`: the collateral's label (`Collateral-N`) for its text, the
       resource's label (`Resource-N`) for the "Not yet in the collateral" block, and each hit's `label` for a search
       hit. When a hit has no label, cite `[<registry>/<id>]`.
+    - A statement from a collateral entry that names its resource labels itself is cited as
+      `[<registry>/Collateral-N → Resource-M]`, or `[<registry>/Collateral-N → Resource-M, Resource-K]` for several.
+      Use only the labels written in that same entry. Never infer or guess a label, or carry one over from another
+      entry. When the entry names no label, cite `[<registry>/Collateral-N]`. Every label an entry names applies to
+      each statement drawn from that entry: the entry, not the sentence, is the unit of attribution.
     - Give the announcement URLs the cited text itself carries. Never build or guess a URL.
     - End with a sources list, one line per cited source: `[<registry>/<label>] — <path>`, the hit's `source_path`, or
-      the collateral's or resource's path from the `collateral show` output.
+      the collateral's or resource's path from the `collateral show` output. Add one line per resource cited through
+      the collateral: `[<registry>/Resource-M] — <URL>`, the URL as written in the collateral entry; when the entry
+      gives no URL, the line is `[<registry>/Resource-M]` alone. A resource cited through several entries of the
+      same answer gets one line: with the URL when any of those cited entries writes one, taken from that entry, and
+      never from an entry the answer does not cite.
     - Use no outside knowledge. Under `strict`, a statement without a citation is a fault.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
       plainly what they do not cover.

@@ -2,8 +2,8 @@
 title: "RAGNART — notebook workflow"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show)
-updated_at: 2026-12-01--18-10
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources)
+updated_at: 2026-12-01--18-33
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -153,9 +153,17 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
 - **The answer** uses only the hits the registry marks as evidence (the first `good_hits`) and
   the `collateral show` output, citing each statement as `[<registry>/<label>]`: the hit's
   label, `Collateral-<n>` for the collateral's text, `Resource-<n>` for a resource the collateral
-  does not cite yet. It gives the announcement URLs the cited text carries, and ends with the
-  list of sources. Customer and pitch questions are answered only from what the sources say,
-  and what they do not cover is stated plainly.
+  does not cite yet. A statement from a collateral entry that names its resource labels itself
+  cites them too, as `[<registry>/Collateral-<n> → Resource-<m>]` (several labels separated by
+  commas); only the labels written in that same entry are used, never inferred ones or ones from
+  another entry, and an entry with no label is cited as `[<registry>/Collateral-<n>]`. Every label
+  an entry names applies to each statement drawn from it: the entry is the unit of attribution. It gives
+  the announcement URLs the cited text carries, and ends with the list of sources: the
+  collateral's line with its path, and one line per resource cited through the collateral,
+  `[<registry>/Resource-<m>] — <URL>`, with the URL as the collateral entry writes it, or the
+  label alone when the entry gives none; a resource cited through several entries of one answer
+  has one line, with the URL of any cited entry that writes it; a URL is never built. Customer and pitch questions are
+  answered only from what the sources say, and what they do not cover is stated plainly.
 - when `good_hits` is 0 (or the reranker did not run) and there is no collateral, it answers with
   the status line and only:
 
