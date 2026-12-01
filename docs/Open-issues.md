@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
-updated_at: 2026-12-01--23-35
+updated_at: 2026-12-01--23-40
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -266,6 +266,36 @@ in the session's environment. The result moves this item to §1 or closes it, an
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-01 23:40 -- Collateral design assumes several collateral files per notebook
+
+**What it is:** A lesson from the N0 trial. Hot fix 2 had `ragnart collateral show`, with no argument, read the
+collateral only when a notebook held exactly one item; with several it refused and listed them, and `/ragnart ask`
+answered search-only, so that the model never chose which collateral to read. That held while the trial notebook had
+one collateral file, and four acceptance tests passed. The trial then added two topical deep dives at the operator's
+request, and from that commit on every overview question would have got "no good hits" with the summary in place: a
+silent regression of behaviour that had passed. The driver predicted it before any overview question ran against
+three collateral files; hot fix 4 shows every collateral file, with the union freshness rule. The lesson, in the
+operator's words: "A workflow that encourages adding focused deep dives can't have a 'one document only' rule." A
+general summary plus topical deep dives is the expected pattern, not an edge case, and every collateral design
+decision assumes several collateral files per notebook from the start. Items to re-check against that assumption:
+- "A label mentioned in a collateral counts as cited";
+- "Freshness over several collateral files is a union";
+- "`collateral show` grows with every resource the collateral does not cite";
+- whether a collateral file declares its scope (`sources:` or a topic in the front matter, N17), so that freshness and
+  routing can be per scope.
+
+**Area:** notebook, CLI, skill
+
+**Concern:** Notebook workflow (N workstream); stale collateral (N17)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, step 6 (driver's prediction; hot fix 4)
+
+**Trigger:** the N design discussion of collateral; N17
+
+**Status:** open; to decide (the assumption is settled, the related items are to re-check)
+
+**Tracked:** this register; `docs/v0--Implementation-log.md`, N0 section (hot fix 4); `docs/Implementation-plan.md` N17.
 
 ### 2026-12-01 19:22 -- A label mentioned in a collateral counts as cited
 
