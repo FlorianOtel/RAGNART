@@ -691,7 +691,7 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
 
     With no argument every collateral item is printed, in label order; with a label or path, that one. Each item's
     section starts with its status line, so the skill copies the item's state into its own status line instead of
-    deciding it, then gives the item's full text. Sections are separated by a `---` line. The freshness is the same on
+    deciding it, then gives the item's full text. The status line is the only boundary between sections. The freshness is the same on
     every status line: N counts the resources cited by none of the items printed, which follow in one block, each with
     its own text. Config-free like `where`: only the notebook folder is read. Exit 1 outside a notebook, with no
     collateral, and for an unknown label.
@@ -1033,8 +1033,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the collateral items, their state, and the resources none of them cites yet",
         description=(
             "Print, for each collateral item, one status line, [ragnart · <registry> · <notebook> · summary from "
-            "<label> · committed|uncommitted · fresh|stale (N new resources)], then the item's full text, with a --- "
-            "line between items; then, when stale, each resource whose label none of the items printed cites, with "
+            "<label> · committed|uncommitted · fresh|stale (N new resources)], then the item's full text; the status line "
+            "is the only boundary between items. Then, when stale, each resource whose label none of the items printed cites, with "
             "that resource's text. With no argument every collateral item is shown, in label order; with a label or "
             "path, that item alone. Needs no configuration."
         ),

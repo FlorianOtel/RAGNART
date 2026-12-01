@@ -612,7 +612,7 @@ $ ragnart collateral show
 [ragnart · aws · ACME-Q2 · summary from Collateral-1 · committed · stale (1 new resources)]
 
 # ACME-Q2 summary
-Agentic AI: … [Resource-1] … [Resource-3]
+Tidal calendar: … [Resource-1] … [Resource-3]
 
 ## Not yet in the collateral (1 resources)
 
@@ -628,9 +628,7 @@ $ ragnart collateral show
 [ragnart · aws · ACME-Q2 · summary from Collateral-1 · committed · stale (1 new resources)]
 
 # ACME-Q2 summary
-Agentic AI: … [Resource-1] … [Resource-3]
-
----
+Tidal calendar: … [Resource-1] … [Resource-3]
 
 [ragnart · aws · ACME-Q2 · summary from Collateral-2 · uncommitted · stale (1 new resources)]
 
