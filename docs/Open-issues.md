@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
-updated_at: 2026-12-01--23-13
+updated_at: 2026-12-01--23-22
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -36,6 +36,28 @@ Cite an item by this document and its heading title, not by its section number, 
 sections as its state changes, and its title does not change.
 
 ## 1. Bug fixes
+
+### 2026-12-01 23:22 -- Remaining instance values and stale statements in the public docs
+
+**What it is:** After D65, a few items remain:
+- Real IP addresses and home-directory paths in session records of `docs/Implementation-plan.md`.
+- `docs/RAG-strategy.md` §10 says "No authentication", although bearer-token authentication is built.
+- The plan's §7 gives the intake cadence as every 10 minutes; it runs every minute.
+- `ragnart/scope.py` gives `nas:<path>` as the example in an error message, where the docs say `<source>:<path>`.
+- The guard test does not scan `docs/` yet (a TODO constant in the test).
+Fix: placeholders and corrections, then add `docs/` to the guard with exemptions for the history files.
+
+**Area:** docs, code (one message), tests
+
+**Concern:** D65, functionality and instance
+
+**Discovered:** 2026-12-01, the D65 reviews
+
+**Trigger:** the next docs change; before the guard covers `docs/`
+
+**Status:** open
+
+**Tracked:** this register; `docs/RAGNART-design.md` D65.
 
 ### 2026-12-01 20:02 -- The skill's overview triggers lost their enumeration examples
 
