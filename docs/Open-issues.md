@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating ReInvent-2026 on aws)
-updated_at: 2026-12-01--18-28
+updated_at: 2026-12-01--18-34
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -239,10 +239,10 @@ the current stage marked. The proposal is as follows.
   - A session-start hook (N19's hook, brought forward) writes the session's marker, and tells the model that the
     session is in a notebook under `strict`, so that a plain question is answered through `/ragnart ask`.
   - `/ragnart open` and creation from a session (N8, N9) also enter.
-- **Exit:** `/ragnart exit` marks the session exited: the block hides the badge for that session even inside the
-  folder, and the hook does not enter it again on a resume. A new session in the folder enters again. The end of the
-  session clears the marker. A transcript-UUID liveness check,
-  as orchestra has, keeps a dead session's badge from showing.
+- **No exit (D64):** there is no `/ragnart exit`. A session leaves its notebook only by ending; a widening inside the
+  session is a change of scope or grounding, shown on the badge. The badge follows the session's marker, not its
+  current directory, so a `cd` out of the folder does not hide it. A transcript-UUID liveness check, as orchestra has,
+  keeps a dead session's badge from showing.
 - **State:** `~/.claude/ragnart/sessions/<session_id>/state.env` holds `RAGNART_MODE=notebook`, `NOTEBOOK`,
   `NOTEBOOK_PATH`, `REGISTRY`, `GROUNDING`, `WORKFLOW`, `STAGES` and `STAGE`.
 - **Stages:** the skill rewrites `STAGE` before each step. The workflows are ask (query, search @<registry>,
@@ -283,7 +283,7 @@ typed in a shell does not move the stages.
 
 **Status:** open; layout and implicit entry agreed with the operator; to build
 
-**Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4.
+**Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4, D64.
 
 ### 2026-12-01 18:00 -- No supported way to ask a notebook which page URLs it holds
 
