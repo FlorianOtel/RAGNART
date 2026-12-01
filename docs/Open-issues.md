@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating ReInvent-2026 on aws)
-updated_at: 2026-12-01--18-36
+updated_at: 2026-12-01--18-45
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -245,6 +245,28 @@ a commit added them.
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-01 18:45 -- A recurring collateral refresh needs a live Claude Code session
+
+**What it is:** Pulling pages into a notebook and committing them can run unattended (cron), but regenerating its
+collateral needs the model. The N0 trial runs the whole cycle (pull, commit, regenerate the collateral when new
+resources arrived, commit, check `fresh`) as a scheduled task of the driver's Claude Code session, twice a day. A
+tick fires only while that session is open and idle. Without it, the pull still runs, and answers still cover the new
+resources from the "Not yet in the collateral" block, but the collateral itself goes stale. To decide: whether a
+notebook's recurring refresh is a supported workflow, and if so its form: a headless `claude -p` run per tick, a
+skill action, or a documented operator routine. Related: capture (N15), collateral and stale collateral (N17).
+
+**Area:** notebook, skill, Claude Code integration
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-01, N0 first-notebook trial, the scheduled feed pull (Dec 1 to 5)
+
+**Trigger:** the N design discussion; N15 or N17, whichever comes first
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/Implementation-plan.md` N15, N17.
 
 ### 2026-12-01 18:27 -- `collateral show` grows with every resource the collateral does not cite
 
