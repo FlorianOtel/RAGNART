@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
-updated_at: 2026-12-01--23-40
+updated_at: 2026-12-01--23-54
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -40,7 +40,11 @@ sections as its state changes, and its title does not change.
 ### 2026-12-01 23:22 -- Remaining instance values and stale statements in the public docs
 
 **What it is:** After D65, a few items remain:
-- Real IP addresses and home-directory paths in session records of `docs/Implementation-plan.md`.
+- Real owner names and paths in `docs/Implementation-plan.md` outside the session records: around lines 348, 351,
+  362 and 377 (owner and shared-owner names, a shared root), 567 (the repository's NFS path) and 708 (a secrets path
+  under a home directory); and real IP addresses and home-directory paths in its session records.
+- `docs/design-history.md` names family members' roots (around line 138). It is a history file, left aside by the
+  rule; whether personal names are removed from it anyway is the operator's call.
 - `docs/RAG-strategy.md` §10 says "No authentication", although bearer-token authentication is built.
 - The plan's §7 gives the intake cadence as every 10 minutes; it runs every minute.
 - `ragnart/scope.py` gives `nas:<path>` as the example in an error message, where the docs say `<source>:<path>`.
