@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes)
-updated_at: 2026-12-02--16-57
+updated_at: 2026-12-02--17-09
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -375,6 +375,38 @@ in the session's environment. The result moves this item to §1 or closes it, an
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-02 17:09 -- Scheduled notebook refresh: a durable scheduled task is denied by auto mode
+
+**What it is:** The N0 trial ran its feed pull and refresh as a durable, recurring scheduled task of the driver's
+Claude Code session. After the session was restarted inside the notebook folder, re-creating the task (`CronCreate`,
+durable and recurring, twice a day) was denied by auto mode as "Destructive or Unwanted Actions". The old task had
+been cancelled at the handover, so the notebook has had no scheduled refresh since; refreshes run when the operator
+asks. In the same session auto mode also denied a `mkdir`/`mv` of collateral into `drafts/` and a following `ls`
+(fixed by a notebook-local permission file), and a headless scratch session had a `ragnart collateral confirm`
+denied ("Undermining Oversight"). Points for the discussion:
+- how an unattended notebook refresh is authorized (allow or ask rules for scheduled tasks, per notebook or global);
+- whether a durable task's `.claude/scheduled_tasks.json` belongs inside a notebook folder (harmless to RAGNART:
+  `commit` reads only `resources/` and `collateral/`, the NAS run never enters a notebook, and `.claude/` is in the
+  global ragignore);
+- who owns a task's expiry and its re-creation across session restarts;
+- any future task needs a refresh prompt written for D69 (keep `drafts/` current; never regenerate or confirm
+  collateral); the trial's handover prompt predates it.
+Out of scope for RAGNART and for the N0 trial, by the operator's decision: long-running and scheduled agent behaviour
+belongs to the Claude Desktop Assistant project. No hot fix and no workaround.
+
+**Area:** Claude Code integration (scheduled tasks)
+
+**Concern:** out of RAGNART's scope; for discussion in the Claude Desktop Assistant context
+
+**Discovered:** 2026-12-02, N0 first-notebook trial (the driver session restarted in the notebook folder)
+
+**Trigger:** the operator's discussion of long-running agents (Claude Desktop Assistant)
+
+**Status:** open; to discuss elsewhere
+
+**Tracked:** this register; "Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not
+asked"; "A recurring collateral refresh needs a live Claude Code session".
 
 ### 2026-12-02 16:57 -- Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not asked
 
