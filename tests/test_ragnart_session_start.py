@@ -127,6 +127,7 @@ def test_a_notebook_without_the_settings_file_gets_the_template(sandbox):
     settings = notebook / ".claude" / "settings.local.json"
     assert json.loads(settings.read_text(encoding="utf-8")) == EXPECTED_RULES
     assert settings.read_bytes() == TEMPLATE.read_bytes()
+    assert sorted(p.name for p in (notebook / ".claude").iterdir()) == ["settings.local.json"]
     assert proc.stdout.startswith(f"RAGNART notebook: ACME-Q2 ({notebook}), registry home, grounding strict.\n")
 
 
@@ -250,3 +251,102 @@ def test_a_notebook_path_with_a_control_character_gets_its_settings_and_a_cleane
     assert json.loads((notebook / ".claude" / "settings.local.json").read_text(encoding="utf-8")) == EXPECTED_RULES
     cleaned = str(notebook).replace("\t", " ")
     assert proc.stdout.splitlines()[0] == f"RAGNART notebook: ACME-Q2 ({cleaned}), registry home, grounding strict."
+
+
+# ---------------------------------------------------------------------------
+# The flag path (OpenCode): --cwd <dir> --session <id>, no stdin, no .claude/ file
+# ---------------------------------------------------------------------------
+
+
+def _run_flags(args: list[str], state: Path, home: Path, cwd: Path, stdin: str = "") -> subprocess.CompletedProcess:
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_STATE_HOME": str(state)}
+    return subprocess.run(["/bin/bash", str(HOOK), *args], input=stdin, capture_output=True, text=True, env=env,
+                          cwd=str(cwd), timeout=60)
+
+
+def test_the_flag_path_gives_the_same_state_and_stdout_as_the_stdin_path(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    state_stdin, state_flags = tmp_path / "state-stdin", tmp_path / "state-flags"
+
+    by_stdin = _run(json.dumps({"cwd": str(notebook), "session_id": "sess-same"}), state_stdin, home, cwd=notebook)
+    by_flags = _run_flags(["--cwd", str(notebook), "--session", "sess-same"], state_flags, home, cwd=home)
+
+    assert (by_flags.returncode, by_flags.stdout, by_flags.stderr) == (0, by_stdin.stdout, "")
+    sessions = "ragnart/sessions/sess-same.env"
+    assert (state_flags / sessions).read_bytes() == (state_stdin / sessions).read_bytes()
+
+
+def test_the_flag_path_writes_no_file_under_the_notebook(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    before = sorted(str(p) for p in notebook.rglob("*"))
+
+    proc = _run_flags(["--cwd", str(notebook), "--session", "sess-flag"], state, home, cwd=home)
+
+    assert proc.returncode == 0
+    assert not (notebook / ".claude").exists()
+    assert sorted(str(p) for p in notebook.rglob("*")) == before
+    assert (state / "ragnart" / "sessions" / "sess-flag.env").exists()
+
+
+def test_the_flag_path_does_not_read_stdin(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    elsewhere = json.dumps({"cwd": str(home), "session_id": "sess-stdin"})
+
+    proc = _run_flags(["--cwd", str(notebook), "--session", "sess-flag"], state, home, cwd=home, stdin=elsewhere)
+
+    assert proc.returncode == 0
+    assert proc.stdout.startswith(f"RAGNART notebook: ACME-Q2 ({notebook}), registry home, grounding strict.\n")
+    assert (state / "ragnart" / "sessions" / "sess-flag.env").exists()
+    assert not (state / "ragnart" / "sessions" / "sess-stdin.env").exists()
+
+
+def test_the_flag_path_outside_a_notebook_is_silent_and_writes_nothing(sandbox):
+    state, home = sandbox
+    proc = _run_flags(["--cwd", str(home), "--session", "sess-none"], state, home, cwd=home)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not state.exists()
+
+
+def test_the_flag_path_with_a_missing_folder_exits_zero_and_is_silent(sandbox):
+    state, home = sandbox
+    proc = _run_flags(["--cwd", str(home / "no-such-folder"), "--session", "sess-x"], state, home, cwd=home)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not state.exists()
+
+
+def test_the_flag_path_with_unknown_or_dangling_arguments_exits_zero(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    proc = _run_flags(["--bogus", "x", "--cwd"], state, home, cwd=notebook)
+    assert proc.returncode == 0
+    assert proc.stderr == ""
+
+
+def test_the_flag_path_cleans_a_control_character_in_the_notebook_path(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME\tQ2")
+
+    proc = _run_flags(["--cwd", str(notebook), "--session", "sess-ctl"], state, home, cwd=home)
+
+    assert proc.returncode == 0
+    cleaned = str(notebook).replace("\t", " ")
+    assert proc.stdout.splitlines()[0] == f"RAGNART notebook: ACME-Q2 ({cleaned}), registry home, grounding strict."
+    text = (state / "ragnart" / "sessions" / "sess-ctl.env").read_text(encoding="utf-8")
+    assert f'NOTEBOOK_PATH="{cleaned}"' in text.splitlines()
+    assert not any(ord(ch) < 32 and ch != "\n" for ch in text)
+
+
+def test_the_flag_path_ignores_a_session_id_in_the_environment(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_STATE_HOME": str(state),
+           "CLAUDE_CODE_SESSION_ID": "env-sess"}
+    proc = subprocess.run(["/bin/bash", str(HOOK), "--cwd", str(notebook), "--session", "flag-sess"],
+                          input="", capture_output=True, text=True, env=env, timeout=60)
+    assert proc.returncode == 0
+    assert (state / "ragnart" / "sessions" / "flag-sess.env").exists()
+    assert not (state / "ragnart" / "sessions" / "env-sess.env").exists()

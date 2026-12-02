@@ -2,7 +2,7 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)
 updated_at: 2026-12-02--23-30
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
@@ -36,7 +36,7 @@ follows from where the session is: outside every notebook, or at or below a note
 |---|---|---|
 | Where | Outside every notebook | At or below a notebook folder |
 | Entered | Explicitly, by the first `/ragnart search` | Implicitly, by starting in the folder (`docs/RAGNART-design.md` D64) |
-| Left | `/ragnart exit`, back to plain Claude (**Yes**, outside every notebook) | Never within the session (`docs/RAGNART-design.md` D64); `exit` is refused with the reason |
+| Left | `/ragnart exit`, back to the plain assistant (**Yes**, outside every notebook) | Never within the session (`docs/RAGNART-design.md` D64); `exit` is refused with the reason |
 | Scope | Per request, from the command: the registries named with `@` and scope terms | Fixed: the notebook, at its registry |
 | Grounding | `strict` or `open`, set by `/ragnart grounding strict\|open` (**Yes**, for the session) | `strict` by default; overridable only by an explicit `/ragnart grounding open` (**Yes**), shown on the status line |
 | Commands | `search`, `registry list`, `grounding`, `exit` (§1) | `ask`, `status`, page add; CLI `init`, `add`, `commit`, `collateral show`; `grounding` (§2) |
@@ -96,7 +96,7 @@ searched with the last request's registries and scope, under the session's groun
 workflow is left. **Not built (v0.4c):** this persistence; today each `/ragnart search` stands
 alone.
 
-`/ragnart exit` leaves the registry search workflow, back to plain Claude, and removes its state from the status line.
+`/ragnart exit` leaves the registry search workflow, back to the plain assistant, and removes its state from the status line.
 It is **built**, outside every notebook only: inside a notebook it is refused, with the reason (§0, §2.6).
 
 **Retired and absent.** `/rag` is retired (v0.4b S3); `/ragnart search` replaces `/rag search`. OpenCode
@@ -148,7 +148,7 @@ sets `open`, under which the evidence is cited first and the model's own knowled
 marked as uncited. **Built** for the session, in both workflows (§2.3.4). The old `/rag only` and `/rag on` corresponded to
 `strict` and `open`, before `/rag` was retired.
 
-### 1.6 Free text in Claude Code: `/ragnart search`
+### 1.6 Free text: `/ragnart search`
 
 Write the registries as `@` tokens and the question in plain words:
 
@@ -282,7 +282,7 @@ python utils/rag_client_register.py --rotate-secret --id aws-mba --apply --secre
 python utils/rag_client_register.py --list
 ```
 
-#### `/ragnart search` and `/ragnart registry list` (the Claude Code skill)
+#### `/ragnart search` and `/ragnart registry list` (the skill)
 
 | Command | Does | Built |
 |---|---|---|
@@ -316,7 +316,7 @@ ragnart init <name>         create the folder, publish the record to the registr
       ├── ragnart add <file>…          copy into resources/, label, record provenance, index
       ├── a file put in resources/ or collateral/ by hand ── ragnart commit
       ├── a draft in drafts/ ── ragnart promote drafts/<file>   a snapshot in collateral/, committed
-      ├── a page: WebFetch → saved file → ragnart add <file> --page-url … --fetched-at …
+      ├── a page: web-fetch tool → saved file → ragnart add <file> --page-url … --fetched-at …
       │
       ├── /ragnart ask "<question>"    cited answer from the notebook, or "no good hits"
       ├── ragnart status               every file with its label and outcome
@@ -407,7 +407,7 @@ The `/ragnart` skill finds the notebook from the working directory each time it 
 (`ragnart where`). Nothing is remembered between commands: the notebook is the one that holds the
 shell's working directory.
 
-The SessionStart hook (`skills/ragnart/hooks/session-start.sh`) runs when Claude Code starts, resumes, clears or
+The session-start hook (`skills/ragnart/hooks/session-start.sh`) runs when Claude Code starts, resumes, clears or
 compacts in a notebook folder. It records the notebook for the session, in the session's state file that the status line
 reads (§2.3.3), and it gives the model the notebook's name and grounding. Outside a notebook it does nothing. The record
 follows the session, not the working directory, so a `cd` out of the folder keeps the badge.
@@ -603,7 +603,7 @@ status line (`answers: OPEN …`, §2.3.3). Under `open`, an answer gives the ev
 own knowledge, marked uncited. With no good hits, the stop above applies under `strict`. Under `open`, the answer says there is no evidence at this scope and gives the model's own knowledge alone, under `Own knowledge (uncited)`.
 
 The setting lasts for the session, with one reset. In a notebook, a resume, a compaction or `/clear` brings back the
-project's grounding (`grounding` in `project.toml`, `strict` by default), because the SessionStart hook re-enters the
+project's grounding (`grounding` in `project.toml`, `strict` by default), because the session-start hook re-enters the
 notebook with it. Outside a notebook the hook does nothing, so `/ragnart grounding` holds until `/ragnart exit`
 (`docs/RAGNART-design.md` §8.4).
 
@@ -659,8 +659,8 @@ are refused and the conflict is named.
 A page enters a notebook as the harness's fetch tool returned it; the CLI never fetches a URL.
 Ask the agent to add the page. The skill:
 
-1. fetches it with WebFetch;
-2. saves WebFetch's output, as it is, to a temporary `.md` file;
+1. fetches it with the harness's web-fetch tool;
+2. saves the web-fetch tool's output, as it is, to a temporary `.md` file;
 3. runs `ragnart add <file> --page-url <url> --fetched-at <time>`.
 
 The page's provenance records its URL and fetch time. From a shell, without an agent, the same
@@ -1333,7 +1333,7 @@ and the path, for each path a rule matches; with `-v -n`, also `::`, a tab and t
 path no rule matches. Explains the filesystem crawl's exclusions. It does not apply inside a notebook, where
 exclusion rules are not used.
 
-#### `/ragnart` in a notebook (the Claude Code skill)
+#### `/ragnart` in a notebook (the skill)
 
 Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 `~/.claude/skills/ragnart`.
@@ -1343,7 +1343,7 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | `/ragnart ask <question>` | Strict, cited answer from the notebook's registry and, for overviews, its collateral, or "no good hits" (§2.3.2) | Yes |
 | `/ragnart ask --scope <term> <question>` | The same, at another scope, for one question | Yes |
 | `/ragnart status` | Runs `ragnart status` | Yes |
-| Adding a page on request | WebFetch, save, `ragnart add --page-url` | Yes |
+| Adding a page on request | web-fetch tool, save, `ragnart add --page-url` | Yes |
 | `/ragnart grounding strict \| open` | Sets the session's grounding, shown on the status line (§2.3.4) | Yes |
 | `/ragnart exit` | Refused inside a notebook, with the reason: a notebook is left only by ending the session (D64) | Yes |
 | `/ragnart scope …`, `/ragnart source …` | Session toggles | **Not built (v0.4c)** |

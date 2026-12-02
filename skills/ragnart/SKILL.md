@@ -27,9 +27,9 @@ Rules for the whole skill:
 
 ## Session state (the status line)
 
-The Claude Code status line shows the session's RAGNART state, which this skill records with a helper, `bin/ragnart-stage`
+The status line shows the session's RAGNART state, which this skill records with a helper, `bin/ragnart-stage`
 in this skill's own directory: `<this skill's directory>/bin/ragnart-stage`, where `<this skill's directory>` is the base
-directory the harness reports when it loads this skill. Never write an instance path. Each call is one Bash command. Its
+directory the harness reports when it loads this skill. Never write an instance path. Each call is one shell command. Its
 output is ignored; it always exits 0.
 
 - A stage call that fails never blocks, delays or changes the answer or the command. Carry on.
@@ -213,18 +213,18 @@ Under `open`, an answer from `ask`, and an answer from a search, has two parts:
 With no good hits, under `strict` the no-good-hits stop of `ask` step 9 applies as written: the answer ends there (design §8.3). Under `open`, part 1 is empty: say plainly that there is no evidence at this scope, then give part 2 alone — the model's own knowledge, under the heading `Own knowledge (uncited)`, every statement marked `(uncited)`.
 
 The setting lasts for the session, with one reset. In a notebook, a resume, a compaction or `/clear` brings back the
-project's grounding from its `project.toml`, because the SessionStart hook re-enters the notebook with that value
+project's grounding from its `project.toml`, because the session-start hook re-enters the notebook with that value
 (design §8.4). Outside a notebook the hook does nothing, so the setting stays until `/ragnart exit`.
 
 ## exit
 
-`/ragnart exit` leaves the registry search workflow, back to plain Claude. It is valid only outside every notebook.
+`/ragnart exit` leaves the registry search workflow, back to the plain assistant. It is valid only outside every notebook.
 
 - Inside a notebook (`ragnart where` succeeds): refuse, and run nothing. Reply: "A session in a notebook cannot exit the
   notebook workflow: it leaves its notebook only by ending the session (design D64). `/ragnart exit` applies to the
   registry search workflow, outside every notebook."
 - Outside a notebook: run `exit` (the session state section), then reply: "Left the registry search workflow. Plain
-  questions are answered as plain Claude again." This is also the reply when the session was not in that workflow.
+  questions are answered as the plain assistant again." This is also the reply when the session was not in that workflow.
 
 ## registry list
 
@@ -240,8 +240,8 @@ outcomes. Outside one it prints the queue view.
 
 ## pages: add a web page the operator asks for
 
-1. Fetch the page with WebFetch.
-2. Save WebFetch's output, as it is, to a new temporary `.md` file (for example `mktemp --suffix=.md`).
+1. Fetch the page with the harness's web-fetch tool.
+2. Save the web-fetch tool's output, as it is, to a new temporary `.md` file (for example `mktemp --suffix=.md`).
 3. Run `ragnart add <that file> --page-url <url> --fetched-at <time>`, where `<time>` is the fetch time as an
    ISO-8601 string with a UTC offset, for example `date -u +%Y-%m-%dT%H:%M:%S+00:00`.
 4. Report the outcome line that `ragnart add` prints (label, outcome, path). Exit 1 means the registry refused or failed

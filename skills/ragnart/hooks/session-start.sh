@@ -1,11 +1,17 @@
 #!/bin/bash
-# RAGNART SessionStart hook. When a session starts, resumes, clears or compacts inside a notebook (a folder with
+# RAGNART session-start hook. When a session starts, resumes, clears or compacts inside a notebook (a folder with
 # .ragnart/project.toml at it or above it), it records the notebook in the session state (ragnart-stage enter-notebook)
-# and prints a short context block, which Claude Code adds to the model's context. Inside a notebook it also writes the
-# notebook's Claude Code permissions, <notebook>/.claude/settings.local.json, when that file does not exist (D70). Anywhere
-# else it prints nothing and writes nothing.
+# and prints a short context block for the model. Anywhere else it prints nothing and writes nothing. Never prints an
+# error and always exits 0.
 #
-# Reads the hook's JSON on stdin (cwd, session_id). Never prints an error and always exits 0.
+# Two invocations, the same state file and the same two stdout lines:
+#   Claude Code: the hook's JSON on stdin (cwd, session_id). Inside a notebook it also writes the notebook's Claude Code
+#     permissions, <notebook>/.claude/settings.local.json, when that file does not exist (D70).
+#   OpenCode (or any caller that has the values): session-start.sh --cwd <dir> --session <id>. The flags select this
+#     path, and stdin is then never read. This path never writes anything under .claude/: the settings file is Claude
+#     Code's own. OpenCode's permissions are set by its plugin for the session, not in the notebook.
+#     --cwd defaults to the current directory; without --session no session state is recorded.
+#
 # Bash 3.2 compatible; uses jq when it is present to read the JSON and the index.
 
 export LC_ALL=C
@@ -98,10 +104,21 @@ write_notebook_settings() {
 }
 
 main() {
-  local input cwd sid root shown name grounding registry
-  input=$(cat)
-  cwd=$(json_field cwd "$input")
-  sid=$(json_field session_id "$input")
+  local input cwd sid root shown name grounding registry mode=stdin
+  cwd=""
+  sid=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --cwd) mode=flags; cwd=${2-}; shift ;;
+      --session) mode=flags; sid=${2-}; shift ;;
+    esac
+    shift
+  done
+  if [ "$mode" = stdin ]; then
+    input=$(cat)
+    cwd=$(json_field cwd "$input")
+    sid=$(json_field session_id "$input")
+  fi
   [ -n "$cwd" ] || cwd=$PWD
   case "$cwd" in
     /*) ;;
@@ -122,18 +139,24 @@ main() {
   clean "$root"
   shown=$CLEAN
 
-  if [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -z "${OPENCODE_SESSION_ID:-}" ] && [ -n "$sid" ]; then
-    export CLAUDE_CODE_SESSION_ID="$sid"
+  if [ "$mode" = stdin ]; then
+    if [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -z "${OPENCODE_SESSION_ID:-}" ] && [ -n "$sid" ]; then
+      export CLAUDE_CODE_SESSION_ID="$sid"
+    fi
+    if [ -f "$HELPER" ]; then
+      bash "$HELPER" enter-notebook "$name" "$shown" "$registry" "$grounding" >/dev/null 2>&1
+    fi
+    write_notebook_settings "$root"
+  elif [ -f "$HELPER" ]; then
+    # The flag session is passed as OPENCODE_SESSION_ID; CLAUDE_CODE_SESSION_ID is emptied so ragnart-stage cannot pick
+    # another session from the environment.
+    CLAUDE_CODE_SESSION_ID= OPENCODE_SESSION_ID=$sid bash "$HELPER" enter-notebook "$name" "$shown" "$registry" "$grounding" >/dev/null 2>&1
   fi
-  if [ -f "$HELPER" ]; then
-    bash "$HELPER" enter-notebook "$name" "$shown" "$registry" "$grounding" >/dev/null 2>&1
-  fi
-  write_notebook_settings "$root"
 
   printf 'RAGNART notebook: %s (%s), registry %s, grounding %s.\n' "$name" "$shown" "$registry" "$grounding"
   printf 'Answer plain questions through /ragnart ask.\n'
   return 0
 }
 
-main
+main "$@"
 exit 0
