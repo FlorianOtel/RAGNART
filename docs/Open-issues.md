@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm)
-updated_at: 2026-12-02--01-24
+updated_at: 2026-12-02--08-53
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -221,6 +221,30 @@ Fix: a line such as `no files in resources/ or collateral/`.
 **Tracked:** this register.
 
 ## 2. To test
+
+### 2026-12-02 08:53 -- `ragnart collateral confirm` is denied by Claude Code's auto-mode permission check
+
+**What it is:** The unattended refresh (`docs/RAGNART-workflows.md` §2.4.4) ends a stale collateral item that needs no
+change with `ragnart collateral confirm <label>`. In a scratch notebook, a headless Claude Code session following the
+skill made the right decisions (it regenerated and committed the summary that a new resource belonged in, and decided
+the deep dive needed only a confirm), but the auto-mode permission check denied the confirm as "Undermining
+Oversight", so that item stayed stale. A scheduled refresh in auto mode therefore cannot finish at "fresh" whenever a
+confirm is needed. Options: an allow rule for `Bash(ragnart collateral confirm:*)` in the Claude Code permission
+settings of the hosts that run refreshes (the operator's decision); and whether the skill's wording of the step
+explains to the session why a confirm is a validity check and not an override. To test: the confirm with the allow
+rule in place, in a scratch session.
+
+**Area:** skill, Claude Code integration
+
+**Concern:** Notebook workflow (N workstream); unattended refresh
+
+**Discovered:** 2026-12-02, N0 first-notebook trial, the scratch-session test of D67
+
+**Trigger:** before the first scheduled refresh that needs a confirm
+
+**Status:** open; to test
+
+**Tracked:** this register.
 
 ### 2026-12-01 18:36 -- An invoked skill may not pick up a changed `SKILL.md` within a running session
 
