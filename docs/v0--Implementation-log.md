@@ -138,6 +138,9 @@ job was created before the old one was cancelled. Its pull scripts live outside 
   resources (Resource-87, Resource-88, verbatim text extracted from the pages, no leftover markup) and a fourth draft,
   an executive comparison built from seven resources. Re-checked the same way: 88 indexed, 4 drafts, 218 links with
   0 mismatches, bare labels only on `Coverage:` lines, the comparison's own analysis marked `(inferred)`.
+- The first scheduled tick of the new loop (2026-12-03 00:43 local) ran unattended: one new feed item (Resource-89)
+  folded into the debrief, no new channel posts, the other drafts checked and touched. Re-checked: 89 indexed, 4 drafts
+  fresh, 220 links with 0 mismatches.
 
 **Deviations from the process.** None.
 
