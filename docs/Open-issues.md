@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes)
-updated_at: 2026-12-02--16-44
+updated_at: 2026-12-02--16-57
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -375,6 +375,34 @@ in the session's environment. The result moves this item to §1 or closes it, an
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-02 16:57 -- Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not asked
+
+**What it is:** In auto mode, with no explicit permission rules, every shell command a notebook session runs is judged
+by Claude Code's classifier, which allows or blocks and never asks. In the N0 trial it blocked `ragnart collateral
+confirm` (in a scratch session) and a `mkdir`/`mv` of collateral into `drafts/` in the driver session, where a
+following `ls` was blocked as well; `ragnart add` and `commit` were allowed. Under D69 the agent writes drafts with
+its file-editing tools, which auto mode allows in the working folder, so the recurring cases are the deliberate
+verbs (`ragnart promote`, `ragnart collateral confirm`) and file moves the operator asks for. The pilot was unblocked
+by a project-local `.claude/settings.local.json` in the notebook folder (`allow` for `ls`, `cd`, `mkdir -p drafts`;
+`ask` for `mv`, `cp`, `rm`); ask rules are evaluated before the classifier and prompt. To decide: a standard block
+for the operator's user settings, documented in the install doc (`docs/RAGNART-statusline-install.md`), with
+placeholders: `allow` for the read-only `ragnart` verbs (`where`, `status`, `ls-files`, `collateral show`,
+`collateral check`, `search`), `ask` for `ragnart promote`, `ragnart collateral confirm`, `mv`, `cp` and `rm`; and an
+`autoMode.environment` line naming notebook folders as trusted working folders. `init` writes nothing into `.claude/`:
+harness configuration stays out of RAGNART's behaviour.
+
+**Area:** Claude Code integration, skill, install doc
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-02, N0 first-notebook trial (session2, the drafts retrofit)
+
+**Trigger:** the next notebook created; before `promote` is first used in a notebook session
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/RAGNART-statusline-install.md`.
 
 ### 2026-12-02 15:55 -- A label is not kept across a rename
 
