@@ -126,6 +126,25 @@ def ragnart_config(tmp_path, monkeypatch) -> Path:
     return config_path
 
 
+@pytest.fixture(autouse=True)
+def isolated_session_state(tmp_path, monkeypatch) -> Path:
+    """
+    Keep every test out of the operator's live session state.
+
+    ragnart/session_stage.py writes ${XDG_STATE_HOME:-$HOME/.local/state}/ragnart/sessions/<session id>.env whenever
+    `ragnart add` or `ragnart commit` finishes with CLAUDE_CODE_SESSION_ID or OPENCODE_SESSION_ID set. A test that
+    drives the CLI in-process inherits both from the shell that runs pytest, so without this fixture it writes into
+    the real state of the live session. Here the state home is a folder under tmp_path (created by the code under
+    test, not by this fixture) and both session variables are unset. A test that needs a session sets its own id
+    with monkeypatch.setenv, which overrides this fixture.
+    """
+    state_home = tmp_path / "xdg-state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_home))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
+    return state_home
+
+
 def answer_alias(client):
     """
     Make a mocked Qdrant client answer get_aliases() as a healthy registry does: the test alias exists

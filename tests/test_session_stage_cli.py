@@ -10,6 +10,7 @@ registry is contacted. The notebook folder is a placeholder (ACME-Q2) under tmp_
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -50,12 +51,8 @@ def _commit_result(indexed: int = 1, refused: int = 0) -> dict:
 
 
 @pytest.fixture
-def cli_env(tmp_path, monkeypatch):
-    """Canned configuration, registry and notebook calls; a state home under tmp_path; no session variables."""
-    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
-    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
-    state = tmp_path / "state"
-    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+def stubbed_cli(tmp_path, monkeypatch):
+    """Canned configuration, registry and notebook calls. The environment is not touched: the caller sets it."""
     monkeypatch.setattr(cli, "load_config", lambda _path: {})
     monkeypatch.setattr(cli, "build_registry_client", lambda _config: None)
     monkeypatch.setattr(cli, "_notebook_here", lambda: tmp_path / NAME)
@@ -68,7 +65,17 @@ def cli_env(tmp_path, monkeypatch):
         return {"copies": copies, "commit": commit}
 
     monkeypatch.setattr(cli.notebook, "add", fake_add)
-    return state, box
+    return box
+
+
+@pytest.fixture
+def cli_env(stubbed_cli, tmp_path, monkeypatch):
+    """Canned calls (stubbed_cli); a state home under tmp_path; no session variables."""
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
+    state = tmp_path / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    return state, stubbed_cli
 
 
 def _state_file(state: Path, sid: str) -> Path:
@@ -152,3 +159,50 @@ def test_an_unusable_state_directory_never_changes_the_command(cli_env, monkeypa
     code = cli.main(["commit"])
     assert code == EXIT_OK
     assert capsys.readouterr().out.endswith("deleted 0\n")
+
+
+# The isolation regression: the autouse fixture (tests/conftest.py) keeps these tests out of the operator's live
+# session state, even when the shell that runs pytest has a session id. HOME is a tmp folder, so a write to the
+# default state home (~/.local/state) would show up under it.
+
+@pytest.fixture
+def home_dir(tmp_path, monkeypatch) -> Path:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def test_a_session_write_lands_only_in_the_isolated_state_home(stubbed_cli, isolated_session_state, home_dir,
+                                                               tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-iso-commit")
+    source = tmp_path / "a.md"
+    source.write_text("alpha\n", encoding="utf-8")
+    assert cli.main(["commit"]) == EXIT_OK
+    assert cli.main(["add", str(source)]) == EXIT_OK
+    assert not (home_dir / ".local" / "state").exists()
+    written = sorted(path.name for path in isolated_session_state.rglob("*") if path.is_file())
+    assert written == ["sess-iso-commit.env"]
+    assert 'LAST_WORKFLOW="add"' in _state_file(isolated_session_state, "sess-iso-commit").read_text(encoding="utf-8")
+
+
+def test_with_no_session_id_nothing_is_written_anywhere(stubbed_cli, isolated_session_state, home_dir,
+                                                        tmp_path, capsys):
+    assert "CLAUDE_CODE_SESSION_ID" not in os.environ
+    assert "OPENCODE_SESSION_ID" not in os.environ
+    source = tmp_path / "a.md"
+    source.write_text("alpha\n", encoding="utf-8")
+    assert cli.main(["commit"]) == EXIT_OK
+    assert cli.main(["add", str(source)]) == EXIT_OK
+    assert not isolated_session_state.exists()
+    assert not (home_dir / ".local" / "state").exists()
+    assert not any(path.is_file() for path in home_dir.rglob("*"))
+
+
+def test_a_session_id_set_by_the_test_writes_only_under_the_fixture_state_home(stubbed_cli, isolated_session_state,
+                                                                               home_dir, monkeypatch):
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "oc-iso-commit")
+    assert cli.main(["commit"]) == EXIT_OK
+    assert _state_file(isolated_session_state, "oc-iso-commit").exists()
+    assert not (home_dir / ".local" / "state").exists()
+    assert not any(path.is_file() for path in home_dir.rglob("*"))
