@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section)
-updated_at: 2026-12-02--21-50
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm)
+updated_at: 2026-12-02--22-04
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -142,7 +142,8 @@ glue is two templates in `skills/ragnart/opencode/`, installed by hand as symlin
   In a notebook the hook records the notebook in the session state and prints the two context lines; the plugin adds
   those lines to the system context of every model request of that session. Inside a notebook it also gives that session
   the RAGNART permissions: the same rules as the Claude Code template (the table in the D70 section above), in OpenCode's
-  form. The rules apply to that session only. The plugin writes nothing under the notebook or under `~/.config/opencode`.
+  form. The rules apply to that session only, and to the main session only: subagent sessions get the context lines
+  but never a permission update. The plugin writes nothing under the notebook or under `~/.config/opencode`.
 - `ragnart.md`, the command `/ragnart`. It loads the `ragnart` skill and treats the text after the command as the
   `/ragnart` request, with the same syntax as in Claude Code. It adds no command of its own.
 
@@ -162,8 +163,9 @@ ln -s "<ragnart repo>/skills/ragnart/opencode/ragnart.js" ~/.config/opencode/plu
 ln -s "<ragnart repo>/skills/ragnart/opencode/ragnart.md" ~/.config/opencode/commands/ragnart.md
 ```
 
-The skill itself is not linked a second time. OpenCode reads Claude-compatible skill folders, so the skill is found
-through the existing link `~/.claude/skills/ragnart`, the one the Claude Code install uses. The plugin finds the hook and
+The skill itself is not linked a second time. The skill is found through the existing link `~/.claude/skills/ragnart`,
+the one the Claude Code install uses; that discovery is supported by OpenCode's Claude-compatible discovery (to be
+confirmed by the live test). The plugin finds the hook and
 the rules file through the real path of the symlink, so the templates stay in the repository.
 
 Restart OpenCode after the links are made; plugins and commands load at start.

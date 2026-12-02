@@ -5,10 +5,13 @@
 //   - Session start. When a session is created, and again before its first prompt (the prompt hook covers the race),
 //     it runs the shared hook skills/ragnart/hooks/session-start.sh with --cwd <session directory> --session <id>.
 //     Inside a notebook the script records the notebook in the session state and prints two context lines.
-//   - Context. Those two lines are added to the system context of every model request of that session.
-//   - Permissions. Inside a notebook, the session's permissions get the RAGNART rules of notebook-permissions.json
-//     (the same rules as D70 for Claude Code, in OpenCode's Ruleset shape). They are set for this session only; nothing
-//     is written under the notebook or under ~/.config/opencode.
+//   - Context. Those two lines are added to the system context of every model request of that session, subagent
+//     sessions included.
+//   - Permissions. Inside a notebook, the permissions of the main (root) session get the RAGNART rules of
+//     notebook-permissions.json (the same rules as D70 for Claude Code, in OpenCode's Ruleset shape). They are set for
+//     that session only; nothing is written under the notebook or under ~/.config/opencode. Subagent sessions (those
+//     with a parentID) never get a permission update, because a session allow rule would override an agent's deny.
+//     A session whose parent is unknown gets no permission update either.
 //
 // Hard rules (this code runs inside the OpenCode server process):
 //   - never throw out of a hook or an event handler; every failure is logged with a "ragnart:" prefix and swallowed
@@ -18,7 +21,7 @@
 // Symlink install: the module resolves its real path, so the template folder (../hooks, ./notebook-permissions.json)
 // is found through a symlink at ~/.config/opencode/plugins/ragnart.js.
 
-import { execFile } from "node:child_process";
+import { execFile as nodeExecFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,19 +33,6 @@ const RULES_PATH = path.join(HERE, "notebook-permissions.json");
 // The hook is a few shell lines and a jq call at most; this bound only stops a hung run.
 const HOOK_TIMEOUT_MS = 5000;
 
-// Per session: { directory, started, context, permsRun }.
-//   started   promise of the hook run (null before the run starts, or after a failed run, so the next call retries)
-//   context   the two context lines, or null when the session is not in a notebook
-//   permsRun  promise of the permission update (null until it runs, or after a failed run)
-const cache = new Map();
-
-// The RAGNART rules, loaded once at setup. Empty when the file cannot be read: no rules are then added (fail closed).
-let RULES = [];
-
-function errorText(err) {
-  return err instanceof Error ? err.message : String(err);
-}
-
 // The argument list of the hook for one session. The flags select the hook's OpenCode path; stdin is never read.
 export function sessionStartArgs(directory, sessionID) {
   return ["--cwd", directory, "--session", sessionID];
@@ -53,6 +43,13 @@ export function parseContext(stdout) {
   if (typeof stdout !== "string") return null;
   const text = stdout.replace(/\s+$/, "");
   return text === "" ? null : text;
+}
+
+// The parent of a session record (a Session.Info, or the data of session.created): the parentID string for a child
+// (subagent) session, null for a root session, undefined when the record is missing (unknown).
+export function parentOf(record) {
+  if (!record || typeof record !== "object") return undefined;
+  return typeof record.parentID === "string" && record.parentID !== "" ? record.parentID : null;
 }
 
 // The rules of `rules` that `existing` does not hold yet, compared by action, resource and effect. A rule repeated in
@@ -71,152 +68,192 @@ export function rulesToAdd(existing, rules) {
   return out;
 }
 
-function loadRules() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(RULES_PATH, "utf8"));
-    if (!Array.isArray(parsed)) throw new Error("notebook-permissions.json is not an array");
-    return parsed;
-  } catch (err) {
-    console.error("ragnart: notebook permissions not loaded:", errorText(err));
-    return [];
-  }
+function errorText(err) {
+  return err instanceof Error ? err.message : String(err);
 }
 
-// Runs the hook for one session. Resolves to its stdout, or to null when the run failed (timeout, spawn error).
-function runSessionStart(directory, sessionID) {
-  return new Promise((resolve) => {
+// Creates the plugin. `deps` replaces the process-level helpers for tests: execFile, readFile(path) -> text, hookPath,
+// rulesPath, log(...args). The defaults are the real ones. All state (the session cache, the rules) is per instance.
+export function createPlugin(deps = {}) {
+  const execFile = deps.execFile ?? nodeExecFile;
+  const readFile = deps.readFile ?? ((file) => fs.readFileSync(file, "utf8"));
+  const hookPath = deps.hookPath ?? HOOK_PATH;
+  const rulesPath = deps.rulesPath ?? RULES_PATH;
+  const log = deps.log ?? ((...args) => console.error(...args));
+
+  // Per session: { directory, parentID, started, context, permsRun }.
+  //   directory  the session folder, or null when not known yet
+  //   parentID   a string for a child session, null for a root session, undefined until known
+  //   started    promise of the hook run (null before the run starts, or after a failed run, so the next call retries)
+  //   context    the two context lines, or null when the session is not in a notebook
+  //   permsRun   promise of the permission update (null until it runs, or after a failed run)
+  const cache = new Map();
+
+  // The RAGNART rules, loaded once at setup. Empty when the file cannot be read: no rules are then added (fail closed).
+  let RULES = [];
+
+  function loadRules() {
     try {
-      execFile(
-        "/bin/bash",
-        [HOOK_PATH, ...sessionStartArgs(directory, sessionID)],
-        { timeout: HOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 },
-        (err, stdout) => {
-          if (err) {
-            console.error("ragnart: session-start hook failed:", errorText(err));
-            resolve(null);
-            return;
+      const parsed = JSON.parse(readFile(rulesPath));
+      if (!Array.isArray(parsed)) throw new Error("notebook-permissions.json is not an array");
+      return parsed;
+    } catch (err) {
+      log("ragnart: notebook permissions not loaded:", errorText(err));
+      return [];
+    }
+  }
+
+  // Runs the hook for one session. Resolves to its stdout, or to null when the run failed (timeout, spawn error).
+  function runSessionStart(directory, sessionID) {
+    return new Promise((resolve) => {
+      try {
+        execFile(
+          "/bin/bash",
+          [hookPath, ...sessionStartArgs(directory, sessionID)],
+          { timeout: HOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 },
+          (err, stdout) => {
+            if (err) {
+              log("ragnart: session-start hook failed:", errorText(err));
+              resolve(null);
+              return;
+            }
+            resolve(String(stdout));
+          },
+        );
+      } catch (err) {
+        log("ragnart: session-start hook could not start:", errorText(err));
+        resolve(null);
+      }
+    });
+  }
+
+  // Adds the RAGNART rules to the session's permissions. The update replaces the whole list, so the current list is
+  // read first and kept; only the missing RAGNART rules are appended. Runs once per session.
+  function applyPermissions(ctx, sessionID, entry) {
+    if (!entry.permsRun) {
+      entry.permsRun = (async () => {
+        const session = await ctx.session.get(sessionID);
+        const existing = Array.isArray(session?.permissions) ? session.permissions : [];
+        const add = rulesToAdd(existing, RULES);
+        if (add.length > 0) {
+          await ctx.session.update({ sessionID, permissions: [...existing, ...add] });
+        }
+      })().catch((err) => {
+        entry.permsRun = null;
+        log("ragnart: session permissions not applied:", errorText(err));
+      });
+    }
+    return entry.permsRun;
+  }
+
+  // Makes sure the session has been checked: runs the hook once, and when the session is in a notebook and is a root
+  // session, applies the permissions. Safe to call many times; a failed step is retried on the next call.
+  // `parentID` is a string (child), null (root) or undefined (unknown; then no permissions are applied).
+  async function ensure(ctx, sessionID, { directory, parentID }) {
+    if (typeof sessionID !== "string" || sessionID === "") return;
+    let entry = cache.get(sessionID);
+    if (!entry) {
+      entry = { directory: null, parentID: undefined, started: null, context: null, permsRun: null };
+      cache.set(sessionID, entry);
+    }
+    if (typeof directory === "string" && directory !== "") entry.directory = directory;
+    if (parentID !== undefined) entry.parentID = parentID;
+    if (!entry.directory) {
+      log("ragnart: session directory unknown; session not checked:", sessionID);
+      return;
+    }
+    if (!entry.started) {
+      entry.started = runSessionStart(entry.directory, sessionID).then((stdout) => {
+        if (stdout === null) {
+          entry.started = null;
+          return;
+        }
+        entry.context = parseContext(stdout);
+      });
+    }
+    await entry.started;
+    if (entry.context === null) return;
+    if (entry.parentID === null) {
+      await applyPermissions(ctx, sessionID, entry);
+    } else if (entry.parentID === undefined) {
+      log("ragnart: session parent unknown; permissions not applied:", sessionID);
+    }
+  }
+
+  // Subscribes to the event bus. Runs detached; any failure is logged only.
+  function startEventWatch(ctx) {
+    const subscribe = ctx.event?.subscribe;
+    if (typeof subscribe !== "function") {
+      log("ragnart: ctx.event.subscribe unavailable; sessions are checked on their first prompt only");
+      return;
+    }
+    (async () => {
+      try {
+        const stream = subscribe.call(ctx.event);
+        if (!stream || typeof stream[Symbol.asyncIterator] !== "function") {
+          log("ragnart: event subscription is not async-iterable; sessions are checked on their first prompt only");
+          return;
+        }
+        for await (const event of stream) {
+          if (event?.type !== "session.created") continue;
+          const data = event.data;
+          try {
+            await ensure(ctx, data?.sessionID, { directory: data?.location?.directory, parentID: parentOf(data) });
+          } catch (err) {
+            log("ragnart: session start failed:", errorText(err));
           }
-          resolve(String(stdout));
-        },
-      );
-    } catch (err) {
-      console.error("ragnart: session-start hook could not start:", errorText(err));
-      resolve(null);
-    }
-  });
-}
-
-// Adds the RAGNART rules to the session's permissions. The update replaces the whole list, so the current list is read
-// first and kept; only the missing RAGNART rules are appended.
-function applyPermissions(ctx, sessionID, entry) {
-  if (!entry.permsRun) {
-    entry.permsRun = (async () => {
-      const session = await ctx.session.get(sessionID);
-      const existing = Array.isArray(session?.permissions) ? session.permissions : [];
-      const add = rulesToAdd(existing, RULES);
-      if (add.length > 0) {
-        await ctx.session.update({ sessionID, permissions: [...existing, ...add] });
+        }
+      } catch (err) {
+        log("ragnart: event watch stopped:", errorText(err));
       }
-    })().catch((err) => {
-      entry.permsRun = null;
-      console.error("ragnart: session permissions not applied:", errorText(err));
-    });
+    })();
   }
-  return entry.permsRun;
-}
 
-// Makes sure the session has been checked: runs the hook once, and when the session is in a notebook, applies the
-// permissions. Safe to call many times; a failed step is retried on the next call.
-async function ensure(ctx, sessionID, directory) {
-  if (typeof sessionID !== "string" || sessionID === "") return;
-  let entry = cache.get(sessionID);
-  if (!entry) {
-    entry = { directory: null, started: null, context: null, permsRun: null };
-    cache.set(sessionID, entry);
-  }
-  if (typeof directory === "string" && directory !== "") entry.directory = directory;
-  if (!entry.directory) {
-    console.error("ragnart: session directory unknown; session not checked:", sessionID);
-    return;
-  }
-  if (!entry.started) {
-    entry.started = runSessionStart(entry.directory, sessionID).then((stdout) => {
-      if (stdout === null) {
-        entry.started = null;
-        return;
-      }
-      entry.context = parseContext(stdout);
-    });
-  }
-  await entry.started;
-  if (entry.context !== null) await applyPermissions(ctx, sessionID, entry);
-}
+  return {
+    id: "ragnart",
 
-// Subscribes to the event bus. Runs detached; any failure is logged only.
-function startEventWatch(ctx) {
-  const subscribe = ctx.event?.subscribe;
-  if (typeof subscribe !== "function") {
-    console.error("ragnart: ctx.event.subscribe unavailable; sessions are checked on their first prompt only");
-    return;
-  }
-  (async () => {
-    try {
-      const stream = subscribe.call(ctx.event);
-      if (!stream || typeof stream[Symbol.asyncIterator] !== "function") {
-        console.error("ragnart: event subscription is not async-iterable; sessions are checked on their first prompt only");
-        return;
+    async setup(ctx) {
+      RULES = loadRules();
+
+      try {
+        startEventWatch(ctx);
+      } catch (err) {
+        log("ragnart: event watch not started:", errorText(err));
       }
-      for await (const event of stream) {
-        if (event?.type !== "session.created") continue;
+
+      // Before the first prompt of a session runs, the session must be checked. The hook awaits this run, so a prompt
+      // that starts right after session.created does not race the permission update. A session that is not in the
+      // cache, or whose parent is not known yet, is fetched first; Session.Info keeps its folder in location.directory.
+      await ctx.session.hook("prompt", async (event) => {
         try {
-          await ensure(ctx, event.data?.sessionID, event.data?.location?.directory);
+          const sessionID = event?.sessionID;
+          if (typeof sessionID !== "string" || sessionID === "") return;
+          const known = cache.get(sessionID);
+          let directory = known?.directory ?? null;
+          let parentID = known?.parentID;
+          if (!directory || parentID === undefined) {
+            const session = await ctx.session.get(sessionID);
+            if (!directory) directory = session?.location?.directory;
+            if (parentID === undefined) parentID = parentOf(session);
+          }
+          await ensure(ctx, sessionID, { directory, parentID });
         } catch (err) {
-          console.error("ragnart: session start failed:", errorText(err));
+          log("ragnart: prompt check failed:", errorText(err));
         }
-      }
-    } catch (err) {
-      console.error("ragnart: event watch stopped:", errorText(err));
-    }
-  })();
+      });
+
+      // The context of a notebook session is added to every model request of that session.
+      await ctx.session.hook("context", async (event) => {
+        try {
+          const entry = cache.get(event?.sessionID);
+          if (!entry || entry.context === null || !Array.isArray(event.system)) return;
+          event.system.push({ type: "text", text: entry.context });
+        } catch (err) {
+          log("ragnart: context not added:", errorText(err));
+        }
+      });
+    },
+  };
 }
 
-export default {
-  id: "ragnart",
-
-  async setup(ctx) {
-    RULES = loadRules();
-
-    try {
-      startEventWatch(ctx);
-    } catch (err) {
-      console.error("ragnart: event watch not started:", errorText(err));
-    }
-
-    // Before the first prompt of a session runs, the session must be checked. The hook awaits this run, so a prompt
-    // that starts right after session.created does not race the permission update.
-    await ctx.session.hook("prompt", async (event) => {
-      try {
-        const sessionID = event?.sessionID;
-        let directory = cache.get(sessionID)?.directory;
-        if (!directory) {
-          const session = await ctx.session.get(sessionID);
-          directory = session?.directory;
-        }
-        await ensure(ctx, sessionID, directory);
-      } catch (err) {
-        console.error("ragnart: prompt check failed:", errorText(err));
-      }
-    });
-
-    // The context of a notebook session is added to every model request of that session.
-    await ctx.session.hook("context", async (event) => {
-      try {
-        const entry = cache.get(event?.sessionID);
-        if (!entry || entry.context === null || !Array.isArray(event.system)) return;
-        event.system.push({ type: "text", text: entry.context });
-      } catch (err) {
-        console.error("ragnart: context not added:", errorText(err));
-      }
-    });
-  },
-};
+export default createPlugin();

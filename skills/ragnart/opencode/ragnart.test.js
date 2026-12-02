@@ -1,12 +1,18 @@
-// Tests for the pure helpers of ragnart.js. Run with: node --test skills/ragnart/opencode/ragnart.test.js
+// Tests for ragnart.js. Run with: node --test skills/ragnart/opencode/ragnart.test.js
 // (tests/test_opencode_templates.py runs this file when node is available.)
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseContext, rulesToAdd, sessionStartArgs } from "./ragnart.js";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createPlugin, parentOf, parseContext, rulesToAdd, sessionStartArgs } from "./ragnart.js";
 
 const ALLOW_RAGNART = { action: "shell", resource: "ragnart *", effect: "allow" };
 const ASK_RM = { action: "shell", resource: "rm *", effect: "ask" };
+
+const RULES_FILE = fileURLToPath(new URL("./notebook-permissions.json", import.meta.url));
+const TEMPLATE_RULES = JSON.parse(fs.readFileSync(RULES_FILE, "utf8"));
+const NOTEBOOK_TEXT = "RAGNART notebook: ACME (/nb), registry home, grounding strict.";
 
 test("sessionStartArgs passes the directory and the session id as flags", () => {
   assert.deepEqual(sessionStartArgs("/work/notebook", "ses_1"), ["--cwd", "/work/notebook", "--session", "ses_1"]);
@@ -24,6 +30,14 @@ test("parseContext returns null when the output is empty or blank", () => {
   assert.equal(parseContext(""), null);
   assert.equal(parseContext("\n \n"), null);
   assert.equal(parseContext(undefined), null);
+});
+
+test("parentOf reads a child, a root and an unknown record", () => {
+  assert.equal(parentOf({ parentID: "ses_p" }), "ses_p");
+  assert.equal(parentOf({}), null);
+  assert.equal(parentOf({ parentID: "" }), null);
+  assert.equal(parentOf(undefined), undefined);
+  assert.equal(parentOf(null), undefined);
 });
 
 test("rulesToAdd returns every rule when the session holds none", () => {
@@ -53,4 +67,182 @@ test("rulesToAdd adds a repeated rule once and never mutates its inputs", () => 
 test("rulesToAdd ignores malformed entries", () => {
   assert.deepEqual(rulesToAdd([null], [null, "text", ASK_RM]), [ASK_RM]);
   assert.deepEqual(rulesToAdd([], undefined), []);
+});
+
+// ---- plugin behaviour, with a fake OpenCode ctx and a fake execFile -------------------------------------------------
+
+// Lets every pending promise and callback of the plugin run before the test looks at the results.
+async function settle() {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+// A fake ctx. `sessions` maps session ids to Session.Info-like records. `notebooks` lists the folders whose hook run
+// prints context; every other folder prints nothing. `fail` makes single methods reject or throw.
+function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {} } = {}) {
+  const hooks = {};
+  const calls = { execs: [], gets: [], updates: [], logs: [] };
+  const store = new Map(Object.entries(sessions).map(([id, s]) => [id, { id, ...s }]));
+
+  const execFile = (file, args, options, callback) => {
+    calls.execs.push({ file, args });
+    if (fail.exec) {
+      callback(new Error("hook exploded"), "", "");
+      return;
+    }
+    const directory = args[args.indexOf("--cwd") + 1];
+    callback(null, notebooks.includes(directory) ? NOTEBOOK_TEXT + "\n" : "", "");
+  };
+
+  const ctx = {
+    session: {
+      async get(id) {
+        calls.gets.push(id);
+        if (fail.get) throw new Error("get rejected");
+        return store.get(id);
+      },
+      async update({ sessionID, permissions }) {
+        calls.updates.push({ sessionID, permissions });
+        if (fail.update) throw new Error("update rejected");
+        store.get(sessionID).permissions = permissions;
+      },
+      async hook(name, fn) {
+        hooks[name] = fn;
+      },
+    },
+    event: {
+      subscribe() {
+        if (fail.subscribe) throw new Error("subscribe threw");
+        return (async function* () {
+          for (const event of events) yield event;
+        })();
+      },
+    },
+  };
+
+  const log = (...args) => calls.logs.push(args.join(" "));
+  return { ctx, hooks, calls, store, execFile, log };
+}
+
+async function startPlugin(host) {
+  const plugin = createPlugin({ execFile: host.execFile, log: host.log });
+  await plugin.setup(host.ctx);
+  await settle();
+  return plugin;
+}
+
+function sessionCreated(sessionID, extra = {}) {
+  return { type: "session.created", data: { sessionID, ...extra } };
+}
+
+function contextOf(host, sessionID) {
+  const system = [];
+  return host.hooks.context({ sessionID, system }).then(() => system);
+}
+
+test("prompt fallback reads location.directory and applies the rules to a root session", async () => {
+  const host = fakeHost({
+    sessions: { ses_root: { location: { directory: "/nb" }, permissions: [] } },
+    notebooks: ["/nb"],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_root" });
+  await settle();
+
+  assert.deepEqual(host.calls.gets, ["ses_root", "ses_root"]);
+  assert.deepEqual(host.calls.execs[0].args.slice(1), ["--cwd", "/nb", "--session", "ses_root"]);
+  assert.equal(host.calls.updates.length, 1);
+  assert.deepEqual(host.calls.updates[0].permissions, rulesToAdd([], TEMPLATE_RULES));
+  assert.equal(host.calls.updates[0].permissions.length, TEMPLATE_RULES.length);
+});
+
+test("a child session gets context but no permission update, on the event path", async () => {
+  const host = fakeHost({
+    sessions: { ses_child: { parentID: "ses_parent", location: { directory: "/nb" } } },
+    notebooks: ["/nb"],
+    events: [sessionCreated("ses_child", { parentID: "ses_parent", location: { directory: "/nb" } })],
+  });
+  await startPlugin(host);
+
+  assert.equal(host.calls.execs.length, 1);
+  assert.equal(host.calls.updates.length, 0);
+  assert.deepEqual(await contextOf(host, "ses_child"), [{ type: "text", text: NOTEBOOK_TEXT }]);
+});
+
+test("a child session gets context but no permission update, on the prompt path", async () => {
+  const host = fakeHost({
+    sessions: { ses_child: { parentID: "ses_parent", location: { directory: "/nb" }, permissions: [] } },
+    notebooks: ["/nb"],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_child" });
+  await settle();
+
+  assert.equal(host.calls.updates.length, 0);
+  assert.deepEqual(await contextOf(host, "ses_child"), [{ type: "text", text: NOTEBOOK_TEXT }]);
+});
+
+test("a root session created on the event path gets its permissions once, and the existing ones are kept", async () => {
+  const existing = [{ action: "shell", resource: "git *", effect: "allow" }];
+  const host = fakeHost({
+    sessions: { ses_r: { location: { directory: "/nb" }, permissions: existing } },
+    notebooks: ["/nb"],
+    events: [sessionCreated("ses_r", { location: { directory: "/nb" } })],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_r" });
+  await host.hooks.prompt({ sessionID: "ses_r" });
+  await settle();
+
+  assert.equal(host.calls.updates.length, 1);
+  const permissions = host.calls.updates[0].permissions;
+  assert.deepEqual(permissions.slice(0, 1), existing);
+  assert.deepEqual(permissions.slice(1), rulesToAdd(existing, TEMPLATE_RULES));
+  const ragnartAllow = permissions.filter((r) => r.resource === "ragnart *" && r.effect === "allow");
+  assert.equal(ragnartAllow.length, 1);
+});
+
+test("a session whose hook prints nothing (not a notebook) gets no context and no permissions", async () => {
+  const host = fakeHost({
+    sessions: { ses_plain: { location: { directory: "/elsewhere" }, permissions: [] } },
+    notebooks: [],
+    events: [sessionCreated("ses_plain", { location: { directory: "/elsewhere" } })],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_plain" });
+  await settle();
+
+  assert.equal(host.calls.execs.length, 1);
+  assert.equal(host.calls.updates.length, 0);
+  assert.deepEqual(await contextOf(host, "ses_plain"), []);
+});
+
+test("no handler throws when the ctx methods reject or throw", async () => {
+  const sessions = { ses_x: { location: { directory: "/nb" }, permissions: [] } };
+
+  const getFails = fakeHost({ sessions, notebooks: ["/nb"], fail: { get: true } });
+  await startPlugin(getFails);
+  await assert.doesNotReject(getFails.hooks.prompt({ sessionID: "ses_x" }));
+  await assert.doesNotReject(contextOf(getFails, "ses_x"));
+  assert.ok(getFails.calls.logs.some((line) => line.includes("prompt check failed")));
+
+  const updateFails = fakeHost({ sessions: { ses_x: { location: { directory: "/nb" } } }, notebooks: ["/nb"], fail: { update: true } });
+  await startPlugin(updateFails);
+  await assert.doesNotReject(updateFails.hooks.prompt({ sessionID: "ses_x" }));
+  await settle();
+  assert.ok(updateFails.calls.logs.some((line) => line.includes("session permissions not applied")));
+
+  const execFails = fakeHost({ sessions, notebooks: ["/nb"], fail: { exec: true } });
+  await startPlugin(execFails);
+  await assert.doesNotReject(execFails.hooks.prompt({ sessionID: "ses_x" }));
+  assert.equal(execFails.calls.updates.length, 0);
+
+  const subscribeFails = fakeHost({ sessions, notebooks: ["/nb"], fail: { subscribe: true } });
+  await assert.doesNotReject(startPlugin(subscribeFails));
+  await assert.doesNotReject(subscribeFails.hooks.prompt({ sessionID: "ses_x" }));
+
+  const unknown = fakeHost({});
+  await startPlugin(unknown);
+  await assert.doesNotReject(unknown.hooks.prompt({ sessionID: "ses_missing" }));
+  await assert.doesNotReject(unknown.hooks.prompt({}));
+  await assert.doesNotReject(contextOf(unknown, "ses_missing"));
 });
