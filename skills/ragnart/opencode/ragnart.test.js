@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createPlugin, parentOf, parseContext, rulesToAdd, sessionStartArgs } from "./ragnart.js";
+import { createPlugin, parentOf, parseContext, permissionsOf, rulesToAdd, sessionStartArgs } from "./ragnart.js";
 
 const ALLOW_RAGNART = { action: "shell", resource: "ragnart *", effect: "allow" };
 const ASK_RM = { action: "shell", resource: "rm *", effect: "ask" };
@@ -69,6 +69,21 @@ test("rulesToAdd ignores malformed entries", () => {
   assert.deepEqual(rulesToAdd([], undefined), []);
 });
 
+test("permissionsOf reads the permissions list of a session record", () => {
+  assert.deepEqual(permissionsOf({ id: "ses_1", permissions: [ALLOW_RAGNART] }), [ALLOW_RAGNART]);
+  assert.deepEqual(permissionsOf({ id: "ses_1", permissions: [] }), []);
+  // The record has no permissions field when the stored ruleset is NULL: no rules, not an unreadable record.
+  assert.deepEqual(permissionsOf({ id: "ses_1", location: { directory: "/nb" } }), []);
+});
+
+test("permissionsOf returns null when the record cannot be read", () => {
+  assert.equal(permissionsOf(undefined), null);
+  assert.equal(permissionsOf(null), null);
+  assert.equal(permissionsOf({ permissions: [] }), null);
+  assert.equal(permissionsOf({ id: "ses_1", permissions: "allow" }), null);
+  assert.equal(permissionsOf({ id: "ses_1", permissions: null }), null);
+});
+
 // ---- plugin behaviour, with a fake OpenCode ctx and a fake execFile -------------------------------------------------
 
 // Lets every pending promise and callback of the plugin run before the test looks at the results.
@@ -76,9 +91,18 @@ async function settle() {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-// A fake ctx. `sessions` maps session ids to Session.Info-like records. `notebooks` lists the folders whose hook run
-// prints context; every other folder prints nothing. `fail` makes single methods reject or throw.
-function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {} } = {}) {
+// The request objects of the OpenCode promise SDK (packages/plugin/src/promise/adapter.ts, SessionEndpoints). A bare
+// string is not a request: the SDK decodes its input against the endpoint's params and payload, so it rejects.
+function requireSessionRequest(name, request) {
+  if (!request || typeof request !== "object" || typeof request.sessionID !== "string") {
+    throw new TypeError(`${name} takes an object with a sessionID string, got ${JSON.stringify(request)}`);
+  }
+}
+
+// A fake ctx. `sessions` maps session ids to session records as session.get returns them (OpenCode PublicSessionInfo:
+// `id`, `permissions` and `parentID` only when set). `notebooks` lists the folders whose hook run prints context;
+// every other folder prints nothing. `fail` makes single methods reject or throw; `getEmpty` makes get return nothing.
+function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {}, getEmpty = false } = {}) {
   const hooks = {};
   const calls = { execs: [], gets: [], updates: [], logs: [] };
   const store = new Map(Object.entries(sessions).map(([id, s]) => [id, { id, ...s }]));
@@ -95,15 +119,21 @@ function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {} } = {}
 
   const ctx = {
     session: {
-      async get(id) {
-        calls.gets.push(id);
+      async get(request) {
+        requireSessionRequest("session.get", request);
+        calls.gets.push(request);
         if (fail.get) throw new Error("get rejected");
-        return store.get(id);
+        if (getEmpty) return undefined;
+        return store.get(request.sessionID);
       },
-      async update({ sessionID, permissions }) {
-        calls.updates.push({ sessionID, permissions });
+      async update(request) {
+        requireSessionRequest("session.update", request);
+        if (request.permissions !== undefined && !Array.isArray(request.permissions)) {
+          throw new TypeError("session.update permissions must be a list");
+        }
+        calls.updates.push(request);
         if (fail.update) throw new Error("update rejected");
-        store.get(sessionID).permissions = permissions;
+        store.get(request.sessionID).permissions = request.permissions;
       },
       async hook(name, fn) {
         hooks[name] = fn;
@@ -148,11 +178,80 @@ test("prompt fallback reads location.directory and applies the rules to a root s
   await host.hooks.prompt({ sessionID: "ses_root" });
   await settle();
 
-  assert.deepEqual(host.calls.gets, ["ses_root", "ses_root"]);
+  assert.deepEqual(host.calls.gets, [{ sessionID: "ses_root" }, { sessionID: "ses_root" }]);
   assert.deepEqual(host.calls.execs[0].args.slice(1), ["--cwd", "/nb", "--session", "ses_root"]);
   assert.equal(host.calls.updates.length, 1);
   assert.deepEqual(host.calls.updates[0].permissions, rulesToAdd([], TEMPLATE_RULES));
   assert.equal(host.calls.updates[0].permissions.length, TEMPLATE_RULES.length);
+});
+
+test("session.get takes { sessionID } and session.update takes { sessionID, permissions }, on both paths", async () => {
+  const host = fakeHost({
+    sessions: { ses_s: { location: { directory: "/nb" } } },
+    notebooks: ["/nb"],
+    events: [sessionCreated("ses_s", { location: { directory: "/nb" } })],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_s" });
+  await settle();
+
+  // Event path: the record is read with get; the prompt path reads it again through applyPermissions only.
+  assert.ok(host.calls.gets.length >= 1);
+  for (const request of host.calls.gets) assert.deepEqual(Object.keys(request), ["sessionID"]);
+  assert.equal(host.calls.updates.length, 1);
+  assert.deepEqual(Object.keys(host.calls.updates[0]).sort(), ["permissions", "sessionID"]);
+  assert.equal(host.calls.updates[0].sessionID, "ses_s");
+  assert.ok(Array.isArray(host.calls.updates[0].permissions));
+});
+
+test("a get response without permissions is read as no rules, and the update holds exactly the RAGNART rules", async () => {
+  const host = fakeHost({
+    sessions: { ses_n: { location: { directory: "/nb" } } },
+    notebooks: ["/nb"],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_n" });
+  await settle();
+
+  assert.equal(host.calls.updates.length, 1);
+  assert.deepEqual(host.calls.updates[0].permissions, rulesToAdd([], TEMPLATE_RULES));
+});
+
+test("the rules a session already has come from its get response and are kept ahead of the RAGNART rules", async () => {
+  const existing = [{ action: "shell", resource: "git *", effect: "allow" }];
+  const host = fakeHost({
+    sessions: { ses_k: { location: { directory: "/nb" }, permissions: existing } },
+    notebooks: ["/nb"],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_k" });
+  await settle();
+
+  assert.equal(host.calls.updates.length, 1);
+  assert.deepEqual(host.calls.updates[0].permissions, [...existing, ...rulesToAdd(existing, TEMPLATE_RULES)]);
+});
+
+test("a session whose record cannot be read gets no permission update, and the skip is logged", async () => {
+  const odd = fakeHost({
+    sessions: { ses_o: { location: { directory: "/nb" }, permissions: "allow" } },
+    notebooks: ["/nb"],
+  });
+  await startPlugin(odd);
+  await odd.hooks.prompt({ sessionID: "ses_o" });
+  await settle();
+  assert.equal(odd.calls.updates.length, 0);
+  assert.ok(odd.calls.logs.some((line) => line.includes("permissions unreadable; not applied")));
+
+  const empty = fakeHost({
+    notebooks: ["/nb"],
+    events: [sessionCreated("ses_e", { location: { directory: "/nb" } })],
+    getEmpty: true,
+  });
+  await startPlugin(empty);
+  await empty.hooks.prompt({ sessionID: "ses_e" });
+  await settle();
+  assert.equal(empty.calls.updates.length, 0);
+  assert.ok(empty.calls.logs.some((line) => line.includes("permissions unreadable; not applied")));
 });
 
 test("a child session gets context but no permission update, on the event path", async () => {

@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm)
-updated_at: 2026-12-02--22-04
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects)
+updated_at: 2026-12-02--22-38
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -144,6 +144,15 @@ glue is two templates in `skills/ragnart/opencode/`, installed by hand as symlin
   the RAGNART permissions: the same rules as the Claude Code template (the table in the D70 section above), in OpenCode's
   form. The rules apply to that session only, and to the main session only: subagent sessions get the context lines
   but never a permission update. The plugin writes nothing under the notebook or under `~/.config/opencode`.
+  The permission update reads the session with `ctx.session.get({ sessionID })`, which returns the session record with
+  its `permissions` (present when the session has rules, absent when it has none), and writes with
+  `ctx.session.update({ sessionID, permissions })`, which replaces the whole list; the RAGNART rules are appended to the
+  list read. A record that cannot be read (no session id, or `permissions` that is not a list) is skipped and logged
+  with the prefix `ragnart: session permissions unreadable`; the session then keeps its rules and gets no RAGNART rules.
+  Limitation: this relies on the OpenCode build returning `permissions` on the session record (checked against OpenCode
+  source commit 445143a4b3, `packages/protocol/src/groups/session.ts`, `PublicSessionInfo`). On a build that drops the
+  field, a session that has rules cannot be told apart from one without, so the RAGNART rules would replace them; do not
+  run the plugin on such a build.
 - `ragnart.md`, the command `/ragnart`. It loads the `ragnart` skill and treats the text after the command as the
   `/ragnart` request, with the same syntax as in Claude Code. It adds no command of its own.
 

@@ -68,6 +68,16 @@ export function rulesToAdd(existing, rules) {
   return out;
 }
 
+// The permissions list of a session record from ctx.session.get: [] when the record has no `permissions` field (the
+// stored ruleset is NULL), the list when it is one, null when the record cannot be read (not a session record, or a
+// `permissions` value that is not a list). A null means the update is skipped, so existing rules are never replaced
+// blindly.
+export function permissionsOf(record) {
+  if (!record || typeof record !== "object" || typeof record.id !== "string") return null;
+  if (record.permissions === undefined) return [];
+  return Array.isArray(record.permissions) ? record.permissions : null;
+}
+
 function errorText(err) {
   return err instanceof Error ? err.message : String(err);
 }
@@ -129,11 +139,25 @@ export function createPlugin(deps = {}) {
 
   // Adds the RAGNART rules to the session's permissions. The update replaces the whole list, so the current list is
   // read first and kept; only the missing RAGNART rules are appended. Runs once per session.
+  //
+  // The OpenCode request shapes (OpenCode packages/plugin/src/promise/adapter.ts, SessionEndpoints):
+  //   ctx.session.get({ sessionID })                          -> the session record (PublicSessionInfo, packages/protocol/
+  //                                                              src/groups/session.ts); `permissions` is there when the
+  //                                                              session has a ruleset and absent when the stored column is
+  //                                                              NULL (packages/core/src/session/info.ts, fromRow)
+  //   ctx.session.update({ sessionID, permissions: [...] })   -> replaces the ruleset (setPermissions)
+  // Limitation: a session's rules can only be read through `permissions` of that record. If an OpenCode build stopped
+  // returning the field, a session that has rules would look empty here, so the list is not trusted then: see
+  // permissionsOf, which skips the update for a record that cannot be read.
   function applyPermissions(ctx, sessionID, entry) {
     if (!entry.permsRun) {
       entry.permsRun = (async () => {
-        const session = await ctx.session.get(sessionID);
-        const existing = Array.isArray(session?.permissions) ? session.permissions : [];
+        const session = await ctx.session.get({ sessionID });
+        const existing = permissionsOf(session);
+        if (existing === null) {
+          log("ragnart: session permissions unreadable; not applied:", sessionID);
+          return;
+        }
         const add = rulesToAdd(existing, RULES);
         if (add.length > 0) {
           await ctx.session.update({ sessionID, permissions: [...existing, ...add] });
@@ -232,7 +256,10 @@ export function createPlugin(deps = {}) {
           let directory = known?.directory ?? null;
           let parentID = known?.parentID;
           if (!directory || parentID === undefined) {
-            const session = await ctx.session.get(sessionID);
+            // The record's parentID is present for a child session only; an absent one is a root session
+            // (packages/core/src/session/info.ts, fromRow, leaves parentID undefined when parent_id is NULL). The
+            // session.created event carries the parent too and is preferred when it has been seen.
+            const session = await ctx.session.get({ sessionID });
             if (!directory) directory = session?.location?.directory;
             if (parentID === undefined) parentID = parentOf(session);
           }
