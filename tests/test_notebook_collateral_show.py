@@ -506,8 +506,13 @@ def test_an_unknown_label_is_refused(nb):
 def test_a_notebook_without_collateral_is_refused(nb):
     nb.add_resource("a.md", "alpha\n")
 
-    with pytest.raises(NotebookError, match="no committed collateral"):
+    with pytest.raises(NotebookError) as refused:
         collateral_show(nb.root)
+
+    assert str(refused.value) == (
+        "this notebook has no committed collateral: promote a draft (`ragnart promote drafts/<file>`), or add "
+        "collateral yourself and run `ragnart commit`"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -846,3 +851,19 @@ def test_collateral_confirm_takes_no_config_flag():
         cli.build_parser().parse_args(["collateral", "confirm", "Collateral-1", "--config", "x.yaml"])
 
     assert exc.value.code == 2
+
+
+def test_cli_refuses_a_notebook_without_collateral_with_the_promote_hint(nb, at, capsys):
+    nb.add_resource("a.md", "alpha\n")
+    at(nb.root / "resources")
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "show"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert captured.out == ""
+    assert captured.err == (
+        "ragnart: refused: this notebook has no committed collateral: promote a draft "
+        "(`ragnart promote drafts/<file>`), or add collateral yourself and run `ragnart commit`\n"
+    )

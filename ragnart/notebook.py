@@ -720,10 +720,13 @@ def _commit_locked(
     submissions += _submit_candidates(
         registry_client, root, index, collateral_candidates, project_id, owner, orphan_labels,
     )
-    # Settled and reported in path order, as every candidate of a commit always was (collateral/ sorts first).
+    # Settled in path order, as every candidate of a commit always was (collateral/ sorts first). The result rows are in
+    # path order too, the refusals of orphans (_adopt_orphans) merged in with the submitted items.
     submissions.sort(key=lambda pair: pair[0]["path"])
     _settle_submissions(registry_client, root, index, submissions)
-    result["files"] = _file_rows([item for item, _request_id in submissions]) + orphan_refusals
+    result["files"] = sorted(
+        _file_rows([item for item, _request_id in submissions]) + orphan_refusals, key=lambda row: row["path"],
+    )
     _delete_phase(
         registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
         enabled=(only is None),
@@ -1686,7 +1689,8 @@ def _choose_collateral(items: list[dict], choice: str | None) -> list[dict]:
     """
     if not items:
         raise NotebookError(
-            "this notebook has no committed collateral: write a summary into collateral/ and run `ragnart commit`"
+            "this notebook has no committed collateral: promote a draft (`ragnart promote drafts/<file>`), or add "
+            "collateral yourself and run `ragnart commit`"
         )
     if choice is None:
         return list(items)
