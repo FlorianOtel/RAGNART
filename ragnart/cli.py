@@ -27,6 +27,7 @@ Commands, each named after the git command it mirrors:
   init <name>   create a notebook folder here and publish it       (git init)           writes
   add <path>    copy files or folders into the notebook            (git add)            writes
   commit        submit the notebook's files to the registry       (git commit)         writes
+  promote <drafts/file>  make a draft into collateral/ and commit it  (no git analogue)  writes
   where         name the notebook the working directory is in      (no git analogue)    read-only
   collateral show  print the notebook's collateral, its freshness, and the resources it does not cite
                                                                    (no git analogue)    read-only
@@ -712,6 +713,35 @@ def cmd_commit(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_promote(args: argparse.Namespace) -> int:
+    """
+    Promote a draft of the notebook the working directory is in into collateral/ (D69, ragnart/notebook.py promote).
+
+    The draft path is taken relative to the working directory, as `add` takes its paths. The exit code and the commit rows
+    are the single-path commit's own (see _print_promote_result). Like `commit`, this needs the configuration.
+    """
+    config = load_config(args.config)
+    root = _notebook_here()
+    registry = build_registry_client(config)
+    result = notebook.promote(root, args.draft, registry, config, as_name=args.as_name, replace=args.replace)
+    return _print_promote_result(result)
+
+
+def _print_promote_result(result: dict) -> int:
+    """
+    Print a promote's result: the line 'promoted <draft> → <collateral path> (<label>)' (or 're-promoted'), or 'not
+    promoted' with the reason when the format check refused the snapshot, then the commit's rows and summary as
+    _print_commit_result prints them. Returns EXIT_NOTEBOOK_REFUSED when the commit was not clean (a refusal of the format
+    check is one of those), else EXIT_OK.
+    """
+    if result["kept"]:
+        print(f"{result['action']} {result['draft']} → {result['path']} ({result['label']})")
+    else:
+        print(f"not promoted {result['draft']} → {result['path']} (the format check refused the snapshot; nothing was kept)")
+    unclean = _print_commit_result(result["commit"])
+    return EXIT_NOTEBOOK_REFUSED if unclean else EXIT_OK
+
+
 def cmd_where(args: argparse.Namespace) -> int:
     """Print the notebook the working directory is in: '<name>', a tab, its folder, a tab, and its index registry."""
     found = notebook.where(Path(logical_cwd()))
@@ -1129,6 +1159,32 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     commit_cmd.set_defaults(handler=cmd_commit)
+
+    promote_cmd = sub.add_parser(
+        "promote",
+        help="make a draft in drafts/ into collateral/, and commit that one file",
+        description=(
+            "Promote a Markdown draft under drafts/ into collateral/. A snapshot of the draft, with its ragnart_label in "
+            "the front matter, is written to collateral/ (the draft itself is not changed), its provenance records the "
+            "draft, and only that file is committed, through the format check. A draft already promoted is re-promoted "
+            "into the same file under the same label. An existing collateral file that was not promoted from this draft "
+            "is refused unless --replace is given. A snapshot the format check refuses is taken back out, and the previous "
+            "collateral file is restored. Exit 1 when the draft is refused or the commit was not clean; exit 75 when another "
+            "commit holds the notebook's lock."
+        ),
+    )
+    promote_cmd.add_argument(
+        "draft", metavar="drafts/<file>", help="the draft to promote: a Markdown file under the notebook's drafts/",
+    )
+    promote_cmd.add_argument(
+        "--as", dest="as_name", metavar="NAME",
+        help="the collateral file name to promote to, in collateral/ (default: the draft's own file name)",
+    )
+    promote_cmd.add_argument(
+        "--replace", action="store_true",
+        help="overwrite an existing collateral file that was not promoted from this draft",
+    )
+    promote_cmd.set_defaults(handler=cmd_promote)
 
     where_cmd = sub.add_parser(
         "where",

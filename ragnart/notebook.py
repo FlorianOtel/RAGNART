@@ -670,38 +670,60 @@ def commit(project_root: Path, registry_client, config: dict, *, only: set[str] 
     marker = _read_marker_or_none(root)
     if marker is None:
         raise NotebookError(f"{root} has no readable .ragnart/project.toml; commit needs a notebook")
-    project_id = marker["id"]
     owner = _notebook_owner(root, config)
 
     lock_fd = acquire_commit_lock(root)
     try:
-        index = read_index(root)
-        _refuse_registry_mismatch(index, config)
-        _publish_record_for_commit(registry_client, marker, root, owner)
-        registry_hashes = _registry_hashes(registry_client, project_id)
-        files, walk_errors = _list_content_files(root)
-        result = _new_result(marker, root)
-        plan_files = files if only is None else {rel: path for rel, path in files.items() if rel in only}
-        candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
-        # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
-        # below sees it (and its provenance page URL). Then the collateral, format-checked against that index.
-        resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
-        collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
-        submissions = _submit_candidates(registry_client, root, index, resource_candidates, project_id, owner)
-        collateral_candidates = _format_gate(collateral_candidates, root, index, result)
-        submissions += _submit_candidates(registry_client, root, index, collateral_candidates, project_id, owner)
-        # Settled and reported in path order, as every candidate of a commit always was (collateral/ sorts first).
-        submissions.sort(key=lambda pair: pair[0]["path"])
-        _settle_submissions(registry_client, root, index, submissions)
-        result["files"] = _file_rows([item for item, _request_id in submissions])
-        _delete_phase(
-            registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
-            enabled=(only is None),
-        )
+        return _commit_locked(registry_client, config, root, marker, owner, only=only)
     finally:
         # Closing the descriptor releases the lock. A commit started under a `run` wrapper holds no fd (None).
         if lock_fd is not None:
             os.close(lock_fd)
+
+
+def _commit_locked(
+    registry_client,
+    config: dict,
+    root: Path,
+    marker: dict,
+    owner: str,
+    *,
+    only: set[str] | None,
+    publish: bool = True,
+) -> dict:
+    """
+    The body of commit, for a caller that already holds the notebook's commit lock (D69, `promote` takes it once for its
+    snapshot and this commit together). Steps 2 to 8 of commit, with the same result. The caller checks the off-host
+    rule, reads the marker and the owner, and takes and releases the lock.
+
+    `publish` False skips step 3 for a caller that has published the project record already (`promote` does, before it
+    writes the snapshot, so a refused record leaves nothing behind).
+    """
+    project_id = marker["id"]
+    index = read_index(root)
+    _refuse_registry_mismatch(index, config)
+    if publish:
+        _publish_record_for_commit(registry_client, marker, root, owner)
+    registry_hashes = _registry_hashes(registry_client, project_id)
+    files, walk_errors = _list_content_files(root)
+    result = _new_result(marker, root)
+    plan_files = files if only is None else {rel: path for rel, path in files.items() if rel in only}
+    candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
+    # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
+    # below sees it (and its provenance page URL). Then the collateral, format-checked against that index.
+    resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
+    collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
+    submissions = _submit_candidates(registry_client, root, index, resource_candidates, project_id, owner)
+    collateral_candidates = _format_gate(collateral_candidates, root, index, result)
+    submissions += _submit_candidates(registry_client, root, index, collateral_candidates, project_id, owner)
+    # Settled and reported in path order, as every candidate of a commit always was (collateral/ sorts first).
+    submissions.sort(key=lambda pair: pair[0]["path"])
+    _settle_submissions(registry_client, root, index, submissions)
+    result["files"] = _file_rows([item for item, _request_id in submissions])
+    _delete_phase(
+        registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
+        enabled=(only is None),
+    )
     return _with_counts(result)
 
 
@@ -2187,3 +2209,256 @@ def ls_links(project_root: Path) -> list[dict]:
         key=lambda i: _label_number(i["label"]),
     )
     return [{"label": res["label"], "path": res["path"], "url": _page_url(root, res["label"]) or ""} for res in resources]
+
+
+# ---------------------------------------------------------------------------
+# promote (D69): a draft becomes collateral
+# ---------------------------------------------------------------------------
+
+DRAFTS_FOLDER = "drafts"
+COLLATERAL_FOLDER = "collateral"
+
+
+def _draft_checked(root: Path, draft_path: str) -> tuple[str, Path]:
+    """
+    Check that `draft_path` names a Markdown file under drafts/ of the notebook. Return (its path relative to the
+    notebook, its absolute path). A relative path is taken from the working directory, as `add` takes its paths.
+
+    Raises:
+        NotebookError: the path is not under drafts/, does not exist, is not a file, or is not Markdown.
+    """
+    absolute = Path(os.path.abspath(draft_path))
+    try:
+        rel = absolute.relative_to(root).as_posix()
+    except ValueError:
+        rel = ""
+    if not rel.startswith(DRAFTS_FOLDER + "/"):
+        raise NotebookError(f"{draft_path} is not under {DRAFTS_FOLDER}/")
+    if not absolute.exists():
+        raise NotebookError(f"{draft_path} does not exist")
+    if not absolute.is_file():
+        raise NotebookError(f"{draft_path} is not a file")
+    if not _is_markdown(rel):
+        raise NotebookError(f"{draft_path} is not a Markdown file (.md or .markdown); only Markdown drafts are promoted")
+    return rel, absolute
+
+
+def _checked_as_name(as_name: str) -> str:
+    """
+    Check the `--as` name: a file name in collateral/ (no path separator, not '.' or '..'), and a Markdown file name.
+    The name is used as it is given; no suffix is added.
+
+    Raises:
+        NotebookError: the name is a path, or is not Markdown.
+    """
+    if not as_name or as_name in (".", "..") or "/" in as_name or "\\" in as_name or as_name.startswith(TEMP_PREFIX):
+        raise NotebookError(f"--as must be a file name in {COLLATERAL_FOLDER}/, not a path: {as_name!r}")
+    if not _is_markdown(as_name):
+        raise NotebookError(f"--as must name a Markdown file (.md or .markdown): {as_name!r}")
+    return as_name
+
+
+def _promoted_from(project_root: Path, draft_rel: str) -> dict | None:
+    """
+    The provenance of the collateral promoted from `draft_rel`, or None when the draft was never promoted (D69).
+
+    The provenance folder is scanned for a copy whose origin is a draft at this path and whose path is under collateral/.
+    Raises NotebookError when more than one is found: a draft has one collateral file.
+    """
+    folder = Path(project_root) / RAGNART_DIRNAME / PROVENANCE_DIRNAME
+    found: list[dict] = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+            continue
+        origin = data.get("origin")
+        if not isinstance(origin, dict) or origin.get("kind") != "draft" or origin.get("path") != draft_rel:
+            continue
+        if not str(data.get("path", "")).startswith(COLLATERAL_FOLDER + "/"):
+            continue
+        found.append(data)
+    if len(found) > 1:
+        labels = ", ".join(entry.get("label", "?") for entry in found)
+        raise NotebookError(f"{draft_rel} was promoted more than once ({labels}); nothing was promoted")
+    return found[0] if found else None
+
+
+def _prior_state(path: Path) -> tuple[bytes, int] | None:
+    """The bytes and permission bits of the file at `path` before a promote changes it, or None when there is no file."""
+    if not path.is_file():
+        return None
+    return path.read_bytes(), os.stat(path).st_mode & 0o7777
+
+
+def _restore_state(path: Path, prior: tuple[bytes, int] | None) -> None:
+    """Put back what _prior_state recorded: the old bytes and mode, or no file at all when there was none before."""
+    if prior is None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+        return
+    data, mode = prior
+    _write_bytes_atomic(path, data, mode=mode)
+
+
+def _write_bytes_atomic(path: Path, data: bytes, *, stat_from: Path | None = None, mode: int | None = None) -> None:
+    """
+    Write `data` to `path` so that a reader sees the old file or the new one: a temporary file in the same folder, then
+    os.replace. With `stat_from` the temporary file first takes that file's timestamps and mode (a copy's stat); with
+    `mode` it takes that permission. The temporary file is removed when the write fails.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=TEMP_PREFIX, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if stat_from is not None:
+            shutil.copystat(stat_from, temp_name)
+        if mode is not None:
+            os.chmod(temp_name, mode)
+        os.replace(temp_name, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp_name)
+        raise
+
+
+def promote(
+    project_root: Path,
+    draft_path: str,
+    registry_client,
+    config: dict,
+    *,
+    as_name: str | None = None,
+    replace: bool = False,
+) -> dict:
+    """
+    Make a draft into collateral (D69, `ragnart promote`): the only way a draft becomes collateral.
+
+    The draft is a Markdown file under drafts/. Its bytes are copied to collateral/ as a snapshot whose YAML front matter
+    carries `ragnart_label: <label>` (with_front_matter_label); the draft itself is only read, never changed. The
+    snapshot's provenance is written with the draft's origin (draft_origin: the draft's path, the md5 of the bytes copied,
+    and the promotion time). Then commit runs for that one file alone (`only`), so the format check of collateral (D69)
+    applies, and every other pending change stays pending.
+
+    The target is collateral/<as_name> (as_name is used as it is given), else collateral/<the draft's file name>. A draft
+    already promoted is found by its provenance: it is re-promoted into the same file under the same label, and `as_name`
+    must then be absent or the same name. A target that exists and was not promoted from this draft is refused unless
+    `replace` is True; a replaced file keeps its label when it has one.
+
+    When the format check refuses the snapshot, nothing stays: a first promote removes the snapshot and its provenance,
+    and a re-promote (or a replace) puts the previous collateral bytes and provenance back. result["kept"] is then False.
+
+    The commit lock is taken once for the whole operation (exit 75 when another process holds it).
+
+    Args:
+        project_root: The notebook folder.
+        draft_path: The draft's path, absolute or relative to the working directory (for example drafts/launch-notes.md).
+        registry_client: A RegistryClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
+        config: The loaded ragnart.yaml, as for commit.
+        as_name: The collateral file name to promote to, or None for the draft's own file name.
+        replace: True to overwrite an existing collateral file that was not promoted from this draft.
+
+    Returns:
+        A dict: action ('promoted' or 're-promoted'), kept (False when the format check refused the snapshot), draft (the
+        draft's path relative to the notebook), path (the collateral path relative to the notebook), label (the
+        collateral label), and commit (the commit result of the single-path commit, see commit).
+
+    Raises:
+        NotebookError: the draft path is not under drafts/, does not exist, or is not Markdown; the --as name is a path or
+            is not Markdown; a re-promote names another file; an existing collateral file would be replaced without
+            `replace`; the collateral folder cannot take the file; or the usual commit refusals (off host, no marker,
+            registry refused the record).
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    _refuse_off_host(config)
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; promote needs a notebook")
+    owner = _notebook_owner(root, config)
+
+    lock_fd = acquire_commit_lock(root)
+    try:
+        index = read_index(root)
+        _refuse_registry_mismatch(index, config)
+        draft_rel, draft_file = _draft_checked(root, draft_path)
+        try:
+            raw = draft_file.read_bytes()
+        except OSError as exc:
+            raise NotebookError(f"{draft_path} cannot be read ({exc})") from exc
+        name = _checked_as_name(as_name) if as_name is not None else None
+
+        earlier = _promoted_from(root, draft_rel)
+        if earlier is not None:
+            target_rel = earlier["path"]
+            label = earlier["label"]
+            if name is not None and f"{COLLATERAL_FOLDER}/{name}" != target_rel:
+                raise NotebookError(
+                    f"{draft_rel} was already promoted as {target_rel}; re-promote it with that name, or omit --as"
+                )
+            if _item_for_path(index, target_rel) is None:
+                raise NotebookError(
+                    f"{label} ({target_rel}) is not in the index, so {draft_rel} cannot be re-promoted; nothing was promoted"
+                )
+            action = "re-promoted"
+        else:
+            target_rel = f"{COLLATERAL_FOLDER}/{name if name is not None else draft_file.name}"
+            target_file = root / target_rel
+            item = _item_for_path(index, target_rel)
+            if target_file.is_dir():
+                raise NotebookError(f"{target_rel} is a folder; nothing was promoted")
+            if (item is not None or target_file.exists()) and not replace:
+                raise NotebookError(
+                    f"{target_rel} already exists and was not promoted from {draft_rel}; use --replace to overwrite it"
+                )
+            label = item["label"] if item is not None else _peek_label(index, "Collateral")
+            action = "promoted"
+
+        target_file = root / target_rel
+        prov = provenance_path(root, label)
+        prior_target = _prior_state(target_file)
+        prior_prov = _prior_state(prov)
+        # Publish the project record before anything is written, as commit does, so a refused record leaves nothing behind.
+        _publish_record_for_commit(registry_client, marker, root, owner)
+        promoted_at = _utc_now()
+        snapshot = with_front_matter_label(raw.decode("utf-8", errors="surrogateescape"), label)
+        try:
+            _write_bytes_atomic(target_file, snapshot.encode("utf-8", errors="surrogateescape"), stat_from=draft_file)
+            write_provenance(
+                root,
+                label,
+                target_rel,
+                draft_origin(draft_rel, hashlib.md5(raw).hexdigest(), promoted_at),
+                promoted_at,
+                overwrite=prior_prov is not None,
+            )
+        except BaseException:
+            _restore_state(target_file, prior_target)
+            _restore_state(prov, prior_prov)
+            raise
+
+        commit_result = _commit_locked(
+            registry_client, config, root, marker, owner, only={target_rel}, publish=False,
+        )
+        refused = any(entry["path"] == target_rel for entry in commit_result["format_refused"])
+        if refused:
+            _restore_state(target_file, prior_target)
+            _restore_state(prov, prior_prov)
+    finally:
+        # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
+        if lock_fd is not None:
+            os.close(lock_fd)
+    return {
+        "action": action,
+        "kept": not refused,
+        "draft": draft_rel,
+        "path": target_rel,
+        "label": label,
+        "commit": commit_result,
+    }
