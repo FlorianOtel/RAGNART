@@ -438,7 +438,7 @@ section); the plugin must not run on a build that drops the field
 
 **What it is:** The OpenCode background service of the test host had `CLAUDE_CODE_SESSION_ID` in its environment, inherited
 from a Claude Code session. Under OpenCode (`OPENCODE=1`) the hook and the helper now read `OPENCODE_SESSION_ID` first
-(commit aef9edf), so the stray variable is harmless. It stays in the service's environment until the operator removes it.
+(commit 76a9282), so the stray variable is harmless. It stays in the service's environment until the operator removes it.
 
 **Area:** skill (session state), OpenCode integration
 
