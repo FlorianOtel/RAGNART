@@ -55,7 +55,12 @@ puppeteer-core)".
 
 **Deviations from the process.** None.
 
-**Open items.** The driver's retry after reconnecting builder-mcp. The operator's decision on internal content.
+**Outcome.** After the reconnect, the first render was an empty shell and a retry returned the full article. The
+operator cleared that one internal article for the trial notebook: it was added as a saved page with its internal URL
+as `--page-url` and its header marked internal, with expiring presigned image URLs removed; the summary draft cites
+it in a sub-section marked internal. It lives only in the aws registry, on the operator's corporate machine.
+
+**Open items.** Other internal sources (an internal news channel) stay undecided by the operator.
 
 ### 2026-12-02--17-37 -- D70 merged and deployed; live tests of D69 and D70 (copilot)
 
