@@ -31,8 +31,10 @@ SESSION = "ctl123"
 
 # Every byte 0x00-0x1F and 0x7F, as a character of the text.
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-# The only ESC sequences the renderer emits: the reset and its four colours (ansi format).
-SGR_RE = re.compile(r"\x1b\[(?:0|1;38;5;108|38;5;(?:142|214|208))m")
+# The only ESC sequences the renderer emits (ansi format): the reset, its four colours (1;38;5;108 the heading,
+# 38;5;142 ok, 38;5;214 act, 38;5;208 warn) and C_DIM (38;5;245), the neutral grey of the advisory stale collateral
+# clause (D69). C_DIM is deliberately not C_WARN: a stale collateral item is advisory, not a warning.
+SGR_RE = re.compile(r"\x1b\[(?:0|1;38;5;108|38;5;(?:142|214|208|245))m")
 # The control bytes the tests inject: ESC, BEL, BS, DEL, with an OSC-0 title sequence around them.
 INJECTED = "\x1b]0;PWNED\x07\x08\x7f"
 # The same text after the rule (each control byte a space).
@@ -229,6 +231,43 @@ def test_collateral_label_from_index_json_with_controls_is_clean(sandbox):
     assert "Collateral-1 [31m : committed · fresh" in plain.stdout
     ansi = render(home, state, cwd=root, fmt="ansi")
     assert_only_renderer_escapes(ansi.stdout)
+
+
+def test_stale_collateral_advisory_in_ansi_is_clean_and_uses_the_neutral_colour(sandbox):
+    home, state = sandbox
+    root = home / "work" / "ACME-Q2"
+    text = "summary\n"
+    make_notebook(root, raw_name="ACME-Q2", items=[
+        {
+            "path": "resources/notes.md",
+            "label": "Resource-1",
+            "registry": "home",
+            "key": "ragnart://ACME-Q2-id/resources/notes.md",
+            "content_hash": hashlib.md5(b"notes\n").hexdigest(),
+            "outcome": "indexed",
+            "reason": None,
+            "updated_at": "2026-12-02T10:00:00.000000+00:00",
+        },
+        {
+            "path": "collateral/summary.md",
+            "label": "Collateral-1",
+            "registry": "home",
+            "key": "ragnart://ACME-Q2-id/collateral/summary.md",
+            "content_hash": hashlib.md5(text.encode("utf-8")).hexdigest(),
+            "outcome": "indexed",
+            "reason": None,
+            "updated_at": "2026-12-01T10:00:00.000000+00:00",
+            "validated_at": "2026-12-01T10:00:00.000000+00:00",
+        },
+    ])
+    (root / "resources" / "notes.md").write_text("notes\n", encoding="utf-8")
+    (root / "collateral" / "summary.md").write_text(text, encoding="utf-8")
+    ansi = render(home, state, cwd=root, fmt="ansi")
+    assert ansi.returncode == 0, ansi.stderr
+    assert_only_renderer_escapes(ansi.stdout)
+    assert "\x1b[38;5;245mstale, advisory" in ansi.stdout
+    assert "stale, advisory" in SGR_RE.sub("", ansi.stdout)
+    assert "\x1b[38;5;214m" not in ansi.stdout  # never the warning colour for an advisory clause
 
 
 def test_notebook_path_folder_with_controls_is_clean_or_skipped(sandbox):

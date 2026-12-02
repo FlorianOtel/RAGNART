@@ -709,7 +709,7 @@ def test_resources_removed_entries_older_than_every_collateral_validation_are_pr
     assert [e["label"] for e in read_index(nb.root)["resources_removed"]] == ["Resource-1"]
 
     # A collateral validated now is later than Resource-1's removal, so that entry can no longer make anything stale.
-    write(nb.root / "collateral" / "summary.md", "Summary [Resource-2].\n")
+    write(nb.root / "collateral" / "summary.md", "Summary [Resource-2](../resources/b.md).\n")
     commit(nb.root, nb.registry, nb.config)
     assert read_index(nb.root)["resources_removed"] == []
 
@@ -744,9 +744,12 @@ def test_resources_removed_is_capped_at_the_cap_keeping_the_newest_even_without_
 # ---------------------------------------------------------------------------
 
 COMMIT_RESULT_KEYS = {
-    "name", "id", "path", "files", "unchanged", "skipped", "deleted", "delete_failed", "deletion_skipped", "counts",
+    "name", "id", "path", "files", "unchanged", "skipped", "deleted", "delete_failed", "format_refused",
+    "deletion_skipped", "counts",
 }
-COMMIT_COUNT_KEYS = {"indexed", "refused", "failed", "pending", "unchanged", "skipped", "deleted", "delete_failed"}
+COMMIT_COUNT_KEYS = {
+    "indexed", "refused", "failed", "pending", "unchanged", "skipped", "deleted", "delete_failed", "format_refused",
+}
 
 
 def test_a_single_path_commit_submits_only_that_file_and_leaves_the_rest_pending(nb):

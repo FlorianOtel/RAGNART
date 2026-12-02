@@ -37,6 +37,7 @@ def _commit_result(indexed: int = 1, refused: int = 0) -> dict:
         "skipped": [],
         "deleted": [],
         "delete_failed": [],
+        "format_refused": [],
         "deletion_skipped": None,
         "counts": {
             "indexed": indexed,
@@ -46,6 +47,7 @@ def _commit_result(indexed: int = 1, refused: int = 0) -> dict:
             "unchanged": 0,
             "deleted": 0,
             "delete_failed": 0,
+            "format_refused": 0,
         },
     }
 
@@ -102,7 +104,7 @@ def test_commit_output_and_exit_code_are_unchanged_by_the_write(cli_env, monkeyp
     out = capsys.readouterr().out
     assert out == (
         "Resource-1  indexed  resources/a.md\n"
-        "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0\n"
+        "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 0\n"
     )
 
 
@@ -145,7 +147,7 @@ def test_without_a_session_id_no_file_is_written_and_the_output_is_the_same(cli_
     assert code == EXIT_OK
     assert capsys.readouterr().out == (
         "Resource-1  indexed  resources/a.md\n"
-        "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0\n"
+        "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 0\n"
     )
     assert not state.exists()
 
@@ -158,7 +160,7 @@ def test_an_unusable_state_directory_never_changes_the_command(cli_env, monkeypa
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-blocked")
     code = cli.main(["commit"])
     assert code == EXIT_OK
-    assert capsys.readouterr().out.endswith("deleted 0\n")
+    assert capsys.readouterr().out.endswith("deleted 0, format refused 0\n")
 
 
 # The isolation regression: the autouse fixture (tests/conftest.py) keeps these tests out of the operator's live

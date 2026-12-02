@@ -7,8 +7,8 @@ package is installed, `ragnart <command>` runs the same code (pyproject.toml
 
 There are two kinds of command, and they must not be confused.
 
-- Read-only commands: check-ignore, where, collateral show, search, registries, and ls-files and status when they
-  are run outside a notebook. None of them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro`
+- Read-only commands: check-ignore, where, collateral show, collateral check, search, registries, ls-files (and
+  ls-files --links) and status when they are run outside a notebook. None of them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro`
   URI (StateDB(read_only=True)), and the NAS is only listed and read for its metadata. search and registries call a
   registry's search API with GET requests only; they read the client card (ragnart/client_card.py), never ragnart.yaml.
 - Notebook commands: init, add, commit and collateral confirm. They write. init creates a notebook folder and publishes its record to
@@ -32,6 +32,9 @@ Commands, each named after the git command it mirrors:
                                                                    (no git analogue)    read-only
   collateral confirm  reset one committed collateral item to fresh after its resources changed
                                                                    (no git analogue)    writes
+  collateral check  check the collateral's links (every label a link to its target)
+                                                                   (no git analogue)    read-only
+  ls-files --links  print each resource's label, path and page URL  (no git analogue)    read-only
   search        ask the registries named with @ (client card)      (no git analogue)    read-only
   registries    check each registry on the client card, live      (no git analogue)    read-only
 
@@ -39,7 +42,8 @@ Exit codes follow git's conventions:
   0    success. For check-ignore: at least one path matched a rule. For search and registries: every named registry
        answered (for search, a registry with no good hits still answered).
   1    check-ignore only: no path matched a rule. For the notebook commands: a refusal, a file refused or failed by
-       the registry, or a notebook command that could not run (for example, not inside a notebook). For collateral
+       the registry, a collateral file refused by the format check, or a notebook command that could not run (for
+       example, not inside a notebook). For collateral check: a finding in a file, or a refused argument. For collateral
        confirm: a refusal (the file is not committed with its current content, or an unknown label or path). For
        search: a refusal (no @ word, an unknown registry, an empty query).
   3    search and registries only: some named registry did not answer (unreachable, secret refused, or an error,
@@ -437,16 +441,29 @@ def _print_outcome_row(row: dict) -> None:
     print(line)
 
 
+def _print_format_refusal(refusal: dict) -> None:
+    """
+    Print one collateral file the format check refused: its row '<label or ->  format refused  <path>', then one
+    indented line per finding (D69). The same shape is printed by commit and by `collateral check`.
+    """
+    print(f"{refusal['label'] or '-'}  format refused  {refusal['path']}")
+    for finding in refusal["findings"]:
+        print(f"  {notebook.finding_text(finding)}")
+
+
 def _print_commit_result(result: dict) -> bool:
     """
-    Print a commit's result: one line per file it submitted, the deletions, and a summary.
+    Print a commit's result: one line per file it submitted, the collateral files the format check refused, the
+    deletions, and a summary.
 
-    Returns True when the commit did not complete cleanly: a file was refused or failed, a registry item could not be
-    deleted, or the deletion phase was skipped (its reason is printed). Changed-while-read files are not a failure:
-    the next commit submits them.
+    Returns True when the commit did not complete cleanly: a file was refused, failed or format-refused, a registry item
+    could not be deleted, or the deletion phase was skipped (its reason is printed). Changed-while-read files are not a
+    failure: the next commit submits them.
     """
     for row in result["files"]:
         _print_outcome_row(row)
+    for refusal in result["format_refused"]:
+        _print_format_refusal(refusal)
     for rel in result["deleted"]:
         print(f"-  removed  {rel}")
     for failure in result["delete_failed"]:
@@ -459,10 +476,11 @@ def _print_commit_result(result: dict) -> bool:
     print(
         f"commit {result['name']}: indexed {counts['indexed']}, refused {counts['refused']}, "
         f"failed {counts['failed']}, pending {counts['pending']}, unchanged {counts['unchanged']}, "
-        f"deleted {counts['deleted']}"
+        f"deleted {counts['deleted']}, format refused {counts['format_refused']}"
     )
     return bool(
-        counts["refused"] or counts["failed"] or counts["delete_failed"] or result["deletion_skipped"]
+        counts["refused"] or counts["failed"] or counts["delete_failed"] or counts["format_refused"]
+        or result["deletion_skipped"]
     )
 
 
@@ -533,7 +551,17 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
 
     Inside a notebook, the plain command (no mode flag, no path) lists the notebook's own files with their labels and
     outcomes (the project view). Any flag or path keeps the NAS behaviour below.
+
+    --links (D69) lists each resource of the notebook as label, path and page URL (empty when it has none), tab
+    separated, in label order. It is notebook-only and config-free: outside a notebook it is refused (exit 1).
     """
+    if args.links:
+        if args.paths:
+            raise FatalError("--links lists the notebook's resources and takes no path")
+        for row in notebook.ls_links(_notebook_here()):
+            print(f"{row['label']}\t{row['path']}\t{row['url']}")
+        return EXIT_OK
+
     plain = not (args.ignored or args.others or args.stage or args.paths)
     if plain:
         notebook_root = _notebook_at_cwd()
@@ -768,6 +796,21 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_collateral_check(args: argparse.Namespace) -> int:
+    """
+    Check the collateral's links for the notebook the working directory is in (D69): every file under collateral/, or
+    the one a label or path names. Prints nothing and exits 0 when every file is clean. Otherwise prints one row per
+    file with findings, then its indented findings, and exits 1. An argument that is neither a collateral label nor a
+    file under collateral/ is refused (exit 1). Config-free and read-only, like `collateral show`.
+    """
+    root = _notebook_here()
+    result = notebook.collateral_check(root, args.choice)
+    refused = [entry for entry in result["files"] if entry["findings"]]
+    for entry in refused:
+        _print_format_refusal(entry)
+    return EXIT_NOTEBOOK_REFUSED if refused else EXIT_OK
+
+
 def cmd_collateral_confirm(args: argparse.Namespace) -> int:
     """
     Confirm one committed collateral item fresh, for the notebook the working directory is in (D67).
@@ -998,6 +1041,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--ignored lists on-disk files a .ragignore rule excludes. "
             "--others lists on-disk files that are neither excluded nor queued. "
             "--stage lists every queue row as status<TAB>path. "
+            "Inside a notebook, --links lists each resource as label<TAB>path<TAB>page URL, the URL empty when none. "
             "With <path> arguments, only files under those paths are listed; a path may be "
             "a directory or a file, absolute or relative to cwd. A path outside every "
             "configured root is fatal (exit 128). Like git ls-files, a path that matches "
@@ -1008,6 +1052,10 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument("--ignored", action="store_true", help="on-disk includable files excluded by a rule")
     modes.add_argument("--others", action="store_true", help="on-disk includable files not excluded and not queued")
     modes.add_argument("--stage", action="store_true", help="every queue row with its status")
+    modes.add_argument(
+        "--links", action="store_true",
+        help="inside a notebook: each resource as label, path and page URL (empty when none), tab separated",
+    )
     ls.add_argument(
         "paths", nargs="*", metavar="<path>",
         help="limit the listing to files under these paths (a directory or a file), absolute or relative to cwd",
@@ -1085,8 +1133,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     collateral_cmd = sub.add_parser(
         "collateral",
-        help="read the notebook's collateral (`collateral show`), or confirm an item fresh (`collateral confirm`)",
-        description="The notebook's collateral (the files under collateral/): show reads it; confirm records a freshness decision.",
+        help="read the notebook's collateral (`show`), check its links (`check`), or confirm an item fresh (`confirm`)",
+        description=(
+            "The notebook's collateral (the files under collateral/): show reads it; check verifies that every label in "
+            "it is a link to its target; confirm records a freshness decision."
+        ),
     )
     collateral_sub = collateral_cmd.add_subparsers(dest="collateral_command", required=True, metavar="<action>")
     collateral_show_cmd = collateral_sub.add_parser(
@@ -1106,6 +1157,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="a collateral label (Collateral-1) or a path relative to the notebook (collateral/summary.md)",
     )
     collateral_show_cmd.set_defaults(handler=cmd_collateral_show)
+    collateral_check_cmd = collateral_sub.add_parser(
+        "check",
+        help="check the collateral's links: every label a link to its target (exit 1 with findings)",
+        description=(
+            "Check the collateral under collateral/ (every file, indexed or not, or the one a collateral label or path "
+            "names). Every Resource-N and Collateral-N must be a link [Resource-N](<target>) whose target is the "
+            "resource's page URL, or its file, or the collateral file; the YAML front matter and one Coverage line "
+            "(Coverage: Resource-1–Resource-12, Resource-15) are exempt. Prints nothing and exits 0 when clean; otherwise "
+            "one row per file with findings, then each finding as 'line N: text → exact replacement (reason)', and "
+            "exits 1. Needs no configuration and no registry."
+        ),
+    )
+    collateral_check_cmd.add_argument(
+        "choice", nargs="?", default=None, metavar="<label-or-path>",
+        help="a collateral label (Collateral-1) or a path relative to the notebook (collateral/summary.md); default every file",
+    )
+    collateral_check_cmd.set_defaults(handler=cmd_collateral_check)
     collateral_confirm_cmd = collateral_sub.add_parser(
         "confirm",
         help="confirm one committed collateral item fresh after its resources changed (takes the commit lock)",

@@ -1,0 +1,309 @@
+"""
+Tests for the collateral format check (D69, ragnart/notebook.py check_collateral_format and finding_text), and for
+collateral_check and ls_links on a real notebook.
+
+The pure checker is tested with a fixed set of targets, so each finding kind is pinned with its exact line, offending
+text, replacement and reason. The notebook tests add resources (one with a page URL, one without) and a collateral file
+through the FakeRegistry, then check the files on disk. Placeholders only: ACME-Q2, example.org.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from notebook_fakes import Notebook, make_notebook, write_text
+from ragnart.notebook import NotebookError, check_collateral_format, collateral_check, finding_text, ls_links
+
+# The targets of a notebook with Resource-1 (a page URL), Resource-2 (a file), Collateral-1 (a file beside it), and a
+# removed Resource-7.
+TARGETS = {
+    "Resource-1": "https://example.org/zorblax/zorblax-tide-tables",
+    "Resource-2": "../resources/b.md",
+    "Collateral-1": "other.md",
+}
+REMOVED = frozenset({"Resource-7"})
+
+
+@pytest.fixture
+def nb(tmp_path, monkeypatch) -> Notebook:
+    """An initialised notebook with a folder of sources beside it (see notebook_fakes.make_notebook)."""
+    return make_notebook(tmp_path, monkeypatch)
+
+
+def check(text: str) -> list[dict]:
+    return check_collateral_format(text, TARGETS, REMOVED)
+
+
+def only(text: str) -> dict:
+    """The single finding of a text that has exactly one."""
+    findings = check(text)
+    assert len(findings) == 1, findings
+    return findings[0]
+
+
+# ---------------------------------------------------------------------------
+# Clean files and the exemptions
+# ---------------------------------------------------------------------------
+
+def test_a_clean_file_has_no_findings():
+    text = "# Summary\nTides [Resource-1](https://example.org/zorblax/zorblax-tide-tables) and [Resource-2](../resources/b.md).\n"
+    assert check(text) == []
+
+
+def test_front_matter_is_exempt():
+    text = "---\ntitle: Resource-1 notes\nsources: Resource-99\n---\n# Body\n[Resource-2](../resources/b.md)\n"
+    assert check(text) == []
+
+
+def test_an_unclosed_front_matter_fence_is_not_an_exemption():
+    text = "---\ntitle: Resource-2\n"
+    assert only(text)["kind"] == "bare"
+
+
+def test_the_coverage_line_is_exempt_from_the_link_rule_and_accepts_every_range_form():
+    text = (
+        "Coverage: Resource-1–Resource-2, Resource-1-Resource-2, Resource-1..Resource-2, Resource-1 - Resource-2\n"
+        "# Body\n[Resource-1](https://example.org/zorblax/zorblax-tide-tables)\n"
+    )
+    assert check(text) == []
+
+
+def test_a_bracketed_label_with_a_registry_prefix_is_a_link():
+    assert check("[home/Resource-2](../resources/b.md)\n") == []
+
+
+def test_a_label_inside_a_longer_word_is_not_a_label():
+    assert check("MyResource-1 and Resource-12x are not labels.\n") == []
+
+
+# ---------------------------------------------------------------------------
+# Each finding kind, with the exact line, text, fix and reason
+# ---------------------------------------------------------------------------
+
+def test_a_bare_label_gets_its_link_target_as_the_fix():
+    finding = only("line one\nAlpha Resource-1 here.\n")
+    assert finding == {
+        "line": 2,
+        "kind": "bare",
+        "text": "Resource-1",
+        "fix": "[Resource-1](https://example.org/zorblax/zorblax-tide-tables)",
+        "why": "bare label: every label is a link",
+    }
+    assert finding_text(finding) == (
+        "line 2: Resource-1 → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "(bare label: every label is a link)"
+    )
+
+
+def test_a_bracketed_label_without_a_link_is_unlinked():
+    finding = only("See [Resource-2] for more.\n")
+    assert (finding["kind"], finding["text"], finding["fix"]) == ("unlinked", "[Resource-2]", "[Resource-2](../resources/b.md)")
+
+
+def test_a_link_to_the_wrong_target_is_a_mismatch():
+    finding = only("[Resource-1](https://wrong)\n")
+    assert finding_text(finding) == (
+        "line 1: [Resource-1](https://wrong) → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "(target does not match provenance)"
+    )
+
+
+def test_an_unknown_label_names_no_such_resource_and_is_not_given_a_link():
+    finding = only("Cited Resource-99 here.\n")
+    assert finding_text(finding) == (
+        "line 1: Resource-99 → (no such resource in this notebook; remove it or add the resource)"
+    )
+
+
+def test_an_unknown_bracketed_label_is_shown_with_its_link():
+    finding = only("[Resource-99](https://x)\n")
+    assert (finding["kind"], finding["text"]) == ("unknown", "[Resource-99](https://x)")
+
+
+def test_an_unknown_collateral_label_names_the_collateral_file():
+    finding = only("Collateral-5 is not here.\n")
+    assert finding["fix"] == "(no such collateral in this notebook; remove it or add the collateral file)"
+
+
+def test_a_removed_resource_is_named_as_removed():
+    finding = only("[Resource-7](https://x)\n")
+    assert finding_text(finding) == (
+        "line 1: [Resource-7](https://x) → (Resource-7 was removed from this notebook; remove it)"
+    )
+    assert finding["kind"] == "removed"
+
+
+def test_a_bare_collateral_label_is_linked_to_the_collateral_file_beside_it():
+    finding = only("Built on Collateral-1.\n")
+    assert finding["fix"] == "[Collateral-1](other.md)"
+
+
+def test_a_label_inside_a_code_fence_is_checked_and_says_so():
+    text = "Intro.\n```\nResource-1\n```\n"
+    finding = only(text)
+    assert finding_text(finding) == (
+        "line 3: Resource-1 inside a code fence → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "(labels in fences are checked; or list it on the Coverage line)"
+    )
+
+
+def test_a_correct_link_inside_a_code_fence_is_fine():
+    assert check("```\n[Resource-2](../resources/b.md)\n```\n") == []
+
+
+def test_the_word_boundary_keeps_resource_1_and_resource_12_apart():
+    finding = only("[Resource-1](https://example.org/zorblax/zorblax-tide-tables) and Resource-12\n")
+    assert (finding["kind"], finding["text"]) == ("unknown", "Resource-12")
+
+
+# ---------------------------------------------------------------------------
+# The Coverage line grammar
+# ---------------------------------------------------------------------------
+
+def test_a_coverage_entry_naming_an_unknown_label_is_an_unknown_finding():
+    finding = only("Coverage: Resource-1, Resource-99\n")
+    assert (finding["kind"], finding["line"]) == ("unknown", 1)
+    assert finding["text"] == "Resource-99"
+
+
+def test_a_coverage_range_whose_end_is_unknown_is_an_unknown_finding():
+    finding = only("Coverage: Resource-1–Resource-99\n")
+    assert (finding["kind"], finding["text"]) == ("unknown", "Resource-99")
+
+
+def test_a_reversed_range_is_refused_as_bad_coverage():
+    finding = only("Coverage: Resource-2–Resource-1\n")
+    assert finding["kind"] == "bad_coverage"
+    assert finding["text"] == "Resource-2–Resource-1"
+
+
+def test_a_range_across_kinds_is_bad_coverage():
+    assert only("Coverage: Resource-1–Collateral-1\n")["kind"] == "bad_coverage"
+
+
+def test_a_coverage_item_that_is_not_a_label_is_bad_coverage():
+    finding = only("Coverage: Resource-1, banana\n")
+    assert finding_text(finding) == (
+        "line 1: banana → (not a label or a range; write Resource-N, or Resource-A–Resource-B)"
+    )
+
+
+def test_an_empty_coverage_line_is_bad_coverage():
+    finding = only("Coverage:\n")
+    assert finding["kind"] == "bad_coverage"
+    assert finding["fix"].startswith("(list the labels this file covers")
+
+
+def test_a_second_coverage_line_is_a_finding_of_its_own():
+    findings = check("Coverage: Resource-1\nCoverage: Resource-2\n")
+    assert [(f["line"], f["kind"]) for f in findings] == [(2, "bad_coverage")]
+    assert findings[0]["fix"] == "(one Coverage line per file: move these labels onto the first one)"
+
+
+def test_a_coverage_line_inside_a_code_fence_is_checked_as_text():
+    findings = check("```\nCoverage: Resource-1\n```\n")
+    assert [f["kind"] for f in findings] == ["bare"]
+
+
+# ---------------------------------------------------------------------------
+# Several findings come back in line order, and a clean text gives none
+# ---------------------------------------------------------------------------
+
+def test_findings_come_back_in_line_order():
+    text = "Resource-1 first.\n[Resource-2](https://wrong)\n[Resource-99](x)\n"
+    assert [(f["line"], f["kind"]) for f in check(text)] == [(1, "bare"), (2, "mismatched_target"), (3, "unknown")]
+
+
+# ---------------------------------------------------------------------------
+# collateral_check on a notebook
+# ---------------------------------------------------------------------------
+
+def _two_resources(nb):
+    nb.add_resource("a.md", "alpha\n", page_url="https://example.org/zorblax/zorblax-tide-tables")
+    nb.add_resource("b.md", "beta\n")
+
+
+def test_collateral_check_of_a_clean_committed_file_has_no_findings(nb):
+    _two_resources(nb)
+    nb.write_collateral("summary.md", "Tides [Resource-1](https://example.org/zorblax/zorblax-tide-tables).\n"
+                                      "Beta [Resource-2](../resources/b.md).\n")
+
+    result = collateral_check(nb.root)
+
+    assert result == {"files": [{"path": "collateral/summary.md", "label": "Collateral-1", "findings": []}]}
+
+
+def test_collateral_check_reports_a_broken_file_with_its_label_and_findings(nb):
+    _two_resources(nb)
+    nb.write_collateral("summary.md", "clean first\n")
+    # Edited after its commit: indexed as Collateral-1, and the edit is what collateral check finds.
+    write_text(nb.root / "collateral" / "summary.md", "Tides [Resource-1](https://wrong).\nBeta Resource-2.\n")
+
+    result = collateral_check(nb.root)
+
+    [entry] = result["files"]
+    assert entry["label"] == "Collateral-1"
+    assert [finding_text(f) for f in entry["findings"]] == [
+        "line 1: [Resource-1](https://wrong) → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "(target does not match provenance)",
+        "line 2: Resource-2 → [Resource-2](../resources/b.md) (bare label: every label is a link)",
+    ]
+
+
+def test_collateral_check_by_path_checks_a_file_that_has_no_index_item_yet(nb):
+    _two_resources(nb)
+    write_text(nb.root / "collateral" / "draft-ish.md", "Beta Resource-2.\n")
+
+    result = collateral_check(nb.root, "collateral/draft-ish.md")
+
+    assert result["files"][0]["label"] is None
+    assert result["files"][0]["findings"][0]["kind"] == "bare"
+
+
+def test_collateral_check_with_no_argument_checks_every_file_on_disk_indexed_or_not(nb):
+    _two_resources(nb)
+    write_text(nb.root / "collateral" / "a.md", "Beta Resource-2.\n")
+    write_text(nb.root / "collateral" / "b.md", "clean\n")
+
+    result = collateral_check(nb.root)
+
+    assert [entry["path"] for entry in result["files"]] == ["collateral/a.md", "collateral/b.md"]
+    assert [len(entry["findings"]) for entry in result["files"]] == [1, 0]
+
+
+def test_collateral_check_refuses_an_argument_that_is_neither_a_label_nor_a_collateral_path(nb):
+    _two_resources(nb)
+    with pytest.raises(NotebookError, match=r"'NoSuchLabel' is not a collateral label or a file under collateral/"):
+        collateral_check(nb.root, "NoSuchLabel")
+
+
+def test_collateral_check_refuses_a_path_that_escapes_collateral_by_dot_dot(nb):
+    _two_resources(nb)
+    with pytest.raises(NotebookError, match="not a collateral label or a file under collateral/"):
+        collateral_check(nb.root, "collateral/../resources/a.md")
+
+
+def test_collateral_check_refuses_a_notebook_without_a_marker(tmp_path):
+    with pytest.raises(NotebookError, match="is not a valid project marker"):
+        collateral_check(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# ls_links
+# ---------------------------------------------------------------------------
+
+def test_ls_links_lists_every_resource_in_label_order_with_its_url_or_empty(nb):
+    for index in range(1, 12):
+        url = f"https://example.org/zorblax/page-{index}" if index in (1, 10) else None
+        nb.add_resource(f"r{index:02d}.md", f"text {index}\n", page_url=url)
+
+    rows = ls_links(nb.root)
+
+    assert [row["label"] for row in rows] == [f"Resource-{n}" for n in range(1, 12)]
+    assert rows[0] == {"label": "Resource-1", "path": "resources/r01.md", "url": "https://example.org/zorblax/page-1"}
+    assert rows[1]["url"] == ""
+    assert rows[9]["url"] == "https://example.org/zorblax/page-10"
+
+
+def test_ls_links_of_a_notebook_with_no_resources_is_empty(nb):
+    assert ls_links(nb.root) == []
