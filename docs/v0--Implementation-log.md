@@ -48,6 +48,8 @@ puppeteer-core)".
 - **Activation:** a builder-mcp server detects the browser engine once and caches the result for the life of its
   process (in its code, the detection result is computed once), so a session started before the install must
   reconnect the server (`/mcp` → builder-mcp → Reconnect) or restart. New sessions pick it up.
+- **Flaky first render:** in a fresh process the first call returned an empty page shell (title only), and a second
+  call seconds later the full article; the driver retries up to three times and accepts only a real article body.
 - **Not RAGNART:** a dependency of a separate tool on the operator's machine. Whether internal content may be ingested
   into the notebook is a separate question, left with the operator; nothing internal was ingested.
 
