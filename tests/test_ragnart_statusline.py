@@ -1,7 +1,8 @@
 """
 Tests for skills/ragnart/statusline/ragnart-statusline.sh: the exact text of each badge state (--format plain), the
-warning colour of the OPEN grounding (--format ansi), the silence cases (no notebook, malformed index, no jq), the JSON
-form, and the wall time of one render on a 100-resource notebook.
+warning colour of the OPEN grounding and the dim colour of the advisory stale collateral (--format ansi), the drafts row
+(fresh and stale drafts, the layout rules: one row per kind, no leading whitespace), the silence cases (no notebook,
+malformed index, no jq), the JSON form, and the wall time of one render on a 100-resource notebook.
 
 Fixture notebooks are built under tmp_path with hand-written .ragnart/project.toml and index.json, and a HOME of their
 own so the ~ abbreviation is exercised. The state files are written by the test in the ragnart-stage format. The
@@ -13,8 +14,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
+import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -25,6 +30,8 @@ NAME = "ACME-Q2"
 HOME_NAME = "home"
 PERF_BUDGET_SECONDS = 0.150  # the documented goal is 50 ms; this is the CI-safe bound (see the report)
 ESC = "\x1b["
+DIM = "38;5;245"  # the advisory colour of stale collateral (C_DIM)
+WARN = "38;5;208"  # the warning colour of the OPEN grounding (C_WARN)
 
 
 def ts(hour: int, minute: int = 0, second: int = 0) -> str:
@@ -129,6 +136,20 @@ def touch_newer(path: Path) -> None:
     os.utime(path, (now, now))
 
 
+def utc_epoch(hour: int, minute: int = 0, second: int = 0) -> float:
+    """The epoch seconds of 2026-12-01 at hh:mm:ss UTC, the day of every fixture timestamp."""
+    return datetime(2026, 12, 1, hour, minute, second, tzinfo=timezone.utc).timestamp()
+
+
+def write_draft(root: Path, name: str, when: float, text: str = "draft\n") -> Path:
+    """A draft file under drafts/ whose mtime is `when` (epoch seconds), as the agent's own edit would leave it."""
+    path = root / "drafts" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    os.utime(path, (when, when))
+    return path
+
+
 @pytest.fixture
 def box(tmp_path, monkeypatch) -> Home:
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
@@ -173,7 +194,7 @@ def two_resources_and_a_summary() -> tuple[list[dict], list[dict]]:
 
 
 HEADER = "RAGNART · Notebook ACME-Q2 (~/work/ACME-Q2) · @home · searching: this notebook · answers: strict (sources only)"
-RESOURCES_2 = "  Resources:    2  --  indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+RESOURCES_2 = "Resources: 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
 
 
 # ---------------------------------------------------------------------------
@@ -186,9 +207,10 @@ def test_notebook_idle_with_no_state_is_found_by_walking_up_from_cwd(box):
     cwd = box.notebook / "resources"
     assert plain_lines(box, cwd=cwd) == [
         HEADER,
-        "  Workflow     init ✓ · add ✓ · commit ✓",
+        "Workflow: init ✓ · add ✓ · commit ✓",
         RESOURCES_2,
-        "  Collateral:   1  --  Collateral-1: committed · fresh",
+        "Collateral: 1 -- Collateral-1: committed · fresh",
+        "Drafts: 0",
     ]
 
 
@@ -215,7 +237,7 @@ def test_notebook_active_ask_marks_each_stage(box, stage, expected):
         "STAGE": stage,
     })
     lines = plain_lines(box, cwd=box.home)
-    assert lines[1] == f"  Workflow     init ✓ · add ✓ · commit ✓ · {expected}"
+    assert lines[1] == f"Workflow: init ✓ · add ✓ · commit ✓ · {expected}"
 
 
 def test_the_notebook_is_sticky_when_the_session_has_moved_out_of_it(box):
@@ -234,7 +256,7 @@ def test_one_off_search_inside_a_notebook(box):
         "WORKFLOW": "search", "STAGES": "query,@home,answer", "STAGE": "@home",
     })
     lines = plain_lines(box, cwd=box.notebook)
-    assert lines[1] == "  Workflow     init ✓ · add ✓ · commit ✓ · search @home ▶ (one-off) [query ✓ → @home ▶ → answer]"
+    assert lines[1] == "Workflow: init ✓ · add ✓ · commit ✓ · search @home ▶ (one-off) [query ✓ → @home ▶ → answer]"
 
 
 def test_idle_ask_shows_its_summary(box):
@@ -245,7 +267,7 @@ def test_idle_ask_shows_its_summary(box):
         "WORKFLOW": "ask", "STAGES": "query,search,collateral,answer", "STAGE": "done",
         "LAST_WORKFLOW": "ask", "LAST_SUMMARY": "good_hits 2 · via Collateral-1", "LAST_AT": "2026-12-01T10:00:00Z",
     })
-    assert plain_lines(box, cwd=box.notebook)[1] == "  Workflow     init ✓ · add ✓ · commit ✓ · ask ✓ · good_hits 2 · via Collateral-1"
+    assert plain_lines(box, cwd=box.notebook)[1] == "Workflow: init ✓ · add ✓ · commit ✓ · ask ✓ · good_hits 2 · via Collateral-1"
 
 
 def test_idle_search_inside_a_notebook_is_shown_as_last(box):
@@ -255,7 +277,7 @@ def test_idle_search_inside_a_notebook_is_shown_as_last(box):
         "MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME, "GROUNDING": "strict",
         "STAGE": "done", "LAST_WORKFLOW": "search", "LAST_SUMMARY": "@home · good_hits 2",
     })
-    assert plain_lines(box, cwd=box.notebook)[1] == "  Workflow     init ✓ · add ✓ · commit ✓ · last: search @home · good_hits 2"
+    assert plain_lines(box, cwd=box.notebook)[1] == "Workflow: init ✓ · add ✓ · commit ✓ · last: search @home · good_hits 2"
 
 
 def test_the_cli_idle_summary_of_add_and_commit_is_shown(box):
@@ -273,7 +295,7 @@ def test_stale_collateral_names_the_count_and_the_minute(box):
     resources[1]["updated_at"] = ts(12)
     resources.append({"file": "c.md", "label": "Resource-3", "text": "gamma\n", "updated_at": ts(12, 30)})
     box.make_notebook(resources, collateral, changed_at=ts(12, 30))
-    assert plain_lines(box, cwd=box.notebook)[3] == "  Collateral:   1  --  Collateral-1: committed · stale (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- Collateral-1: committed · stale, advisory (2 changed since 11:00Z)"
 
 
 def test_removals_count_toward_the_stale_collateral(box):
@@ -285,7 +307,7 @@ def test_removals_count_toward_the_stale_collateral(box):
         changed_at=ts(12),
         removed=[{"label": "Resource-9", "removed_at": ts(11, 30)}],
     )
-    assert plain_lines(box, cwd=box.notebook)[3] == "  Collateral:   1  --  Collateral-1: committed · stale (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- Collateral-1: committed · stale, advisory (2 changed since 11:00Z)"
 
 
 def test_a_collateral_committed_after_its_resources_is_fresh(box):
@@ -301,9 +323,9 @@ def test_an_edited_collateral_is_uncommitted_and_its_edit_counts_as_uncommitted(
     summary.write_text("Edited after the commit.\n", encoding="utf-8")
     touch_newer(summary)
     lines = plain_lines(box, cwd=root)
-    assert lines[1] == "  Workflow     init ✓ · add ✓ · commit"
-    assert lines[2] == "  Resources:    2  --  indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1"
-    assert lines[3] == "  Collateral:   1  --  Collateral-1: uncommitted · fresh"
+    assert lines[1] == "Workflow: init ✓ · add ✓ · commit"
+    assert lines[2] == "Resources: 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1"
+    assert lines[3] == "Collateral: 1 -- Collateral-1: uncommitted · fresh"
 
 
 def test_a_file_not_in_the_index_is_uncommitted_and_a_missing_file_is_removed(box):
@@ -313,7 +335,7 @@ def test_a_file_not_in_the_index_is_uncommitted_and_a_missing_file_is_removed(bo
     (root / "resources" / "a.md").unlink()
     lines = plain_lines(box, cwd=root)
     assert lines[2] == (
-        "  Resources:    2  --  indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1 · removed: 1"
+        "Resources: 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1 · removed: 1"
     )
 
 
@@ -323,7 +345,7 @@ def test_resource_outcomes_are_counted_by_kind(box):
     resources.append({"file": "d.md", "label": "Resource-4", "text": "d\n", "updated_at": ts(10), "outcome": "pending"})
     box.make_notebook(resources, collateral, changed_at=ts(10))
     assert plain_lines(box, cwd=box.notebook)[2] == (
-        "  Resources:    4  --  indexed: 2 · pending: 1 · refused: 1 · failed: 0 · uncommitted: 0"
+        "Resources: 4 -- indexed: 2 · pending: 1 · refused: 1 · failed: 0 · uncommitted: 0"
     )
 
 
@@ -331,7 +353,8 @@ def test_a_notebook_without_collateral_shows_a_zero_count(box):
     resources, _collateral = two_resources_and_a_summary()
     box.make_notebook(resources, [], changed_at=None)
     lines = plain_lines(box, cwd=box.notebook)
-    assert lines[-1] == "  Collateral:   0"
+    assert lines[3] == "Collateral: 0"
+    assert lines[4] == "Drafts: 0"
 
 
 def test_the_open_grounding_is_in_warning_colour_in_the_ansi_form(box):
@@ -368,6 +391,178 @@ def test_the_json_form_carries_the_same_lines(box):
 
 
 # ---------------------------------------------------------------------------
+# Drafts, the advisory collateral colour, and the row layout (notebook badge)
+# ---------------------------------------------------------------------------
+
+def no_stray_controls(text: str) -> None:
+    """No control byte in `text` but the newlines, and no SGR escape other than the renderer's own colours."""
+    assert "\x07" not in text and "\x1b]" not in text, repr(text)
+    stripped = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    assert not any(ord(ch) < 32 and ch != "\n" for ch in stripped), repr(text)
+
+
+def test_no_drafts_folder_shows_a_zero_drafts_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    assert not (root / "drafts").exists()
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 0"
+
+
+def test_an_empty_drafts_folder_shows_a_zero_drafts_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    (root / "drafts").mkdir()
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 0"
+
+
+def test_one_fresh_draft_shows_its_name_status_and_mtime(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "launch-notes.md", utc_epoch(11, 40))
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- launch-notes.md: fresh · updated 11:40Z"
+
+
+def test_one_stale_draft_older_than_the_resources_change(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "launch-notes.md", utc_epoch(9, 15))
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- launch-notes.md: stale · updated 09:15Z"
+
+
+def test_two_drafts_one_fresh_one_stale_sorted_by_name_on_one_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "pricing.md", utc_epoch(9, 15))
+    write_draft(root, "launch-notes.md", utc_epoch(11, 40))
+    lines = plain_lines(box, cwd=root)
+    assert len(lines) == 5
+    assert lines[4] == (
+        "Drafts: 2 -- launch-notes.md: fresh · updated 11:40Z ‖ pricing.md: stale · updated 09:15Z"
+    )
+
+
+def test_without_a_recorded_change_time_the_newest_resource_is_the_reference(box):
+    resources, collateral = two_resources_and_a_summary()  # resources updated at 09:00 and 10:00
+    root = box.make_notebook(resources, collateral, changed_at=None)
+    write_draft(root, "a.md", utc_epoch(9, 30))
+    write_draft(root, "b.md", utc_epoch(10, 30))
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 2 -- a.md: stale · updated 09:30Z ‖ b.md: fresh · updated 10:30Z"
+
+
+def test_with_no_resources_every_draft_is_fresh(box):
+    root = box.make_notebook([], [], changed_at=None)
+    write_draft(root, "a.md", utc_epoch(9, 30))
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- a.md: fresh · updated 09:30Z"
+
+
+def test_drafts_are_compared_in_whole_epoch_seconds(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "same-second.md", utc_epoch(10) + 0.9)  # the change second, sub-second later: fresh
+    write_draft(root, "one-second-earlier.md", utc_epoch(10) - 1)  # a second before the change: stale
+    assert plain_lines(box, cwd=root)[4] == (
+        "Drafts: 2 -- one-second-earlier.md: stale · updated 09:59Z ‖ same-second.md: fresh · updated 10:00Z"
+    )
+
+
+def test_a_draft_name_with_control_bytes_is_cleaned_in_every_format(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    try:
+        write_draft(root, "ev\x1b]0;X\x07.md", utc_epoch(11, 40))
+    except OSError as exc:
+        pytest.skip(f"the filesystem refuses a file name with control bytes: {exc}")
+    plain = render(box, cwd=root, fmt="plain")
+    assert plain.returncode == 0, plain.stderr
+    assert plain.stdout.splitlines()[4] == "Drafts: 1 -- ev ]0;X .md: fresh · updated 11:40Z"
+    no_stray_controls(plain.stdout)
+    ansi = render(box, cwd=root, fmt="ansi")
+    assert ansi.returncode == 0, ansi.stderr
+    no_stray_controls(ansi.stdout)
+    assert "ev ]0;X .md: fresh" in re.sub(r"\x1b\[[0-9;]*m", "", ansi.stdout)
+
+
+def test_stale_collateral_is_advisory_in_the_dim_colour_not_the_warning_colour(box):
+    resources, collateral = two_resources_and_a_summary()
+    resources[1]["updated_at"] = ts(12)
+    resources.append({"file": "c.md", "label": "Resource-3", "text": "gamma\n", "updated_at": ts(12, 30)})
+    root = box.make_notebook(resources, collateral, changed_at=ts(12, 30))
+    ansi_rows = render(box, cwd=root, fmt="ansi").stdout.splitlines()
+    row = ansi_rows[3]
+    assert row.startswith("Collateral:")
+    assert f"{ESC}{DIM}mstale, advisory (2 changed since 11:00Z){ESC}0m" in row
+    assert WARN not in row
+    assert plain_lines(box, cwd=root)[3] == "Collateral: 1 -- Collateral-1: committed · stale, advisory (2 changed since 11:00Z)"
+
+
+def test_a_fresh_collateral_is_not_painted_as_advisory(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    row = render(box, cwd=root, fmt="ansi").stdout.splitlines()[3]
+    assert DIM not in row and WARN not in row
+
+
+def test_each_kind_of_content_is_exactly_one_row_with_no_leading_whitespace(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "a.md", utc_epoch(11))
+    write_draft(root, "b.md", utc_epoch(9))
+    for fmt in ("plain", "ansi"):
+        raw = render(box, cwd=root, fmt=fmt).stdout.splitlines()
+        assert len(raw) == 5, raw
+        assert not any(line[:1].isspace() for line in raw), raw
+        labels = [re.sub(r"\x1b\[[0-9;]*m", "", line).split(":")[0] for line in raw[1:]]
+        assert labels == ["Workflow", "Resources", "Collateral", "Drafts"]
+
+
+def test_a_notebook_with_twelve_drafts_and_twelve_collateral_items_keeps_one_row_each(box):
+    resources, _ = two_resources_and_a_summary()
+    collateral = [
+        {"file": f"c{i:02d}.md", "label": f"Collateral-{i}", "text": f"summary {i}\n",
+         "updated_at": ts(11), "validated_at": ts(11)}
+        for i in range(1, 13)
+    ]
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    for i in range(1, 13):
+        write_draft(root, f"d{i:02d}.md", utc_epoch(9, i))
+    lines = plain_lines(box, cwd=root)
+    assert len(lines) == 5
+    assert lines[3].startswith("Collateral: 12 -- ") and lines[3].count(" ‖ ") == 11
+    assert lines[4].startswith("Drafts: 12 -- ") and lines[4].count(" ‖ ") == 11
+    for i in range(1, 13):
+        assert f"Collateral-{i}: committed · fresh" in lines[3]
+        assert f"d{i:02d}.md: stale · updated 09:{i:02d}Z" in lines[4]
+    assert "+" not in lines[3] and "+" not in lines[4]
+    assert "more" not in lines[3] and "more" not in lines[4]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the BSD stat branch needs BSD stat (macOS)")
+def test_the_bsd_branch_without_find_printf_gives_the_same_drafts_row(box, tmp_path):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "launch-notes.md", utc_epoch(11, 40))
+    write_draft(root, "pricing.md", utc_epoch(9, 15))
+    # A find that refuses -printf, as BSD find does, so the renderer takes its stat branch.
+    shim = tmp_path / "shim-bin"
+    shim.mkdir()
+    real_find = shutil.which("find")
+    (shim / "find").write_text(
+        f'#!/bin/bash\nfor a in "$@"; do [ "$a" = -printf ] && exit 1; done\nexec "{real_find}" "$@"\n',
+        encoding="utf-8",
+    )
+    (shim / "find").chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "HOME": str(box.home), "XDG_STATE_HOME": str(box.state)}
+    proc = subprocess.run(
+        ["/bin/bash", str(RENDERER), "--format", "plain", "--cwd", str(root), "--session", "sess1"],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines()[4] == (
+        "Drafts: 2 -- launch-notes.md: fresh · updated 11:40Z ‖ pricing.md: stale · updated 09:15Z"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Registry-search mode
 # ---------------------------------------------------------------------------
 
@@ -381,7 +576,7 @@ def test_registry_search_idle_shows_each_registry_last_result(box):
     })
     assert plain_lines(box, cwd=box.home) == [
         REGISTRY_HEADER,
-        "  Last: @aws good_hits 3 · @home no good hits · follow-ups searched here until /ragnart exit",
+        "Last: @aws good_hits 3 · @home no good hits · follow-ups searched here until /ragnart exit",
     ]
 
 
@@ -390,7 +585,7 @@ def test_registry_search_active_shows_the_chain_with_the_finished_registry(box):
         "MODE": "registry", "REGISTRIES": "aws,home", "SCOPE": "the echoed term", "GROUNDING": "strict",
         "STAGES": "query,@aws,@home,answer", "STAGE": "@home", "LAST_REG_aws": "good_hits 3",
     })
-    assert plain_lines(box, cwd=box.home)[1] == "  Search       ▶ [query ✓ → @aws ✓ good_hits 3 → @home ▶ → answer]"
+    assert plain_lines(box, cwd=box.home)[1] == "Search: ▶ [query ✓ → @aws ✓ good_hits 3 → @home ▶ → answer]"
 
 
 def test_registry_mode_wins_over_a_notebook_under_the_cwd(box):
@@ -399,6 +594,21 @@ def test_registry_mode_wins_over_a_notebook_under_the_cwd(box):
     box.write_state("sess1", {"MODE": "registry", "REGISTRIES": "aws", "SCOPE": "s", "GROUNDING": "strict",
                               "STAGE": "done"})
     assert plain_lines(box, cwd=box.notebook)[0].startswith("RAGNART · Registry search")
+
+
+def test_registry_badge_is_one_row_per_kind_with_no_leading_whitespace(box):
+    box.write_state("sess1", {
+        "MODE": "registry", "REGISTRIES": "aws,home", "SCOPE": "the echoed term", "GROUNDING": "strict",
+        "STAGES": "query,@aws,@home,answer", "STAGE": "@home", "LAST_REG_aws": "good_hits 3",
+    })
+    active = render(box, cwd=box.home, fmt="ansi").stdout.splitlines()
+    assert len(active) == 2 and not any(line[:1].isspace() for line in active), active
+    box.write_state("sess1", {
+        "MODE": "registry", "REGISTRIES": "aws,home", "SCOPE": "the echoed term", "GROUNDING": "strict",
+        "STAGE": "done", "LAST_REG_aws": "good_hits 3", "LAST_REG_home": "no good hits",
+    })
+    idle = render(box, cwd=box.home, fmt="ansi").stdout.splitlines()
+    assert len(idle) == 2 and not any(line[:1].isspace() for line in idle), idle
 
 
 # ---------------------------------------------------------------------------
@@ -488,6 +698,6 @@ def test_one_render_of_a_hundred_resource_notebook_is_fast(box):
     baseline, _ = best_render(box, cwd=elsewhere, sid=None)
     best, proc = best_render(box, cwd=box.notebook, sid="sess1")
     lines = proc.stdout.splitlines()
-    assert lines[2] == "  Resources:  100  --  indexed: 100 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+    assert lines[2] == "Resources: 100 -- indexed: 100 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
     print(f"\nrender time (best of 5, 100 resources): {best * 1000:.1f} ms; baseline: {baseline * 1000:.1f} ms")
     assert best - baseline < PERF_BUDGET_SECONDS
