@@ -2328,6 +2328,22 @@ def _write_bytes_atomic(path: Path, data: bytes, *, stat_from: Path | None = Non
         raise
 
 
+def _revalidate_unchanged(project_root: Path, rel: str) -> None:
+    """
+    Set the validated_at of the collateral item at `rel` to now, for a promote whose snapshot the commit found unchanged
+    (D69). A re-promote of the same bytes submits nothing, but it is the operator's deliberate validation, as
+    `collateral confirm` is, so the item's freshness is reset here. The caller holds the commit lock, as collateral_confirm
+    does; the index is written atomically. An item that is not indexed as committed is left as it is.
+    """
+    index = read_index(project_root)
+    item = _item_for_path(index, rel)
+    if item is None or item.get("outcome") != "indexed":
+        return
+    item["validated_at"] = _utc_now()
+    _prune_resources_removed(index)
+    write_index(project_root, index)
+
+
 def promote(
     project_root: Path,
     draft_path: str,
@@ -2353,6 +2369,10 @@ def promote(
 
     When the format check refuses the snapshot, nothing stays: a first promote removes the snapshot and its provenance,
     and a re-promote (or a replace) puts the previous collateral bytes and provenance back. result["kept"] is then False.
+
+    When the snapshot is unchanged (the commit submits nothing, because the collateral already holds these bytes), the
+    item's validated_at is still set to now, under the same lock, as `collateral confirm` does: a re-promote is the
+    operator's deliberate validation, so the item leaves the stale state even though nothing was submitted.
 
     The commit lock is taken once for the whole operation (exit 75 when another process holds it).
 
@@ -2450,6 +2470,9 @@ def promote(
         if refused:
             _restore_state(target_file, prior_target)
             _restore_state(prov, prior_prov)
+        elif commit_result["unchanged"] == 1:
+            # The single-path commit found the snapshot unchanged (the same bytes as the collateral already committed).
+            _revalidate_unchanged(root, target_rel)
     finally:
         # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
         if lock_fd is not None:

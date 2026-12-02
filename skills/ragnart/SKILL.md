@@ -19,6 +19,9 @@ Rules for the whole skill:
   status line.
 - Never invent a registry name or a scope term. Use only the names the operator typed, the names
   `ragnart registries --names` lists, and the scope terms of `ragnart search`.
+- Collateral belongs to the operator. The agent never writes into `collateral/`, and never runs `ragnart promote`,
+  `ragnart collateral confirm` or any other command that changes collateral, unless the operator asks for that command
+  explicitly. The agent's own working documents are the drafts in `drafts/` (the drafts section).
 - Status line format, for every registry: `[ragnart · <registry> · scope <scope> · good_hits N · reranked yes|no]`,
   built from the registry's echo, as the CLI prints it.
 
@@ -67,7 +70,8 @@ Registry search (outside every notebook, where `ragnart where` fails), stages `q
 
 Inside a notebook, the question is asked of the notebook's own registry. Specific questions are answered from the
 strict search. Overview questions (a summary, what launched) score below the registry's threshold even on the right
-passages, so they are answered from the notebook's collateral as well, read with `ragnart collateral show`.
+passages, so they are answered from the notebook's collateral as well, read with `ragnart collateral show`. The
+drafts in `drafts/` are not read here unless the operator names one.
 
 1. Run `ragnart where`. It prints three tab-separated fields: `<name>`, the notebook folder, and `<registry>`, the
    registry the notebook's index belongs to. If it fails (exit 1, "not inside a ragnart project"), stop and tell the
@@ -102,24 +106,27 @@ passages, so they are answered from the notebook's collateral as well, read with
    Record the stage `collateral` before it runs, or `answer` when the route is search only (the session state section).
    It prints one section per collateral item, in label order. Each section starts with its status line, and the
    status line is the only section boundary (a `---` line belongs to the text): `[ragnart · <registry> · <name> ·
-   summary from <label> · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) ·
-   all resources covered|N uncovered]`, then gives that item's full text. Read every section. Each item's staleness
-   is its own, from its own line. The coverage clause is shared: N is the number of resources cited by none of the
-   sections, and it is the same on every status line. After the last section, when N is not 0, comes one block headed
-   `## Not yet in the collateral (N resources)` with each of those resources' label, path, page URL (when it has one)
-   and text. Exit 1 means the notebook has no collateral; the answer is then search-only.
+   summary from <file name> (<label>) · committed|uncommitted · fresh|stale (N resources changed since <time>:
+   <labels>) · all resources covered|N uncovered]`, then gives that item's full text. The file name is the item's
+   file on disk, and the label is its stable reference. Read every section. Each item's staleness is its own, from its
+   own line. The coverage clause is shared: N is the number of resources cited by none of the sections, and it is the
+   same on every status line. After the last section, when N is not 0, comes one block headed
+   `## Not yet in the collateral (N resources)` with each of those resources' label, path (relative to the notebook),
+   page URL (when it has one) and text. Exit 1 means the notebook has no collateral; the answer is then search-only.
 7. Status line, the first line of every answer, naming the route:
    - search only: `[ragnart · <registry> · scope name:<name> · good_hits K · reranked yes]` (with `reranked no` when
      the registry says so, and the operator's scope term when one was passed);
-   - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <Collateral labels> ·
+   - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <file name> (<label>) ·
      committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) · all resources covered|N uncovered]`,
      naming every collateral item read, in the order printed. When the items all share one committed state and one
-     staleness, name them together: `+ Collateral-1, Collateral-2 · committed · fresh · all resources covered`. When
-     they differ, name each label with its own state, and keep the coverage clause once, for the group:
-     `+ Collateral-1 · committed · fresh, Collateral-2 · committed · stale (2 resources changed since <time>:
-     Resource-24, Resource-25) · 3 uncovered`. The `committed` state and the staleness are each item's own, never
-     a union over the group. Copy the collateral part (labels, committed states, freshness, coverage) from the
-     `collateral show` status lines. Never decide it yourself.
+     staleness, name them together: `+ zorblax-launch-summary.md (Collateral-1), pricing.md (Collateral-2) · committed ·
+     fresh · all resources covered`. When they differ, name each item with its own state, and keep the coverage clause
+     once, for the group: `+ zorblax-launch-summary.md (Collateral-1) · committed · fresh, pricing.md (Collateral-2) ·
+     committed · stale (2 resources changed since <time>: Resource-24, Resource-25) · 3 uncovered`. The `committed`
+     state and the staleness are each item's own, never a union over the group. Copy the collateral part (file names,
+     labels, committed states, freshness, coverage) from the `collateral show` status lines, word for word. Never decide
+     it yourself. The staleness is advisory: it says the collateral is not guaranteed to be fresh, and the answer still
+     comes from what the collateral says.
 
    When the query was rewritten in step 3, the next line is `query: "<rewritten>"`.
 8. When a collateral item is stale, say so before the answer, and name its changed resources as its status line does.
@@ -135,23 +142,27 @@ passages, so they are answered from the notebook's collateral as well, read with
    say plainly that it is not in this notebook, and make nothing up.
 10. Record the stage `answer` (the session state section). Then answer ONLY from the good hits and the `collateral show`
     output. Rules:
-    - Cite every statement as `[<registry>/<label>]`: the label of the collateral section it came from
-      (`Collateral-N`, from that section's status line) for a collateral's text, the resource's label (`Resource-N`)
-      for the "Not yet in the collateral" block, and each hit's `label` for a search hit. When a hit has no label,
-      cite `[<registry>/<id>]`.
-    - A statement from a collateral entry that names its resource labels itself is cited as
-      `[<registry>/Collateral-N → Resource-M]`, or `[<registry>/Collateral-N → Resource-M, Resource-K]` for several,
-      where `Collateral-N` is the label of the section the entry is in.
-      Use only the labels written in that same entry. Never infer or guess a label, or carry one over from another
-      entry. When the entry names no label, cite `[<registry>/Collateral-N]`. Every label an entry names applies to
-      each statement drawn from that entry: the entry, not the sentence, is the unit of attribution.
-    - Give the announcement URLs the cited text itself carries. Never build or guess a URL.
-    - End with a sources list, one line per cited source: `[<registry>/<label>] — <path>`, the hit's `source_path`, or
-      each cited collateral's or resource's path from the `collateral show` output. Add one line per resource cited
-      through the collateral: `[<registry>/Resource-M] — <URL>`, the URL as written in the collateral entry; when the entry
-      gives no URL, the line is `[<registry>/Resource-M]` alone. A resource cited through several entries of the
-      same answer gets one line: with the URL when any of those cited entries writes one, taken from that entry, and
-      never from an entry the answer does not cite.
+    - Cite every statement as a link. The link text is `[<registry>/<file name>]`, the file's name on disk, and the
+      target is where the source is. Three kinds of source:
+      - a collateral item (the section it came from, its file name from the status line's `summary from` clause): its
+        absolute path, `<folder>/collateral/<file name>`, where `<folder>` is the notebook folder, the second field of
+        `ragnart where`;
+      - a resource of the notebook (a labelled entry of the "Not yet in the collateral" block, or one a collateral
+        entry names): its page URL, when `ragnart ls-files --links` gives one for that label, else its absolute path,
+        `<folder>/<path>`, with the path from that same listing. Its file name is the last part of its path;
+      - a search hit: its absolute `source_path`, as the CLI prints it on the hit's second line. Its file name is the last
+        part of that path.
+      For example `[aws/zorblax-tide-tables.md](https://example.org/zorblax/zorblax-tide-tables)` for a resource with a
+      page URL, and `[aws/launch-summary.md](<folder>/collateral/launch-summary.md)` for a collateral item.
+    - A statement from a collateral entry that names its resource labels itself is cited as the collateral link, then
+      the resource link: `[<registry>/<collateral file name>](<its absolute path>) → [<registry>/<resource file name>](<target>)`,
+      or with several resources `→ [..](..), [..](..)`. Use only the labels written in that same entry. Never infer or
+      guess a label, or carry one over from another entry. When the entry names no label, cite the collateral link
+      alone. Every label an entry names applies to each statement drawn from that entry: the entry, not the sentence, is
+      the unit of attribution.
+    - A resource's URL is the one `ragnart ls-files --links` gives, and nothing else. Never build or guess a URL.
+    - End with a sources list, one line per cited source, each source once: its link as above. For a resource whose
+      target is a page URL, add ` — <absolute path>` after the link, so the file is still found.
     - Use no outside knowledge. Under `strict`, a statement without a citation is a fault. Under `open` (the `grounding`
       section), the model's own knowledge follows the cited answer, marked uncited.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
@@ -181,7 +192,8 @@ as typed. `@all` is every registry on the card. There is no default registry.
 4. Show the per-registry blocks exactly as the CLI printed them, in the order it printed them. Do not merge them. After
    each block, record its result and the next stage (the session state section).
    Each block starts with its status line.
-5. Answer from good hits only: the hits marked `evidence`, in each block. Cite each one as `[<registry>/<label>]`.
+5. Answer from good hits only: the hits marked `evidence`, in each block. Cite each one as a link, as `ask` step 10
+   gives it: `[<registry>/<file name>](<source_path>)`.
    Say which registry each statement comes from. Blocks that are `no good hits`, `unreachable`, `401` or `error`
    contribute nothing; say so for each. Under `open`, when every block contributes nothing, say there is no evidence at this scope, then give the model's own knowledge alone, under `Own knowledge (uncited)` (the `grounding` section).
 6. The CLI exits 3 when some named registry did not answer. Say which, and why, from its block.
@@ -237,21 +249,57 @@ outcomes. Outside one it prints the queue view.
 
 Adding a page changes neither the scope nor the grounding.
 
-## refresh: stale collateral, run unattended
+## drafts: the agent's working documents
 
-Use this when the operator asks to refresh the notebook's collateral, or when a scheduled task invokes the skill after
-a pull. The procedure is stated once, in `docs/RAGNART-workflows.md` §2.4.4 ("Fresh and stale collateral"); this section
-follows it. Run it from the notebook folder.
+The notebook's `drafts/` folder holds the agent's working documents: Markdown files for the operator, which are not
+collateral and are not indexed. The agent writes and updates them. `ragnart promote` is the only way a draft becomes
+collateral, and the operator decides when.
 
-1. After `ragnart commit` has changed the notebook's resources, run `ragnart collateral show` (no argument).
-2. For each item whose status line says `stale`, read only the resources named in that item's stale clause. Do not
-   read the whole "Not yet in the collateral" block, and do not read the rest of the notebook.
-3. Decide for that item from the named resources:
-   - if any named resource belongs in that collateral's scope, regenerate the collateral file and run `ragnart commit`,
-     which validates it again;
-   - if none of them does, run `ragnart collateral confirm <label>`, which resets only that item's freshness after
-     checking that its file is committed and unchanged.
-4. Items whose status line says `fresh` are left untouched: no re-read, no confirm.
+1. A draft is `drafts/<file>.md`: Markdown, with YAML front matter that has a `title`.
+2. Citations use the collateral format, so that `promote` accepts the draft. Every resource is cited as a link,
+   `[Resource-N](<target>)`. The target is the resource's page URL from `ragnart ls-files --links` when that is not
+   empty, else `../` followed by the resource's path in that listing (`resources/x.md` becomes `../resources/x.md`).
+   Never guess a URL. A draft cites resources, not other collateral items.
+3. Every label in the file, inside a fenced code block too, must be a link, except in the YAML front matter and on
+   the one `Coverage:` line, which may list resources in plain text (`Coverage: Resource-1–Resource-12, Resource-15`,
+   ranges with `–`, `-` or `..`). Write no other plain label, and name no label the notebook does not hold.
+4. Before saving a draft, check its citations yourself against `ragnart ls-files --links`: each label must be one it
+   lists, and each target must be the one it gives. `promote` runs the authoritative check, and refuses a draft that
+   fails it.
+5. A draft is never evidence under `strict`, and `ask` or `search` read it only when the operator names it.
+6. The skill may offer "Should I start a draft on <topic>?". The operator decides; the agent does not start one unasked.
 
-A refusal from `ragnart collateral confirm` ("commit it instead") means the file differs from its commit: commit it
-first, then confirm. Exit 75 means another commit holds the notebook's lock: wait, then run the step again.
+### promote: the operator's command
+
+Run `ragnart promote drafts/<file> [--as <name>] [--replace]` only when the operator asks for it. It copies the draft
+into `collateral/` as a snapshot (the draft itself is not changed), records the draft in the snapshot's provenance, and
+commits that one file through the format check. Other pending changes stay pending. Its outcomes:
+
+- Promoted: `promoted drafts/<file> → collateral/<file> (<label>)`, or `re-promoted` for a draft already promoted, then the
+  commit's rows and summary. Exit 0.
+- Refused, exit 1: `ragnart: refused: …` for a path that is not under `drafts/`, a missing file, a re-promote under a
+  different `--as` name, or an existing collateral file not promoted from this draft (`--replace` overwrites it, and is
+  given only when the operator asks).
+- Format refused, exit 1: `not promoted drafts/<file> → collateral/<file> (the format check refused the snapshot; nothing
+  was kept)`, then one row per finding. The draft stays as it was. The agent may correct the draft's citations; it does
+  not promote again unless the operator asks.
+- Exit 75: another commit holds the notebook's lock. Report it; try again only when the operator asks.
+
+Report the output as the CLI prints it.
+
+## refresh: stale drafts, run unattended
+
+Use this when the operator asks to refresh the notebook's drafts, or when a scheduled task invokes the skill after the
+notebook's resources were committed. It updates drafts only. It never writes into `collateral/`, never runs
+`ragnart promote` or `ragnart collateral confirm`, and never acts on collateral staleness. Run it from the notebook folder.
+
+1. Find the stale drafts. A draft is stale when a resource changed after the draft was last updated: compare the draft
+   file's mtime, as epoch seconds, with the notebook's `resources_changed_at` in `.ragnart/index.json` and with the
+   mtime of each resource file (its path from `ragnart ls-files --links`). Compare instants, never text. This is the
+   status line's rule. A fresh draft is left untouched: no read, no write.
+2. For each stale draft, read only the resources whose files are newer than the draft, and nothing else in the notebook.
+   If a resource cannot be read, say so for that draft and leave the draft as it is.
+3. Update the draft where the changed resources bear on it, keeping the drafts format above. Saving the file updates its
+   mtime, so the draft is fresh again.
+4. Collateral is never touched. `ragnart collateral show` may report a collateral item as `stale`; report that, with
+   its changed resources, and do not regenerate, confirm or commit collateral because of it.

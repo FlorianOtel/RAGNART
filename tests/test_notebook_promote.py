@@ -16,6 +16,7 @@ import json
 import multiprocessing
 import os
 import time
+from datetime import datetime, timezone
 
 import pytest
 
@@ -25,6 +26,7 @@ from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
 from ragnart.notebook import (
     NotebookError,
     acquire_commit_lock,
+    collateral_show,
     draft_origin,
     promote,
     provenance_path,
@@ -229,6 +231,27 @@ def test_re_promote_with_the_same_name_is_accepted(nb):
 
     assert result["action"] == "re-promoted"
     assert result["path"] == COLLATERAL_PATH
+
+
+def test_re_promote_of_unchanged_bytes_submits_nothing_and_refreshes_validated_at(nb):
+    _draft(nb)
+    _promote(nb)
+    index = read_index(nb.root)
+    next(i for i in index["items"] if i["path"] == COLLATERAL_PATH)["validated_at"] = "2000-01-01T00:00:00+00:00"
+    write_index(nb.root, index)
+    assert collateral_show(nb.root)["items"][0]["stale"] is True
+    snapshot_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
+
+    result = _promote(nb)
+
+    assert result["action"] == "re-promoted"
+    assert result["kept"] is True
+    assert result["commit"]["counts"]["unchanged"] == 1
+    assert result["commit"]["files"] == []
+    assert (nb.root / COLLATERAL_PATH).read_bytes() == snapshot_bytes
+    validated = datetime.fromisoformat(_item(nb, COLLATERAL_PATH)["validated_at"])
+    assert validated > datetime(2020, 1, 1, tzinfo=timezone.utc)
+    assert collateral_show(nb.root)["items"][0]["stale"] is False
 
 
 def test_re_promote_with_a_different_name_is_refused_and_changes_nothing(nb):
