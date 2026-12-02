@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups)
-updated_at: 2026-12-02--17-11
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section)
+updated_at: 2026-12-02--21-50
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -134,18 +134,64 @@ hook never rewrites a file that exists.
 
 ## OpenCode
 
-The renderer can serve OpenCode, not yet wired into it:
+The skill, the `/ragnart` command and the session start work in OpenCode the same way as in Claude Code. The OpenCode
+glue is two templates in `skills/ragnart/opencode/`, installed by hand as symlinks:
 
-- `ragnart-statusline.sh --format json` prints one JSON object, `{"mode": "notebook" | "registry", "grounding": "strict" |
-  "open", "lines": [...]}`, or nothing when the session is in neither workflow. The lines are the same text as the
-  `plain` format.
-- With no `--session` and no `--cwd`, the renderer takes the session id from `CLAUDE_CODE_SESSION_ID`, then from
-  `OPENCODE_SESSION_ID`. `ragnart-stage` takes the session id the same way, so an OpenCode session writes its state under
-  its own id.
-- No OpenCode plugin or hook is installed by this document. Running the hook under OpenCode is part of the open OpenCode
-  work (design §13.3).
-- The octmux integration (a `ragnartBadge` prop, fed by `--format json` on the server side) is a separate step in the
-  octmux repository. It is not approved, and nothing in this document depends on it.
+- `ragnart.js`, the OpenCode server plugin. It runs for every OpenCode client. When a session is created, and before its
+  first prompt, it runs the shared hook `skills/ragnart/hooks/session-start.sh --cwd <session folder> --session <id>`.
+  In a notebook the hook records the notebook in the session state and prints the two context lines; the plugin adds
+  those lines to the system context of every model request of that session. Inside a notebook it also gives that session
+  the RAGNART permissions: the same rules as the Claude Code template (the table in the D70 section above), in OpenCode's
+  form. The rules apply to that session only. The plugin writes nothing under the notebook or under `~/.config/opencode`.
+- `ragnart.md`, the command `/ragnart`. It loads the `ragnart` skill and treats the text after the command as the
+  `/ragnart` request, with the same syntax as in Claude Code. It adds no command of its own.
+
+The renderer is also usable from OpenCode: `ragnart-statusline.sh --format json` prints `{"mode": "notebook" | "registry",
+"grounding": "strict" | "open", "lines": [...]}`, or nothing outside both workflows. The badge that shows these lines is
+the octmux status line, a separate step in the octmux repository; the OpenCode desktop app has no status-line hook and
+shows no badge.
+
+### Install (by hand, after reading the two templates)
+
+`<ragnart repo>` is the placeholder for the RAGNART checkout, or the worktree, that holds `skills/ragnart`. Substitute
+your own path. The commands are not run by the repository.
+
+```bash
+mkdir -p ~/.config/opencode/plugins ~/.config/opencode/commands
+ln -s "<ragnart repo>/skills/ragnart/opencode/ragnart.js" ~/.config/opencode/plugins/ragnart.js
+ln -s "<ragnart repo>/skills/ragnart/opencode/ragnart.md" ~/.config/opencode/commands/ragnart.md
+```
+
+The skill itself is not linked a second time. OpenCode reads Claude-compatible skill folders, so the skill is found
+through the existing link `~/.claude/skills/ragnart`, the one the Claude Code install uses. The plugin finds the hook and
+the rules file through the real path of the symlink, so the templates stay in the repository.
+
+Restart OpenCode after the links are made; plugins and commands load at start.
+
+### Verify
+
+1. Start OpenCode in a scratch notebook folder (a folder with `ragnart init` run in it). Send a `/ragnart ask <question>`.
+   The model loads the skill and answers the question as the skill defines.
+2. Ask the model which notebook it is in. The hook's two lines are in its context.
+3. The state file records the notebook under the OpenCode session id, in the same place the hook writes it for Claude
+   Code (`ragnart-stage`, under `~/.local/state/ragnart/sessions/`).
+4. In the same session, a shell command `ragnart …` runs without a prompt, and `rm …` asks first. In a session started
+   outside a notebook, the same `rm` follows OpenCode's usual rules, and nothing from RAGNART is added.
+
+**Headless runs.** `opencode run` cannot answer a question. Every `ask` rule is rejected automatically there, unless
+`--auto` is given. A notebook command that needs an `ask` (`rm`) therefore fails in a headless run unless `--auto` is
+used.
+
+### Remove
+
+Delete the two links, then restart OpenCode:
+
+```bash
+rm ~/.config/opencode/plugins/ragnart.js ~/.config/opencode/commands/ragnart.md
+```
+
+Deleting the links removes the plugin and the command. Sessions already open keep the permissions they were given until
+they end. Nothing under a notebook needs to be cleaned up, because nothing was written there.
 
 ## Verify
 

@@ -1,0 +1,9 @@
+[
+  {"action": "shell", "resource": "ragnart *", "effect": "allow"},
+  {"action": "shell", "resource": "mv *", "effect": "allow"},
+  {"action": "shell", "resource": "cp *", "effect": "allow"},
+  {"action": "shell", "resource": "mkdir *", "effect": "allow"},
+  {"action": "shell", "resource": "ls *", "effect": "allow"},
+  {"action": "shell", "resource": "cd *", "effect": "allow"},
+  {"action": "shell", "resource": "rm *", "effect": "ask"}
+]
