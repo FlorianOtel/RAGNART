@@ -24,13 +24,17 @@ STAGE = REPO_ROOT / "skills" / "ragnart" / "bin" / "ragnart-stage"
 SESSION = "test123"
 
 
-def _env(state_home: Path, home: Path, *, sid: str | None = SESSION, opencode: str | None = None) -> dict:
-    """A minimal environment: PATH for find, date and mv, a temporary HOME and state home, and the session variables."""
+def _env(state_home: Path, home: Path, *, sid: str | None = SESSION, opencode: str | None = None,
+         opencode_flag: bool = False) -> dict:
+    """A minimal environment: PATH for find, date and mv, a temporary HOME and state home, and the session variables.
+    opencode_flag sets OPENCODE=1, as OpenCode does for every shell it starts."""
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_STATE_HOME": str(state_home)}
     if sid is not None:
         env["CLAUDE_CODE_SESSION_ID"] = sid
     if opencode is not None:
         env["OPENCODE_SESSION_ID"] = opencode
+    if opencode_flag:
+        env["OPENCODE"] = "1"
     return env
 
 
@@ -267,3 +271,38 @@ def test_python_escaping_matches_the_bash_escaping_on_the_same_value(dirs, monke
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
     session_stage.set_state(SESSION, [("LAST_REG_aws", value)])
     assert lines_of(state_file(state)) == [bash_line]
+
+
+def test_under_opencode_the_opencode_session_wins_over_an_inherited_claude_code_id(dirs):
+    state, home = dirs
+    # OpenCode's server can inherit a CLAUDE_CODE_SESSION_ID from the shell that launched it; the state must go to
+    # the OpenCode session.
+    proc = run_stage(["enter-notebook", "ACME-Q2", "/work/ACME-Q2", "home"], state, home,
+                     sid="stray-claude", opencode="oc-live", opencode_flag=True)
+    assert proc.returncode == 0, proc.stderr
+    assert state_file(state, "oc-live").is_file()
+    assert not state_file(state, "stray-claude").exists()
+
+
+def test_without_the_opencode_flag_the_claude_code_session_still_comes_first(dirs):
+    state, home = dirs
+    proc = run_stage(["enter-notebook", "ACME-Q2", "/work/ACME-Q2", "home"], state, home,
+                     sid=SESSION, opencode="oc-42")
+    assert proc.returncode == 0, proc.stderr
+    assert state_file(state, SESSION).is_file()
+    assert not state_file(state, "oc-42").exists()
+
+
+def test_under_opencode_the_bash_and_python_writers_agree_on_the_opencode_session(dirs, monkeypatch):
+    state, home = dirs
+    run_stage(["enter-notebook", "ACME-Q2", "/work/ACME-Q2", "home"], state, home,
+              sid="stray-claude", opencode="oc-live", opencode_flag=True)
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    monkeypatch.setenv("OPENCODE", "1")
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "oc-live")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "stray-claude")
+    session_stage.write_stage_after("commit", "\u2713")
+    values = session_stage.read_state(state_file(state, "oc-live"))
+    assert values["MODE"] == "notebook"
+    assert values["LAST_WORKFLOW"] == "commit"
+    assert not state_file(state, "stray-claude").exists()

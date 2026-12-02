@@ -35,8 +35,14 @@ usage() {
 
 # Sets SID and STATE_FILE; returns 1 when there is no usable session id.
 resolve_session() {
-  SID="${CLAUDE_CODE_SESSION_ID:-}"
-  [ -n "$SID" ] || SID="${OPENCODE_SESSION_ID:-}"
+  # Under OpenCode (OPENCODE=1, non-empty OPENCODE_SESSION_ID) the OpenCode id wins over an inherited
+  # CLAUDE_CODE_SESSION_ID; otherwise Claude Code's id first, then OpenCode's (same rule as session_stage.py).
+  if [ "${OPENCODE:-}" = 1 ] && [ -n "${OPENCODE_SESSION_ID:-}" ]; then
+    SID="$OPENCODE_SESSION_ID"
+  else
+    SID="${CLAUDE_CODE_SESSION_ID:-}"
+    [ -n "$SID" ] || SID="${OPENCODE_SESSION_ID:-}"
+  fi
   if [ -z "$SID" ] || ! [[ "$SID" =~ $SID_RE ]]; then
     return 1
   fi

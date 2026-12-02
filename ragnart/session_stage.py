@@ -40,8 +40,17 @@ def state_dir() -> Path:
 
 
 def session_id() -> str | None:
-    """The session id from the environment (Claude Code first, then OpenCode), or None when it is unset or unusable."""
-    sid = os.environ.get(SESSION_ENV_VARS[0]) or os.environ.get(SESSION_ENV_VARS[1]) or ""
+    """
+    The session id from the environment, or None when it is unset or unusable.
+
+    Under OpenCode (OPENCODE=1 with a non-empty OPENCODE_SESSION_ID) the OpenCode id wins: OpenCode sets both variables
+    on every shell it starts, while CLAUDE_CODE_SESSION_ID can be inherited from the shell that launched the OpenCode
+    server. Otherwise Claude Code's id comes first, then OpenCode's. Same rule as ragnart-stage and the status line.
+    """
+    if os.environ.get("OPENCODE") == "1" and os.environ.get("OPENCODE_SESSION_ID"):
+        sid = os.environ["OPENCODE_SESSION_ID"]
+    else:
+        sid = os.environ.get(SESSION_ENV_VARS[0]) or os.environ.get(SESSION_ENV_VARS[1]) or ""
     return sid if _SESSION_RE.fullmatch(sid) else None
 
 

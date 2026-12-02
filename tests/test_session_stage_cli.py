@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from ragnart import cli
+from ragnart import cli, session_stage
 
 NAME = "ACME-Q2"
 EXIT_OK = 0
@@ -208,3 +208,44 @@ def test_a_session_id_set_by_the_test_writes_only_under_the_fixture_state_home(s
     assert _state_file(isolated_session_state, "oc-iso-commit").exists()
     assert not (home_dir / ".local" / "state").exists()
     assert not any(path.is_file() for path in home_dir.rglob("*"))
+
+
+# ---- the session id from the environment: under OpenCode the OpenCode id wins ----------------------------------------
+
+@pytest.fixture
+def no_session_env(monkeypatch):
+    for name in ("OPENCODE", "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID"):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_session_id_under_opencode_is_the_opencode_id_over_an_inherited_claude_code_id(no_session_env):
+    no_session_env.setenv("OPENCODE", "1")
+    no_session_env.setenv("CLAUDE_CODE_SESSION_ID", "stray-claude")
+    no_session_env.setenv("OPENCODE_SESSION_ID", "oc-live")
+    assert session_stage.session_id() == "oc-live"
+
+
+def test_session_id_without_opencode_keeps_claude_code_first(no_session_env):
+    no_session_env.setenv("CLAUDE_CODE_SESSION_ID", "cc-live")
+    no_session_env.setenv("OPENCODE_SESSION_ID", "oc-other")
+    assert session_stage.session_id() == "cc-live"
+
+
+def test_session_id_under_opencode_without_an_opencode_id_falls_back_to_claude_code(no_session_env):
+    no_session_env.setenv("OPENCODE", "1")
+    no_session_env.setenv("CLAUDE_CODE_SESSION_ID", "cc-live")
+    no_session_env.setenv("OPENCODE_SESSION_ID", "")
+    assert session_stage.session_id() == "cc-live"
+
+
+def test_session_id_takes_the_opencode_id_alone_without_the_flag(no_session_env):
+    no_session_env.setenv("OPENCODE_SESSION_ID", "oc-only")
+    assert session_stage.session_id() == "oc-only"
+
+
+def test_session_id_under_opencode_with_an_unusable_id_is_none(no_session_env):
+    no_session_env.setenv("OPENCODE", "1")
+    no_session_env.setenv("CLAUDE_CODE_SESSION_ID", "cc-live")
+    no_session_env.setenv("OPENCODE_SESSION_ID", "../escape")
+    assert session_stage.session_id() is None

@@ -765,3 +765,18 @@ def test_one_render_of_a_hundred_resource_notebook_is_fast(box):
     assert lines[2] == "Resources: 100 -- indexed: 100 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
     print(f"\nrender time (best of 5, 100 resources): {best * 1000:.1f} ms; baseline: {baseline * 1000:.1f} ms")
     assert best - baseline < PERF_BUDGET_SECONDS
+
+
+def test_under_opencode_the_status_line_reads_the_opencode_session_not_an_inherited_claude_code_one(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    # Only the stray Claude Code session is in a notebook; the OpenCode session is not.
+    box.write_state("stray-claude", {"MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME,
+                                     "GROUNDING": "strict"})
+    env = {"PATH": os.environ["PATH"], "HOME": str(box.home), "XDG_STATE_HOME": str(box.state),
+           "OPENCODE": "1", "OPENCODE_SESSION_ID": "oc-live", "CLAUDE_CODE_SESSION_ID": "stray-claude"}
+    proc = subprocess.run([str(RENDERER), "--format", "plain", "--cwd", str(box.home)], input="",
+                          capture_output=True, text=True, env=env, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == plain_lines(box, cwd=box.home, sid="oc-live")
+    assert proc.stdout.splitlines() != plain_lines(box, cwd=box.home, sid="stray-claude")

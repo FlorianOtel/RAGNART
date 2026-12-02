@@ -489,6 +489,11 @@ main() {
       [ -n "$SID" ] || SID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
     fi
   fi
+  # Under OpenCode (OPENCODE=1, non-empty OPENCODE_SESSION_ID) the OpenCode id wins over an inherited
+  # CLAUDE_CODE_SESSION_ID; otherwise Claude Code's id first, then OpenCode's (same rule as ragnart-stage).
+  if [ -z "$SID" ] && [ "${OPENCODE:-}" = 1 ] && [ -n "${OPENCODE_SESSION_ID:-}" ]; then
+    SID=$OPENCODE_SESSION_ID
+  fi
   [ -n "$SID" ] || SID=${CLAUDE_CODE_SESSION_ID:-}
   [ -n "$SID" ] || SID=${OPENCODE_SESSION_ID:-}
   [ -n "$CWD" ] || CWD=$PWD
