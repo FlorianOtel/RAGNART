@@ -1,8 +1,9 @@
 #!/bin/bash
 # RAGNART SessionStart hook. When a session starts, resumes, clears or compacts inside a notebook (a folder with
 # .ragnart/project.toml at it or above it), it records the notebook in the session state (ragnart-stage enter-notebook)
-# and prints a short context block, which Claude Code adds to the model's context. Anywhere else it prints nothing and
-# writes nothing.
+# and prints a short context block, which Claude Code adds to the model's context. Inside a notebook it also writes the
+# notebook's Claude Code permissions, <notebook>/.claude/settings.local.json, when that file does not exist (D70). Anywhere
+# else it prints nothing and writes nothing.
 #
 # Reads the hook's JSON on stdin (cwd, session_id). Never prints an error and always exits 0.
 # Bash 3.2 compatible; uses jq when it is present to read the JSON and the index.
@@ -74,6 +75,28 @@ find_root() {
   done
 }
 
+# Writes the template notebook-settings.local.json (beside this hook) to <notebook>/.claude/settings.local.json when that
+# path does not exist in any form (D70). The template goes to a temporary file in the same folder, which is hard-linked
+# to the path: the link fails when a file appeared meanwhile, so an existing file is never overwritten. Nothing is written
+# when .claude is a symlink or is not a folder that can take the file. Never prints anything.
+write_notebook_settings() {
+  local dir="$1/.claude" target="$1/.claude/settings.local.json" tmp
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    return 0
+  fi
+  if [ -L "$dir" ]; then
+    return 0
+  fi
+  if [ ! -d "$dir" ]; then
+    mkdir "$dir" || return 0
+  fi
+  tmp=$(mktemp "$dir/.settings.local.json.XXXXXX") || return 0
+  [ -n "$tmp" ] || return 0
+  cp "$HERE/notebook-settings.local.json" "$tmp" && chmod 644 "$tmp" && ln "$tmp" "$target"
+  rm -f "$tmp"
+  return 0
+}
+
 main() {
   local input cwd sid root shown name grounding registry
   input=$(cat)
@@ -105,6 +128,7 @@ main() {
   if [ -f "$HELPER" ]; then
     bash "$HELPER" enter-notebook "$name" "$shown" "$registry" "$grounding" >/dev/null 2>&1
   fi
+  write_notebook_settings "$root"
 
   printf 'RAGNART notebook: %s (%s), registry %s, grounding %s.\n' "$name" "$shown" "$registry" "$grounding"
   printf 'Answer plain questions through /ragnart ask.\n'

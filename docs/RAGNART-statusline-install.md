@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format)
-updated_at: 2026-12-02--15-54
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups)
+updated_at: 2026-12-02--17-11
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -98,6 +98,39 @@ Answer plain questions through /ragnart ask.
 
 No JSON envelope is needed: plain stdout from a SessionStart hook is added to the model's context, as the Claude Code
 hooks documentation describes.
+
+### The notebook's Claude Code permissions (D70)
+
+When a session starts, resumes, clears or compacts in a notebook folder, and `<notebook>/.claude/settings.local.json`
+does not exist, the hook writes that file from the template `skills/ragnart/hooks/notebook-settings.local.json`. It is
+Claude Code's project-local settings for that notebook, so the rules apply to sessions started in the notebook and not
+to the operator's user settings. The template holds these rules:
+
+| Rule | Meaning |
+|---|---|
+| `allow`: `Bash(ragnart *)` | every `ragnart` command runs without a prompt or a classifier block |
+| `allow`: `Bash(mv *)`, `Bash(cp *)`, `Bash(mkdir *)`, `Bash(ls *)`, `Bash(cd *)` | file moves and copies, folder creation, listing and changing folder run without a prompt |
+| `ask`: `Bash(rm *)` | removing a file asks first |
+
+The reason is that in auto mode Claude Code judges each shell command and never asks, so routine notebook actions were
+blocked (`docs/Open-issues.md`, the auto-mode item). The template is broad on purpose, as the operator chose it
+(`docs/RAGNART-design.md` D70): `mv` and `cp` match the command text anywhere in a command and can overwrite a file
+without asking, and `ragnart *` includes `ragnart promote` and `ragnart collateral confirm`.
+
+How the hook treats the file:
+
+- It writes the file only when the path does not exist in any form. A file, a directory or a symlink (a dangling one
+  too) at that path is left alone, and so is a `.claude` that is a symlink: the hook does not write through it.
+- It never overwrites or merges an existing file, a malformed one included. The file is written to a temporary file in
+  the same folder and then hard-linked into place, and the link fails rather than replace a file that appeared meanwhile.
+- On any failure (an unwritable folder, a filesystem without hard links) it writes nothing, prints nothing extra and
+  exits 0; its context output is unchanged.
+- It writes nothing outside a notebook, and `ragnart init` and the other CLI commands write nothing into `.claude/`.
+  OpenCode is not affected.
+
+To change the rules, edit the file. To remove them, delete the file: the hook writes the template again at the next
+session start in that notebook. To keep a notebook without rules, keep the file with no rules, for example `{}`. The
+hook never rewrites a file that exists.
 
 ## OpenCode
 
