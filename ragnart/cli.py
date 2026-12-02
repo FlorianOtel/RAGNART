@@ -11,7 +11,7 @@ There are two kinds of command, and they must not be confused.
   are run outside a notebook. None of them writes to the queue database, to Qdrant or to the NAS. The queue is opened through a `mode=ro`
   URI (StateDB(read_only=True)), and the NAS is only listed and read for its metadata. search and registries call a
   registry's search API with GET requests only; they read the client card (ragnart/client_card.py), never ragnart.yaml.
-- Notebook commands: init, add and commit. They write. init creates a notebook folder and publishes its record to
+- Notebook commands: init, add, commit and collateral confirm. They write. init creates a notebook folder and publishes its record to
   the registry. add copies files into a notebook's resources/ folder and records their labels and provenance. commit
   submits the notebook's managed files to the registry and records each outcome in the notebook's index. Their folder
   logic lives in ragnart/notebook.py, and the registry is reached through RegistryClient (ragnart/endpoint_client.py).
@@ -28,8 +28,10 @@ Commands, each named after the git command it mirrors:
   add <path>    copy files or folders into the notebook            (git add)            writes
   commit        submit the notebook's files to the registry       (git commit)         writes
   where         name the notebook the working directory is in      (no git analogue)    read-only
-  collateral show  print the notebook's collateral, its state, and the resources it does not cite
+  collateral show  print the notebook's collateral, its freshness, and the resources it does not cite
                                                                    (no git analogue)    read-only
+  collateral confirm  reset one committed collateral item to fresh after its resources changed
+                                                                   (no git analogue)    writes
   search        ask the registries named with @ (client card)      (no git analogue)    read-only
   registries    check each registry on the client card, live      (no git analogue)    read-only
 
@@ -37,11 +39,13 @@ Exit codes follow git's conventions:
   0    success. For check-ignore: at least one path matched a rule. For search and registries: every named registry
        answered (for search, a registry with no good hits still answered).
   1    check-ignore only: no path matched a rule. For the notebook commands: a refusal, a file refused or failed by
-       the registry, or a notebook command that could not run (for example, not inside a notebook). For search: a
-       refusal (no @ word, an unknown registry, an empty query).
+       the registry, or a notebook command that could not run (for example, not inside a notebook). For collateral
+       confirm: a refusal (the file is not committed with its current content, or an unknown label or path). For
+       search: a refusal (no @ word, an unknown registry, an empty query).
   3    search and registries only: some named registry did not answer (unreachable, secret refused, or an error,
        including a response missing a field the client needs). The other registries' blocks are still printed.
-  75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py).
+  75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py). Also
+       collateral confirm, which takes the same lock.
   128  fatal error: unreadable config, path outside every root, unopenable database, or an unusable client card.
   2    usage error, reported by argparse. Git uses 129 here; this CLI does not.
 """
@@ -54,6 +58,7 @@ import os
 import sqlite3
 import sys
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -685,28 +690,60 @@ def cmd_where(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _format_utc_minute(iso: str) -> str:
+    """An index timestamp as UTC to the minute, 'YYYY-MM-DD HH:MMZ', the form the status line shows."""
+    return datetime.fromisoformat(iso).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+
+
+def _changed_clause(item: dict) -> str:
+    """
+    The staleness of one collateral item, for its own status line (D67): 'fresh', or 'stale' with the resources that
+    changed since the item was validated. Up to three are named; a removed one reads 'Resource-N (removed)'.
+    """
+    if not item["stale"]:
+        return "fresh"
+    if item["stale_since"] is None:
+        return "stale (never validated)"
+    changed = item["changed"]
+    names = [f"{c['label']} (removed)" if c["removed"] else c["label"] for c in changed[:3]]
+    more = f" +{len(changed) - 3}" if len(changed) > 3 else ""
+    return (
+        f"stale ({len(changed)} resources changed since {_format_utc_minute(item['stale_since'])}: "
+        f"{', '.join(names)}{more})"
+    )
+
+
+def _coverage_clause(uncited: list) -> str:
+    """The coverage of the shown items (D67), shared by every status line: how many resources none of them cites."""
+    return f"{len(uncited)} uncovered" if uncited else "all resources covered"
+
+
 def cmd_collateral_show(args: argparse.Namespace) -> int:
     """
     Print the collateral of the notebook the working directory is in, for `/ragnart ask` to answer overviews from.
 
     With no argument every collateral item is printed, in label order; with a label or path, that one. Each item's
     section starts with its status line, so the skill copies the item's state into its own status line instead of
-    deciding it, then gives the item's full text. The status line is the only boundary between sections. The freshness is the same on
-    every status line: N counts the resources cited by none of the items printed, which follow in one block, each with
-    its own text. Config-free like `where`: only the notebook folder is read. Exit 1 outside a notebook, with no
-    collateral, and for an unknown label.
+    deciding it, then gives the item's full text. The status line is the only boundary between sections. Each status
+    line carries two separate clauses: the item's own freshness (fresh, or stale with the resources changed since it was
+    validated), and the coverage shared by the items printed (N uncovered: the resources none of them cites, which
+    follow in one block, each with its own text). Config-free like `where`: only the notebook folder is read. Exit 1
+    outside a notebook, with no collateral, and for an unknown label.
     """
     root = _notebook_here()
     view = notebook.collateral_show(root, args.choice)
     uncited = view["uncited"]
-    freshness = f"stale ({len(uncited)} new resources)" if uncited else "fresh"
+    coverage = _coverage_clause(uncited)
     for number, item in enumerate(view["items"]):
         if number:
             # The status line is the only boundary between sections: a `---` here could not be told apart from a
             # horizontal rule or a front-matter fence inside the collateral's own text.
             print()
         state = "committed" if item["committed"] else "uncommitted"
-        print(f"[ragnart · {view['registry']} · {view['name']} · summary from {item['label']} · {state} · {freshness}]")
+        print(
+            f"[ragnart · {view['registry']} · {view['name']} · summary from {item['label']} · {state} · "
+            f"{_changed_clause(item)} · {coverage}]"
+        )
         print()
         text = item["text"]
         print(text, end="" if text.endswith("\n") else "\n")
@@ -724,6 +761,26 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
                 print("(not readable as text here; reach it through the search hits)")
             else:
                 print(res["text"], end="" if res["text"].endswith("\n") else "\n")
+    return EXIT_OK
+
+
+def cmd_collateral_confirm(args: argparse.Namespace) -> int:
+    """
+    Confirm one committed collateral item fresh, for the notebook the working directory is in (D67).
+
+    Prints one line. When resources changed since the item was validated, the full list is printed, nothing elided.
+    Takes the notebook's commit lock (exit 75 when it is held) and refuses unless the file is committed with its
+    current content (exit 1: "commit it instead"). Config-free and network-free, like `collateral show`.
+    """
+    root = _notebook_here()
+    result = notebook.collateral_confirm(root, args.choice)
+    changed = result["changed"]
+    if changed:
+        names = ", ".join(f"{c['label']} (removed)" if c["removed"] else c["label"] for c in changed)
+        print(f"confirmed {result['label']} fresh against {len(changed)} changed resources: {names}")
+    else:
+        since = _format_utc_minute(result["old_validated_at"]) if result["old_validated_at"] else "never"
+        print(f"confirmed {result['label']} fresh: no resources changed since {since}")
     return EXIT_OK
 
 
@@ -1024,8 +1081,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     collateral_cmd = sub.add_parser(
         "collateral",
-        help="read the notebook's collateral: `collateral show [<label-or-path>]`",
-        description="Read the notebook's collateral (the files under collateral/). Only reads.",
+        help="read the notebook's collateral (`collateral show`), or confirm an item fresh (`collateral confirm`)",
+        description="The notebook's collateral (the files under collateral/): show reads it; confirm records a freshness decision.",
     )
     collateral_sub = collateral_cmd.add_subparsers(dest="collateral_command", required=True, metavar="<action>")
     collateral_show_cmd = collateral_sub.add_parser(
@@ -1033,10 +1090,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the collateral items, their state, and the resources none of them cites yet",
         description=(
             "Print, for each collateral item, one status line, [ragnart · <registry> · <notebook> · summary from "
-            "<label> · committed|uncommitted · fresh|stale (N new resources)], then the item's full text; the status line "
-            "is the only boundary between items. Then, when stale, each resource whose label none of the items printed cites, with "
-            "that resource's text. With no argument every collateral item is shown, in label order; with a label or "
-            "path, that item alone. Needs no configuration."
+            "<label> · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) · N uncovered|all "
+            "resources covered], then the item's full text; the status line is the only boundary between items. Then, "
+            "when any resource is uncovered, each resource that none of the items printed cites, with that resource's "
+            "text. With no argument every collateral item is shown, in label order; with a label or path, that item "
+            "alone. Needs no configuration."
         ),
     )
     collateral_show_cmd.add_argument(
@@ -1044,6 +1102,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="a collateral label (Collateral-1) or a path relative to the notebook (collateral/summary.md)",
     )
     collateral_show_cmd.set_defaults(handler=cmd_collateral_show)
+    collateral_confirm_cmd = collateral_sub.add_parser(
+        "confirm",
+        help="confirm one committed collateral item fresh after its resources changed (takes the commit lock)",
+        description=(
+            "Confirm one collateral item fresh: its validated_at is reset to now, and the line printed names the resources "
+            "that had changed since it was validated. Refused (exit 1, 'commit it instead') unless the file is committed "
+            "with its current content, so an edited file is committed first, not confirmed. Takes the notebook's commit "
+            "lock, as commit does: exit 75 when another commit or confirm holds it. Needs no configuration and no registry."
+        ),
+    )
+    collateral_confirm_cmd.add_argument(
+        "choice", metavar="<label-or-path>",
+        help="a collateral label (Collateral-1) or a path relative to the notebook (collateral/summary.md)",
+    )
+    collateral_confirm_cmd.set_defaults(handler=cmd_collateral_confirm)
 
     search_cmd = sub.add_parser(
         "search",

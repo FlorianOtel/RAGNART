@@ -585,3 +585,155 @@ def test_a_commit_that_finds_the_lock_held_exits_75_before_anything_is_sent(nb, 
     finally:
         holder.terminate()
         holder.join(timeout=10)
+
+
+# ---------------------------------------------------------------------------
+# D67: resources_changed_at, validated_at, resources_removed
+# ---------------------------------------------------------------------------
+
+def _index_field(root: Path, name: str):
+    """The top-level index field `name`, or None when the index does not hold it yet."""
+    return read_index(root).get(name)
+
+
+def test_a_new_resource_bumps_resources_changed_at(nb):
+    write(nb.root / "resources" / "a.md", "alpha")
+    assert _index_field(nb.root, "resources_changed_at") is None
+
+    commit(nb.root, nb.registry, nb.config)
+
+    assert _index_field(nb.root, "resources_changed_at") is not None
+
+
+def test_a_changed_resource_bumps_resources_changed_at_again(nb):
+    path = nb.root / "resources" / "a.md"
+    write(path, "alpha")
+    commit(nb.root, nb.registry, nb.config)
+    before = _index_field(nb.root, "resources_changed_at")
+    time.sleep(0.01)
+
+    write(path, "alpha, revised")
+    commit(nb.root, nb.registry, nb.config)
+
+    assert _index_field(nb.root, "resources_changed_at") != before
+
+
+def test_an_unchanged_resource_does_not_bump_resources_changed_at(nb):
+    write(nb.root / "resources" / "a.md", "alpha")
+    commit(nb.root, nb.registry, nb.config)
+    before = _index_field(nb.root, "resources_changed_at")
+    time.sleep(0.01)
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert result["counts"]["unchanged"] == 1
+    assert _index_field(nb.root, "resources_changed_at") == before
+
+
+def test_a_collateral_only_commit_does_not_touch_resources_changed_at(nb):
+    write(nb.root / "resources" / "a.md", "alpha")
+    commit(nb.root, nb.registry, nb.config)
+    before = _index_field(nb.root, "resources_changed_at")
+    time.sleep(0.01)
+
+    write(nb.root / "collateral" / "summary.md", "Summary [Resource-1].\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    assert _index_field(nb.root, "resources_changed_at") == before
+
+
+def test_a_deleted_resource_bumps_resources_changed_at_and_is_named_as_removed(nb):
+    path = nb.root / "resources" / "a.md"
+    write(path, "alpha")
+    commit(nb.root, nb.registry, nb.config)
+    before = _index_field(nb.root, "resources_changed_at")
+    time.sleep(0.01)
+
+    path.unlink()
+    commit(nb.root, nb.registry, nb.config)
+
+    index = read_index(nb.root)
+    assert index["resources_changed_at"] != before
+    assert index["resources_removed"] == [{"label": "Resource-1", "removed_at": index["resources_changed_at"]}]
+
+
+def test_a_deleted_collateral_does_not_bump_resources_changed_at(nb):
+    write(nb.root / "resources" / "a.md", "alpha")
+    write(nb.root / "collateral" / "summary.md", "Summary.\n")
+    commit(nb.root, nb.registry, nb.config)
+    before = _index_field(nb.root, "resources_changed_at")
+    time.sleep(0.01)
+
+    (nb.root / "collateral" / "summary.md").unlink()
+    commit(nb.root, nb.registry, nb.config)
+
+    assert _index_field(nb.root, "resources_changed_at") == before
+    assert not _index_field(nb.root, "resources_removed")
+
+
+def test_a_collateral_committed_with_changed_bytes_sets_validated_at_to_its_commit_time(nb):
+    path = nb.root / "collateral" / "summary.md"
+    write(path, "one\n")
+    commit(nb.root, nb.registry, nb.config)
+    first = items_by_path(nb.root)["collateral/summary.md"]["validated_at"]
+    time.sleep(0.01)
+
+    write(path, "two\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    item = items_by_path(nb.root)["collateral/summary.md"]
+    assert item["validated_at"] == item["updated_at"]
+    assert item["validated_at"] != first
+
+
+def test_an_unchanged_collateral_commit_does_not_change_validated_at(nb):
+    write(nb.root / "collateral" / "summary.md", "one\n")
+    commit(nb.root, nb.registry, nb.config)
+    before = items_by_path(nb.root)["collateral/summary.md"]["validated_at"]
+    time.sleep(0.01)
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert result["counts"]["unchanged"] == 1
+    assert items_by_path(nb.root)["collateral/summary.md"]["validated_at"] == before
+
+
+def test_resources_removed_entries_older_than_every_collateral_validation_are_pruned(nb):
+    a = nb.root / "resources" / "a.md"
+    b = nb.root / "resources" / "b.md"
+    write(a, "alpha")
+    write(b, "beta")
+    commit(nb.root, nb.registry, nb.config)
+    a.unlink()
+    commit(nb.root, nb.registry, nb.config)
+    assert [e["label"] for e in read_index(nb.root)["resources_removed"]] == ["Resource-1"]
+
+    # A collateral validated now is later than Resource-1's removal, so that entry can no longer make anything stale.
+    write(nb.root / "collateral" / "summary.md", "Summary [Resource-2].\n")
+    commit(nb.root, nb.registry, nb.config)
+    assert read_index(nb.root)["resources_removed"] == []
+
+    b.unlink()
+    commit(nb.root, nb.registry, nb.config)
+    assert [e["label"] for e in read_index(nb.root)["resources_removed"]] == ["Resource-2"]
+
+    # A commit that deletes nothing still prunes: the collateral's new validation is later than Resource-2's removal.
+    time.sleep(0.01)
+    write(nb.root / "collateral" / "summary.md", "Summary, revised.\n")
+    commit(nb.root, nb.registry, nb.config)
+    assert read_index(nb.root)["resources_removed"] == []
+
+
+def test_resources_removed_is_capped_at_the_cap_keeping_the_newest_even_without_collateral(nb):
+    for batch in (range(1, 61), range(61, 111)):
+        for number in batch:
+            write(nb.root / "resources" / f"r{number:03d}.md", f"resource {number}")
+        commit(nb.root, nb.registry, nb.config)
+        for number in batch:
+            (nb.root / "resources" / f"r{number:03d}.md").unlink()
+        commit(nb.root, nb.registry, nb.config)
+
+    removed = read_index(nb.root)["resources_removed"]
+
+    assert len(removed) == notebook_module.RESOURCES_REMOVED_CAP == 100
+    assert [e["label"] for e in removed] == [f"Resource-{n}" for n in range(11, 111)]

@@ -82,6 +82,9 @@ TEMP_PREFIX = ".ragnart-tmp-"
 # The three kinds of origin a provenance entry can record (design §15.2 P3, D44).
 ORIGIN_KINDS = ("item", "page", "path")
 
+# The most `resources_removed` entries an index keeps (D67). Older entries are pruned first; see _prune_resources_removed.
+RESOURCES_REMOVED_CAP = 100
+
 
 class NotebookError(Exception):
     """
@@ -858,10 +861,64 @@ def _new_item(index: dict, rel: str) -> dict:
     return item
 
 
-def _set_fields(item: dict, **fields) -> None:
-    """Set the given fields of an index item and stamp its updated_at."""
+def _utc_now() -> str:
+    """The current time as an ISO-8601 UTC string, as every timestamp of the index is written."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_time(iso: str) -> datetime:
+    """The datetime of an ISO-8601 string the index holds, so times compare as instants and not as text."""
+    return datetime.fromisoformat(iso)
+
+
+def _set_fields(item: dict, at: str | None = None, **fields) -> None:
+    """Set the given fields of an index item and stamp its updated_at (with `at` when the caller holds the time)."""
     item.update(fields)
-    item["updated_at"] = datetime.now(timezone.utc).isoformat()
+    item["updated_at"] = at if at is not None else _utc_now()
+
+
+def _item_validated_at(item: dict) -> str | None:
+    """
+    The time an index item was last validated: its validated_at, or for an index written before D67 its updated_at.
+
+    None only when the item has neither (a hand-edited index); the caller treats that item as stale.
+    """
+    return item.get("validated_at") or item.get("updated_at")
+
+
+def _touch_resources_changed(index: dict, item: dict, new_hash: str) -> None:
+    """
+    Bump the notebook's resources_changed_at when a resources/ item is about to take a different content hash.
+
+    Called before the item's fields are overwritten, so item["content_hash"] is still the old one. A new resource
+    (no hash yet) counts as a change; a collateral item never does.
+    """
+    if _in_folder(item, "resources") and item.get("content_hash") != new_hash:
+        index["resources_changed_at"] = _utc_now()
+
+
+def _prune_resources_removed(index: dict) -> None:
+    """
+    Keep index["resources_removed"] short (D67).
+
+    An entry whose removed_at is at or before the oldest validated_at of the current collateral items cannot make
+    any of them stale, so it is dropped. Then the list is capped at RESOURCES_REMOVED_CAP, keeping the newest. With no
+    collateral yet, only the cap applies. Entries are appended in time order, so the newest are at the end.
+    """
+    entries = index.get("resources_removed")
+    if not entries:
+        return
+    validated = [
+        _parse_time(stamp)
+        for stamp in (_item_validated_at(i) for i in index["items"] if _in_folder(i, "collateral"))
+        if stamp is not None
+    ]
+    if validated:
+        oldest = min(validated)
+        entries = [e for e in entries if _parse_time(e["removed_at"]) > oldest]
+    if len(entries) > RESOURCES_REMOVED_CAP:
+        entries = entries[-RESOURCES_REMOVED_CAP:]
+    index["resources_removed"] = entries
 
 
 def _file_type(rel: str) -> str:
@@ -890,6 +947,7 @@ def _submit_candidates(
     for cand in candidates:
         key = _key_for(project_id, cand.rel)
         item = cand.item if cand.item is not None else _new_item(index, cand.rel)
+        _touch_resources_changed(index, item, cand.content_hash)
         _set_fields(item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None)
         write_index(root, index)
         try:
@@ -922,12 +980,16 @@ def _record_status(item: dict, status: dict) -> None:
     """
     state = status["status"]
     if state == "completed":
+        stamp = _utc_now()
         _set_fields(
             item,
+            at=stamp,
             outcome="indexed",
             reason=None,
             content_hash=status.get("content_hash") or item["content_hash"],
         )
+        if _in_folder(item, "collateral"):
+            item["validated_at"] = stamp
     elif state == "ignored":
         _set_fields(item, outcome="refused", reason=status.get("admission_reason"))
     elif state == "failed":
@@ -1042,17 +1104,25 @@ def _delete_phase(
     reason = _deletion_refusal(root, project_id, walk_errors)
     if reason is not None:
         result["deletion_skipped"] = reason
-        return
-    prefix = _key_prefix(project_id)
-    for key in _doomed_keys(index, files, registry_hashes, project_id):
-        rel = key[len(prefix):]
-        try:
-            registry_client.delete(key)
-        except RegistryError as exc:
-            result["delete_failed"].append({"path": rel, "error": str(exc)})
-            continue
-        index["items"] = [item for item in index["items"] if item["key"] != key]
-        result["deleted"].append(rel)
+    else:
+        prefix = _key_prefix(project_id)
+        for key in _doomed_keys(index, files, registry_hashes, project_id):
+            rel = key[len(prefix):]
+            try:
+                registry_client.delete(key)
+            except RegistryError as exc:
+                result["delete_failed"].append({"path": rel, "error": str(exc)})
+                continue
+            removed = next((item for item in index["items"] if item["key"] == key), None)
+            if removed is not None and _in_folder(removed, "resources"):
+                # A removed resource can make any collateral stale, so it is named for the freshness check (D67).
+                stamp = _utc_now()
+                index["resources_changed_at"] = stamp
+                index.setdefault("resources_removed", []).append({"label": removed["label"], "removed_at": stamp})
+            index["items"] = [item for item in index["items"] if item["key"] != key]
+            result["deleted"].append(rel)
+    # Pruned on every commit that reaches this point, not only on one that deleted something (D67).
+    _prune_resources_removed(index)
     write_index(root, index)
 
 
@@ -1191,6 +1261,7 @@ def _add_one(
 
     if item is None:
         item = _new_item(index, rel)
+    _touch_resources_changed(index, item, digest)
     _set_fields(item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None)
     write_index(root, index)
 
@@ -1476,6 +1547,55 @@ def _collateral_view(root: Path, item: dict) -> dict:
     return {"label": item["label"], "path": item["path"], "committed": committed, "text": text}
 
 
+def _changed_resources(index: dict, resources: list[dict], validated_at: str) -> list[dict]:
+    """
+    The resources that changed after `validated_at`, as [{'label', 'removed'}] sorted by label number.
+
+    A resource is listed when its updated_at is later (an add or a content change), and a removal when its
+    resources_removed entry is later. A removed resource has no index item, so it is listed with removed True.
+    """
+    cutoff = _parse_time(validated_at)
+    changed = [
+        {"label": res["label"], "removed": False}
+        for res in resources
+        if res.get("updated_at") and _parse_time(res["updated_at"]) > cutoff
+    ]
+    changed += [
+        {"label": entry["label"], "removed": True}
+        for entry in index.get("resources_removed", [])
+        if _parse_time(entry["removed_at"]) > cutoff
+    ]
+    return sorted(changed, key=lambda change: _label_number(change["label"]))
+
+
+def _resources_changed_at(index: dict, resources: list[dict]) -> str | None:
+    """
+    The notebook's resources_changed_at: the index's own, or for an index written before D67 the newest updated_at
+    among the resources/ items. None when neither exists (no resources yet). Computed here, never written back.
+    """
+    if index.get("resources_changed_at"):
+        return index["resources_changed_at"]
+    stamps = [res["updated_at"] for res in resources if res.get("updated_at")]
+    return max(stamps, key=_parse_time) if stamps else None
+
+
+def _item_freshness(index: dict, resources: list[dict], item: dict) -> dict:
+    """
+    The freshness of one collateral item (D67): {'stale', 'validated_at', 'changed'}.
+
+    The item is stale when the notebook's resources_changed_at is later than the item's own validated_at. With no
+    validated_at at all, the item is stale and has no changed list (defensive; a format-2 index always has updated_at).
+    The changed list names what changed since the item was validated, and is filled only when the item is stale.
+    """
+    validated_at = _item_validated_at(item)
+    if validated_at is None:
+        return {"stale": True, "validated_at": None, "changed": []}
+    changed_at = _resources_changed_at(index, resources)
+    stale = changed_at is not None and _parse_time(changed_at) > _parse_time(validated_at)
+    changed = _changed_resources(index, resources, validated_at) if stale else []
+    return {"stale": stale, "validated_at": validated_at, "changed": changed}
+
+
 def collateral_show(project_root: Path, choice: str | None = None) -> dict:
     """
     Describe the collateral for `ragnart collateral show`: each item's text and whether it is committed, and the
@@ -1488,10 +1608,13 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
 
     - committed (per item): the file's current hash (hash_file, as commit uses) equals the index item's content_hash
       and the item's outcome is 'indexed'. Otherwise uncommitted.
-    - fresh: every resources/ item's label is cited as a whole word in the text of at least one collateral item
-      shown. Otherwise stale, and each resource cited by none of them is returned with its own text (and its page URL
-      when its provenance records one), so the answer covers it from the resource itself. The uncited list is shared
-      by all the items shown: with no choice that is every collateral item, with a choice that one item alone.
+    - stale (per item, D67): the notebook's resources_changed_at is later than this item's own validated_at, so a
+      resource was added, changed or removed since the item was last validated. The changed resources are named on
+      the item. Staleness is not a citation test: citing every resource does not make an item fresh.
+    - uncited (the coverage signal, unchanged in logic): each resource that no item shown cites as a whole word, with
+      its own text (and its page URL when its provenance records one), so the answer covers it from the resource itself.
+      The uncited list is shared by all the items shown: with no choice that is every collateral item, with a choice
+      that one item alone.
 
     Collateral items are the index items under collateral/ (format 2). A file placed there and never committed has no
     item and is not shown.
@@ -1502,7 +1625,8 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
             every collateral item.
 
     Returns:
-        A dict with registry, name, items: a list of {'label', 'path', 'committed' (bool), 'text'} in label order, and
+        A dict with registry, name, items: a list of {'label', 'path', 'committed' (bool), 'text', 'stale' (bool),
+        'stale_since' (the item's validated_at, or None), 'changed' ([{'label', 'removed'}])} in label order, and
         uncited: a list of {'label', 'path', 'url', 'text'} in label order, where text is None for a file that is
         missing or not UTF-8 text.
 
@@ -1520,9 +1644,16 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
 
     items = index.get("items", [])
     collateral = sorted((i for i in items if _in_folder(i, "collateral")), key=lambda i: _label_number(i["label"]))
-    views = [_collateral_view(root, item) for item in _choose_collateral(collateral, choice)]
-
     resources = sorted((i for i in items if _in_folder(i, "resources")), key=lambda i: _label_number(i["label"]))
+    views = []
+    for item in _choose_collateral(collateral, choice):
+        view = _collateral_view(root, item)
+        freshness = _item_freshness(index, resources, item)
+        view["stale"] = freshness["stale"]
+        view["stale_since"] = freshness["validated_at"]
+        view["changed"] = freshness["changed"]
+        views.append(view)
+
     uncited = [
         {
             "label": res["label"],
@@ -1534,3 +1665,62 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
         if not any(_label_cited(res["label"], view["text"]) for view in views)
     ]
     return {"registry": index.get("registry"), "name": marker["name"], "items": views, "uncited": uncited}
+
+
+def collateral_confirm(project_root: Path, choice: str) -> dict:
+    """
+    Confirm one collateral item fresh, for `ragnart collateral confirm` (D67): reset its validated_at to now.
+
+    This is the operator's answer that the item still holds after the resources changed. It is refused unless the file
+    is committed with its current content (the outcome is 'indexed' and the file's hash equals content_hash): a file
+    edited after its commit is confirmed by committing it, not by confirming it. It takes the commit lock, as commit
+    does, so it never writes the index beside a commit; it never touches the registry or the configuration.
+
+    Args:
+        project_root: The notebook folder.
+        choice: A collateral label ('Collateral-1') or a path relative to the notebook ('collateral/x.md').
+
+    Returns:
+        A dict with label, path, changed (what changed since the item was validated, as _changed_resources gives it, or
+        [] when it was never validated) and old_validated_at (the validated_at before this call, or None).
+
+    Raises:
+        NotebookError: no readable marker or index, no collateral, an unknown choice, the file cannot be read, or the
+            file is not committed with its current content.
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{_marker_path(root)} is not a valid project marker")
+
+    lock_fd = acquire_commit_lock(root)
+    try:
+        try:
+            index = read_index(root)
+        except (OSError, ValueError) as exc:
+            raise NotebookError(f"{index_path(root)} is missing or unreadable ({exc})") from exc
+        items = index.get("items", [])
+        collateral = sorted((i for i in items if _in_folder(i, "collateral")), key=lambda i: _label_number(i["label"]))
+        [item] = _choose_collateral(collateral, choice)
+        resources = sorted((i for i in items if _in_folder(i, "resources")), key=lambda i: _label_number(i["label"]))
+
+        try:
+            _size, digest = hash_file(str(root / item["path"]))
+        except OSError as exc:
+            raise NotebookError(
+                f"{item['label']} ({item['path']}) cannot be read ({exc}); `ragnart status` shows the notebook's files"
+            ) from exc
+        if item.get("outcome") != "indexed" or digest != item.get("content_hash"):
+            raise NotebookError(f"{item['label']} ({item['path']}) is not committed with this content; commit it instead")
+
+        old_validated_at = _item_validated_at(item)
+        changed = _changed_resources(index, resources, old_validated_at) if old_validated_at is not None else []
+        item["validated_at"] = _utc_now()
+        _prune_resources_removed(index)
+        write_index(root, index)
+    finally:
+        # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
+        if lock_fd is not None:
+            os.close(lock_fd)
+    return {"label": item["label"], "path": item["path"], "changed": changed, "old_validated_at": old_validated_at}

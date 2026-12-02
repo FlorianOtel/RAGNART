@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed)
-updated_at: 2026-12-02--00-44
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm)
+updated_at: 2026-12-02--01-04
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -335,7 +335,8 @@ operator's words: "A workflow that encourages adding focused deep dives can't ha
 general summary plus topical deep dives is the expected pattern, not an edge case, and every collateral design
 decision assumes several collateral files per notebook from the start. Items to re-check against that assumption:
 - "A label mentioned in a collateral counts as cited";
-- "Freshness over several collateral files is a union";
+- "Freshness over several collateral files is a union" (resolved by D67, 2026-12-02: freshness is per collateral
+  item and time-based, and the register item was removed; see `docs/v0--Implementation-log.md`, N0 section);
 - "`collateral show` grows with every resource the collateral does not cite";
 - whether a collateral file declares its scope (`sources:` or a topic in the front matter, N17), so that freshness and
   routing can be per scope.
@@ -362,6 +363,10 @@ both directions. To decide: count only labels written in citation form (`[Resour
 line), with the collateral convention documented; or keep "a mention counts" and document it for collateral writers.
 The first changes what collateral writers must do, the second keeps a known false "cited".
 
+**Note (D67, 2026-12-02):** Since D67 this mechanism governs only the coverage count (`N uncovered`, the "Not yet in
+the collateral" block). It no longer affects staleness, which is decided by time per collateral item. The open
+decision above is unchanged.
+
 **Area:** notebook, CLI
 
 **Concern:** Notebook workflow (N workstream); stale collateral (N17)
@@ -369,27 +374,6 @@ The first changes what collateral writers must do, the second keeps a known fals
 **Discovered:** 2026-12-01, N0 first-notebook trial, the first scheduled refresh (driver finding k)
 
 **Trigger:** N17 (`sources:` in the front matter), which replaces label matching with declared sources
-
-**Status:** open; to decide
-
-**Tracked:** this register; `docs/Implementation-plan.md` N17.
-
-### 2026-12-01 19:22 -- Freshness over several collateral files is a union
-
-**What it is:** With several collateral files, `ragnart collateral show` counts a resource as new only when no
-collateral file cites it, so that an overview answer reaches every resource through one collateral or another. A
-resource that belongs in the scope of one collateral (a running summary) but is cited only by another (a deep dive)
-does not flag the first as stale. A notebook that keeps a running summary needs its own rule for what the summary
-must cover; the pull that adds the resources knows which are new. To decide with N17: per-collateral scope, declared
-in the collateral's front matter.
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream); stale collateral (N17)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, hot fix 4 (several collateral files)
-
-**Trigger:** N17
 
 **Status:** open; to decide
 

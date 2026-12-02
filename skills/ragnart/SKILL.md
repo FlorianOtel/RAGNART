@@ -57,25 +57,32 @@ passages, so they are answered from the notebook's collateral as well, read with
    - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what is new",
      "what changed".
 
-   It prints one section per collateral item, in label order. Each section starts with
-   its status line, and the status line is the only section boundary (a `---` line belongs to the text): `[ragnart · <registry> · <name> · summary from <label> · committed|uncommitted · fresh|stale (N
-   new resources)]`, then gives that item's full text. Read every section. N is the same on every status line: the
-   resources cited by none of the sections. After the last section, when stale, comes one block headed
-   `## Not yet in the collateral (N resources)` with each of those resources' label, path, page URL (when it has
-   one) and text. Exit 1 means the notebook has no collateral; the answer is then search-only.
+   It prints one section per collateral item, in label order. Each section starts with its status line, and the
+   status line is the only section boundary (a `---` line belongs to the text): `[ragnart · <registry> · <name> ·
+   summary from <label> · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) ·
+   all resources covered|N uncovered]`, then gives that item's full text. Read every section. Each item's staleness
+   is its own, from its own line. The coverage clause is shared: N is the number of resources cited by none of the
+   sections, and it is the same on every status line. After the last section, when N is not 0, comes one block headed
+   `## Not yet in the collateral (N resources)` with each of those resources' label, path, page URL (when it has one)
+   and text. Exit 1 means the notebook has no collateral; the answer is then search-only.
 7. Status line, the first line of every answer, naming the route:
    - search only: `[ragnart · <registry> · scope name:<name> · good_hits K · reranked yes]` (with `reranked no` when
      the registry says so, and the operator's scope term when one was passed);
    - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <Collateral labels> ·
-     committed|uncommitted · fresh|stale (N new resources)]`, naming every collateral item read, in the order
-     printed: `+ Collateral-1 · committed · …`, or `+ Collateral-1, Collateral-2 · committed · …`. When the items
-     differ in committed state, give it per label: `+ Collateral-1 committed, Collateral-2 uncommitted · fresh`.
-     Copy the collateral part (labels, committed states, freshness) from the `collateral show` status lines. Never
-     decide it yourself.
+     committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) · all resources covered|N uncovered]`,
+     naming every collateral item read, in the order printed. When the items all share one committed state and one
+     staleness, name them together: `+ Collateral-1, Collateral-2 · committed · fresh · all resources covered`. When
+     they differ, name each label with its own state, and keep the coverage clause once, for the group:
+     `+ Collateral-1 · committed · fresh, Collateral-2 · committed · stale (2 resources changed since <time>:
+     Resource-24, Resource-25) · 3 uncovered`. The `committed` state and the staleness are each item's own, never
+     a union over the group. Copy the collateral part (labels, committed states, freshness, coverage) from the
+     `collateral show` status lines. Never decide it yourself.
 
    When the query was rewritten in step 3, the next line is `query: "<rewritten>"`.
-8. When the collateral is stale, say so before the answer: the collateral read does not cite N resources yet, and those
-   are covered from their own text (the "Not yet in the collateral" block).
+8. When a collateral item is stale, say so before the answer, and name its changed resources as its status line does.
+   Stale means the collateral is not guaranteed to be fresh, not that it is wrong: the answer still comes from what the
+   collateral says. The resources cited by no collateral item are the uncovered ones, and they are covered from their
+   own text (the "Not yet in the collateral" block, which is unchanged and is the source of the N uncovered count).
 9. If there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
    text, then stop:
 
@@ -153,3 +160,22 @@ outcomes. Outside one it prints the queue view.
    the page.
 
 Adding a page changes neither the scope nor the grounding.
+
+## refresh: stale collateral, run unattended
+
+Use this when the operator asks to refresh the notebook's collateral, or when a scheduled task invokes the skill after
+a pull. The procedure is stated once, in `docs/RAGNART-workflows.md` §2.4.4 ("Fresh and stale collateral"); this section
+follows it. Run it from the notebook folder.
+
+1. After `ragnart commit` has changed the notebook's resources, run `ragnart collateral show` (no argument).
+2. For each item whose status line says `stale`, read only the resources named in that item's stale clause. Do not
+   read the whole "Not yet in the collateral" block, and do not read the rest of the notebook.
+3. Decide for that item from the named resources:
+   - if any named resource belongs in that collateral's scope, regenerate the collateral file and run `ragnart commit`,
+     which validates it again;
+   - if none of them does, run `ragnart collateral confirm <label>`, which resets only that item's freshness after
+     checking that its file is committed and unchanged.
+4. Items whose status line says `fresh` are left untouched: no re-read, no confirm.
+
+A refusal from `ragnart collateral confirm` ("commit it instead") means the file differs from its commit: commit it
+first, then confirm. Exit 75 means another commit holds the notebook's lock: wait, then run the step again.
