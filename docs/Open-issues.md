@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open)
-updated_at: 2026-12-02--14-24
+updated_at: 2026-12-02--16-11
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -36,6 +36,29 @@ Cite an item by this document and its heading title, not by its section number, 
 sections as its state changes, and its title does not change.
 
 ## 1. Bug fixes
+
+### 2026-12-02 16:11 -- `commit` from a copy of a notebook folder takes over the original's record
+
+**What it is:** A copy of a notebook folder keeps the original's `id`. The workflow says a copy is refused (an ERROR in
+the NAS run log) and is not indexed, but that check is the NAS run's only: `ragnart commit` run in the copy publishes
+the notebook's record with the copy's path, and indexes the copy's files under the original's keys
+(`ragnart://<id>/...`). Seen in the D69 review: a reviewer committed in a temporary copy of the scratch notebook; the
+registry's record then pointed at the temporary folder and held a collateral entry with no file in the original. A
+commit from the original folder repaired both (the record re-published, the extra entry deleted). Fix: `commit` (and
+`promote`, `add`) refuse when the registry's record for this id names another existing path, saying the folder is a
+copy and how to make it a notebook of its own (`init --from`, N12).
+
+**Area:** notebook, CLI
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-02, D69 docs review (a commit in a copy of the scratch notebook)
+
+**Trigger:** any change to `commit`; before notebooks are copied for real
+
+**Status:** open
+
+**Tracked:** this register; `docs/RAGNART-workflows.md` (copying a notebook folder); `docs/Implementation-plan.md` N12.
 
 ### 2026-12-01 23:22 -- Remaining instance values and stale statements in the public docs
 
