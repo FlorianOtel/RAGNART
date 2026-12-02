@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups)
-updated_at: 2026-12-02--17-31
+updated_at: 2026-12-02--18-46
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -375,6 +375,29 @@ in the session's environment. The result moves this item to §1 or closes it, an
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-02 18:46 -- A draft checked and left unchanged stays stale
+
+**What it is:** A draft is stale when its modification time is older than the notebook's last resource change (D69;
+the status line's Drafts row). The unattended refresh updates a stale draft from the new resources only, and leaves a
+draft unchanged when nothing new belongs in it. That draft then stays stale for good, and every later refresh examines
+it again against a growing set of resources. Drafts have no counterpart of `ragnart collateral confirm`. In the N0
+trial the driver bumps the file's modification time (`touch drafts/<file>`) after deciding a draft needs no change,
+which is what the rule means: checked, current as of now. To decide: whether that is the documented step of the
+refresh (in the skill's refresh section and `docs/RAGNART-workflows.md` §2.4.4), or whether drafts get a recorded
+"checked" time of their own.
+
+**Area:** skill, notebook, status line
+
+**Concern:** Notebook workflow (N workstream); drafts (D69)
+
+**Discovered:** 2026-12-02, N0 first-notebook trial (the refresh after 13 new resources, one draft out of scope)
+
+**Trigger:** the next change to the skill's refresh section
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/RAGNART-design.md` D69.
 
 ### 2026-12-02 17:12 -- The notebook permissions template is broad: `mv` and `cp` can overwrite without asking
 
