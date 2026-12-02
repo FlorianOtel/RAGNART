@@ -537,29 +537,93 @@ def test_a_notebook_with_twelve_drafts_and_twelve_collateral_items_keeps_one_row
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the BSD stat branch needs BSD stat (macOS)")
-def test_the_bsd_branch_without_find_printf_gives_the_same_drafts_row(box, tmp_path):
-    resources, collateral = two_resources_and_a_summary()
-    root = box.make_notebook(resources, collateral, changed_at=ts(10))
-    write_draft(root, "launch-notes.md", utc_epoch(11, 40))
-    write_draft(root, "pricing.md", utc_epoch(9, 15))
-    # A find that refuses -printf, as BSD find does, so the renderer takes its stat branch.
+def bsd_env(box: Home, tmp_path: Path) -> dict:
+    """
+    An environment in which the renderer takes its BSD branch: a find that refuses -printf, as BSD find does. On Linux
+    the stat of that branch must be BSD's `stat -f %m`, which GNU stat does not take, so a shim maps it to `stat -c %Y`.
+    """
     shim = tmp_path / "shim-bin"
-    shim.mkdir()
+    shim.mkdir(exist_ok=True)
     real_find = shutil.which("find")
     (shim / "find").write_text(
         f'#!/bin/bash\nfor a in "$@"; do [ "$a" = -printf ] && exit 1; done\nexec "{real_find}" "$@"\n',
         encoding="utf-8",
     )
     (shim / "find").chmod(0o755)
-    env = {"PATH": f"{shim}:{os.environ['PATH']}", "HOME": str(box.home), "XDG_STATE_HOME": str(box.state)}
-    proc = subprocess.run(
+    real_stat = shutil.which("stat")
+    (shim / "stat").write_text(
+        "#!/bin/bash\n"
+        'if [ "$1" = -f ] && [ "$2" = %m ] && "' + real_stat + '" --version >/dev/null 2>&1; then\n'
+        "  shift 2; for f in \"$@\"; do \"" + real_stat + "\" -c %Y -- \"$f\"; done; exit 0\n"
+        "fi\n"
+        f'exec "{real_stat}" "$@"\n',
+        encoding="utf-8",
+    )
+    (shim / "stat").chmod(0o755)
+    return {"PATH": f"{shim}:{os.environ['PATH']}", "HOME": str(box.home), "XDG_STATE_HOME": str(box.state)}
+
+
+def render_with_env(box: Home, root: Path, env: dict) -> subprocess.CompletedProcess:
+    return subprocess.run(
         ["/bin/bash", str(RENDERER), "--format", "plain", "--cwd", str(root), "--session", "sess1"],
         env=env, capture_output=True, text=True, timeout=60,
     )
+
+
+def test_the_bsd_branch_without_find_printf_gives_the_same_drafts_row(box, tmp_path):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "launch-notes.md", utc_epoch(11, 40))
+    write_draft(root, "pricing.md", utc_epoch(9, 15))
+
+    proc = render_with_env(box, root, bsd_env(box, tmp_path))
+
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.splitlines()[4] == (
         "Drafts: 2 -- launch-notes.md: fresh · updated 11:40Z ‖ pricing.md: stale · updated 09:15Z"
     )
+
+
+@pytest.mark.parametrize("branch", ["gnu", "bsd"])
+def test_a_draft_name_with_a_newline_is_one_entry_on_both_branches(box, tmp_path, branch):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    try:
+        write_draft(root, "line\none.md", utc_epoch(11, 40))
+    except OSError as exc:
+        pytest.skip(f"the filesystem refuses a file name with a newline: {exc}")
+    env = bsd_env(box, tmp_path) if branch == "bsd" else {
+        "PATH": os.environ["PATH"], "HOME": str(box.home), "XDG_STATE_HOME": str(box.state),
+    }
+
+    proc = render_with_env(box, root, env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines()[4] == "Drafts: 1 -- line one.md: fresh · updated 11:40Z"
+    no_stray_controls(proc.stdout)
+
+
+def test_a_resource_name_with_a_newline_is_one_uncommitted_file(box):
+    # The same notebook twice: one uncommitted file named plainly, one named with a newline. Each row is the same, so the
+    # newline makes no phantom entry for the piece before it.
+    resources, collateral = two_resources_and_a_summary()
+    plain = box.make_notebook(resources, collateral, changed_at=ts(10), root=box.home / "plain")
+    touch_newer(write_draft_resource(plain, "plain.md"))
+    odd = box.make_notebook(resources, collateral, changed_at=ts(10), root=box.home / "odd")
+    try:
+        touch_newer(write_draft_resource(odd, "odd\nname.md"))
+    except OSError as exc:
+        pytest.skip(f"the filesystem refuses a file name with a newline: {exc}")
+
+    # The header names the notebook's path, so only the rows after it are compared.
+    assert plain_lines(box, cwd=odd)[1:] == plain_lines(box, cwd=plain)[1:]
+
+
+def write_draft_resource(root: Path, name: str) -> Path:
+    """A new file under resources/ that is not in the index (an uncommitted file)."""
+    path = root / "resources" / name
+    path.write_text("new\n", encoding="utf-8")
+    return path
 
 
 # ---------------------------------------------------------------------------

@@ -194,6 +194,40 @@ def test_an_empty_coverage_line_is_bad_coverage():
     assert finding["fix"].startswith("(list the labels this file covers")
 
 
+def test_a_bold_coverage_line_is_one_finding_whose_fix_is_the_plain_line():
+    # The labels on a bold line are not reported again: the one finding names the plain line to write (D69 review).
+    finding = only("**Coverage:** Resource-1–Resource-2\n")
+    assert finding_text(finding) == (
+        "line 1: **Coverage:** Resource-1–Resource-2 → Coverage: Resource-1–Resource-2 (use a plain `Coverage:` line)"
+    )
+    assert (finding["kind"], finding["line"]) == ("bad_coverage", 1)
+
+
+def test_a_bold_coverage_line_without_items_is_fixed_to_a_bare_coverage_line():
+    assert only("**Coverage:**\n")["fix"] == "Coverage:"
+
+
+def test_a_range_written_with_an_ellipsis_is_a_finding_whose_fix_uses_an_en_dash():
+    finding = only("Coverage: Resource-1…Resource-2\n")
+    assert finding_text(finding) == (
+        "line 1: Resource-1…Resource-2 → Resource-1–Resource-2 (… is not a range separator: write the range with an en dash (–))"
+    )
+    assert finding["kind"] == "bad_coverage"
+
+
+def test_an_ellipsis_range_with_spaces_gets_the_same_en_dash_fix():
+    assert only("Coverage: Resource-1 … Resource-2\n")["fix"] == "Resource-1–Resource-2"
+
+
+def test_the_plain_coverage_line_with_en_dash_ranges_is_clean():
+    assert check("Coverage: Resource-1–Resource-2, Collateral-1\n") == []
+
+
+def test_a_bold_coverage_line_inside_a_fence_is_ordinary_text_and_its_label_is_checked():
+    # Inside a fence the line is code, not the Coverage line: its label is an ordinary fenced label (line 2).
+    assert [(f["line"], f["kind"]) for f in check("```\n**Coverage:** Resource-1\n```\n")] == [(2, "bare")]
+
+
 def test_a_second_coverage_line_is_a_finding_of_its_own():
     findings = check("Coverage: Resource-1\nCoverage: Resource-2\n")
     assert [(f["line"], f["kind"]) for f in findings] == [(2, "bad_coverage")]

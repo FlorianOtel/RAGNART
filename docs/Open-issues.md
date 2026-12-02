@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format)
-updated_at: 2026-12-02--15-54
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes)
+updated_at: 2026-12-02--16-33
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -64,7 +64,7 @@ the file, as the format refusal does.
 between the write and the commit's index write leaves a provenance with no index item. A later `promote` of the same draft
 refuses it ("is not in the index, so ... cannot be re-promoted; nothing was promoted"), and nothing repairs it, because
 `commit` does not read provenance. Fix: a re-promotion that finds a provenance without an index item indexes the file
-under the provenance's label, or `commit` adopts such a provenance.
+under the provenance's label, or `commit` adopts such a provenance. Built: `commit` adopts it (see Status).
 
 **Area:** notebook, promote
 
@@ -74,7 +74,10 @@ under the provenance's label, or `commit` adopts such a provenance.
 
 **Trigger:** the first interrupted `promote` on a real notebook
 
-**Status:** open
+**Status:** closed (D69 review round 1, 2026-12-02): the next `ragnart commit` indexes the orphaned snapshot under the
+label its provenance records (`_adopt_orphans`), or refuses it with a reason row when that label is already used or below
+the label counter. A re-promote before that commit still refuses ("is not in the index"), so run `ragnart commit`
+first, then re-promote.
 
 **Tracked:** this register; `docs/RAGNART-workflows.md` §2.6 (`ragnart promote`); `docs/RAGNART-design.md` D69.
 
@@ -353,7 +356,7 @@ in the session's environment. The result moves this item to §1 or closes it, an
 ### 2026-12-02 15:55 -- A label is not kept across a rename
 
 **What it is:** A renamed resource or collateral file is a removal plus a new item, with a new label, because a label is
-never reused. A copy that RAGNART wrote carries `ragnart_label: <label>` in its front matter (D69), so the label of the old
+never reused. A promoted snapshot carries `ragnart_label: <label>` in its front matter (D69), so the label of the old
 item can be read from the file, but nothing reads it back. Option: at commit, keep the label of a file whose
 `ragnart_label` names a label the index removed. Decide first whether a rename should keep the label at all: a citation
 to the old label in other collateral would then point at the renamed file.
@@ -370,24 +373,19 @@ to the old label in other collateral would then point at the renamed file.
 
 **Tracked:** this register; `docs/RAGNART-workflows.md` §2.1; `docs/RAGNART-design.md` D69.
 
-### 2026-12-02 15:55 -- Markdown resources show their `ragnart_label` front matter in `collateral show`'s uncited block
+### 2026-12-02 15:55 -- Markdown resources show their `ragnart_label` front matter in `collateral show`'s uncited block (closed)
 
-**What it is:** The block "Not yet in the collateral" prints each uncited resource's text as its copy holds it. A Markdown
-resource's copy carries the `ragnart_label: Resource-N` front matter that RAGNART wrote (D69), so the block shows it before
-the text. The label is a reference only and is not part of the resource's text. Options: strip that front matter from the
-printed text, or keep it and say so in the block. To decide.
+**What it was:** The block "Not yet in the collateral" printed each uncited Markdown resource with the `ragnart_label`
+front matter that RAGNART wrote into the resource's copy.
 
-**Area:** notebook, CLI, skill
+**Resolution:** Resources are no longer labelled (D69 review round 1, operator decision 2026-12-02): `add` copies a
+resource byte for byte, so the block prints the file's own text. The label line still appears in a promoted snapshot's
+text, as the snapshot's own text, in its item's section of `collateral show`; the uncited block lists resources only, so
+it does not show that line.
 
-**Concern:** Notebook workflow (N workstream); librarian answers (what an answer reads)
+**Status:** closed 2026-12-02 (D69 review round 1)
 
-**Discovered:** 2026-12-02, D69 pass 2, the first `collateral show` after G2b
-
-**Trigger:** the first answer that quotes an uncited block
-
-**Status:** open; to decide
-
-**Tracked:** this register; `docs/RAGNART-workflows.md` §2.1, §2.6.
+**Tracked:** `docs/RAGNART-workflows.md` §2.1, §2.6; `docs/RAGNART-design.md` D69.
 
 ### 2026-12-02 09:50 -- Drafts: the agent's working documents, apart from collateral
 

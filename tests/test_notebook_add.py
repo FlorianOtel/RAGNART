@@ -133,7 +133,7 @@ def test_add_copies_a_file_with_a_pending_label_and_no_commit(nb):
 
     assert result["commit"] is None
     assert result["copies"] == [{"path": "resources/notes.md", "label": "Resource-1", "outcome": "pending", "reason": None}]
-    assert (nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == "---\nragnart_label: Resource-1\n---\nhello\n"
+    assert (nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == "hello\n"
     index = read_index(nb.root)
     assert index["next"]["Resource"] == 2
     [item] = index["items"]
@@ -195,7 +195,7 @@ def test_different_content_added_again_is_refused_and_nothing_is_replaced(nb):
     assert row["path"] == "resources/notes.md"
     assert "different content" in row["reason"]
     # The copy already in place is untouched, and the index has no second item.
-    assert (nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == "---\nragnart_label: Resource-1\n---\nfirst\n"
+    assert (nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == "first\n"
     assert len(read_index(nb.root)["items"]) == 1
 
 
@@ -208,7 +208,7 @@ def test_a_folder_copies_its_files_keeping_the_layout_under_its_name(nb):
 
     paths = [row["path"] for row in result["copies"]]
     assert paths == ["resources/docs/a.md", "resources/docs/sub/b.md"]
-    assert (nb.root / "resources" / "docs" / "sub" / "b.md").read_text(encoding="utf-8") == "---\nragnart_label: Resource-2\n---\nb\n"
+    assert (nb.root / "resources" / "docs" / "sub" / "b.md").read_text(encoding="utf-8") == "b\n"
     assert [row["label"] for row in result["copies"]] == ["Resource-1", "Resource-2"]
 
 
@@ -241,7 +241,7 @@ def test_a_page_saved_outside_every_crawl_root_is_admitted(nb):
 
     [row] = result["copies"]
     assert row["outcome"] == "pending"
-    assert (nb.root / "resources" / "page.md").read_text(encoding="utf-8") == "---\nragnart_label: Resource-1\n---\npage text\n"
+    assert (nb.root / "resources" / "page.md").read_text(encoding="utf-8") == "page text\n"
     record = json.loads(provenance_path(nb.root, row["label"]).read_text(encoding="utf-8"))
     assert record["origin"]["kind"] == "page"
     assert record["origin"]["url"] == "https://example.test/page"
@@ -390,7 +390,7 @@ def test_a_refused_file_does_not_stop_the_admitted_files_of_the_same_add(nb):
     assert by_path["resources/no.md"]["outcome"] == "refused"
     assert "can be added only by reference" in by_path["resources/no.md"]["reason"]
     assert by_path["resources/ok.md"]["outcome"] == "pending"
-    assert (nb.root / "resources" / "ok.md").read_text(encoding="utf-8") == "---\nragnart_label: Resource-1\n---\nok\n"
+    assert (nb.root / "resources" / "ok.md").read_text(encoding="utf-8") == "ok\n"
     assert not (nb.root / "resources" / "no.md").exists()
     assert [item["path"] for item in read_index(nb.root)["items"]] == ["resources/ok.md"]
 

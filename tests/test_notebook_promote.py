@@ -27,6 +27,7 @@ from ragnart.notebook import (
     NotebookError,
     acquire_commit_lock,
     collateral_show,
+    commit,
     draft_origin,
     promote,
     provenance_path,
@@ -521,3 +522,66 @@ def test_promote_refuses_a_notebook_without_a_marker(nb, tmp_path):
     write_text(bare / "drafts" / "x.md", "text\n")
     with pytest.raises(NotebookError, match="promote needs a notebook"):
         promote(bare, str(bare / "drafts" / "x.md"), nb.registry, nb.config)
+
+
+# ---------------------------------------------------------------------------
+# An interrupted promote: the snapshot and its provenance are on disk, the commit never ran (D69 review round 1)
+# ---------------------------------------------------------------------------
+
+def _crash_in_commit(monkeypatch) -> None:
+    """Make promote's single-path commit raise, as a crash between the snapshot and the commit would."""
+    import ragnart.notebook as notebook
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("simulated crash after the snapshot")
+
+    monkeypatch.setattr(notebook, "_commit_locked", boom)
+
+
+def test_a_plain_commit_after_a_crashed_promote_indexes_the_orphan_under_its_provenance_label(nb, monkeypatch):
+    _draft(nb)
+    _crash_in_commit(monkeypatch)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        _promote(nb)
+    monkeypatch.undo()
+    assert (nb.root / COLLATERAL_PATH).exists()
+    assert _item(nb, COLLATERAL_PATH) is None
+    assert _provenance(nb, "Collateral-1")["path"] == COLLATERAL_PATH
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert result["format_refused"] == []
+    item = _item(nb, COLLATERAL_PATH)
+    assert item["label"] == "Collateral-1"
+    assert item["outcome"] == "indexed"
+    assert read_index(nb.root)["next"]["Collateral"] == 2
+    assert _provenance(nb, "Collateral-1")["origin"]["kind"] == "draft"
+
+    again = _promote(nb)
+
+    assert again["action"] == "re-promoted"
+    assert again["label"] == "Collateral-1"
+    assert _item(nb, COLLATERAL_PATH)["label"] == "Collateral-1"
+    assert _provenance(nb, "Collateral-1")["path"] == COLLATERAL_PATH
+    assert sorted(p.name for p in (nb.root / ".ragnart" / "provenance").glob("Collateral-*.json")) == ["Collateral-1.json"]
+
+
+def test_a_plain_commit_refuses_an_orphan_whose_label_another_item_already_uses(nb, monkeypatch):
+    _draft(nb)
+    _crash_in_commit(monkeypatch)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        _promote(nb)
+    monkeypatch.undo()
+    # Another hand-written collateral file is committed first and takes Collateral-1, so the orphan's label is in use.
+    write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({URL}).\n")
+    commit(nb.root, nb.registry, nb.config, only={"collateral/other.md"})
+    assert _item(nb, "collateral/other.md")["label"] == "Collateral-1"
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    rows = {row["path"]: row for row in result["files"]}
+    assert rows[COLLATERAL_PATH]["outcome"] == "refused"
+    assert rows[COLLATERAL_PATH]["label"] is None
+    assert "Collateral-1" in rows[COLLATERAL_PATH]["reason"]
+    assert _item(nb, COLLATERAL_PATH) is None
+    assert _item(nb, "collateral/other.md")["label"] == "Collateral-1"

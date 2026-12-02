@@ -179,8 +179,8 @@ def test_uncited_resources_make_it_stale_and_carry_their_text_and_page_url(nb):
     view = collateral_show(nb.root)
 
     assert view["uncited"] == [
-        {"label": "Resource-2", "path": "resources/b.md", "url": "https://example.org/beta", "text": "---\nragnart_label: Resource-2\n---\nbeta launch\n"},
-        {"label": "Resource-3", "path": "resources/c.md", "url": None, "text": "---\nragnart_label: Resource-3\n---\ngamma launch\n"},
+        {"label": "Resource-2", "path": "resources/b.md", "url": "https://example.org/beta", "text": "beta launch\n"},
+        {"label": "Resource-3", "path": "resources/c.md", "url": None, "text": "gamma launch\n"},
     ]
 
 
@@ -590,9 +590,6 @@ def test_cli_one_item_output_is_exact(nb, at, capsys):
         "\n"
         "### Resource-2 — resources/b.md — https://example.test/beta\n"
         "\n"
-        "---\n"
-        "ragnart_label: Resource-2\n"
-        "---\n"
         "beta launch\n"
     )
 
@@ -624,9 +621,6 @@ def test_cli_several_items_each_show_their_own_staleness(nb, at, capsys):
         "\n"
         "### Resource-3 — resources/c.md\n"
         "\n"
-        "---\n"
-        "ragnart_label: Resource-3\n"
-        "---\n"
         "gamma launch\n"
     )
 

@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format)
-updated_at: 2026-12-02--15-54
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes)
+updated_at: 2026-12-02--16-33
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -338,10 +338,13 @@ Where things live:
 | `.ragnart/provenance/<label>.json` | Where each copy came from, and when; for a promoted draft, the draft's path, the MD5 of the bytes copied and the time of promotion | No |
 | `.ragnart/commit.lock` | The lock one commit holds while it runs | No |
 
-`init` creates `drafts/` with the other managed folders. A Markdown copy that RAGNART makes, a copy in `resources/` (by `add`)
-or a snapshot in `collateral/` (by `promote`), carries `ragnart_label: <label>` in its YAML front matter (a front matter block
-is created when there is none). The label is a reference only: nothing reads it back, and a renamed file keeps no label
-(§3 of `docs/Open-issues.md`). A hand-written collateral file never gets one.
+`init` creates `drafts/` with the other managed folders. A snapshot in `collateral/` that `promote` makes carries
+`ragnart_label: <label>` in its YAML front matter (a front matter block is created when there is none). The label is a
+reference only: nothing reads it back, and a renamed file keeps no label (§3 of `docs/Open-issues.md`). A hand-written
+collateral file never gets one. Every resource, Markdown or not, is a byte-identical copy of its original, so its content
+hash is the hash of the original file and its file has no `ragnart_label` line. A resource's label and metadata live only in
+sidecar files: `.ragnart/provenance/<Label>.json` (label, path, origin and page URL, `added_at`) and `.ragnart/index.json`.
+`ragnart ls-files --links` prints the path, label and URL mapping (§2.6).
 
 `project.toml` is yours: RAGNART writes it once, at `init`, and never again. The rest of
 `.ragnart/` belongs to RAGNART (`docs/RAGNART-design.md` §10.6 R11).
@@ -369,7 +372,7 @@ ragnart init ACME-Q2
 3. Publishes the notebook's record (id, name, path, owner) to its index registry. A name already used by
    another notebook, compared without regard to case, is refused and nothing is created.
 4. Creates `ACME-Q2/` with `.ragnart/project.toml`, `.ragnart/index.json`,
-   `.ragnart/provenance/`, `resources/`, `collateral/` and `inbox/`.
+   `.ragnart/provenance/`, `resources/`, `collateral/`, `inbox/` and `drafts/`.
 
 When the registry cannot be reached, `init` still creates the folder and says the record is not
 published; the next `ragnart commit` publishes it. `init` indexes nothing.
@@ -693,11 +696,14 @@ Every label in a collateral file is a link to its target, so a reader can click 
   `collateral/` (`summary.md`). A link whose target does not match is a finding (`target does not match provenance`).
 - **Unknown and removed labels.** A label the notebook does not hold is a finding, and so is a label of a resource
   since removed from the notebook (its label is not reused). Remove the citation or add the resource.
-- **The Coverage line.** One line per file, `Coverage: Resource-1–Resource-12, Resource-15`, lists the labels the file
-  covers, comma-separated. A range is two labels of one kind, lower first, joined by `–`, `-`, `--` or `..`. The line is
-  exempt from the link rule, but each label on it is checked. A second `Coverage:` line in the same file is a finding.
-- **Exempt.** The YAML front matter, from its opening `---` to its closing `---`, and the one `Coverage:` line. Nothing
-  else is exempt.
+- **The Coverage line.** One plain line per file, `Coverage: Resource-1–Resource-12, Resource-15`, lists the labels the
+  file covers, comma-separated. A range is two labels of one kind, lower first, joined by `–`, `-`, `--` or `..`. The line
+  is exempt from the link rule, but each label on it is checked. A second `Coverage:` line in the same file is a finding.
+- **Coverage findings.** A bold `**Coverage:** …` line is one finding, whose fix is the plain `Coverage:` line (its labels
+  are not reported again). A range written with an ellipsis (`Resource-1…Resource-12`) is a finding, because `…` is not a
+  range separator: its fix writes the range with `–`.
+- **Exempt.** The YAML front matter, from its opening `---` to its closing `---`, and the one plain `Coverage:` line.
+  Nothing else is exempt.
 
 The format has no rule that the checker enforces for these, which are conventions of the writing:
 
@@ -711,7 +717,10 @@ A finding is printed on its own line, with the line number, the offending text, 
 line 42: Resource-7 → [Resource-7](https://example.org/zorblax/zorblax-tide-tables) (bare label: every label is a link)
 ```
 
-Collateral written by hand gets no `ragnart_label`: that line is written only into a copy RAGNART makes (§2.1).
+Collateral written by hand gets no `ragnart_label`: that line is written only into a snapshot that `promote` makes (§2.1).
+The snapshots are files RAGNART writes itself, so the `ragnart_label:` front matter appears in collateral snapshots and nowhere
+else. Resources are never labelled in their files: they are byte-identical copies, and their labels are in the sidecar files
+of §2.1.
 Collateral that predates this format is not re-checked until a commit submits it again. There is no retroactive fix:
 the file is converted by hand where needed.
 
@@ -1110,9 +1119,6 @@ Tides per [Resource-1](https://example.org/zorblax/zorblax-tide-tables) and the 
 
 ### Resource-2 — resources/b.md
 
----
-ragnart_label: Resource-2
----
 Ledger notes without a page.
 ```
 
@@ -1134,8 +1140,8 @@ The output gives each item shown as a section: its status line, then its full te
 line is the only boundary between sections; a `---` line is part of a collateral's own text. After the last section, when the
 items shown leave some resources uncovered, one block headed `## Not yet in the collateral (N resources)` gives each
 resource cited by none of the items shown, in label order, as a line with its label, its path
-and, for a saved web page, the page URL from its provenance, followed by its text. A Markdown resource's text
-shows the `ragnart_label` front matter that RAGNART wrote into its copy (§2.1). A resource that is not UTF-8 text gets a note in place of its text.
+and, for a saved web page, the page URL from its provenance, followed by its text. A resource's text is the file's
+bytes as copied: RAGNART adds no label to it (§2.1). A resource that is not UTF-8 text gets a note in place of its text.
 
 It reads the notebook the working directory is in, and nothing else: it needs no configuration.
 The collateral items are the index items under `collateral/`. With no argument, every collateral
@@ -1269,9 +1275,9 @@ Collateral-1  indexed  collateral/summary.md
 -  not indexed (draft)  drafts/launch-notes.md
 -  not indexed (draft)  drafts/pricing.md
 Resource-1  indexed  resources/RAG-troubleshoot.md
-Resource-2  indexed  resources/zorblax.md
-Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
 -  not indexed (not committed)  resources/new-notes.md
+Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
+Resource-2  indexed  resources/zorblax.md
 ```
 
 `ls-files` prints the same lines without the header. With an option (`status --user`,
@@ -1282,7 +1288,9 @@ corpus views, as outside a notebook.
 
 Inside a notebook: one line per resource, `label`, its path and its page URL, separated by tabs. The URL is the one
 in the resource's provenance (a saved web page's `--page-url`), and is empty when the resource has none. Every resource
-is listed, in label order, whether or not it has a URL. Read-only and config-free:
+is listed, in label order, whether or not it has a URL. The resource file itself is a byte-identical copy and carries no
+label: the label and the URL come from the sidecar files (`.ragnart/provenance/<Label>.json`, §2.1), and this command is
+the path→label→URL mapping read from them. Read-only and config-free:
 
 ```
 $ ragnart ls-files --links

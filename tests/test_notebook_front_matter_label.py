@@ -1,14 +1,17 @@
 """
-Tests for the reference label RAGNART writes into the YAML front matter of its own Markdown copies (D69, G2b):
-with_front_matter_label itself, the copy add makes of a Markdown file (labelled before it is hashed, the source never
-changed, the copy a fresh file), a non-Markdown copy (unchanged), and a hand-written collateral file (never labelled,
-never edited by commit).
+Tests for the reference label RAGNART writes into the YAML front matter of its collateral snapshots (D69): the helper
+with_front_matter_label itself, and a hand-written collateral file (never labelled, never edited by commit).
+
+Resources are never labelled (D69, operator decision 2026-12-02): add copies a resource byte for byte, so its content
+hash is the hash of the original file, and a Markdown resource with or without a ragnart_label line is copied unchanged.
+The promote snapshot is labelled in promote's own tests (test_notebook_promote.py).
 
 No live registry is contacted. The notebook is ACME-Q2 on an admitted crawl root, from notebook_fakes.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -79,14 +82,17 @@ def test_a_byte_order_mark_stays_first():
 # add: the copy of a Markdown file
 # ---------------------------------------------------------------------------
 
-def test_a_markdown_copy_carries_its_label_in_front_matter_and_the_index_hash_is_of_those_bytes(nb):
-    nb.add_resource("notes.md", "# Notes\n\nalpha launch\n")
+def test_a_markdown_resource_is_copied_byte_identical_and_its_index_hash_is_of_those_bytes(nb):
+    source_text = "# Notes\n\nalpha launch\n"
+    nb.add_resource("notes.md", source_text)
 
     copy = nb.root / "resources" / "notes.md"
-    assert copy.read_text(encoding="utf-8") == "---\nragnart_label: Resource-1\n---\n# Notes\n\nalpha launch\n"
+    assert copy.read_text(encoding="utf-8") == source_text
+    assert "ragnart_label" not in copy.read_text(encoding="utf-8")
     [item] = read_index(nb.root)["items"]
     assert item["label"] == "Resource-1"
     assert item["content_hash"] == hash_file(str(copy))[1]
+    assert item["content_hash"] == hashlib.md5(source_text.encode("utf-8")).hexdigest()
 
 
 def test_the_source_outside_the_notebook_is_byte_identical_with_the_same_inode_and_mtime(nb):
@@ -112,7 +118,7 @@ def test_the_copy_is_a_fresh_file_sharing_no_inode_with_the_source(nb):
     copy = nb.root / "resources" / "notes.md"
     assert os.stat(copy).st_ino != os.stat(source).st_ino
     assert os.stat(copy).st_nlink == 1
-    assert copy.read_text(encoding="utf-8") == "---\nragnart_label: Resource-1\n---\nalpha launch\n"
+    assert copy.read_text(encoding="utf-8") == "alpha launch\n"
 
 
 def test_the_copy_keeps_the_original_modification_time(nb):
@@ -124,11 +130,15 @@ def test_the_copy_keeps_the_original_modification_time(nb):
     assert os.stat(nb.root / "resources" / "notes.md").st_mtime_ns == 1_700_000_000_000_000_000
 
 
-def test_a_markdown_file_with_its_own_label_line_has_it_replaced_in_the_copy(nb):
-    nb.add_resource("notes.md", "---\nragnart_label: Resource-9\ntitle: x\n---\nbody\n")
+def test_a_resource_with_its_own_label_line_is_copied_unchanged(nb):
+    # The copy is the original's bytes: a ragnart_label line the file already has is not rewritten (D69).
+    text = "---\nragnart_label: Resource-9\ntitle: x\n---\nbody\n"
+    nb.add_resource("notes.md", text)
 
     copy = nb.root / "resources" / "notes.md"
-    assert copy.read_text(encoding="utf-8") == "---\nragnart_label: Resource-1\ntitle: x\n---\nbody\n"
+    assert copy.read_text(encoding="utf-8") == text
+    [item] = read_index(nb.root)["items"]
+    assert item["label"] == "Resource-1"
 
 
 def test_a_non_markdown_copy_is_byte_identical_and_its_label_is_only_in_the_index(nb):

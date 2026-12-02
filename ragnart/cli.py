@@ -1210,7 +1210,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the collateral items, their state, and the resources none of them cites yet",
         description=(
             "Print, for each collateral item, one status line, [ragnart · <registry> · <notebook> · summary from "
-            "<label> · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) · N uncovered|all "
+            "<file> (<label>) · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) · N uncovered|all "
             "resources covered], then the item's full text; the status line is the only boundary between items. Then, "
             "when any resource is uncovered, each resource that none of the items printed cites, with that resource's "
             "text. With no argument every collateral item is shown, in label order; with a label or path, that item "
@@ -1228,8 +1228,9 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Check the collateral under collateral/ (every file, indexed or not, or the one a collateral label or path "
             "names). Every Resource-N and Collateral-N must be a link [Resource-N](<target>) whose target is the "
-            "resource's page URL, or its file, or the collateral file; the YAML front matter and one Coverage line "
-            "(Coverage: Resource-1–Resource-12, Resource-15) are exempt. Prints nothing and exits 0 when clean; otherwise "
+            "resource's page URL, or its file, or the collateral file; the YAML front matter and one plain Coverage line "
+            "(Coverage: Resource-1–Resource-12, Resource-15) are exempt; a bold **Coverage:** line and a range written "
+            "with an ellipsis (…) are findings, the fix naming the plain line or the en dash (–). Prints nothing and exits 0 when clean; otherwise "
             "one row per file with findings, then each finding as 'line N: text → exact replacement (reason)', and "
             "exits 1. Needs no configuration and no registry."
         ),
@@ -1399,3 +1400,7 @@ def main(argv: list[str] | None = None) -> int:
         # devnull so the interpreter's final flush does not print a second error.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -511,8 +511,8 @@ def draft_origin(path: str, content_hash: str, promoted_at: str) -> dict:
     The origin of a collateral file promoted from a draft (D69, `ragnart promote`).
 
     `path` is the draft's path relative to the notebook folder ("drafts/launch-notes.md"), `content_hash` the md5 of the
-    bytes that were copied into collateral/, and `promoted_at` the ISO-8601 time of the promotion. A re-promote finds
-    its collateral item through `path`.
+    DRAFT's bytes as promote read them (not the snapshot's: the snapshot adds its ragnart_label line), and `promoted_at`
+    the ISO-8601 time of the promotion. A re-promote finds its collateral item through `path`.
     """
     return {"kind": "draft", "path": path, "hash": content_hash, "promoted_at": promoted_at}
 
@@ -714,12 +714,16 @@ def _commit_locked(
     resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
     collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
     submissions = _submit_candidates(registry_client, root, index, resource_candidates, project_id, owner)
+    # A new collateral file of an interrupted promote keeps the label its promote record gives it (D69), or is refused.
+    collateral_candidates, orphan_labels, orphan_refusals = _adopt_orphans(collateral_candidates, index, root)
     collateral_candidates = _format_gate(collateral_candidates, root, index, result)
-    submissions += _submit_candidates(registry_client, root, index, collateral_candidates, project_id, owner)
+    submissions += _submit_candidates(
+        registry_client, root, index, collateral_candidates, project_id, owner, orphan_labels,
+    )
     # Settled and reported in path order, as every candidate of a commit always was (collateral/ sorts first).
     submissions.sort(key=lambda pair: pair[0]["path"])
     _settle_submissions(registry_client, root, index, submissions)
-    result["files"] = _file_rows([item for item, _request_id in submissions])
+    result["files"] = _file_rows([item for item, _request_id in submissions]) + orphan_refusals
     _delete_phase(
         registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
         enabled=(only is None),
@@ -922,18 +926,33 @@ def _plan_submissions(
     return candidates
 
 
-def _new_item(index: dict, rel: str) -> dict:
+def _claim_label(index: dict, label: str) -> None:
     """
-    Add an index item for a file the index does not know yet, with a fresh label, and return it.
+    Take `label`, an existing label kept from an interrupted promote (see _orphan_label), as the item's own label.
 
-    The label comes from next_label, so it is never a label the index used before. The item carries the index's
+    The label counter is moved past it when it is at or above the counter, so next_label never gives it out again.
+    """
+    kind, number = label.split("-", 1)
+    index["next"][kind] = max(index["next"][kind], int(number) + 1)
+
+
+def _new_item(index: dict, rel: str, label: str | None = None) -> dict:
+    """
+    Add an index item for a file the index does not know yet, and return it.
+
+    The label is `label` when given (a label kept from an interrupted promote, claimed by _claim_label), else a fresh one
+    from next_label, so it is never a label the index used before. The item carries the index's
     registry (the notebook's own registry, the same value as the top of the file). The item's other fields are set
     by _set_fields before the file is submitted.
     """
     kind = _KIND_OF_FOLDER[rel.split("/", 1)[0]]
+    if label is None:
+        label = next_label(index, kind)
+    else:
+        _claim_label(index, label)
     item = {
         "path": rel,
-        "label": next_label(index, kind),
+        "label": label,
         "registry": index.get("registry"),
         "key": None,
         "content_hash": None,
@@ -1017,6 +1036,7 @@ def _submit_candidates(
     candidates: list[_Candidate],
     project_id: str,
     owner: str,
+    labels: dict[str, str] | None = None,
 ) -> list[tuple[dict, str | None]]:
     """
     Submit each planned file and return (item, request id) for each, the request id being None when it was refused.
@@ -1026,11 +1046,15 @@ def _submit_candidates(
     as a request (RegistryError, for example a file type it does not take) sets the item to `failed` with the registry's
     message. A transport error is not caught: the commit stops, and the items left pending are settled by a later
     commit, which resubmits them.
+
+    `labels` maps a new file's path to the label it keeps from an interrupted promote (_adopt_orphans); other new files
+    take a fresh label.
     """
     submissions: list[tuple[dict, str | None]] = []
+    labels = labels or {}
     for cand in candidates:
         key = _key_for(project_id, cand.rel)
-        item = cand.item if cand.item is not None else _new_item(index, cand.rel)
+        item = cand.item if cand.item is not None else _new_item(index, cand.rel, labels.get(cand.rel))
         _touch_resources_changed(index, item, cand.content_hash)
         _set_fields(item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None)
         write_index(root, index)
@@ -1282,8 +1306,9 @@ def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
     return planned
 
 
-# The YAML front-matter key RAGNART writes into its own Markdown copies (D69): a reference label, which nothing reads
-# back. A hand-written collateral file never gets it, and commit never writes it.
+# The YAML front-matter key RAGNART writes into the collateral snapshots promote makes (D69): a reference label, which
+# nothing reads back. A hand-written collateral file never gets it, and commit never writes it. Resources never get it:
+# they are copied byte for byte, so their hash is the hash of the original file.
 FRONT_MATTER_LABEL_KEY = "ragnart_label"
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 _LABEL_LINE_RE = re.compile(rf"^{FRONT_MATTER_LABEL_KEY}\s*:")
@@ -1301,7 +1326,7 @@ def with_front_matter_label(text: str, label: str) -> str:
     An existing front matter (a '---' first line and a closing '---' or '...') gets the line: an existing ragnart_label
     line is replaced in place, else the line is inserted just before the closing fence. A file without front matter
     gets a new block at its top. Applying it twice gives the same text as applying it once. A byte order mark at the
-    very start stays first. Used for the copies add makes and the snapshot promote makes; the caller decides which files.
+    very start stays first. Used by promote for its collateral snapshot only; add never calls it.
 
     Args:
         text: The Markdown text.
@@ -1329,43 +1354,31 @@ def with_front_matter_label(text: str, label: str) -> str:
     return bom + "---" + newline + entry + newline + "---" + newline + body
 
 
-def _place_copy(original: Path, final: Path, rel: str, label: str) -> tuple[str, str | None, str]:
+def _place_copy(original: Path, final: Path, rel: str) -> tuple[str, str | None, str]:
     """
     Place a copy of `original` at `final` without ever replacing a file (design §10.6 R3).
 
-    The bytes are first written to a temporary name in final's own folder, so the hard link below stays on one
-    filesystem. A Markdown file (see _is_markdown) is written with its ragnart_label front matter
-    (with_front_matter_label) and the original's timestamps; any other file is copied as it is. The temporary file is
-    always a new file, never the original, so the original is neither changed nor linked. os.link refuses to replace an
-    existing file, and that is the point: the copy is linked into place only when nothing is there. When something is
-    there, the two contents are compared, with the labelled bytes and with the original's bytes.
+    The bytes are first copied to a temporary name in final's own folder, so the hard link below stays on one
+    filesystem. os.link refuses to replace an existing file, and that is the point: the copy is linked into place
+    only when nothing is there. When something is there, the two contents are compared.
 
-    Returns (outcome, reason, content hash of the bytes placed):
+    Returns (outcome, reason, content hash of the original bytes):
       'pending': the copy is in place, and commit will index it.
-      'already present': the placed bytes, or the original's bytes, are already in place; nothing new is added.
+      'already present': the same bytes are already in place, so nothing new is added.
       'refused': different bytes, or a folder, are in place. Nothing is replaced.
     The temporary copy is removed in every case.
     """
     final.parent.mkdir(parents=True, exist_ok=True)
     temp = final.parent / f"{TEMP_PREFIX}{uuid.uuid4().hex}"
     try:
-        if _is_markdown(rel):
-            raw = original.read_bytes()
-            text = raw.decode("utf-8", errors="surrogateescape")
-            temp.write_bytes(with_front_matter_label(text, label).encode("utf-8", errors="surrogateescape"))
-            shutil.copystat(original, temp)
-            raw_digest = hashlib.md5(raw).hexdigest()
-        else:
-            shutil.copy2(original, temp)
-            raw_digest = None
+        shutil.copy2(original, temp)
         _size, digest = hash_file(str(temp))
-        raw_digest = raw_digest or digest
         try:
             os.link(temp, final)
         except FileExistsError:
             if final.is_dir():
                 return "refused", f"{rel} is a folder; nothing was added", digest
-            if hash_file(str(final))[1] in (digest, raw_digest):
+            if hash_file(str(final))[1] == digest:
                 return "already present", None, digest
             return "refused", f"{rel} already holds different content; nothing was replaced", digest
         return "pending", None, digest
@@ -1408,11 +1421,8 @@ def _add_one(
     provenance file that already exists is kept, not replaced: its origin is the first copy's origin.
     """
     final = root / rel
+    outcome, reason, digest = _place_copy(original, final, rel)
     item = _item_for_path(index, rel)
-    # The label the copy carries (a Markdown copy is written with it, before it is hashed). A new file's label is the
-    # next one of its kind, peeked here and taken only once the copy is placed, so a refused copy takes no label.
-    label = item["label"] if item is not None else _peek_label(index, "Resource")
-    outcome, reason, digest = _place_copy(original, final, rel, label)
     if outcome == "refused":
         return {"path": rel, "label": item["label"] if item else None, "outcome": "refused", "reason": reason}
     if outcome == "already present":
@@ -1420,8 +1430,6 @@ def _add_one(
 
     if item is None:
         item = _new_item(index, rel)
-        if item["label"] != label:
-            raise NotebookError(f"{rel} was written as {label} but took {item['label']}; nothing was indexed")
     _touch_resources_changed(index, item, digest)
     _set_fields(item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None)
     write_index(root, index)
@@ -1916,6 +1924,10 @@ _FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 # The one Coverage line of a file, and the grammar of its items: one label, or a range of two labels of one kind.
 _COVERAGE_RE = re.compile(r"^\s*Coverage:(.*)$")
 _COVERAGE_ITEM_RE = re.compile(rf"^(?P<first>{_LABEL})(?:\s*(?:–|--?|\.\.)\s*(?P<last>{_LABEL}))?$")
+# The Coverage line in bold (a finding: the line must be plain `Coverage:` text), and a range written with an ellipsis
+# (a finding: the fix writes it with an en dash, the one range separator).
+_BOLD_COVERAGE_RE = re.compile(r"^\s*\*\*Coverage:\*\*(.*)$")
+_COVERAGE_ELLIPSIS_RE = re.compile(rf"^(?P<first>{_LABEL})\s*…\s*(?P<last>{_LABEL})$")
 
 
 def _finding(line: int, kind: str, text: str, fix: str, why: str = "") -> dict:
@@ -1960,6 +1972,14 @@ def _coverage_findings(line: int, raw: str, content: str, targets: dict[str, str
             continue
         match = _COVERAGE_ITEM_RE.match(item)
         if match is None:
+            ellipsis = _COVERAGE_ELLIPSIS_RE.match(item)
+            if ellipsis is not None:
+                fix = f"{ellipsis.group('first')}–{ellipsis.group('last')}"
+                found.append(_finding(
+                    line, "bad_coverage", item, fix,
+                    "… is not a range separator: write the range with an en dash (–)",
+                ))
+                continue
             found.append(_finding(line, "bad_coverage", item, "(not a label or a range; write Resource-N, or Resource-A–Resource-B)"))
             continue
         first, last = match.group("first"), match.group("last")
@@ -2014,10 +2034,13 @@ def check_collateral_format(text: str, targets: dict[str, str], removed: frozens
     Check one collateral file's text and return its findings, in line order (D69). An empty list means it is clean.
 
     The rules: the YAML front matter is exempt; the one Coverage line is exempt from the link rule but its items are
-    checked (a label or a range Resource-A–Resource-B, with –, - or .. between the two labels; an unknown or removed label
-    is a finding); every other label, inside a fenced code block too, must be a link [Label](<target>) whose target is
-    the one in `targets`. A bare label, a bracketed label with no link, a link to another target, a label the notebook
-    does not hold and a removed one are each a finding with its exact replacement (the `fix`) and the reason (`why`).
+    checked (a label or a range Resource-A–Resource-B, with – (U+2013), - or .. between the two labels; an unknown or
+    removed label is a finding); every other label, inside a fenced code block too, must be a link [Label](<target>)
+    whose target is the one in `targets`. A bare label, a bracketed label with no link, a link to another target, a
+    label the notebook does not hold and a removed one are each a finding with its exact replacement (the `fix`) and the
+    reason (`why`). The Coverage line must be plain text: a line `**Coverage:** …` is one finding whose fix is the plain
+    `Coverage:` line, and its labels are not reported again. A range written with an ellipsis (U+2026) is not a range
+    separator: a finding whose fix writes it with an en dash. A second Coverage line is a finding.
 
     Args:
         text: The file's text.
@@ -2047,6 +2070,13 @@ def check_collateral_format(text: str, targets: dict[str, str], removed: frozens
             fence = None
             continue
         if fence is None:
+            bold = _BOLD_COVERAGE_RE.match(line)
+            if bold is not None:
+                # The line is checked as a whole: its labels are not also reported as bare labels. The fix is the plain line.
+                rest = bold.group(1).strip()
+                fix = f"Coverage: {rest}" if rest else "Coverage:"
+                findings.append(_finding(number, "bad_coverage", line.strip(), fix, "use a plain `Coverage:` line"))
+                continue
             coverage = _COVERAGE_RE.match(line)
             if coverage is not None:
                 if coverage_seen:
@@ -2258,15 +2288,14 @@ def _checked_as_name(as_name: str) -> str:
     return as_name
 
 
-def _promoted_from(project_root: Path, draft_rel: str) -> dict | None:
+def _draft_provenances(project_root: Path) -> list[tuple[str, dict]]:
     """
-    The provenance of the collateral promoted from `draft_rel`, or None when the draft was never promoted (D69).
+    Every readable provenance file whose origin is a draft (D69), as (its label, its data), sorted by label file name.
 
-    The provenance folder is scanned for a copy whose origin is a draft at this path and whose path is under collateral/.
-    Raises NotebookError when more than one is found: a draft has one collateral file.
+    A file that cannot be read, or is not of the current format, is skipped.
     """
     folder = Path(project_root) / RAGNART_DIRNAME / PROVENANCE_DIRNAME
-    found: list[dict] = []
+    found: list[tuple[str, dict]] = []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         try:
             with open(path, encoding="utf-8") as handle:
@@ -2276,15 +2305,94 @@ def _promoted_from(project_root: Path, draft_rel: str) -> dict | None:
         if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
             continue
         origin = data.get("origin")
-        if not isinstance(origin, dict) or origin.get("kind") != "draft" or origin.get("path") != draft_rel:
+        if not isinstance(origin, dict) or origin.get("kind") != "draft":
             continue
-        if not str(data.get("path", "")).startswith(COLLATERAL_FOLDER + "/"):
-            continue
-        found.append(data)
+        found.append((path.stem, data))
+    return found
+
+
+def _promoted_from(project_root: Path, draft_rel: str) -> dict | None:
+    """
+    The provenance of the collateral promoted from `draft_rel`, or None when the draft was never promoted (D69).
+
+    The provenance folder is scanned for a copy whose origin is a draft at this path and whose path is under collateral/.
+    Raises NotebookError when more than one is found: a draft has one collateral file.
+    """
+    found: list[dict] = [
+        data
+        for _label, data in _draft_provenances(project_root)
+        if data["origin"].get("path") == draft_rel and str(data.get("path", "")).startswith(COLLATERAL_FOLDER + "/")
+    ]
     if len(found) > 1:
         labels = ", ".join(entry.get("label", "?") for entry in found)
         raise NotebookError(f"{draft_rel} was promoted more than once ({labels}); nothing was promoted")
     return found[0] if found else None
+
+
+_COLLATERAL_LABEL_RE = re.compile(r"Collateral-(\d+)")
+
+
+def _orphan_label(index: dict, root: Path, rel: str) -> tuple[str | None, str | None]:
+    """
+    The label of a collateral file with no index item, from the draft provenance an interrupted promote left (D69).
+
+    A promote writes the snapshot and its provenance, then commits. A crash in between leaves the file on disk with a
+    provenance file (origin kind 'draft', top-level path `rel`) and no item. The commit that finds the file keeps that
+    label, so the snapshot and the provenance agree. Returns (label, None) to keep it, (None, reason) to refuse the file
+    (nothing is added for it), or (None, None) when no draft provenance names the file.
+
+    A label is refused when it is not a Collateral-N label, when the provenance file name and its label disagree, when
+    another index item already uses it, or when it is below the label counter: a label below the counter was minted
+    before and may have belonged to an item that is gone. A label at or above the counter is kept, and _claim_label
+    moves the counter past it.
+    """
+    found = [(stem, data) for stem, data in _draft_provenances(root) if data.get("path") == rel]
+    if not found:
+        return None, None
+    if len(found) > 1:
+        names = ", ".join(stem for stem, _data in found)
+        return None, f"{rel} has more than one promote record ({names}); nothing was added"
+    stem, data = found[0]
+    label = data.get("label")
+    match = _COLLATERAL_LABEL_RE.fullmatch(stem)
+    if match is None or label != stem:
+        return None, f"its promote record {stem}.json does not name a collateral label; nothing was added"
+    holder = next((item for item in index["items"] if item["label"] == label), None)
+    if holder is not None:
+        return None, f"{label}, the label of its promote record, is already used by {holder['path']}; nothing was added"
+    if int(match.group(1)) < index["next"]["Collateral"]:
+        return None, (
+            f"{label}, the label of its promote record, is below the label counter, so it may have been used; "
+            f"nothing was added"
+        )
+    return label, None
+
+
+def _adopt_orphans(
+    candidates: list[_Candidate], index: dict, root: Path,
+) -> tuple[list[_Candidate], dict[str, str], list[dict]]:
+    """
+    Resolve the labels of the new collateral candidates from interrupted promotes (see _orphan_label).
+
+    Returns (the candidates that may proceed, {path: label} for the ones that keep a label, and the refusal rows of the
+    ones refused). A candidate with an index item keeps its item's label and is not looked at. Nothing is changed here:
+    the label is claimed when the candidate is submitted.
+    """
+    proceed: list[_Candidate] = []
+    labels: dict[str, str] = {}
+    refused: list[dict] = []
+    for cand in candidates:
+        if cand.item is not None:
+            proceed.append(cand)
+            continue
+        label, reason = _orphan_label(index, root, cand.rel)
+        if reason is not None:
+            refused.append({"path": cand.rel, "label": None, "outcome": "refused", "reason": reason})
+            continue
+        if label is not None:
+            labels[cand.rel] = label
+        proceed.append(cand)
+    return proceed, labels, refused
 
 
 def _prior_state(path: Path) -> tuple[bytes, int] | None:
@@ -2466,7 +2574,11 @@ def promote(
         commit_result = _commit_locked(
             registry_client, config, root, marker, owner, only={target_rel}, publish=False,
         )
-        refused = any(entry["path"] == target_rel for entry in commit_result["format_refused"])
+        # Refused by the format check, or as an orphan of an earlier promote (_adopt_orphans: a row with no label).
+        refused = any(entry["path"] == target_rel for entry in commit_result["format_refused"]) or any(
+            row["path"] == target_rel and row["outcome"] == "refused" and row["label"] is None
+            for row in commit_result["files"]
+        )
         if refused:
             _restore_state(target_file, prior_target)
             _restore_state(prov, prior_prov)

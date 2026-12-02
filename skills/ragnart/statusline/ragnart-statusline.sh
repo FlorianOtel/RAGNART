@@ -22,9 +22,9 @@ SID_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
 KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 
-# The index fields in one pass. Input: index.json. Arguments: --arg disk (the files under resources/ and collateral/)
-# --arg newer (the same, newer than index.json) and --arg drafts (the drafts/ files, one per line as "mtime-epoch<TAB>
-# name"). Output: '|'-separated lines, one kind letter each:
+# The index fields in one pass. Input: index.json. Arguments: --rawfile disk (the files under resources/ and collateral/)
+# --rawfile newer (the same, newer than index.json) and --rawfile drafts (the drafts/ files as NUL-terminated records
+# "mtime-epoch<TAB>name"). Every list is NUL-terminated, since a name may hold a newline. Output: '|'-separated lines, one kind letter each:
 #   R|count|indexed|pending|refused|failed     resources/ items and their outcomes
 #   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
 #   I|registry                                 the index's registry
@@ -46,7 +46,7 @@ def tk:
   end;
 def lnum: (split("-") | last) as $n | (try ($n | tonumber) catch 0);
 def tmpname: split("/") | last | startswith(".ragnart-tmp-");
-def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
+def keep: split("\u0000") | map(select(length > 0 and (tmpname | not)));
 . as $ix
 | ($ix.items // []) as $items
 | ($items | map(select(.path | startswith("resources/")))) as $res
@@ -61,9 +61,8 @@ def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
 | ([ $dl[] | select($idx[.] == null) ] + $nl | unique | length) as $unc
 | ([ $items[] | select(.path | test("^(resources|collateral)/")) | select($dset[.path] == null) ] | length) as $rem
 | ($rca | if . == null then null else (.[0:19] + "Z" | fromdateiso8601) end) as $re
-| ($drafts | split("\n") | map(select(test("^[^\t]*\t"))
-    | capture("^(?<e>[^\t]*)\t(?:\\./)?(?<n>.*)$")
-    | {e: ((.e | split(".") | .[0] | tonumber?) // 0), n: (.n | clean)}
+| ($drafts | split("\u0000") | map(select(contains("\t")) | split("\t") as $p
+    | {e: (($p[0] | split(".") | .[0] | tonumber?) // 0), n: ($p[1:] | join("\t") | (if startswith("./") then .[2:] else . end) | clean)}
     | select((.n | split("/") | last | startswith(".ragnart-tmp-")) | not))
   | sort_by(.n)) as $dr
 | ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)"),
@@ -312,29 +311,34 @@ notebook_trailer() {
   return 0
 }
 
+# Writes the drafts/ files of the notebook at $1 to stdout as NUL-terminated records "mtime-epoch<TAB>path relative to
+# drafts/", the mtime in epoch seconds. GNU find's -printf where it exists (probed once). Elsewhere (BSD) one stat per
+# batch of files (find -exec ... {} +), its mtimes read back in order and written with the name: no process per draft.
+draft_records() {
+  [ -d "$1/drafts" ] || return 0
+  if find /dev/null -printf '' >/dev/null 2>&1; then
+    (cd "$1/drafts" && find . -type f -printf '%T@\t%P\0' 2>/dev/null)
+  else
+    (cd "$1/drafts" && find . -type f -exec sh -c \
+      'stat -f "%m" "$@" | { for f; do IFS= read -r m; printf "%s\t%s\0" "$m" "$f"; done; }' sh {} + 2>/dev/null)
+  fi
+}
+
 # Builds the notebook block of the notebook at $1 into OUT. Returns 1 when the notebook cannot be shown.
 build_notebook() {
   local root="$1" name reg="" gproject="" disp line kind a b c d e f g rest fw hm dn
-  local data disk newer drafts_list committed word fresh ok trailer wf lines=() coll=() drafts=()
+  local data committed word fresh ok trailer wf lines=() coll=() drafts=()
   local count=0 indexed=0 pending=0 refused=0 failed=0 total=0 uncommitted=0 removed=0 nindex="" committed=0
   local project="$root/.ragnart/project.toml" index="$root/.ragnart/index.json"
   [ -f "$project" ] && [ -f "$index" ] || return 1
   name=$(toml_value name "$project")
   [ -n "$name" ] || return 1
   gproject=$(toml_value grounding "$project")
-  disk=$(cd "$root" && find resources collateral -type f 2>/dev/null)
-  newer=$(cd "$root" && find resources collateral -type f -newer .ragnart/index.json 2>/dev/null)
-  # The drafts/ files with their mtime in epoch seconds, in one find: GNU find's -printf where it exists (probed
-  # once), else BSD stat over the whole list with -exec ... {} +. Neither form runs a process per draft.
-  drafts_list=""
-  if [ -d "$root/drafts" ]; then
-    if find /dev/null -printf '' >/dev/null 2>&1; then
-      drafts_list=$(cd "$root/drafts" && find . -type f -printf '%T@\t%P\n' 2>/dev/null)
-    else
-      drafts_list=$(cd "$root/drafts" && find . -type f -exec stat -f '%m%t%N' {} + 2>/dev/null)
-    fi
-  fi
-  data=$(jq -r --arg disk "$disk" --arg newer "$newer" --arg drafts "$drafts_list" "$PROGRAM" "$index") || return 1
+  # The file lists go to jq as NUL-terminated records through process substitution, never through a shell variable (a
+  # shell cannot hold NUL). A name may hold a newline, so no list is split on newlines; jq splits on NUL.
+  data=$(jq -r --rawfile disk <(cd "$root" && find resources collateral -type f -print0 2>/dev/null) \
+    --rawfile newer <(cd "$root" && find resources collateral -type f -newer .ragnart/index.json -print0 2>/dev/null) \
+    --rawfile drafts <(draft_records "$root") "$PROGRAM" "$index") || return 1
 
   while IFS= read -r line; do
     IFS='|' read -r kind a b c d e f g <<< "$line"
