@@ -126,12 +126,12 @@ passages, so they are answered from the notebook's collateral as well, read with
    Stale means the collateral is not guaranteed to be fresh, not that it is wrong: the answer still comes from what the
    collateral says. The resources cited by no collateral item are the uncovered ones, and they are covered from their
    own text (the "Not yet in the collateral" block, which is unchanged and is the source of the N uncovered count).
-9. If there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
+9. Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
    text, then stop:
 
    `No good hits in this scope. You may widen it: /ragnart ask <question> --scope <term>, or /ragnart search @<registry> <question> --scope <term>.`
 
-   If there are 0 good hits and the collateral output says nothing about the topic, the question is out of scope:
+   Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and the collateral output says nothing about the topic, the question is out of scope:
    say plainly that it is not in this notebook, and make nothing up.
 10. Record the stage `answer` (the session state section). Then answer ONLY from the good hits and the `collateral show`
     output. Rules:
@@ -183,7 +183,7 @@ as typed. `@all` is every registry on the card. There is no default registry.
    Each block starts with its status line.
 5. Answer from good hits only: the hits marked `evidence`, in each block. Cite each one as `[<registry>/<label>]`.
    Say which registry each statement comes from. Blocks that are `no good hits`, `unreachable`, `401` or `error`
-   contribute nothing; say so for each.
+   contribute nothing; say so for each. Under `open`, when every block contributes nothing, say there is no evidence at this scope, then give the model's own knowledge alone, under `Own knowledge (uncited)` (the `grounding` section).
 6. The CLI exits 3 when some named registry did not answer. Say which, and why, from its block.
 
 ## grounding strict | open
@@ -198,7 +198,7 @@ Under `open`, an answer from `ask`, and an answer from a search, has two parts:
 2. Then the model's own knowledge beyond that evidence, under the heading `Own knowledge (uncited)`, each statement
    in it marked `(uncited)`. Nothing in part 2 is cited, and it does not replace part 1.
 
-With no good hits, the no-good-hits stop of `ask` step 9 applies as written: the answer ends there (design §8.3).
+With no good hits, under `strict` the no-good-hits stop of `ask` step 9 applies as written: the answer ends there (design §8.3). Under `open`, part 1 is empty: say plainly that there is no evidence at this scope, then give part 2 alone — the model's own knowledge, under the heading `Own knowledge (uncited)`, every statement marked `(uncited)`.
 
 The setting lasts for the session, with one reset. In a notebook, a resume, a compaction or `/clear` brings back the
 project's grounding from its `project.toml`, because the SessionStart hook re-enters the notebook with that value
