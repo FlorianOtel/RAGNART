@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open)
-updated_at: 2026-12-02--10-14
+updated_at: 2026-12-02--14-24
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -485,7 +485,11 @@ that an overview answer covers new material. Its output, which the skill reads w
 the gap: in the N0 trial, 18 uncited pages from a public feed made it 693 lines and 69 KB. A notebook that adds pages in bulk
 (a feed, capture N15) and regenerates its collateral rarely can reach a size the session cannot hold. To decide: a cap
 on the block (the newest first, the rest named only), a summary form of each uncited resource, or a prompt to
-regenerate the collateral above a threshold.
+regenerate the collateral above a threshold. The collateral itself adds to it: an overview question reads every
+collateral section, so with three collateral files and nothing uncited the N0 trial's first overview question after
+the session restart read 947 lines. A notebook with several deep dives pays that on every overview question; options
+include reading only the sections a topic needs (a collateral topic or scope in its front matter), or a short summary
+per collateral.
 
 **Area:** notebook, CLI, skill
 
