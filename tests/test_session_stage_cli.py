@@ -1,0 +1,154 @@
+"""
+Tests for the CLI's session stage write (ragnart/session_stage.py, called at the end of `ragnart add` and `ragnart
+commit`): with CLAUDE_CODE_SESSION_ID (or OPENCODE_SESSION_ID) set, the session's state file records the workflow's
+idle summary and the stage collapsed to done; without one, no file is created and the command's output and exit code
+are those they were before the write existed. A failing write never changes the output or the exit code.
+
+notebook.add and notebook.commit, the registry client and the configuration are replaced with canned results, so no
+registry is contacted. The notebook folder is a placeholder (ACME-Q2) under tmp_path.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ragnart import cli
+
+NAME = "ACME-Q2"
+EXIT_OK = 0
+EXIT_REFUSED = 1
+
+
+def _commit_result(indexed: int = 1, refused: int = 0) -> dict:
+    """The dict notebook.commit returns, with one file row and the counts the printer reads."""
+    rows = [{"path": "resources/a.md", "label": "Resource-1", "outcome": "indexed", "reason": None}]
+    if refused:
+        rows.append({"path": "resources/b.md", "label": "Resource-2", "outcome": "refused",
+                     "reason": "file is too large"})
+    return {
+        "name": NAME,
+        "id": "ACME-Q2-id",
+        "path": "/nowhere/ACME-Q2",
+        "files": rows,
+        "unchanged": 0,
+        "skipped": [],
+        "deleted": [],
+        "delete_failed": [],
+        "deletion_skipped": None,
+        "counts": {
+            "indexed": indexed,
+            "refused": refused,
+            "failed": 0,
+            "pending": 0,
+            "unchanged": 0,
+            "deleted": 0,
+            "delete_failed": 0,
+        },
+    }
+
+
+@pytest.fixture
+def cli_env(tmp_path, monkeypatch):
+    """Canned configuration, registry and notebook calls; a state home under tmp_path; no session variables."""
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
+    state = tmp_path / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    monkeypatch.setattr(cli, "load_config", lambda _path: {})
+    monkeypatch.setattr(cli, "build_registry_client", lambda _config: None)
+    monkeypatch.setattr(cli, "_notebook_here", lambda: tmp_path / NAME)
+    box = {"commit": _commit_result(), "add": None}
+    monkeypatch.setattr(cli.notebook, "commit", lambda _root, _registry, _config: box["commit"])
+
+    def fake_add(paths, root, registry, config, *, no_commit, page_url, fetched_at):
+        copies = [{"path": "resources/a.md", "label": "Resource-1", "outcome": "pending", "reason": None}]
+        commit = None if no_commit else box["commit"]
+        return {"copies": copies, "commit": commit}
+
+    monkeypatch.setattr(cli.notebook, "add", fake_add)
+    return state, box
+
+
+def _state_file(state: Path, sid: str) -> Path:
+    return state / "ragnart" / "sessions" / f"{sid}.env"
+
+
+def test_commit_with_a_session_records_the_idle_summary_and_stage_done(cli_env, monkeypatch, capsys):
+    state, _box = cli_env
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-commit")
+    code = cli.main(["commit"])
+    assert code == EXIT_OK
+    text = _state_file(state, "sess-commit").read_text(encoding="utf-8").splitlines()
+    values = dict(line.split("=", 1) for line in text)
+    assert values["LAST_WORKFLOW"] == '"commit"'
+    assert values["LAST_SUMMARY"] == '"✓"'
+    assert values["STAGE"] == '"done"'
+    assert values["LAST_AT"].endswith('Z"')
+
+
+def test_commit_output_and_exit_code_are_unchanged_by_the_write(cli_env, monkeypatch, capsys):
+    state, _box = cli_env
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-commit")
+    cli.main(["commit"])
+    out = capsys.readouterr().out
+    assert out == (
+        "Resource-1  indexed  resources/a.md\n"
+        "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0\n"
+    )
+
+
+def test_a_refused_commit_records_a_cross_and_exits_as_before(cli_env, monkeypatch, capsys):
+    state, box = cli_env
+    box["commit"] = _commit_result(indexed=1, refused=1)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-refused")
+    code = cli.main(["commit"])
+    assert code == EXIT_REFUSED
+    text = _state_file(state, "sess-refused").read_text(encoding="utf-8")
+    assert 'LAST_SUMMARY="✗"' in text
+    assert "Resource-2  refused  resources/b.md  [file is too large]" in capsys.readouterr().out
+
+
+def test_add_with_a_session_records_add_and_its_commit_collapses_the_stage(cli_env, monkeypatch, tmp_path, capsys):
+    state, _box = cli_env
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "oc-add")
+    source = tmp_path / "a.md"
+    source.write_text("alpha\n", encoding="utf-8")
+    code = cli.main(["add", str(source)])
+    assert code == EXIT_OK
+    text = _state_file(state, "oc-add").read_text(encoding="utf-8")
+    assert 'LAST_WORKFLOW="add"' in text
+    assert 'LAST_SUMMARY="✓"' in text
+    assert 'STAGE="done"' in text
+
+
+def test_add_with_no_commit_still_records_add(cli_env, monkeypatch, tmp_path):
+    state, _box = cli_env
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-nc")
+    source = tmp_path / "a.md"
+    source.write_text("alpha\n", encoding="utf-8")
+    assert cli.main(["add", "--no-commit", str(source)]) == EXIT_OK
+    assert 'LAST_WORKFLOW="add"' in _state_file(state, "sess-nc").read_text(encoding="utf-8")
+
+
+def test_without_a_session_id_no_file_is_written_and_the_output_is_the_same(cli_env, capsys):
+    state, _box = cli_env
+    code = cli.main(["commit"])
+    assert code == EXIT_OK
+    assert capsys.readouterr().out == (
+        "Resource-1  indexed  resources/a.md\n"
+        "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0\n"
+    )
+    assert not state.exists()
+
+
+def test_an_unusable_state_directory_never_changes_the_command(cli_env, monkeypatch, tmp_path, capsys):
+    state, _box = cli_env
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, not a folder\n", encoding="utf-8")
+    monkeypatch.setenv("XDG_STATE_HOME", str(blocker))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-blocked")
+    code = cli.main(["commit"])
+    assert code == EXIT_OK
+    assert capsys.readouterr().out.endswith("deleted 0\n")

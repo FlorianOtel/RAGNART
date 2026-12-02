@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm)
-updated_at: 2026-12-02--01-04
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values)
+updated_at: 2026-12-02--10-02
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -19,7 +19,9 @@ context: >
 # RAGNART — notebook workflow
 
 **Status.** v0.4a is built: create, add, commit, ask, status. v0.4b S3 is built: search of the
-registries named with `@` (§1), with the client card (§1.1). Parts of the design that are not
+registries named with `@` (§1), with the client card (§1.1). The RAGNART status line in Claude Code, the
+minimal `/ragnart grounding` and `/ragnart exit`, and the SessionStart hook are built (§2.3.3, §2.3.4, `docs/RAGNART-design.md`
+D68). Parts of the design that are not
 built yet are marked **Not built (v0.4c)**. v0.4c starts after v0.4a has been used for real work,
 and its kickoff confirms, changes or drops each of those parts (`docs/Implementation-plan.md`
 §6 v0.4). Where this document and the design differ, the design states the intent and this
@@ -34,9 +36,9 @@ follows from where the session is: outside every notebook, or at or below a note
 |---|---|---|
 | Where | Outside every notebook | At or below a notebook folder |
 | Entered | Explicitly, by the first `/ragnart search` | Implicitly, by starting in the folder (`docs/RAGNART-design.md` D64) |
-| Left | `/ragnart exit`, back to plain Claude (**Not built (v0.4c)**) | Never within the session (`docs/RAGNART-design.md` D64); `exit` is refused with the reason |
+| Left | `/ragnart exit`, back to plain Claude (**Yes**, outside every notebook) | Never within the session (`docs/RAGNART-design.md` D64); `exit` is refused with the reason |
 | Scope | Per request, from the command: the registries named with `@` and scope terms | Fixed: the notebook, at its registry |
-| Grounding | `strict` or `open`, set by `/ragnart grounding strict\|open` (**Not built (v0.4c)**) | `strict` by default; overridable only by an explicit `/ragnart grounding open` (**Not built (v0.4c)**), shown on the status line |
+| Grounding | `strict` or `open`, set by `/ragnart grounding strict\|open` (**Yes**, for the session) | `strict` by default; overridable only by an explicit `/ragnart grounding open` (**Yes**), shown on the status line |
 | Commands | `search`, `registry list`, `grounding`, `exit` (§1) | `ask`, `status`, page add; CLI `init`, `add`, `commit`, `collateral show`; `grounding` (§2) |
 
 A plain follow-up question in the registry search workflow, with no `/ragnart search`, is
@@ -94,7 +96,8 @@ searched with the last request's registries and scope, under the session's groun
 workflow is left. **Not built (v0.4c):** this persistence; today each `/ragnart search` stands
 alone.
 
-`/ragnart exit` leaves the registry search workflow, back to plain Claude. **Not built (v0.4c).**
+`/ragnart exit` leaves the registry search workflow, back to plain Claude, and removes its state from the status line.
+It is **built**, outside every notebook only: inside a notebook it is refused, with the reason (§0, §2.6).
 
 **Retired and absent.** `/rag` is retired (v0.4b S3); `/ragnart search` replaces `/rag search`. OpenCode
 has no RAG command for now.
@@ -142,7 +145,7 @@ ragnart search @aws --scope source:claude-aws-mba CCC backups
 Grounding in the registry search workflow defaults to `strict`: an answer rests only on the hits
 a registry returns as evidence (`docs/RAGNART-design.md` §8.1). `/ragnart grounding strict|open`
 sets `open`, under which the evidence is cited first and the model's own knowledge follows,
-marked as uncited. **Not built (v0.4c).** The old `/rag only` and `/rag on` corresponded to
+marked as uncited. **Built** for the session, in both workflows (§2.3.4). The old `/rag only` and `/rag on` corresponded to
 `strict` and `open`, before `/rag` was retired.
 
 ### 1.6 Free text in Claude Code: `/ragnart search`
@@ -285,6 +288,8 @@ python utils/rag_client_register.py --list
 |---|---|---|
 | `/ragnart search @<registry> … <question>` | Maps the free text to `ragnart search` and shows its blocks (§1.6) | Yes |
 | `/ragnart registry list` | Runs `ragnart registries` and shows its output | Yes |
+| `/ragnart grounding strict\|open` | Sets the grounding for the session, in both workflows (§1.5, §2.3.4) | Yes |
+| `/ragnart exit` | Leaves the registry search workflow, outside every notebook; refused inside one (§1.2) | Yes (registry search workflow only) |
 
 #### Who runs where
 
@@ -392,9 +397,14 @@ The `/ragnart` skill finds the notebook from the working directory each time it 
 (`ragnart where`). Nothing is remembered between commands: the notebook is the one that holds the
 shell's working directory.
 
+The SessionStart hook (`skills/ragnart/hooks/session-start.sh`) runs when Claude Code starts, resumes, clears or
+compacts in a notebook folder. It records the notebook for the session, in the session's state file that the status line
+reads (§2.3.3), and it gives the model the notebook's name and grounding. Outside a notebook it does nothing. The record
+follows the session, not the working directory, so a `cd` out of the folder keeps the badge.
+
 **Not built (v0.4c):** a session's *current project*, set once and recorded by a reference to the
-session in the notebook; the session-start hook; `/ragnart open <name>`; resuming a session in a
-notebook folder with its context restored. (`docs/RAGNART-design.md` §4.5, §7.3, §7.4.)
+session in the notebook; `/ragnart open <name>`; resuming a session in a notebook folder with its
+notebook's references restored. (`docs/RAGNART-design.md` §4.5, §7.3, §7.4.)
 
 #### 2.3.2 Asking: `/ragnart ask`
 
@@ -449,7 +459,8 @@ the notebook's scope (`name:ACME-Q2`), through `ragnart search`:
   ```
 
   When `good_hits` is 0 and the collateral says nothing on the topic, the answer is that the
-  question is not in this notebook, with nothing made up.
+  question is not in this notebook, with nothing made up. Under `open`, the answer says so and gives the
+  model's own knowledge alone, under `Own knowledge (uncited)`.
 
 `/ragnart ask` searches only the notebook's registry. With `--ext`, it searches every registry on the
 client card (`@all`), one block per registry. To search other registries by name, use `/ragnart search`
@@ -467,8 +478,71 @@ the scope.
 | Status line at the head of every `/ragnart ask` answer, naming the route (search only, or `+ Collateral-<n>` with its state) | The answer | Yes |
 | `registry/label` on every citation | The answer | Yes |
 | `ragnart status` listing: label, outcome, path, reason | The shell | Yes |
-| Status line in the Claude Code interface: notebook, scope, grounding, uncommitted changes | The harness | **Not built (v0.4c)** (`docs/RAGNART-design.md` §7.4) |
-| Uncommitted changes counted at session start | The hook | **Not built (v0.4c)** |
+| Status line in the Claude Code interface: notebook or registry search, registry, grounding, workflow stage, resources, collateral, uncommitted changes | The status line, rendered by `skills/ragnart/statusline/ragnart-statusline.sh` and installed by the operator (`docs/RAGNART-statusline-install.md`) | Yes (`docs/RAGNART-design.md` §7.4, D68) |
+| Uncommitted changes counted at each status-line refresh | The status line | Yes |
+
+The badge is a few lines, shown while the session is in a notebook or in the registry search workflow. The notebook's
+lines are below; the names are placeholders (the notebook `ACME-Q2`, the registry `<registry>`), and each line is copied
+from the renderer's plain output. The `✓` and `▶` marks are the stage marks: `✓` for a stage passed, `▶` for the stage
+in progress. The renderer prints the registry and scope names that the session's state and index hold, as they are, except that it strips control characters (bytes 0x00–0x1F and 0x7F) from everything it displays: each becomes a space.
+
+Notebook, while an answer is being made (the stages of `ask`):
+
+```
+RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: strict (sources only)
+  Workflow     init ✓ · add ✓ · commit ✓ · ask ▶ [query ✓ → search ▶ → collateral → answer]
+  Resources:   23  --  indexed: 23 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0
+  Collateral:   1  --  Collateral-1: committed · fresh
+```
+
+Notebook, when idle, after an answer (`ask ✓`, the good hits and the route of the answer):
+
+```
+RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: strict (sources only)
+  Workflow     init ✓ · add ✓ · commit ✓ · ask ✓ · good_hits 2 · via Collateral-1
+  Resources:   23  --  indexed: 23 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0
+  Collateral:   1  --  Collateral-1: committed · fresh
+```
+
+Notebook, with a one-off search of a registry (`/ragnart search @<registry> …` run inside the notebook), and then idle:
+
+```
+RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: strict (sources only)
+  Workflow     init ✓ · add ✓ · commit ✓ · search @<registry> ▶ (one-off) [query ✓ → @<registry> ▶ → answer]
+```
+
+```
+RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: strict (sources only)
+  Workflow     init ✓ · add ✓ · commit ✓ · last: search @<registry> · good_hits 2
+```
+
+Notebook, with the grounding set to `open` (`/ragnart grounding open`); the clause is in the warning colour:
+
+```
+RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: OPEN (sources + own knowledge, uncited marked)
+```
+
+Notebook, with a stale collateral item (two resources changed after its last validation, `ragnart collateral show` says
+the same):
+
+```
+  Collateral:   1  --  Collateral-1: committed · stale (2 changed since 11:00Z)
+```
+
+Registry search workflow, while a search runs, then idle (its first line is the same, with the registry names and the scope
+the registry echoes):
+
+```
+RAGNART · Registry search · @<registry-a> @<registry-b> · searching: all · answers: strict (sources only)
+  Search       ▶ [query ✓ → @<registry-a> ✓ good_hits 3 → @<registry-b> ▶ → answer]
+```
+
+```
+RAGNART · Registry search · @<registry-a> @<registry-b> · searching: all · answers: strict (sources only)
+  Last: @<registry-a> good_hits 3 · @<registry-b> no good hits · follow-ups searched here until /ragnart exit
+```
+
+Inbox and References lines are not built (v0.4c).
 
 #### 2.3.4 Scope and grounding
 
@@ -487,12 +561,18 @@ Scope terms the search API accepts today; repeated terms are unioned. The full g
 | `tag:<key>=<value>` | Every ragnart project carrying that tag |
 | `all` | Everything: every notebook and every `global` item (every filesystem and session source) |
 
-Grounding today is always `strict` in `/ragnart ask`: answers come only from the returned
-passages and the notebook's collateral as `ragnart collateral show` prints it, and a statement
-without a citation is a fault.
+Grounding is `strict` in `/ragnart ask` unless the operator sets `open`: answers come only from the returned
+passages and the notebook's collateral as `ragnart collateral show` prints it, and a statement without a citation
+is a fault.
 
-Grounding may be changed to `open` only by an explicit operator act, never by the agent, and the
-change is shown on the status line. **Not built (v0.4c):** `/ragnart grounding open`.
+Grounding may be changed to `open` only by an explicit operator act, never by the agent, and the change is shown on the
+status line (`answers: OPEN …`, §2.3.3). Under `open`, an answer gives the evidence first, cited, and then the model's
+own knowledge, marked uncited. With no good hits, the stop above applies under `strict`. Under `open`, the answer says there is no evidence at this scope and gives the model's own knowledge alone, under `Own knowledge (uncited)`.
+
+The setting lasts for the session, with one reset. In a notebook, a resume, a compaction or `/clear` brings back the
+project's grounding (`grounding` in `project.toml`, `strict` by default), because the SessionStart hook re-enters the
+notebook with it. Outside a notebook the hook does nothing, so `/ragnart grounding` holds until `/ragnart exit`
+(`docs/RAGNART-design.md` §8.4).
 
 Toggles:
 
@@ -500,10 +580,10 @@ Toggles:
 |---|---|
 | One question at another scope: `/ragnart ask --scope all <question>` (the term is sent as given) | Yes |
 | `/ragnart scope project \| <selection> \| all \| web \| none` for the rest of the conversation | **Not built (v0.4c)** |
-| `/ragnart grounding strict \| open` | **Not built (v0.4c)** |
+| `/ragnart grounding strict \| open`, for the session, in both workflows; shown on the status line | Yes |
 | `/ragnart source <source id>`: the source that completes a bare path | **Not built (v0.4c)** |
 | `web` as a scope: the skill searches the web through the harness's tools | **Not built (v0.4c)** |
-| Defaults at three levels (`ragnart.yaml`, `project.toml`, the session) | **Not built (v0.4c)**: the skill always uses the notebook's scope and `strict` |
+| Defaults at three levels (`ragnart.yaml`, `project.toml`, the session) | **Not built (v0.4c)**: the skill uses the notebook's scope, and `strict` unless the operator sets `open` |
 
 The agent never widens or narrows the scope, or opens the grounding, on its own initiative
 (`docs/RAGNART-design.md` §8.4).
@@ -959,7 +1039,9 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | `/ragnart ask --scope <term> <question>` | The same, at another scope, for one question | Yes |
 | `/ragnart status` | Runs `ragnart status` | Yes |
 | Adding a page on request | WebFetch, save, `ragnart add --page-url` | Yes |
-| `/ragnart scope …`, `/ragnart grounding …`, `/ragnart source …` | Session toggles | **Not built (v0.4c)** |
+| `/ragnart grounding strict \| open` | Sets the session's grounding, shown on the status line (§2.3.4) | Yes |
+| `/ragnart exit` | Refused inside a notebook, with the reason: a notebook is left only by ending the session (D64) | Yes |
+| `/ragnart scope …`, `/ragnart source …` | Session toggles | **Not built (v0.4c)** |
 | `/ragnart open <name>` | Open a notebook from inside a session | **Not built (v0.4c)** |
 | Keep, drop, note, expect, the collateral action | The action vocabulary | **Not built (v0.4c)** |
 | OpenCode | The same skill in OpenCode | **Not built (v0.4c)** |
@@ -975,11 +1057,9 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | Part | Design |
 |---|---|
 | The registry search workflow's follow-up persistence (searching with the last request's registries and scope until `/ragnart exit`) | `docs/RAGNART-design.md` §8.2, §8.4, D66 |
-| `/ragnart grounding strict\|open`, per workflow, shown on the status line | `docs/RAGNART-design.md` §8.1, §8.2, §8.4, D66 |
-| `/ragnart exit`, leaving the registry search workflow | `docs/RAGNART-design.md` §7.4, D64, D66 |
-| A session's current project; the session-start hook; `/ragnart open`; creating a notebook from a session and moving the session into it | `docs/RAGNART-design.md` §4.5, §7.3, §7.4 |
-| The status line in the harness, and uncommitted changes counted | `docs/RAGNART-design.md` §7.4 |
-| Scope and grounding toggles; `web` as a scope; the default source; defaults at three levels | `docs/RAGNART-design.md` §8.2, §8.4 |
+| A session's current project, recorded by a reference to the session; `/ragnart open`; creating a notebook from a session and moving the session into it | `docs/RAGNART-design.md` §4.5, §7.3, §7.4 |
+| Inbox and References lines of the status line (`Inbox-<n>`, `Reference-<n>`) | `docs/RAGNART-design.md` §7.4 (v0.4c) |
+| Scope toggles (`/ragnart scope`); `/ragnart source`; `web` as a scope; the default source; defaults at three levels | `docs/RAGNART-design.md` §8.2, §8.4 |
 | References to notebooks and sessions (`Reference-<n>`) | `docs/RAGNART-design.md` §4.5 |
 | Capture into `inbox/`, keep, drop, note, expiry (`Inbox-<n>`) | `docs/RAGNART-design.md` §7.3, §7.5 |
 | The collateral action; stale collateral from `sources:` in its front matter (N17) | `docs/RAGNART-design.md` §7.3 |

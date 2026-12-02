@@ -1,0 +1,146 @@
+---
+title: "RAGNART -- status line and session-start hook: operator install"
+created_at: 2026-12-02--09-06
+created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
+context: >
+  Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
+  The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
+  (skills/ragnart/bin/ragnart-stage) and the SessionStart hook (skills/ragnart/hooks/session-start.sh). The operator's
+  global Claude Code status line (~/.claude/scripts/status-line.sh) and settings (~/.claude/settings.json) are outside
+  the repository and are changed by hand, from the two blocks below. This document is that hand-applied diff. The
+  Actor that wrote it did not change anything under ~/.claude.
+---
+
+# RAGNART in the Claude Code status line: operator install
+
+**Status: not applied.** The two changes below are for the operator to read, confirm and apply by hand. Nothing under
+`~/.claude` is changed by the repository or by the skill.
+
+**Placeholder.** `<ragnart repo>` stands for the path of the RAGNART checkout, or of the worktree, that holds the
+`skills/ragnart` folder. Substitute your own path in both blocks before you apply them. The placeholder is not a value
+to paste.
+
+## What it adds
+
+- In a Claude Code session whose folder is a notebook, or in a session of the registry search workflow, four lines (or
+  two, in the registry search workflow) at the foot of the status line: the notebook or the registry search, the
+  workflow with the stage it is at, the resources, the collateral. The shapes are in `docs/RAGNART-workflows.md` §2.3.3.
+- Outside a notebook and outside the registry search workflow, nothing: the renderer prints nothing, and the status line
+  is what it was.
+- A SessionStart hook that records the notebook for the session when Claude Code starts, resumes, clears or compacts in
+  a notebook folder, and gives the model the notebook's name and grounding. Outside a notebook it does nothing.
+
+The renderer reads files only: the session state, the notebook's `.ragnart/project.toml` and `index.json`, and the names
+of the files under `resources/` and `collateral/`. It never runs the `ragnart` CLI, Python or the network. It needs `jq`
+(version 1.6 or later); without `jq` it prints nothing.
+
+## 1. The status line: `~/.claude/scripts/status-line.sh`
+
+The script reads Claude Code's JSON into `$input` at its top, and its last statement is `echo -e "$status_line"`, which
+prints the one-line status. Add the block below directly after that line, so that it is the last thing the script does:
+
+```bash
+# RAGNART_BLOCK_START -- RAGNART state lines (docs/RAGNART-statusline-install.md); delete this block to remove them
+ragnart_statusline="<ragnart repo>/skills/ragnart/statusline/ragnart-statusline.sh"
+if [ -x "$ragnart_statusline" ]; then
+    printf '%s' "$input" | "$ragnart_statusline" --format ansi
+fi
+# RAGNART_BLOCK_END
+```
+
+The renderer takes the session id and the folder from the JSON on its standard input, so the block passes `$input` through
+unchanged. Each line it prints is one row of the status line, after the existing one-line status.
+
+Unified diff for `~/.claude/scripts/status-line.sh` (the context lines are the script's last two lines):
+
+```diff
+ # Output the status line
+ echo -e "$status_line"
++# RAGNART_BLOCK_START -- RAGNART state lines (docs/RAGNART-statusline-install.md); delete this block to remove them
++ragnart_statusline="<ragnart repo>/skills/ragnart/statusline/ragnart-statusline.sh"
++if [ -x "$ragnart_statusline" ]; then
++    printf '%s' "$input" | "$ragnart_statusline" --format ansi
++fi
++# RAGNART_BLOCK_END
+```
+
+The block sits after the `# ORCHESTRA_BLOCK_START` … `# ORCHESTRA_BLOCK_END` block and the AYA field, and it does not
+change `$status_line`, so the orchestra, Midway and AYA fields keep their place and their separators.
+
+## 2. The SessionStart hook: `~/.claude/settings.json`
+
+`hooks.SessionStart` is an array of entries, each `{"hooks": [{"type": "command", "command": "..."}]}`. Its existing
+entries (the iTerm2 `it2` hook and the AYA hook) stay as they are. Add one entry at the end of that array, after a comma
+that follows the last existing entry's closing brace:
+
+```json
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<ragnart repo>/skills/ragnart/hooks/session-start.sh\""
+          }
+        ]
+      }
+```
+
+The quotes in the `command` value are JSON escapes, as in the existing `it2` entry, so a path with a space still works.
+The hook reads its JSON from standard input (`cwd`, `session_id`) and always exits 0. When it finds a notebook it runs
+`bin/ragnart-stage enter-notebook` (it writes `~/.local/state/ragnart/sessions/<session id>.env`), and it prints two
+lines to the session's context:
+
+```
+RAGNART notebook: <name> (<path>), registry <registry>, grounding <strict|open>.
+Answer plain questions through /ragnart ask.
+```
+
+No JSON envelope is needed: plain stdout from a SessionStart hook is added to the model's context, as the Claude Code
+hooks documentation describes.
+
+## OpenCode
+
+The renderer can serve OpenCode, not yet wired into it:
+
+- `ragnart-statusline.sh --format json` prints one JSON object, `{"mode": "notebook" | "registry", "grounding": "strict" |
+  "open", "lines": [...]}`, or nothing when the session is in neither workflow. The lines are the same text as the
+  `plain` format.
+- With no `--session` and no `--cwd`, the renderer takes the session id from `CLAUDE_CODE_SESSION_ID`, then from
+  `OPENCODE_SESSION_ID`. `ragnart-stage` takes the session id the same way, so an OpenCode session writes its state under
+  its own id.
+- No OpenCode plugin or hook is installed by this document. Running the hook under OpenCode is part of the open OpenCode
+  work (design §13.3).
+- The octmux integration (a `ragnartBadge` prop, fed by `--format json` on the server side) is a separate step in the
+  octmux repository. It is not approved, and nothing in this document depends on it.
+
+## Verify
+
+1. **The renderer, by hand.** In a scratch notebook folder (a folder with `ragnart init` run in it), run:
+
+   ```bash
+   printf '{"cwd": "<scratch notebook folder>", "session_id": "verify-1"}' | "<ragnart repo>/skills/ragnart/statusline/ragnart-statusline.sh" --format plain
+   ```
+
+   Expect the notebook block: the `RAGNART · Notebook …` line, then the `Workflow`, `Resources:` and `Collateral:` lines.
+   An empty notebook shows `Collateral:   0`.
+
+2. **A fresh Claude Code session.** Start `claude` from inside the scratch notebook folder. Expect the status line's
+   existing one-line status, followed by the four RAGNART lines, each on its own row. Then:
+   - `/ragnart ask <question>`: the `Workflow` line shows `ask ▶ [query ✓ → search ▶ …]` while the answer is made, and
+     `ask ✓ · good_hits K · via …` after it.
+   - `/ragnart grounding open`: the `answers:` clause of the first line reads `OPEN (sources + own knowledge, uncited
+     marked)` in the warning colour. `/ragnart grounding strict` puts it back.
+   - `/ragnart exit` inside the notebook is refused, and the status line does not change.
+   - Ask the model which notebook it is in: the hook's two lines are in its context.
+
+3. **Outside a notebook.** Start `claude` in an ordinary folder: no RAGNART lines appear, and the status line is what it
+   was before the change.
+
+**Fallback if the lines do not render as separate rows.** If Claude Code shows only the first RAGNART line, joins the rows,
+or shows the lines garbled, do not change the block by hand into some other form. Remove the block, from
+`# RAGNART_BLOCK_START` to `# RAGNART_BLOCK_END`, which restores the status line exactly as it was. The SessionStart entry
+can stay: it changes no status line. A one-line form (the fields joined by `‖`) is not built and needs its own design step,
+recorded in `docs/Open-issues.md`; report the rendering to the Brain before choosing one.
+
+**To remove everything.** Delete the `RAGNART_BLOCK_START` … `RAGNART_BLOCK_END` block from the status line script, and
+the SessionStart entry from `~/.claude/settings.json`. The state files under `~/.local/state/ragnart/sessions/` are reaped
+after seven days; they can also be deleted by hand.

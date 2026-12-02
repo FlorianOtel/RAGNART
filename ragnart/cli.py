@@ -63,7 +63,7 @@ from pathlib import Path
 
 import httpx
 
-from . import notebook, search_client
+from . import notebook, search_client, session_stage
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
 from .client_card import load_client_card
 from .collection import alias_name
@@ -648,7 +648,9 @@ def cmd_add(args: argparse.Namespace) -> int:
         page_url=args.page_url,
         fetched_at=args.fetched_at,
     )
-    return _print_add_result(result)
+    code = _print_add_result(result)
+    session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
+    return code
 
 
 def _print_add_result(result: dict) -> int:
@@ -677,7 +679,9 @@ def cmd_commit(args: argparse.Namespace) -> int:
     root = _notebook_here()
     registry = build_registry_client(config)
     result = notebook.commit(root, registry, config)
-    return EXIT_NOTEBOOK_REFUSED if _print_commit_result(result) else EXIT_OK
+    code = EXIT_NOTEBOOK_REFUSED if _print_commit_result(result) else EXIT_OK
+    session_stage.write_stage_after("commit", "✓" if code == EXIT_OK else "✗")
+    return code
 
 
 def cmd_where(args: argparse.Namespace) -> int:

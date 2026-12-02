@@ -6,14 +6,14 @@ description: Ask questions of the current RAGNART notebook, search the registrie
 # /ragnart — the notebook's librarian and the client of the registries
 
 Design reference: `docs/RAGNART-design.md` §8.1 (scope and grounding), §8.3 (status line and the no-hit stop),
-§8.8 (the API), §2.4.3 (the client). The `/rag` command is retired (v0.4b S3): `/ragnart search` replaces it.
+§7.4 and D68 (the session state the status line shows), §8.8 (the API), §2.4.3 (the client). The `/rag` command is retired (v0.4b S3): `/ragnart search` replaces it.
 
 Rules for the whole skill:
 
 - Every registry call is made by the `ragnart` CLI: `ragnart search` and `ragnart registries`. The CLI reads the
   client card and the secret files itself. This skill never reads the card or a secret file, and never puts a secret
   on a command line. A 401 means the secret was refused: report it, and do not look for the secret.
-- Grounding is `strict`: answers come only from good hits in the CLI's output, and, in `ask`, from the output of
+- Grounding is `strict` by default (the `grounding` section says when it is `open`). Under `strict`, answers come only from good hits in the CLI's output, and, in `ask`, from the output of
   `ragnart collateral show` (the notebook's own consolidated summary, read directly). The verdict (good_hits, the
   scope echoed, reranked) comes from the registry. Never judge relevance yourself, and never copy a score into a
   status line.
@@ -21,6 +21,47 @@ Rules for the whole skill:
   `ragnart registries --names` lists, and the scope terms of `ragnart search`.
 - Status line format, for every registry: `[ragnart · <registry> · scope <scope> · good_hits N · reranked yes|no]`,
   built from the registry's echo, as the CLI prints it.
+
+## Session state (the status line)
+
+The Claude Code status line shows the session's RAGNART state, which this skill records with a helper, `bin/ragnart-stage`
+in this skill's own directory: `<this skill's directory>/bin/ragnart-stage`, where `<this skill's directory>` is the base
+directory the harness reports when it loads this skill. Never write an instance path. Each call is one Bash command. Its
+output is ignored; it always exits 0.
+
+- A stage call that fails never blocks, delays or changes the answer or the command. Carry on.
+- Without a session id in the environment, the calls do nothing.
+- The arguments are exact: `stage <workflow> <stages-csv> <current-stage>` (three values); `enter-registry <registries-csv>
+  "<scope>"` (two); `done <workflow> "<summary>"`; `registry-result <registry> "<result>"`; `grounding <strict|open>`; `exit`.
+
+Notebook ask, stages `query,search,collateral,answer`:
+
+- After `ragnart where` succeeds: `stage ask query,search,collateral,answer query`.
+- Before the strict search: `stage ask query,search,collateral,answer search`.
+- Before `ragnart collateral show`: `stage ask query,search,collateral,answer collateral`. When the route is search only,
+  skip collateral by moving past it: `stage ask query,search,collateral,answer answer` in its place. The stage list still
+  names collateral, so it reads as passed.
+- Before the answer, or the no-good-hits text: `stage ask query,search,collateral,answer answer`.
+- Last, however the answer ends: `done ask "good_hits K · via <route>"`. K is the count of good hits the registry
+  returned, 0 when it did not answer. The route is `search` when only the search was read, or the collateral labels
+  named in the status line, comma-separated (`via Collateral-1, Collateral-2`).
+
+One-off search inside a notebook (`/ragnart search` run where `ragnart where` succeeds): it does not enter the registry
+search workflow, so there is no `enter-registry`, and the session stays in the notebook workflow. Before the run:
+`stage search query,@<a>,@<b>,answer @<a>`. After each block, in CLI order: `registry-result <name> "<result>"`, then
+`stage search query,@<a>,@<b>,answer @<next>`, or `answer` after the last block. At the end:
+`done search "@<a> <result> · @<b> <result>"`.
+
+Registry search (outside every notebook, where `ragnart where` fails), stages `query,@<a>,@<b>,…,answer`:
+
+- Before the run: `enter-registry "<a>,<b>" "<scope as typed>"`, then `stage search query,@<a>,@<b>,answer @<a>`. The
+  first `/ragnart search` outside a notebook enters the workflow; each later one updates its registries and scope.
+- After the run: `enter-registry "<a>,<b>" "<scope>"` again, with the scope as the first block's status line echoes it,
+  so the badge shows the echo and not the typed term.
+- After each block, in CLI order: `registry-result <name> "<result>"`, then `stage search query,@<a>,@<b>,answer @<next>`
+  for the next registry, or `answer` after the last block. The result is `good_hits K` (K ≥ 1), `no good hits`,
+  `unreachable`, `401` or `error`, as the block says.
+- At the end, however the answer ends: `done search "@<a> <result> · @<b> <result>"`.
 
 ## ask <question> [--scope <term>]
 
@@ -30,12 +71,13 @@ passages, so they are answered from the notebook's collateral as well, read with
 
 1. Run `ragnart where`. It prints three tab-separated fields: `<name>`, the notebook folder, and `<registry>`, the
    registry the notebook's index belongs to. If it fails (exit 1, "not inside a ragnart project"), stop and tell the
-   operator that this folder is not a ragnart project. Do not search.
+   operator that this folder is not a ragnart project. Do not search. When it succeeds, record the stage (the session
+   state section).
 2. The notebook's registry is the third field of that line, `<registry>`. Use it directly, without asking.
 3. The query. When the question is a follow-up that leans on the conversation ("and for storage?"), rewrite it into a
    standalone query from the conversation ("what launched for storage"), and use that. Otherwise the query is the
    question as typed.
-4. Always make the strict search first, ONE search. The scope is the notebook's own name, `name:<name>`, unless the
+4. Always make the strict search first, ONE search. Record the stage `search` before it runs. The scope is the notebook's own name, `name:<name>`, unless the
    operator passed `--scope`. Never choose another scope yourself. Put the query in double quotes, and do not start
    it with `@`:
 
@@ -57,6 +99,7 @@ passages, so they are answered from the notebook's collateral as well, read with
    - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what is new",
      "what changed".
 
+   Record the stage `collateral` before it runs, or `answer` when the route is search only (the session state section).
    It prints one section per collateral item, in label order. Each section starts with its status line, and the
    status line is the only section boundary (a `---` line belongs to the text): `[ragnart · <registry> · <name> ·
    summary from <label> · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) ·
@@ -83,14 +126,15 @@ passages, so they are answered from the notebook's collateral as well, read with
    Stale means the collateral is not guaranteed to be fresh, not that it is wrong: the answer still comes from what the
    collateral says. The resources cited by no collateral item are the uncovered ones, and they are covered from their
    own text (the "Not yet in the collateral" block, which is unchanged and is the source of the N uncovered count).
-9. If there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
+9. Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
    text, then stop:
 
    `No good hits in this scope. You may widen it: /ragnart ask <question> --scope <term>, or /ragnart search @<registry> <question> --scope <term>.`
 
-   If there are 0 good hits and the collateral output says nothing about the topic, the question is out of scope:
+   Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and the collateral output says nothing about the topic, the question is out of scope:
    say plainly that it is not in this notebook, and make nothing up.
-10. Otherwise answer ONLY from the good hits and the `collateral show` output. Rules:
+10. Record the stage `answer` (the session state section). Then answer ONLY from the good hits and the `collateral show`
+    output. Rules:
     - Cite every statement as `[<registry>/<label>]`: the label of the collateral section it came from
       (`Collateral-N`, from that section's status line) for a collateral's text, the resource's label (`Resource-N`)
       for the "Not yet in the collateral" block, and each hit's `label` for a search hit. When a hit has no label,
@@ -108,7 +152,8 @@ passages, so they are answered from the notebook's collateral as well, read with
       gives no URL, the line is `[<registry>/Resource-M]` alone. A resource cited through several entries of the
       same answer gets one line: with the URL when any of those cited entries writes one, taken from that entry, and
       never from an entry the answer does not cite.
-    - Use no outside knowledge. Under `strict`, a statement without a citation is a fault.
+    - Use no outside knowledge. Under `strict`, a statement without a citation is a fault. Under `open` (the `grounding`
+      section), the model's own knowledge follows the cited answer, marked uncited.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
       plainly what they do not cover.
     - If the sources do not answer the question, say so plainly. Do not guess.
@@ -119,7 +164,8 @@ The operator types the registries, then the question in plain words. The registr
 as typed. `@all` is every registry on the card. There is no default registry.
 
 1. Registries: take the `@` tokens as typed. Never infer or add a registry. If the operator gave no `@` token,
-   ask which registry or registries to use, and stop.
+   ask which registry or registries to use, and stop. Then run `ragnart where`: it succeeds inside a notebook (the
+   one-off search of the session state section) and fails outside one (the registry search workflow of that section).
 2. Map the rest of the sentence to the flags of `ragnart search`, and no others:
    - `--scope <term>`: `all`, `name:<notebook>`, `source:<id>`, `tag:<key>=<value>`, or `<source>:<path>`. The default
      is `all`. For example, "in my Claude sessions" maps to `--scope source:<id>`, where `<id>` is the `source`
@@ -130,13 +176,43 @@ as typed. `@all` is every registry on the card. There is no default registry.
    - When a phrase maps to nothing, or to more than one source, ask the operator. Never invent a scope term or a
      source id.
 3. Show the exact command line you will run, for example `ragnart search @home @aws --scope source:<id> "<question>"`.
-   Then run it, in its text form, without `--json`.
-4. Show the per-registry blocks exactly as the CLI printed them, in the order it printed them. Do not merge them.
+   Record the stages first, as the session state section gives them for the workflow the session is in. Then run it,
+   in its text form, without `--json`.
+4. Show the per-registry blocks exactly as the CLI printed them, in the order it printed them. Do not merge them. After
+   each block, record its result and the next stage (the session state section).
    Each block starts with its status line.
 5. Answer from good hits only: the hits marked `evidence`, in each block. Cite each one as `[<registry>/<label>]`.
    Say which registry each statement comes from. Blocks that are `no good hits`, `unreachable`, `401` or `error`
-   contribute nothing; say so for each.
+   contribute nothing; say so for each. Under `open`, when every block contributes nothing, say there is no evidence at this scope, then give the model's own knowledge alone, under `Own knowledge (uncited)` (the `grounding` section).
 6. The CLI exits 3 when some named registry did not answer. Say which, and why, from its block.
+
+## grounding strict | open
+
+Typed by the operator, in either workflow: `/ragnart grounding strict` or `/ragnart grounding open`. Run
+`grounding <value>` (the session state section) and reply with one line: `Grounding: <value>, for this session.` The
+agent never sets `open` on its own initiative (design §8.4).
+
+Under `open`, an answer from `ask`, and an answer from a search, has two parts:
+
+1. The evidence first, cited exactly as the rules above.
+2. Then the model's own knowledge beyond that evidence, under the heading `Own knowledge (uncited)`, each statement
+   in it marked `(uncited)`. Nothing in part 2 is cited, and it does not replace part 1.
+
+With no good hits, under `strict` the no-good-hits stop of `ask` step 9 applies as written: the answer ends there (design §8.3). Under `open`, part 1 is empty: say plainly that there is no evidence at this scope, then give part 2 alone — the model's own knowledge, under the heading `Own knowledge (uncited)`, every statement marked `(uncited)`.
+
+The setting lasts for the session, with one reset. In a notebook, a resume, a compaction or `/clear` brings back the
+project's grounding from its `project.toml`, because the SessionStart hook re-enters the notebook with that value
+(design §8.4). Outside a notebook the hook does nothing, so the setting stays until `/ragnart exit`.
+
+## exit
+
+`/ragnart exit` leaves the registry search workflow, back to plain Claude. It is valid only outside every notebook.
+
+- Inside a notebook (`ragnart where` succeeds): refuse, and run nothing. Reply: "A session in a notebook cannot exit the
+  notebook workflow: it leaves its notebook only by ending the session (design D64). `/ragnart exit` applies to the
+  registry search workflow, outside every notebook."
+- Outside a notebook: run `exit` (the session state section), then reply: "Left the registry search workflow. Plain
+  questions are answered as plain Claude again." This is also the reply when the session was not in that workflow.
 
 ## registry list
 
