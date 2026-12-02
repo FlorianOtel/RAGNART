@@ -2,9 +2,10 @@
 The session state the RAGNART status line reads, written by the CLI after `ragnart add` and `ragnart commit`.
 
 The file is the one skills/ragnart/bin/ragnart-stage writes: ${XDG_STATE_HOME:-$HOME/.local/state}/ragnart/sessions/
-<session id>.env, one KEY="value" line per key. A value is escaped by doubling each backslash and each double quote,
-and a newline or carriage return becomes a space. Both writers merge in the same way: a written key replaces its
-existing line in place, other lines are kept, and new keys are appended in the order they were set.
+<session id>.env, one KEY="value" line per key. A value has every control byte (0x00-0x1F and 0x7F) replaced by a space,
+then each backslash and each double quote is doubled or backslash-escaped. Values are scrubbed again when read, so no
+control byte reaches the status line. Both writers merge in the same way: a written key replaces its existing line in
+place, other lines are kept, and new keys are appended in the order they were set.
 
 Nothing here writes to standard output or raises: a session that is not in a Claude Code or OpenCode session, or a
 state file that cannot be written, leaves the command's own output and exit code unchanged. Standard library only, so
@@ -24,6 +25,12 @@ STALE_AFTER_SECONDS = 7 * 24 * 3600
 
 _SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def scrub(value: str) -> str:
+    """The value with every control byte (0x00-0x1F and 0x7F) replaced by a space. Same rule as the bash helper."""
+    return _CONTROL_RE.sub(" ", value)
 
 
 def state_dir() -> Path:
@@ -39,8 +46,8 @@ def session_id() -> str | None:
 
 
 def escape_value(value: str) -> str:
-    """The text written between the quotes of a value: newlines become spaces, then backslash and quote are escaped."""
-    value = value.replace("\r", " ").replace("\n", " ")
+    """The text written between the quotes of a value: controls scrubbed to spaces, then backslash and quote escaped."""
+    value = scrub(value)
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
@@ -67,7 +74,7 @@ def parse_line(line: str) -> tuple[str, str] | None:
 
 
 def read_state(path: Path) -> dict[str, str]:
-    """The values of a state file. A missing or unreadable file gives an empty dict."""
+    """The values of a state file, scrubbed of control bytes. A missing or unreadable file gives an empty dict."""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -76,7 +83,7 @@ def read_state(path: Path) -> dict[str, str]:
     for line in text.split("\n"):
         parsed = parse_line(line)
         if parsed is not None:
-            values[parsed[0]] = parsed[1]
+            values[parsed[0]] = scrub(parsed[1])
     return values
 
 
@@ -119,6 +126,9 @@ def _reap(directory: Path) -> None:
 def set_state(sid: str, values: list[tuple[str, str]]) -> Path:
     """
     Write `values` (raw, unescaped) into the state file of session `sid`, atomically, and return the file's path.
+
+    Accepted race (D68): there is no lock around this read-merge-write, so two concurrent writers to one session's
+    file can lose a key; the next write restores it. Cosmetic only.
 
     Raises OSError when the directory or the file cannot be written; write_stage_after is the one that swallows it.
     """

@@ -29,7 +29,10 @@ KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 #   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order
 # A timestamp is compared as a fixed-width key (seconds, then microseconds), the same order as the CLI's datetime
 # comparison. The writers always write UTC, so anything else is an error and the block is not printed.
+# Every string taken from index.json is cleaned (control bytes 0x00-0x1F and 0x7F become spaces) before it is printed,
+# so a control byte in the index cannot reach the output or split a line of this program's output.
 read -r -d '' PROGRAM <<'JQ'
+def clean: tostring | explode | map(if . < 32 or . == 127 then 32 else . end) | implode;
 def tk:
   if . == null or . == "" then null
   elif (test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(\\+00:00|Z)?$") | not) then error("bad timestamp")
@@ -53,7 +56,7 @@ def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
 | ([ $items[] | select(.path | test("^(resources|collateral)/")) | select($dset[.path] == null) ] | length) as $rem
 | ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)"),
   ("U|\($unc)|\($rem)"),
-  ("I|\($ix.registry // "")"),
+  ("I|\(($ix.registry // "") | clean)"),
   ( $coll | sort_by(.label | lnum) | .[] as $c
     | (($c.validated_at // "") | if . == "" then ($c.updated_at // "") else . end) as $v
     | ($v | tk) as $vk
@@ -62,7 +65,7 @@ def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
          ([ $res[] | (.updated_at | tk) as $u | select($u != null and $u > $vk) ] | length)
          + ([ $gone[] | (.removed_at | tk) as $r | select($r != null and $r > $vk) ] | length)
        else 0 end) as $chg
-    | "C|\($c.label)|\($c.outcome // "")|\($c.content_hash // "")|\(if $stale then 1 else 0 end)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path)" )
+    | "C|\($c.label | clean)|\(($c.outcome // "") | clean)|\(($c.content_hash // "") | clean)|\(if $stale then 1 else 0 end)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path | clean)" )
 JQ
 
 FORMAT=ansi
@@ -75,7 +78,18 @@ OUT=()
 CHAIN=""
 CHAIN_HEADS=""
 
-# Sets RS_<KEY> for every valid KEY="value" line of file $1 (the format ragnart-stage writes). Never sourced.
+# CLEAN = $1 with every control byte (0x00-0x1F and 0x7F) replaced by a space. Applied to every value the renderer did
+# not compose itself (the state file, project.toml, index.json, paths) before it is placed in output. The renderer's own
+# colour escapes are added after cleaning and are never passed through here.
+clean() {
+  if [[ "$1" == *[[:cntrl:]]* ]]; then
+    CLEAN=$(printf '%s' "$1" | tr '\000-\037\177' ' ')
+  else
+    CLEAN=$1
+  fi
+}
+
+# Sets RS_<KEY> for every valid KEY="value" line of file $1 (the format ragnart-stage writes), cleaned. Never sourced.
 load_state() {
   local line key rest
   [ -r "$1" ] || return 0
@@ -94,7 +108,8 @@ load_state() {
     rest=${rest#\"}
     rest=${rest%\"}
     unesc "$rest"
-    printf -v "RS_$key" '%s' "$UNESC"
+    clean "$UNESC"
+    printf -v "RS_$key" '%s' "$CLEAN"
   done < "$1"
 }
 
@@ -128,9 +143,9 @@ decode_string() {
   esac
 }
 
-# Prints the decoded value of `<key> = "..."` in a project.toml file $2. Prints nothing when the key is absent.
+# Prints the decoded, cleaned value of `<key> = "..."` in a project.toml file $2. Prints nothing when the key is absent.
 toml_value() {
-  local key="$1" file="$2" line raw=""
+  local key="$1" file="$2" line raw="" value
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       "$key = "\"*\")
@@ -140,7 +155,9 @@ toml_value() {
     esac
   done < "$file"
   [ -n "$raw" ] || return 0
-  decode_string "$raw"
+  value=$(decode_string "$raw")
+  clean "$value"
+  printf '%s' "$CLEAN"
 }
 
 # The MD5 of file $1 as 32 hex digits: md5sum where it exists (Linux), else md5 -q (macOS).
@@ -336,6 +353,8 @@ build_notebook() {
   case "$root" in
     "$HOME"/*) disp="~${root#"$HOME"}" ;;
   esac
+  clean "$disp"
+  disp=$CLEAN
   MODE_NAME=notebook
   line="${C_HEAD}RAGNART${C_RST} · Notebook $name ($disp)"
   [ -n "$reg" ] && line="$line · @$reg"

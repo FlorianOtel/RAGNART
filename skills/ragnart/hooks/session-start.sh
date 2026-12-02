@@ -13,9 +13,19 @@ exec 2>/dev/null
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 0
 HELPER="$HERE/../bin/ragnart-stage"
 
-# Prints the decoded value of `<key> = "..."` in project.toml $2 (nothing when absent). Same rule as the renderer.
+# CLEAN = $1 with every control byte (0x00-0x1F and 0x7F) replaced by a space. Same rule as the renderer's clean().
+# Applied to every value this hook prints or passes on (name, path, registry, grounding).
+clean() {
+  if [[ "$1" == *[[:cntrl:]]* ]]; then
+    CLEAN=$(printf '%s' "$1" | tr '\000-\037\177' ' ')
+  else
+    CLEAN=$1
+  fi
+}
+
+# Prints the decoded, cleaned value of `<key> = "..."` in project.toml $2 (nothing when absent). Same rule as the renderer.
 toml_value() {
-  local key="$1" file="$2" line raw="" inner
+  local key="$1" file="$2" line raw="" inner value
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       "$key = "\"*\")
@@ -26,13 +36,15 @@ toml_value() {
   done < "$file"
   [ -n "$raw" ] || return 0
   case "$raw" in
-    *\\*) printf '%s' "$raw" | jq -r '.' ;;
+    *\\*) value=$(printf '%s' "$raw" | jq -r '.') ;;
     *)
       inner=${raw#\"}
       inner=${inner%\"}
-      printf '%s' "$inner"
+      value=$inner
       ;;
   esac
+  clean "$value"
+  printf '%s' "$CLEAN"
 }
 
 # Prints the value of a top-level string field $1 of the JSON text $2 (jq when present, else a plain pattern).
@@ -63,7 +75,7 @@ find_root() {
 }
 
 main() {
-  local input cwd sid root name grounding registry
+  local input cwd sid root shown name grounding registry
   input=$(cat)
   cwd=$(json_field cwd "$input")
   sid=$(json_field session_id "$input")
@@ -82,15 +94,19 @@ main() {
   if command -v jq >/dev/null 2>&1 && [ -f "$root/.ragnart/index.json" ]; then
     registry=$(jq -r '.registry // empty' "$root/.ragnart/index.json" 2>/dev/null)
   fi
+  clean "$registry"
+  registry=$CLEAN
+  clean "$root"
+  shown=$CLEAN
 
   if [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -z "${OPENCODE_SESSION_ID:-}" ] && [ -n "$sid" ]; then
     export CLAUDE_CODE_SESSION_ID="$sid"
   fi
   if [ -f "$HELPER" ]; then
-    bash "$HELPER" enter-notebook "$name" "$root" "$registry" "$grounding" >/dev/null 2>&1
+    bash "$HELPER" enter-notebook "$name" "$shown" "$registry" "$grounding" >/dev/null 2>&1
   fi
 
-  printf 'RAGNART notebook: %s (%s), registry %s, grounding %s.\n' "$name" "$root" "$registry" "$grounding"
+  printf 'RAGNART notebook: %s (%s), registry %s, grounding %s.\n' "$name" "$shown" "$registry" "$grounding"
   printf 'Answer plain questions through /ragnart ask.\n'
   return 0
 }
