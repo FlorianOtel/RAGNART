@@ -4,8 +4,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPlugin, parentOf, parseContext, permissionsOf, rulesToAdd, sessionStartArgs } from "./ragnart.js";
+import {
+  appendBounded,
+  createPlugin,
+  LOG_KEEP_BYTES,
+  LOG_MAX_BYTES,
+  logFilePath,
+  parentOf,
+  parseContext,
+  permissionsOf,
+  rulesToAdd,
+  sessionStartArgs,
+} from "./ragnart.js";
 
 const ALLOW_RAGNART = { action: "shell", resource: "ragnart *", effect: "allow" };
 const ASK_RM = { action: "shell", resource: "rm *", effect: "ask" };
@@ -344,4 +357,120 @@ test("no handler throws when the ctx methods reject or throw", async () => {
   await assert.doesNotReject(unknown.hooks.prompt({ sessionID: "ses_missing" }));
   await assert.doesNotReject(unknown.hooks.prompt({}));
   await assert.doesNotReject(contextOf(unknown, "ses_missing"));
+});
+
+// ---- the log -------------------------------------------------------------------------------------------------------
+
+test("a root notebook flow logs each decision point, and the context push once", async () => {
+  const host = fakeHost({
+    sessions: { ses_l: { location: { directory: "/nb" }, permissions: [] } },
+    notebooks: ["/nb"],
+    events: [sessionCreated("ses_l", { location: { directory: "/nb" } })],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_l" });
+  await settle();
+  await contextOf(host, "ses_l");
+  await contextOf(host, "ses_l");
+
+  const added = rulesToAdd([], TEMPLATE_RULES).length;
+  const expected = [
+    `ragnart: info: setup done: rules=${TEMPLATE_RULES.length}`,
+    "ragnart: info: event received: type=session.created sessionID=ses_l",
+    "ragnart: info: ensure start: sessionID=ses_l directory=/nb parentID=root",
+    "ragnart: info: hook stdout non-empty (notebook context): sessionID=ses_l",
+    "ragnart: info: permissionsOf result: count=0 sessionID=ses_l",
+    `ragnart: info: update called: added=${added} total=${added} sessionID=ses_l`,
+    "ragnart: info: update resolved sessionID=ses_l",
+    "ragnart: info: prompt hook: sessionID=ses_l cached=yes fallback get=no",
+    "ragnart: info: context pushed: sessionID=ses_l",
+  ];
+  for (const line of expected) {
+    assert.ok(host.calls.logs.includes(line), `missing log line: ${line}\n${host.calls.logs.join("\n")}`);
+  }
+  assert.equal(host.calls.logs.filter((line) => line.includes("context pushed")).length, 1);
+});
+
+test("a folder that is not a notebook logs an empty hook stdout and no update", async () => {
+  const host = fakeHost({
+    sessions: { ses_p: { location: { directory: "/elsewhere" }, permissions: [] } },
+    notebooks: [],
+    events: [sessionCreated("ses_p", { location: { directory: "/elsewhere" } })],
+  });
+  await startPlugin(host);
+  await host.hooks.prompt({ sessionID: "ses_p" });
+  await settle();
+
+  assert.ok(host.calls.logs.includes("ragnart: info: hook stdout empty (not a notebook): sessionID=ses_p"));
+  assert.equal(host.calls.logs.filter((line) => line.includes("update called")).length, 0);
+});
+
+test("the default logger writes timestamped lines under XDG_STATE_HOME and sends them to console.error", async (t) => {
+  const stateHome = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-state-"));
+  const savedStateHome = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = stateHome;
+  const errors = [];
+  t.mock.method(console, "error", (...args) => errors.push(args.join(" ")));
+  try {
+    const host = fakeHost({
+      sessions: { ses_d: { location: { directory: "/nb" }, permissions: [] } },
+      notebooks: ["/nb"],
+      events: [sessionCreated("ses_d", { location: { directory: "/nb" } })],
+    });
+    const plugin = createPlugin({ execFile: host.execFile });
+    await plugin.setup(host.ctx);
+    await settle();
+    await host.hooks.prompt({ sessionID: "ses_d" });
+    await settle();
+
+    const file = path.join(stateHome, "ragnart", "opencode-plugin.log");
+    assert.equal(logFilePath(), file);
+    const text = fs.readFileSync(file, "utf8");
+    assert.match(text, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z ragnart: info: setup done: rules=\d+$/m);
+    assert.match(text, /ragnart: info: update resolved sessionID=ses_d$/m);
+    assert.ok(errors.some((line) => line.endsWith("ragnart: info: update resolved sessionID=ses_d")));
+  } finally {
+    if (savedStateHome === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = savedStateHome;
+    fs.rmSync(stateHome, { recursive: true, force: true });
+  }
+});
+
+test("logFilePath falls back to HOME/.local/state when XDG_STATE_HOME is unset", () => {
+  assert.equal(logFilePath({ HOME: "/home/x" }), "/home/x/.local/state/ragnart/opencode-plugin.log");
+  assert.equal(logFilePath({ XDG_STATE_HOME: "/st", HOME: "/home/x" }), "/st/ragnart/opencode-plugin.log");
+});
+
+test("appendBounded keeps a small file whole and cuts a large one to its last 128 KB at a line break", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-log-"));
+  try {
+    const file = path.join(dir, "nested", "opencode-plugin.log");
+    appendBounded(file, "a\n");
+    appendBounded(file, "b\n");
+    assert.equal(fs.readFileSync(file, "utf8"), "a\nb\n");
+
+    const line = `${"x".repeat(99)}\n`;
+    fs.writeFileSync(file, line.repeat(Math.ceil((LOG_MAX_BYTES + 1000) / line.length)));
+    appendBounded(file, "last line\n");
+    const size = fs.statSync(file).size;
+    assert.ok(size <= LOG_KEEP_BYTES, `size ${size}`);
+    assert.ok(size > LOG_KEEP_BYTES - 200, `size ${size}`);
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    assert.equal(lines[lines.length - 1], "");
+    assert.equal(lines[lines.length - 2], "last line");
+    for (const kept of lines.slice(0, -2)) assert.match(kept, /^x{99}$/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("appendBounded never throws, even when its folder cannot be created", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-log-"));
+  try {
+    const blocker = path.join(dir, "file");
+    fs.writeFileSync(blocker, "not a folder");
+    assert.doesNotThrow(() => appendBounded(path.join(blocker, "opencode-plugin.log"), "y\n"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

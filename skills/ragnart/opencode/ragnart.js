@@ -13,6 +13,9 @@
 //     with a parentID) never get a permission update, because a session allow rule would override an agent's deny.
 //     A session whose parent is unknown gets no permission update either.
 //
+// Log. Every message (errors, and "ragnart: info:" decision points) goes to console.error and to a bounded file,
+// $XDG_STATE_HOME/ragnart/opencode-plugin.log (default ~/.local/state/ragnart/opencode-plugin.log). See defaultLog.
+//
 // Hard rules (this code runs inside the OpenCode server process):
 //   - never throw out of a hook or an event handler; every failure is logged with a "ragnart:" prefix and swallowed
 //   - bounded work: the hook script runs with a timeout
@@ -23,6 +26,7 @@
 
 import { execFile as nodeExecFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -82,14 +86,67 @@ function errorText(err) {
   return err instanceof Error ? err.message : String(err);
 }
 
+// The file log. Past LOG_MAX_BYTES the file is cut to its last LOG_KEEP_BYTES, starting after a line break.
+export const LOG_MAX_BYTES = 256 * 1024;
+export const LOG_KEEP_BYTES = 128 * 1024;
+
+export function logFilePath(env = process.env) {
+  const stateHome = env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state");
+  return path.join(stateHome, "ragnart", "opencode-plugin.log");
+}
+
+// Appends `text` to `file` (creating its folder), then keeps the file bounded. Never throws.
+export function appendBounded(file, text) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, text);
+    const size = fs.statSync(file).size;
+    if (size <= LOG_MAX_BYTES) return;
+    const fd = fs.openSync(file, "r");
+    let tail;
+    try {
+      const buffer = Buffer.alloc(LOG_KEEP_BYTES);
+      const read = fs.readSync(fd, buffer, 0, LOG_KEEP_BYTES, size - LOG_KEEP_BYTES);
+      tail = buffer.subarray(0, read);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const firstBreak = tail.indexOf(0x0a);
+    if (firstBreak >= 0) tail = tail.subarray(firstBreak + 1);
+    fs.writeFileSync(file, tail);
+  } catch {
+    // the log must never break the plugin
+  }
+}
+
+// The default logger: one line per message, "<ISO time> <message>", appended to the file log and sent to console.error.
+export function defaultLog(...args) {
+  try {
+    const text = args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(" ");
+    const line = `${new Date().toISOString()} ${text}`;
+    appendBounded(logFilePath(), `${line}\n`);
+    console.error(line);
+  } catch {
+    // the log must never break the plugin
+  }
+}
+
+// How a session's parent reads in a log line.
+function parentText(parentID) {
+  if (parentID === undefined) return "unknown";
+  return parentID === null ? "root" : parentID;
+}
+
 // Creates the plugin. `deps` replaces the process-level helpers for tests: execFile, readFile(path) -> text, hookPath,
-// rulesPath, log(...args). The defaults are the real ones. All state (the session cache, the rules) is per instance.
+// rulesPath, log(...args). The defaults are the real ones (log: defaultLog). All state (the session cache, the rules)
+// is per instance.
 export function createPlugin(deps = {}) {
   const execFile = deps.execFile ?? nodeExecFile;
   const readFile = deps.readFile ?? ((file) => fs.readFileSync(file, "utf8"));
   const hookPath = deps.hookPath ?? HOOK_PATH;
   const rulesPath = deps.rulesPath ?? RULES_PATH;
-  const log = deps.log ?? ((...args) => console.error(...args));
+  const log = deps.log ?? defaultLog;
+  const info = (message) => log(`ragnart: info: ${message}`);
 
   // Per session: { directory, parentID, started, context, permsRun }.
   //   directory  the session folder, or null when not known yet
@@ -97,6 +154,7 @@ export function createPlugin(deps = {}) {
   //   started    promise of the hook run (null before the run starts, or after a failed run, so the next call retries)
   //   context    the two context lines, or null when the session is not in a notebook
   //   permsRun   promise of the permission update (null until it runs, or after a failed run)
+  //   pushLogged true once the first context push of the session has been logged
   const cache = new Map();
 
   // The RAGNART rules, loaded once at setup. Empty when the file cannot be read: no rules are then added (fail closed).
@@ -155,13 +213,24 @@ export function createPlugin(deps = {}) {
         const session = await ctx.session.get({ sessionID });
         const existing = permissionsOf(session);
         if (existing === null) {
+          info(`permissionsOf result: null sessionID=${sessionID}`);
           log("ragnart: session permissions unreadable; not applied:", sessionID);
           return;
         }
+        info(`permissionsOf result: count=${existing.length} sessionID=${sessionID}`);
         const add = rulesToAdd(existing, RULES);
-        if (add.length > 0) {
-          await ctx.session.update({ sessionID, permissions: [...existing, ...add] });
+        if (add.length === 0) {
+          info(`update skipped: every RAGNART rule is present sessionID=${sessionID}`);
+          return;
         }
+        info(`update called: added=${add.length} total=${existing.length + add.length} sessionID=${sessionID}`);
+        try {
+          await ctx.session.update({ sessionID, permissions: [...existing, ...add] });
+        } catch (err) {
+          info(`update rejected: ${errorText(err)} sessionID=${sessionID}`);
+          throw err;
+        }
+        info(`update resolved sessionID=${sessionID}`);
       })().catch((err) => {
         entry.permsRun = null;
         log("ragnart: session permissions not applied:", errorText(err));
@@ -177,11 +246,14 @@ export function createPlugin(deps = {}) {
     if (typeof sessionID !== "string" || sessionID === "") return;
     let entry = cache.get(sessionID);
     if (!entry) {
-      entry = { directory: null, parentID: undefined, started: null, context: null, permsRun: null };
+      entry = { directory: null, parentID: undefined, started: null, context: null, permsRun: null, pushLogged: false };
       cache.set(sessionID, entry);
     }
     if (typeof directory === "string" && directory !== "") entry.directory = directory;
     if (parentID !== undefined) entry.parentID = parentID;
+    info(
+      `ensure start: sessionID=${sessionID} directory=${entry.directory ?? "-"} parentID=${parentText(entry.parentID)}`,
+    );
     if (!entry.directory) {
       log("ragnart: session directory unknown; session not checked:", sessionID);
       return;
@@ -193,6 +265,11 @@ export function createPlugin(deps = {}) {
           return;
         }
         entry.context = parseContext(stdout);
+        info(
+          entry.context === null
+            ? `hook stdout empty (not a notebook): sessionID=${sessionID}`
+            : `hook stdout non-empty (notebook context): sessionID=${sessionID}`,
+        );
       });
     }
     await entry.started;
@@ -219,6 +296,7 @@ export function createPlugin(deps = {}) {
           return;
         }
         for await (const event of stream) {
+          info(`event received: type=${event?.type} sessionID=${event?.data?.sessionID ?? "-"}`);
           if (event?.type !== "session.created") continue;
           const data = event.data;
           try {
@@ -255,7 +333,11 @@ export function createPlugin(deps = {}) {
           const known = cache.get(sessionID);
           let directory = known?.directory ?? null;
           let parentID = known?.parentID;
-          if (!directory || parentID === undefined) {
+          const fetchRecord = !directory || parentID === undefined;
+          info(
+            `prompt hook: sessionID=${sessionID} cached=${known ? "yes" : "no"} fallback get=${fetchRecord ? "yes" : "no"}`,
+          );
+          if (fetchRecord) {
             // The record's parentID is present for a child session only; an absent one is a root session
             // (packages/core/src/session/info.ts, fromRow, leaves parentID undefined when parent_id is NULL). The
             // session.created event carries the parent too and is preferred when it has been seen.
@@ -275,10 +357,16 @@ export function createPlugin(deps = {}) {
           const entry = cache.get(event?.sessionID);
           if (!entry || entry.context === null || !Array.isArray(event.system)) return;
           event.system.push({ type: "text", text: entry.context });
+          if (!entry.pushLogged) {
+            entry.pushLogged = true;
+            info(`context pushed: sessionID=${event.sessionID}`);
+          }
         } catch (err) {
           log("ragnart: context not added:", errorText(err));
         }
       });
+
+      info(`setup done: rules=${RULES.length}`);
     },
   };
 }
