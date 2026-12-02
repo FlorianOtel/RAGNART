@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm)
-updated_at: 2026-12-02--01-24
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open)
+updated_at: 2026-12-02--09-17
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -272,11 +272,12 @@ in the session's environment. The result moves this item to §1 or closes it, an
 ### 2026-12-02 00:44 -- The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built
 
 **What it is:** The restructuring of `docs/RAGNART-workflows.md` into a registry search workflow
-and a notebook workflow (`docs/RAGNART-design.md` D66) documents three parts of the registry
-search workflow that are not built: the workflow's persistence (a follow-up question searched
-with the last request's registries and scope, until the workflow is left), `/ragnart grounding
-strict|open`, and `/ragnart exit`. Today each `/ragnart search` stands alone, grounding is always
-`strict`, and there is no way to leave the workflow within a session.
+and a notebook workflow (`docs/RAGNART-design.md` D66) documents a part of the registry search
+workflow that is not built: its persistence, a follow-up question searched with the last request's
+registries and scope, until the workflow is left. Today each `/ragnart search` stands alone.
+`/ragnart grounding strict|open` and `/ragnart exit` are built, minimally and state only (D68): the
+grounding is per session and shown on the status line, and `/ragnart exit` leaves the workflow
+outside every notebook.
 
 **Area:** skill, registry search
 
@@ -284,11 +285,11 @@ strict|open`, and `/ragnart exit`. Today each `/ragnart search` stands alone, gr
 
 **Discovered:** 2026-12-01, the registry-search / notebook workflow docs restructuring
 
-**Trigger:** N18 (the completed `/ragnart` skill) and N19 (the status line); not a blocker
+**Trigger:** N18 (the completed `/ragnart` skill); not a blocker
 
-**Status:** open; documented, not built
+**Status:** partly built (2026-12-02, `ragnart-statusline` branch): grounding and exit built; persistence open, documented as Not built
 
-**Tracked:** this register; `docs/Implementation-plan.md` N18, N19; `docs/RAGNART-design.md` §8.1, §8.2, §8.4, D64, D66; `docs/RAGNART-workflows.md` §3.
+**Tracked:** this register; `docs/Implementation-plan.md` N18, N19; `docs/RAGNART-design.md` §8.1, §8.2, §8.4, D64, D66, D68; `docs/RAGNART-workflows.md` §1.2, §3; `skills/ragnart/SKILL.md`.
 
 ### 2026-12-02 00:38 -- No defined collateral format; citations are not links
 
@@ -437,52 +438,48 @@ regenerate the collateral above a threshold.
 
 ### 2026-12-01 18:19 -- RAGNART mode in the Claude Code status line, as orchestra mode is shown
 
-**What it is:** A Claude Code session working in a notebook shows nothing of it: not the notebook, its registry,
-the grounding, nor what the skill is doing. The operator wants a RAGNART mode that mirrors the orchestra mode of
-`/brain` and `/duo`: an explicit enter and exit, a badge while the mode is on, and the workflow with its stages listed and
-the current stage marked. The proposal is as follows.
+**What it is:** A Claude Code session working in a notebook showed nothing of it: not the notebook, its registry,
+the grounding, nor what the skill is doing. The operator wanted a RAGNART mode that mirrors the orchestra mode of
+`/brain` and `/duo`. The badge is built (`docs/RAGNART-design.md` §7.4, D68). The code is in `skills/ragnart/statusline/ragnart-statusline.sh`
+(renderer), `skills/ragnart/bin/ragnart-stage` (state helper), `skills/ragnart/hooks/session-start.sh` (SessionStart hook) and
+`ragnart/session_stage.py` (the CLI's writes to the state on `add` and `commit`), on branch `ragnart-statusline`, commit
+4d464f9 and the commit that adds the skill, the install doc and these docs.
 
-- **Enter, implicitly (operator decision):** a session whose working directory is in a notebook folder is in
-  RAGNART mode.
-  - The status-line block finds the notebook on every refresh, by walking up from the session's `cwd` to the nearest
-    `.ragnart/project.toml`. A session started afresh in a notebook folder therefore shows the badge at once, with no
-    `/ragnart` command.
-  - A session-start hook (N19's hook, brought forward) writes the session's marker, and tells the model that the
-    session is in a notebook under `strict`, so that a plain question is answered through `/ragnart ask`.
-  - `/ragnart open` and creation from a session (N8, N9) also enter.
-- **No exit (D64):** there is no `/ragnart exit`. A session leaves its notebook only by ending; a widening inside the
-  session is a change of scope or grounding, shown on the badge. The badge follows the session's marker, not its
-  current directory, so a `cd` out of the folder does not hide it. A transcript-UUID liveness check, as orchestra has,
-  keeps a dead session's badge from showing.
-- **State:** `~/.claude/ragnart/sessions/<session_id>/state.env` holds `RAGNART_MODE=notebook`, `NOTEBOOK`,
-  `NOTEBOOK_PATH`, `REGISTRY`, `GROUNDING`, `WORKFLOW`, `STAGES` and `STAGE`.
-- **Stages:** the skill rewrites `STAGE` before each step. The workflows are ask (query, search @<registry>,
-  collateral, answer, done with good_hits and the route), add (copy k/N, commit, indexed) and commit (submit, wait,
-  indexed). Idle shows the last result.
-- **Badge:** one line per kind of notebook content, each with its states spelled out in the words of the CLI's
-  `commit` and `status` output:
+**What shipped:**
 
-  ```
-  RAGNART · Notebook <name> (<path>) · @<registry> · strict · ask [query ✓ → search ✓ → collateral ▶ → answer]
-  Resources   23 · indexed 23 · pending 0 · refused 0 · failed 0 · uncommitted 0
-  Collateral   1 · Collateral-1: committed · fresh
-  ```
+- The notebook badge, four lines (`RAGNART · Notebook …`, `Workflow`, `Resources`, `Collateral`) with the exact formats of
+  `docs/RAGNART-workflows.md` §2.3.3, and the registry search badge, two lines (`RAGNART · Registry search …`, `Search` or
+  `Last`). Nothing outside a notebook and outside the registry search workflow.
+- The session state file, `${XDG_STATE_HOME:-~/.local/state}/ragnart/sessions/<session id>.env`, written by the skill
+  through `ragnart-stage`, by `ragnart add` and `ragnart commit` (the idle summary), and by the SessionStart hook (the
+  notebook). The renderer reads it by line and never sources it. The session's marker follows the session, not the
+  working directory.
+- `/ragnart grounding strict|open` and `/ragnart exit` (minimal, state only, D68). `open` is shown on the status line;
+  `exit` is refused inside a notebook.
+- The install is a hand-applied diff, `docs/RAGNART-statusline-install.md` (the status line block and one SessionStart
+  entry). Nothing under `~/.claude` is changed by the repository.
+- OpenCode: `ragnart-statusline.sh --format json` and `OPENCODE_SESSION_ID`, read by the renderer and the helper. No
+  OpenCode hook is wired.
+- The "N uncovered" count is not on the badge: it needs the content of every resource, a cost the badge does not pay.
+  The coverage stays on the `ask` status line. Adding it later is additive.
 
-  When idle, line 1 ends with the last result (`· last: ask · good_hits K · via Collateral-1`).
-  - indexed, pending, refused and failed are the item's outcome in `index.json`.
-  - uncommitted is a file the index does not know, or whose mtime is newer than its entry.
-  - removed, shown only when not zero, is an entry whose file is gone.
-  - Each collateral file shows committed or uncommitted, and fresh or `stale (N: Resource-24, …)` (three named,
-    then `+k`), as `ragnart collateral show` reports. Several collateral files show three, then `+k more`.
-  - The Resources and Collateral lines always show. An Inbox line (N14) and a References line (N4, N5) show only
-    when they hold something.
-  - To verify at build time: that the Claude Code version renders a multi-line status line. If not, the same fields
-    go on one line, separated by `‖`.
-- **Code:** in the repository, beside the skill. The global status-line script calls it from a sentinel block, as it
-  does for orchestra. The block reads only local files: no network, no Python per refresh.
+**Still open:**
 
-It is N19's status line and session-start hook, brought forward. A `ragnart` command
-typed in a shell does not move the stages.
+- The operator's install of the status line block and the SessionStart entry, after reading the diff in
+  `docs/RAGNART-statusline-install.md`.
+- A live check, in a fresh Claude Code session, that the status line renders the RAGNART lines as separate rows. Not done
+  at build time. The install doc's fallback applies if it does not.
+- Registry search follow-up persistence (a plain follow-up searched with the last request's registries and scope, with no
+  `/ragnart search`). Not built; see the item "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built".
+- `/ragnart scope` and `/ragnart source`, and the Inbox and References lines of the badge (`Inbox-<n>`, `Reference-<n>`):
+  v0.4c.
+- The octmux integration (below): a description only, not approved, in the octmux repository.
+
+**octmux integration (a description only, not approved, not code):** add a `ragnartBadge` prop to
+octmux's `StatusLine.tsx`, fed by `ragnart-statusline.sh --format json` run server-side wherever the OpenCode backend has
+filesystem access to the session's working directory (same host only). The closest precedent is the `OrchestraWatcher`
+pattern in `orchestra-watch.ts`: polling every 5 seconds, not the SSE stream, since no "badge changed" event exists for
+this. It touches another repository and needs the operator's explicit go-ahead before any code.
 
 **Area:** skill, Claude Code integration
 
@@ -490,11 +487,11 @@ typed in a shell does not move the stages.
 
 **Discovered:** 2026-12-01, N0 first-notebook trial, operator request during step 5
 
-**Trigger:** not a blocker (operator, 2026-12-01): built asynchronously to the N0 trial, after the step 5 acceptance run
+**Trigger:** the operator's install, the live multi-line check, and the octmux go-ahead (each in "Still open")
 
-**Status:** open; layout and implicit entry agreed with the operator; to build
+**Status:** built (D68); the open parts are listed under "Still open"
 
-**Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4, D64.
+**Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4, D64, D68; `docs/RAGNART-workflows.md` §2.3.3, §3; `docs/RAGNART-statusline-install.md`.
 
 ### 2026-12-01 18:00 -- No supported way to ask a notebook which page URLs it holds
 
