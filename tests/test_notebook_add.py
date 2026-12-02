@@ -12,6 +12,7 @@ import copy
 import json
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -411,3 +412,17 @@ def _project_id(root: Path) -> str:
     from ragnart.projects import parse_project_toml
 
     return parse_project_toml(str(root / ".ragnart" / "project.toml"))["id"]
+
+
+def test_add_without_commit_bumps_resources_changed_at_at_add_time(nb):
+    # A new resource changes the notebook when it is added, not only when a later commit submits it (D67).
+    source = _write(nb.downloads / "notes.md", "hello\n")
+
+    add([str(source)], nb.root, nb.registry, nb.config, no_commit=True)
+
+    index = read_index(nb.root)
+    [item] = index["items"]
+    assert item["outcome"] == "pending"
+    assert index["resources_changed_at"] is not None
+    assert datetime.fromisoformat(index["resources_changed_at"]) <= datetime.fromisoformat(item["updated_at"])
+    assert nb.registry.upserts == []

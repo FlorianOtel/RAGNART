@@ -1446,7 +1446,7 @@ Live-tested on `aws` first (§2.4.5, §13.3, D50).
 1. The symlink-aware hygiene check: a path is excluded under either its walked or
    its real path. It is a dry-run report only, run on `home`; it lists what would
    change and changes nothing (D53).
-- The as-built docs pass: `docs/RAGNART-workflow.md` and the strategy document
+- The as-built docs pass: `docs/RAGNART-workflows.md` and the strategy document
   describe what was built.
 
 **F3 data migration and rollback.** None. Rollback: `git revert`.

@@ -156,7 +156,7 @@ Details: [`docs/Implementation-plan.md`](docs/Implementation-plan.md); design: [
 ## Documentation
 
 - [`docs/RAGNART-design.md`](docs/RAGNART-design.md): the design: data model, pipeline, access model, tiers, scope and grounding, open issues
-- [`docs/RAGNART-workflow.md`](docs/RAGNART-workflow.md): the notebook workflow as built: create, use from Claude Code, research, indexing, and the `ragnart` command reference
+- [`docs/RAGNART-workflows.md`](docs/RAGNART-workflows.md): the registry search and notebook workflows: create, use from Claude Code, research, indexing, searching registries, and the `ragnart` command reference
 - [`docs/Implementation-plan.md`](docs/Implementation-plan.md): versioned plan (v0.1 to v0.6), decisions and invariants
 - [`docs/RAG-strategy.md`](docs/RAG-strategy.md): design and operation of the RAG pipeline (corpus, chunking, hybrid search, reranking, ingestion, backup and recovery)
 - [`docs/RAG-troubleshoot.md`](docs/RAG-troubleshoot.md): troubleshooting guide (symptom, check, fix)

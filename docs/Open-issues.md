@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item)
-updated_at: 2026-12-02--00-50
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm)
+updated_at: 2026-12-02--01-24
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -144,8 +144,8 @@ path in the row; while N5 is not built, say that the file cannot be added to thi
 `docs/RAGNART-design.md` §7.3 (creation from inside a session, step 1) has the operator see the folder, `name`, `id`,
 `grounding = strict` and `capture = on`, and the skill reads the folder and the `id` from that output. The id, the
 owner and the index registry are visible today only by reading `.ragnart/project.toml` and `.ragnart/index.json`. Fix:
-print the id, owner, index registry, grounding and capture, in a form the skill can parse; `docs/RAGNART-workflow.md`
-§2 and §7.1 show the new output.
+print the id, owner, index registry, grounding and capture, in a form the skill can parse; `docs/RAGNART-workflows.md`
+§2.2 and §2.6 show the new output.
 
 **Area:** notebook, CLI
 
@@ -269,6 +269,27 @@ in the session's environment. The result moves this item to §1 or closes it, an
 
 ## 3. Future / to decide
 
+### 2026-12-02 00:44 -- The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built
+
+**What it is:** The restructuring of `docs/RAGNART-workflows.md` into a registry search workflow
+and a notebook workflow (`docs/RAGNART-design.md` D66) documents three parts of the registry
+search workflow that are not built: the workflow's persistence (a follow-up question searched
+with the last request's registries and scope, until the workflow is left), `/ragnart grounding
+strict|open`, and `/ragnart exit`. Today each `/ragnart search` stands alone, grounding is always
+`strict`, and there is no way to leave the workflow within a session.
+
+**Area:** skill, registry search
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-01, the registry-search / notebook workflow docs restructuring
+
+**Trigger:** N18 (the completed `/ragnart` skill) and N19 (the status line); not a blocker
+
+**Status:** open; documented, not built
+
+**Tracked:** this register; `docs/Implementation-plan.md` N18, N19; `docs/RAGNART-design.md` §8.1, §8.2, §8.4, D64, D66; `docs/RAGNART-workflows.md` §3.
+
 ### 2026-12-02 00:38 -- No defined collateral format; citations are not links
 
 **What it is:** Nothing in RAGNART defines how a collateral file is written. Workflow §4.4 asks only that a collateral
@@ -327,7 +348,8 @@ operator's words: "A workflow that encourages adding focused deep dives can't ha
 general summary plus topical deep dives is the expected pattern, not an edge case, and every collateral design
 decision assumes several collateral files per notebook from the start. Items to re-check against that assumption:
 - "A label mentioned in a collateral counts as cited";
-- "Freshness over several collateral files is a union";
+- "Freshness over several collateral files is a union" (resolved by D67, 2026-12-02: freshness is per collateral
+  item and time-based, and the register item was removed; see `docs/v0--Implementation-log.md`, N0 section);
 - "`collateral show` grows with every resource the collateral does not cite";
 - whether a collateral file declares its scope (`sources:` or a topic in the front matter, N17), so that freshness and
   routing can be per scope.
@@ -354,6 +376,10 @@ both directions. To decide: count only labels written in citation form (`[Resour
 line), with the collateral convention documented; or keep "a mention counts" and document it for collateral writers.
 The first changes what collateral writers must do, the second keeps a known false "cited".
 
+**Note (D67, 2026-12-02):** Since D67 this mechanism governs only the coverage count (`N uncovered`, the "Not yet in
+the collateral" block). It no longer affects staleness, which is decided by time per collateral item. The open
+decision above is unchanged.
+
 **Area:** notebook, CLI
 
 **Concern:** Notebook workflow (N workstream); stale collateral (N17)
@@ -361,27 +387,6 @@ The first changes what collateral writers must do, the second keeps a known fals
 **Discovered:** 2026-12-01, N0 first-notebook trial, the first scheduled refresh (driver finding k)
 
 **Trigger:** N17 (`sources:` in the front matter), which replaces label matching with declared sources
-
-**Status:** open; to decide
-
-**Tracked:** this register; `docs/Implementation-plan.md` N17.
-
-### 2026-12-01 19:22 -- Freshness over several collateral files is a union
-
-**What it is:** With several collateral files, `ragnart collateral show` counts a resource as new only when no
-collateral file cites it, so that an overview answer reaches every resource through one collateral or another. A
-resource that belongs in the scope of one collateral (a running summary) but is cited only by another (a deep dive)
-does not flag the first as stale. A notebook that keeps a running summary needs its own rule for what the summary
-must cover; the pull that adds the resources knows which are new. To decide with N17: per-collateral scope, declared
-in the collateral's front matter.
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream); stale collateral (N17)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, hot fix 4 (several collateral files)
-
-**Trigger:** N17
 
 **Status:** open; to decide
 
@@ -586,7 +591,7 @@ the operator named.
 ### 2026-12-01 17:34 -- No default `RAGNART_CONFIG` on a notebook's host
 
 **What it is:** Every `ragnart` command but `where`, `search` and `registries` needs the instance's configuration,
-from `RAGNART_CONFIG` or `--config`, and there is no default path (`docs/RAGNART-workflow.md` §2). On the aws registry
+from `RAGNART_CONFIG` or `--config`, and there is no default path (`docs/RAGNART-workflows.md` §2.2). On the aws registry
 the configuration is `<install root>/config/ragnart.yaml`, and nothing sets the variable in an operator's shell,
 so `init`, `add`, `commit` and `status` each need it set by hand. To decide: a per-host default (for example a pointer
 in `~/.ragnart/`, written by the setup tool), the variable set by the shell profile at setup, or the skill passing

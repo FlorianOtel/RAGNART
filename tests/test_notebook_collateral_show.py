@@ -10,15 +10,17 @@ contacted. The CLI tests run with RAGNART_CONFIG unset, as the command needs no 
 
 from __future__ import annotations
 
+import multiprocessing
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from conftest import copy_test_catalogue
-from ragnart import cli
+from ragnart import cli, notebook
 from ragnart.hashing import hash_file
-from ragnart.lock import ENV_HOLDERS
+from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
 from ragnart.notebook import (
     NotebookError,
     add,
@@ -138,6 +140,9 @@ def test_a_committed_collateral_that_cites_every_resource_is_fresh(nb):
             "path": "collateral/summary.md",
             "committed": True,
             "text": "# Summary\nAlpha [Resource-1]. Beta [Resource-2].\n",
+            "stale": False,
+            "stale_since": _stored_validated_at(nb.root, "Collateral-1"),
+            "changed": [],
         }
     ]
     assert view["uncited"] == []
@@ -176,6 +181,185 @@ def test_uncited_resources_make_it_stale_and_carry_their_text_and_page_url(nb):
         {"label": "Resource-2", "path": "resources/b.md", "url": "https://example.org/beta", "text": "beta launch\n"},
         {"label": "Resource-3", "path": "resources/c.md", "url": None, "text": "gamma launch\n"},
     ]
+
+
+def _stored_validated_at(root: Path, label: str) -> str:
+    """The validated_at the index holds for the item with this label."""
+    return next(i for i in read_index(root)["items"] if i["label"] == label)["validated_at"]
+
+
+def _collateral_item(view: dict, label: str) -> dict:
+    """The one item of a collateral_show view with this label."""
+    return next(item for item in view["items"] if item["label"] == label)
+
+
+def test_a_collateral_committed_after_its_resources_is_fresh_and_names_nothing(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is False
+    assert item["changed"] == []
+    assert item["stale_since"] == _stored_validated_at(nb.root, "Collateral-1")
+
+
+def test_a_resource_added_after_the_collateral_makes_it_stale_and_is_named(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.add_resource("b.md", "beta launch\n")
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is True
+    assert item["changed"] == [{"label": "Resource-2", "removed": False}]
+    assert item["stale_since"] == _stored_validated_at(nb.root, "Collateral-1")
+
+
+def test_a_content_change_after_the_collateral_makes_it_stale_and_is_named(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1]. Beta [Resource-2].\n")
+    _write(nb.root / "resources" / "a.md", "alpha launch, revised\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is True
+    assert item["changed"] == [{"label": "Resource-1", "removed": False}]
+
+
+def test_a_removal_after_the_collateral_makes_it_stale_and_is_named_as_removed(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1]. Beta [Resource-2].\n")
+    (nb.root / "resources" / "a.md").unlink()
+    commit(nb.root, nb.registry, nb.config)
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is True
+    assert item["changed"] == [{"label": "Resource-1", "removed": True}]
+
+
+def test_changed_names_every_kind_of_change_and_is_sorted_by_label_number(nb):
+    for number in range(1, 13):
+        nb.add_resource(f"r{number:02d}.md", f"resource {number}\n")
+    cited = " ".join(f"[Resource-{n}]" for n in range(1, 13))
+    nb.write_collateral("summary.md", f"All: {cited}.\n")
+    nb.add_resource("new.md", "a new one\n")
+    _write(nb.root / "resources" / "r09.md", "resource 9, revised\n")
+    (nb.root / "resources" / "r02.md").unlink()
+    commit(nb.root, nb.registry, nb.config)
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is True
+    assert item["changed"] == [
+        {"label": "Resource-2", "removed": True},
+        {"label": "Resource-9", "removed": False},
+        {"label": "Resource-13", "removed": False},
+    ]
+    assert len(item["changed"]) == 3
+
+
+def test_several_items_each_report_their_own_staleness(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("briefing.md", "Alpha [Resource-1]. Beta [Resource-2].\n")
+
+    view = collateral_show(nb.root)
+
+    summary = _collateral_item(view, "Collateral-1")
+    briefing = _collateral_item(view, "Collateral-2")
+    assert summary["stale"] is True
+    assert summary["changed"] == [{"label": "Resource-2", "removed": False}]
+    assert briefing["stale"] is False
+    assert briefing["changed"] == []
+    assert summary["stale_since"] != briefing["stale_since"]
+
+
+def test_citing_every_resource_does_not_make_a_collateral_fresh(nb):
+    # Staleness is a time comparison: a collateral that cites the new resource is stale until it is re-validated.
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.add_resource("b.md", "beta launch\n")
+    _write(nb.root / "collateral" / "summary.md", "Alpha [Resource-1] and Beta [Resource-2].\n")
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["committed"] is False
+    assert item["stale"] is True
+    assert [r["label"] for r in collateral_show(nb.root)["uncited"]] == []
+
+
+# ---------------------------------------------------------------------------
+# Seeding: an index written before D67 has no resources_changed_at and no validated_at
+# ---------------------------------------------------------------------------
+
+def _strip_d67_fields(root: Path, collateral_label: str) -> None:
+    """Turn the index into a pre-D67 one: no top-level resources_changed_at, no validated_at on one collateral item."""
+    index = read_index(root)
+    index.pop("resources_changed_at", None)
+    index.pop("resources_removed", None)
+    for item in index["items"]:
+        if item["label"] == collateral_label:
+            item.pop("validated_at", None)
+    write_index(root, index)
+
+
+def test_a_pre_d67_collateral_after_the_newest_resource_seeds_as_fresh(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1]. Beta [Resource-2].\n")
+    _strip_d67_fields(nb.root, "Collateral-1")
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is False
+    assert item["changed"] == []
+
+
+def test_a_pre_d67_collateral_before_a_later_resource_seeds_as_stale_and_names_it(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.add_resource("b.md", "beta launch\n")
+    _strip_d67_fields(nb.root, "Collateral-1")
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is True
+    assert item["changed"] == [{"label": "Resource-2", "removed": False}]
+
+
+def test_seeding_writes_nothing_back_to_the_index(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    _strip_d67_fields(nb.root, "Collateral-1")
+    before = read_index(nb.root)
+
+    collateral_show(nb.root)
+
+    assert read_index(nb.root) == before
+
+
+def test_an_item_with_neither_validated_at_nor_updated_at_is_stale_with_no_changes(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    index = read_index(nb.root)
+    for item in index["items"]:
+        if item["label"] == "Collateral-1":
+            item.pop("validated_at", None)
+            item.pop("updated_at", None)
+    write_index(nb.root, index)
+
+    [item] = collateral_show(nb.root)["items"]
+
+    assert item["stale"] is True
+    assert item["changed"] == []
+    assert item["stale_since"] is None
 
 
 def test_a_stray_byte_is_replaced_and_a_binary_resource_has_no_text(nb):
@@ -294,6 +478,11 @@ def test_a_notebook_without_collateral_is_refused(nb):
 # `ragnart collateral show`
 # ---------------------------------------------------------------------------
 
+def _since(root: Path, label: str = "Collateral-1") -> str:
+    """The item's validated_at as the status line shows it (UTC to the minute)."""
+    return cli._format_utc_minute(_stored_validated_at(root, label))
+
+
 @pytest.fixture
 def at(monkeypatch):
     """Run the CLI from a folder, with no configuration set: the command must not need one."""
@@ -316,7 +505,9 @@ def test_cli_prints_the_status_line_and_the_text_when_fresh(nb, at, capsys):
     out = capsys.readouterr().out
     assert code == cli.EXIT_OK
     lines = out.splitlines()
-    assert lines[0] == f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · fresh]"
+    assert lines[0] == (
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · fresh · all resources covered]"
+    )
     assert "Alpha [Resource-1]. Beta [Resource-2]." in out
     assert "Not yet in the collateral" not in out
 
@@ -334,7 +525,8 @@ def test_cli_prints_the_not_yet_block_when_stale(nb, at, capsys):
     out = capsys.readouterr().out
     assert code == cli.EXIT_OK
     assert out.splitlines()[0] == (
-        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · uncommitted · stale (1 new resources)]"
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · uncommitted · "
+        f"stale (1 resources changed since {_since(nb.root)}: Resource-2) · 1 uncovered]"
     )
     block = out[out.index("## Not yet in the collateral (1 resources)"):]
     assert "Resource-2 — resources/b.md — https://example.org/beta" in block
@@ -352,7 +544,8 @@ def test_cli_one_item_output_is_exact(nb, at, capsys):
 
     assert code == cli.EXIT_OK
     assert capsys.readouterr().out == (
-        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · stale (1 new resources)]\n"
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · "
+        f"stale (1 resources changed since {_since(nb.root)}: Resource-2) · 1 uncovered]\n"
         "\n"
         "# Summary\n"
         "Alpha [Resource-1].\n"
@@ -365,13 +558,13 @@ def test_cli_one_item_output_is_exact(nb, at, capsys):
     )
 
 
-def test_cli_shows_several_collateral_items_with_the_union_staleness(nb, at, capsys):
+def test_cli_several_items_each_show_their_own_staleness(nb, at, capsys):
+    # Summary is written before Resource-3 is added, so it is stale; briefing is written after it, so it is fresh.
     nb.add_resource("a.md", "alpha launch\n")
     nb.add_resource("b.md", "beta launch\n")
-    nb.add_resource("c.md", "gamma launch\n")
     nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    nb.add_resource("c.md", "gamma launch\n")
     nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
-    _write(nb.root / "collateral" / "briefing.md", "Beta [Resource-2], edited.\n")
     at(nb.root)
     capsys.readouterr()
 
@@ -379,13 +572,14 @@ def test_cli_shows_several_collateral_items_with_the_union_staleness(nb, at, cap
 
     assert code == cli.EXIT_OK
     assert capsys.readouterr().out == (
-        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · stale (1 new resources)]\n"
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · "
+        f"stale (1 resources changed since {_since(nb.root, 'Collateral-1')}: Resource-3) · 1 uncovered]\n"
         "\n"
         "Alpha [Resource-1].\n"
         "\n"
-        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · uncommitted · stale (1 new resources)]\n"
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · committed · fresh · 1 uncovered]\n"
         "\n"
-        "Beta [Resource-2], edited.\n"
+        "Beta [Resource-2].\n"
         "\n"
         "## Not yet in the collateral (1 resources)\n"
         "\n"
@@ -418,11 +612,13 @@ def test_a_rule_inside_a_collateral_text_is_printed_as_text(nb, at, capsys):
     assert out.splitlines().count("---") == 1
 
 
-def test_cli_several_items_citing_every_resource_between_them_are_fresh(nb, at, capsys):
+def test_cli_several_items_committed_after_every_resource_are_fresh_whatever_they_cite(nb, at, capsys):
+    # Both items are committed after both resources, so both are fresh. Resource-2 is cited by neither, so it is the
+    # one uncovered resource, and that count is shared by both status lines.
     nb.add_resource("a.md", "alpha launch\n")
     nb.add_resource("b.md", "beta launch\n")
     nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
-    nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
+    nb.write_collateral("briefing.md", "Nothing cited here.\n")
     at(nb.root)
     capsys.readouterr()
 
@@ -432,17 +628,20 @@ def test_cli_several_items_citing_every_resource_between_them_are_fresh(nb, at, 
     assert code == cli.EXIT_OK
     status_lines = [line for line in out.splitlines() if line.startswith("[ragnart ·")]
     assert status_lines == [
-        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · fresh]",
-        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · committed · fresh]",
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-1 · committed · fresh · 1 uncovered]",
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · committed · fresh · 1 uncovered]",
     ]
-    assert "Not yet in the collateral" not in out
+    assert "### Resource-2 — resources/b.md" in out
 
 
 def test_cli_a_label_shows_that_item_alone(nb, at, capsys):
+    # briefing is committed before Resource-3 is added, so it is stale on its own; the uncovered count is taken over
+    # the one item shown, so Resource-1 and Resource-3 are both uncovered.
     nb.add_resource("a.md", "alpha launch\n")
     nb.add_resource("b.md", "beta launch\n")
     nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
     nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
+    nb.add_resource("c.md", "gamma launch\n")
     at(nb.root)
     capsys.readouterr()
 
@@ -451,11 +650,14 @@ def test_cli_a_label_shows_that_item_alone(nb, at, capsys):
     out = capsys.readouterr().out
     assert code == cli.EXIT_OK
     assert out.splitlines()[0] == (
-        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · committed · stale (1 new resources)]"
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from Collateral-2 · committed · "
+        f"stale (1 resources changed since {_since(nb.root, 'Collateral-2')}: Resource-3) · 2 uncovered]"
     )
     assert "---" not in out.splitlines()
     assert "Collateral-1" not in out
+    assert "## Not yet in the collateral (2 resources)" in out
     assert "### Resource-1 — resources/a.md" in out
+    assert "### Resource-3 — resources/c.md" in out
 
 
 @pytest.mark.parametrize("argv", [["collateral", "show"], ["collateral", "show", "Collateral-9"]])
@@ -482,5 +684,128 @@ def test_cli_exits_1_outside_a_notebook(tmp_path, at, capsys):
 def test_collateral_show_takes_no_config_flag():
     with pytest.raises(SystemExit) as exc:
         cli.build_parser().parse_args(["collateral", "show", "--config", "x.yaml"])
+
+    assert exc.value.code == 2
+
+
+def _holder_child_cli(project_root: str, ready) -> None:
+    """Child process body: take the notebook's commit lock, announce it, and keep holding it until terminated."""
+    notebook.acquire_commit_lock(project_root)
+    ready.set()
+    time.sleep(60)
+
+
+def test_cli_confirm_names_every_changed_resource_in_full_with_nothing_elided(nb, at, capsys):
+    for number in range(1, 6):
+        nb.add_resource(f"r{number}.md", f"resource {number}\n")
+    cited = " ".join(f"[Resource-{n}]" for n in range(1, 6))
+    nb.write_collateral("summary.md", f"All: {cited}.\n")
+    for number in range(6, 10):
+        nb.add_resource(f"r{number}.md", f"resource {number}\n")
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "confirm", "Collateral-1"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    assert captured.out == (
+        "confirmed Collateral-1 fresh against 4 changed resources: "
+        "Resource-6, Resource-7, Resource-8, Resource-9\n"
+    )
+    assert captured.err == ""
+    assert cli.main(["collateral", "show"]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines()[0].endswith("· fresh · 4 uncovered]")
+
+
+def test_cli_confirm_with_nothing_changed_says_when_the_item_was_last_validated(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
+    since = cli._format_utc_minute(_stored_validated_at(nb.root, "Collateral-1"))
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "confirm", "Collateral-1"])
+
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == f"confirmed Collateral-1 fresh: no resources changed since {since}\n"
+
+
+def test_cli_confirm_names_a_removed_resource_as_removed(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1]. Beta [Resource-2].\n")
+    (nb.root / "resources" / "a.md").unlink()
+    commit(nb.root, nb.registry, nb.config)
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "confirm", "collateral/summary.md"])
+
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == (
+        "confirmed Collateral-1 fresh against 1 changed resources: Resource-1 (removed)\n"
+    )
+
+
+def test_cli_confirm_of_an_edited_file_is_refused_and_says_to_commit_it(nb, at, capsys):
+    nb.write_collateral("summary.md", "one\n")
+    _write(nb.root / "collateral" / "summary.md", "one, edited\n")
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "confirm", "Collateral-1"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert "commit it instead" in captured.err
+    assert captured.err.startswith("ragnart: refused:")
+
+
+@pytest.mark.parametrize("argv", [["collateral", "confirm", "Collateral-9"], ["collateral", "confirm", "collateral/none.md"]])
+def test_cli_confirm_of_an_unknown_label_or_path_is_refused(nb, at, capsys, argv):
+    nb.write_collateral("summary.md", "one\n")
+    at(nb.root)
+    capsys.readouterr()
+
+    code = cli.main(argv)
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert "is not a collateral item of this notebook" in capsys.readouterr().err
+
+
+def test_cli_confirm_outside_a_notebook_is_refused(tmp_path, at, capsys):
+    at(tmp_path)
+
+    code = cli.main(["collateral", "confirm", "Collateral-1"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert "not inside a ragnart project" in captured.err
+
+
+def test_cli_confirm_while_the_commit_lock_is_held_exits_75(nb, at, capsys):
+    nb.write_collateral("summary.md", "one\n")
+    at(nb.root)
+    capsys.readouterr()
+    ctx = multiprocessing.get_context("fork")
+    ready = ctx.Event()
+    holder = ctx.Process(target=_holder_child_cli, args=(str(nb.root), ready))
+    holder.start()
+    try:
+        assert ready.wait(timeout=10), "holder child did not take the commit lock in time"
+
+        with pytest.raises(SystemExit) as refused:
+            cli.main(["collateral", "confirm", "Collateral-1"])
+
+        assert refused.value.code == EXIT_LOCK_HELD
+    finally:
+        holder.terminate()
+        holder.join(timeout=10)
+
+
+def test_collateral_confirm_takes_no_config_flag():
+    with pytest.raises(SystemExit) as exc:
+        cli.build_parser().parse_args(["collateral", "confirm", "Collateral-1", "--config", "x.yaml"])
 
     assert exc.value.code == 2
