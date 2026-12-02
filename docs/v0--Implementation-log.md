@@ -51,6 +51,10 @@ job was created before the old one was cancelled. Its pull scripts live outside 
 - The internal resources (Resource-75 to Resource-77) are cited in sections whose headings are marked INTERNAL, and in
   the refresh log.
 - No collateral, as the operator intends.
+- Then, on the operator's request after an answer under open grounding: two public AWS developer-guide pages added as
+  resources (Resource-87, Resource-88, verbatim text extracted from the pages, no leftover markup) and a fourth draft,
+  an executive comparison built from seven resources. Re-checked the same way: 88 indexed, 4 drafts, 218 links with
+  0 mismatches, bare labels only on `Coverage:` lines, the comparison's own analysis marked `(inferred)`.
 
 **Deviations from the process.** None.
 
