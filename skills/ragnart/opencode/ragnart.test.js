@@ -391,6 +391,20 @@ test("a root notebook flow logs each decision point, and the context push once",
   assert.equal(host.calls.logs.filter((line) => line.includes("context pushed")).length, 1);
 });
 
+test("only session.created is logged as an event; other bus events are not", async () => {
+  const host = fakeHost({
+    sessions: {},
+    notebooks: [],
+    events: [
+      { type: "session.updated", data: { sessionID: "ses_u" } },
+      { type: "message.updated", data: { sessionID: "ses_u" } },
+    ],
+  });
+  await startPlugin(host);
+  assert.equal(host.calls.logs.filter((line) => line.includes("event received")).length, 0);
+  assert.ok(!host.calls.logs.some((line) => line.includes("ses_u")));
+});
+
 test("a folder that is not a notebook logs an empty hook stdout and no update", async () => {
   const host = fakeHost({
     sessions: { ses_p: { location: { directory: "/elsewhere" }, permissions: [] } },

@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects)
-updated_at: 2026-12-02--22-38
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment)
+updated_at: 2026-12-02--22-58
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -158,8 +158,18 @@ glue is two templates in `skills/ragnart/opencode/`, installed by hand as symlin
 
 The renderer is also usable from OpenCode: `ragnart-statusline.sh --format json` prints `{"mode": "notebook" | "registry",
 "grounding": "strict" | "open", "lines": [...]}`, or nothing outside both workflows. The badge that shows these lines is
-the octmux status line, a separate step in the octmux repository; the OpenCode desktop app has no status-line hook and
-shows no badge.
+the octmux status line. octmux, the terminal client for OpenCode, runs the renderer itself. It is switched on by the
+`ragnart.statusline` key of its own configuration, `~/.config/octmux/octmux.json`, which holds the path to the renderer:
+
+```json
+{ "ragnart": { "statusline": "<ragnart repo>/skills/ragnart/statusline/ragnart-statusline.sh" } }
+```
+
+octmux runs the renderer every 5 seconds and on a change of session, with its own working directory and the OpenCode
+session id, and shows the `lines` as rows under the status line. Empty, failed, timed-out or malformed output shows no
+badge. Without the key the badge is off. octmux and the renderer run on the same host, so the notebook must be on that
+host too. The OpenCode desktop app has no status-line hook and shows no badge; it still gets the skill, the session
+start and the permissions.
 
 ### Install (by hand, after reading the two templates)
 
@@ -172,12 +182,38 @@ ln -s "<ragnart repo>/skills/ragnart/opencode/ragnart.js" ~/.config/opencode/plu
 ln -s "<ragnart repo>/skills/ragnart/opencode/ragnart.md" ~/.config/opencode/commands/ragnart.md
 ```
 
-The skill itself is not linked a second time. The skill is found through the existing link `~/.claude/skills/ragnart`,
-the one the Claude Code install uses; that discovery is supported by OpenCode's Claude-compatible discovery (to be
-confirmed by the live test). The plugin finds the hook and
-the rules file through the real path of the symlink, so the templates stay in the repository.
+The skill itself is not linked a second time. OpenCode finds it through the existing link `~/.claude/skills/ragnart`,
+the one the Claude Code install uses, by its Claude-compatible discovery (confirmed by the live test, OpenCode 2.4.3).
+The plugin finds the hook and the rules file through the real path of the symlink, so the templates stay in the
+repository.
 
-Restart OpenCode after the links are made; plugins and commands load at start.
+**Optional: a native skill link (to test a branch).** A link under OpenCode's own skill folder overrides the
+`~/.claude/skills` copy. Use it to run the skill of a worktree or a branch in OpenCode while Claude Code keeps the
+installed copy:
+
+```bash
+mkdir -p ~/.config/opencode/skills
+ln -s "<ragnart repo>/skills/ragnart" ~/.config/opencode/skills/ragnart
+```
+
+Delete that link to return to the `~/.claude/skills` copy.
+
+### Restart and the plugin log
+
+Restart the OpenCode server after the links are made, and after every change to `ragnart.js`. Quitting and reopening the
+OpenCode app is not enough: the plugin watcher re-imports a changed plugin, but the server process keeps the old module
+in its cache. Restart the process that runs `opencode-cli serve` (stop it and start it again, or restart its service
+when a service manager runs it). The plugin is set up once per server instance and location, so a server with several
+locations logs one `setup done` line for each; the handling is idempotent.
+
+The plugin logs its errors and its `ragnart: info:` decision points to the server's console and to a bounded file,
+`~/.local/state/ragnart/opencode-plugin.log` (`$XDG_STATE_HOME/ragnart/opencode-plugin.log` when that is set). Past 256 KB
+the file is cut to its last 128 KB. Only `session.created` is logged as a bus event, so the log shows one event line per
+session start. To follow a session start:
+
+```bash
+tail -f ~/.local/state/ragnart/opencode-plugin.log
+```
 
 ### Verify
 
@@ -201,8 +237,8 @@ Delete the two links, then restart OpenCode:
 rm ~/.config/opencode/plugins/ragnart.js ~/.config/opencode/commands/ragnart.md
 ```
 
-Deleting the links removes the plugin and the command. Sessions already open keep the permissions they were given until
-they end. Nothing under a notebook needs to be cleaned up, because nothing was written there.
+Deleting the links removes the plugin and the command, and a native skill link is deleted too if it was made. Then
+restart the OpenCode server. Sessions already open keep the permissions they were given until they end. Nothing under a notebook needs to be cleaned up, because nothing was written there.
 
 ## Verify
 

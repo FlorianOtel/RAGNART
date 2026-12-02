@@ -296,8 +296,8 @@ export function createPlugin(deps = {}) {
           return;
         }
         for await (const event of stream) {
-          info(`event received: type=${event?.type} sessionID=${event?.data?.sessionID ?? "-"}`);
           if (event?.type !== "session.created") continue;
+          info(`event received: type=${event.type} sessionID=${event?.data?.sessionID ?? "-"}`);
           const data = event.data;
           try {
             await ensure(ctx, data?.sessionID, { directory: data?.location?.directory, parentID: parentOf(data) });

@@ -2,7 +2,7 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment)
 updated_at: 2026-12-02--23-30
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
@@ -374,6 +374,85 @@ in the session's environment. The result moves this item to §1 or closes it, an
 
 ## 3. Future / to decide
 
+### 2026-12-02 22:57 -- The badge needs octmux and the notebook on the same host
+
+**What it is:** The octmux badge runs the shared renderer on octmux's own host, in the session's working directory, so
+the notebook must be on that host. A remote OpenCode server, or an octmux on another machine than the notebook, shows
+no badge. The plugin and the permissions do not have this limit: they run in the server process, and the notebook is
+read there.
+
+**Area:** OpenCode integration, octmux badge
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-02, octmux live test (Option A of the plan: local renderer, same host assumed)
+
+**Trigger:** a need to use octmux against a server or a notebook on another host, which needs a design decision (a
+renderer on the server, or a published badge)
+
+**Status:** open, by design (D71); documented in `docs/RAGNART-statusline-install.md`, OpenCode section
+
+**Tracked:** `docs/RAGNART-design.md` D71; octmux `docs/Stage16.md`
+
+### 2026-12-02 22:57 -- A plugin code change needs a restart of the OpenCode server
+
+**What it is:** The OpenCode plugin watcher re-imports a changed `ragnart.js`, but the server process keeps the old module
+in its ESM cache, so the change is not used until `opencode-cli serve` is restarted. Quitting and reopening the desktop
+app does not restart the server.
+
+**Area:** OpenCode integration (plugin)
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-02, octmux live test (a fix did not take effect until the server restarted)
+
+**Trigger:** a change to `skills/ragnart/opencode/ragnart.js` or to the hook it calls
+
+**Status:** documented (restart note in `docs/RAGNART-statusline-install.md`, OpenCode section); D71 records it as an
+operational rule
+
+**Tracked:** `docs/RAGNART-design.md` D71; `docs/RAGNART-statusline-install.md`
+
+### 2026-12-02 22:57 -- The session record must return `permissions` for the append to be safe
+
+**What it is:** The plugin appends the RAGNART rules to a session's existing permissions. It reads them with
+`ctx.session.get({ sessionID })` and writes with `ctx.session.update`, which replaces the whole list. If an OpenCode
+build stops returning `permissions` on the session record, a session with rules looks empty, and the update would drop
+them. The plugin then skips the update when the field is not a list, but it cannot tell an absent field from an empty
+ruleset on such a build. Checked against OpenCode source commit 445143a4b3 (`PublicSessionInfo`, `packages/protocol/src/groups/session.ts`).
+
+**Area:** OpenCode integration (plugin, permissions)
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-02, reading OpenCode's session protocol for the D71 permissions
+
+**Trigger:** an OpenCode upgrade, or a change to the session record's shape
+
+**Status:** documented limitation (`ragnart.js`, `applyPermissions`; `docs/RAGNART-statusline-install.md`, OpenCode
+section); the plugin must not run on a build that drops the field
+
+**Tracked:** `docs/RAGNART-design.md` D71; `skills/ragnart/opencode/ragnart.js`
+
+### 2026-12-02 22:57 -- The OpenCode service's environment can carry a stray `CLAUDE_CODE_SESSION_ID`
+
+**What it is:** The OpenCode background service of the test host had `CLAUDE_CODE_SESSION_ID` in its environment, inherited
+from a Claude Code session. Under OpenCode (`OPENCODE=1`) the hook and the helper now read `OPENCODE_SESSION_ID` first
+(commit aef9edf), so the stray variable is harmless. It stays in the service's environment until the operator removes it.
+
+**Area:** skill (session state), OpenCode integration
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-02, octmux live test
+
+**Trigger:** a change to the session-id precedence, or a session that reads its id from `CLAUDE_CODE_SESSION_ID` under
+OpenCode
+
+**Status:** mitigated by the precedence (documented in D71); the variable is not removed
+
+**Tracked:** `docs/RAGNART-design.md` D71; `docs/RAGNART-statusline-install.md`
+
 ### 2026-12-02 18:46 -- A draft checked and left unchanged stays stale
 
 **What it is:** A draft is stale when its modification time is older than the notebook's last resource change (D69;
@@ -708,8 +787,8 @@ the grounding, nor what the skill is doing. The operator wanted a RAGNART mode t
   `exit` is refused inside a notebook.
 - The install is a hand-applied diff, `docs/RAGNART-statusline-install.md` (the status line block and one SessionStart
   entry). Nothing under `~/.claude` is changed by the repository.
-- OpenCode: `ragnart-statusline.sh --format json` and `OPENCODE_SESSION_ID`, read by the renderer and the helper. No
-  OpenCode hook is wired.
+- OpenCode: the renderer's `--format json` output, and `OPENCODE_SESSION_ID` read by the renderer and the helper. The
+  OpenCode glue and the octmux badge are built (D71).
 - The "N uncovered" count is not on the badge: it needs the content of every resource, a cost the badge does not pay.
   The coverage stays on the `ask` status line. Adding it later is additive.
 
@@ -723,13 +802,12 @@ the grounding, nor what the skill is doing. The operator wanted a RAGNART mode t
   `/ragnart search`). Not built; see the item "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built".
 - `/ragnart scope` and `/ragnart source`, and the Inbox and References lines of the badge (`Inbox-<n>`, `Reference-<n>`):
   v0.4c.
-- The octmux integration (below): a description only, not approved, in the octmux repository.
-
-**octmux integration (a description only, not approved, not code):** add a `ragnartBadge` prop to
-octmux's `StatusLine.tsx`, fed by `ragnart-statusline.sh --format json` run server-side wherever the OpenCode backend has
-filesystem access to the session's working directory (same host only). The closest precedent is the `OrchestraWatcher`
-pattern in `orchestra-watch.ts`: polling every 5 seconds, not the SSE stream, since no "badge changed" event exists for
-this. It touches another repository and needs the operator's explicit go-ahead before any code.
+**octmux badge (built, D71):** octmux, the terminal client for OpenCode, runs the shared renderer locally
+(`ragnart-statusline.sh --format json`) every 5 seconds and on a session change, with its working directory and the
+OpenCode session id, and shows the `lines` as rows under its status line. It is switched on by `ragnart.statusline` in
+`~/.config/octmux/octmux.json` (the path to the renderer); without the key it is off. The code is on octmux's branch
+`ragnart-badge`, commits 4faefd4 and f0c0785 (Stage 16). The live test of 2026-12-02 showed the rows. The badge needs
+octmux and the notebook on the same host (see the item "The badge needs octmux and the notebook on the same host").
 
 **Area:** skill, Claude Code integration
 
@@ -737,11 +815,11 @@ this. It touches another repository and needs the operator's explicit go-ahead b
 
 **Discovered:** 2026-12-01, N0 first-notebook trial, operator request during step 5
 
-**Trigger:** the operator's install, the live multi-line check, and the octmux go-ahead (each in "Still open")
+**Trigger:** the operator's install and the live multi-line check (each in "Still open")
 
-**Status:** built (D68); the open parts are listed under "Still open"
+**Status:** built (D68, D71); the open parts are listed under "Still open"
 
-**Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4, D64, D68; `docs/RAGNART-workflows.md` §2.3.3, §3; `docs/RAGNART-statusline-install.md`.
+**Tracked:** this register; `docs/Implementation-plan.md` N19; `docs/RAGNART-design.md` §7.4, D64, D68, D71; `docs/RAGNART-workflows.md` §0.1, §2.3.3, §3; `docs/RAGNART-statusline-install.md`; octmux `docs/Stage16.md`.
 
 ### 2026-12-01 18:00 -- No supported way to ask a notebook which page URLs it holds
 
