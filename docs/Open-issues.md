@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes)
-updated_at: 2026-12-02--17-09
+updated_at: 2026-12-02--17-12
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -392,8 +392,10 @@ denied ("Undermining Oversight"). Points for the discussion:
 - who owns a task's expiry and its re-creation across session restarts;
 - any future task needs a refresh prompt written for D69 (keep `drafts/` current; never regenerate or confirm
   collateral); the trial's handover prompt predates it.
-Out of scope for RAGNART and for the N0 trial, by the operator's decision: long-running and scheduled agent behaviour
-belongs to the Claude Desktop Assistant project. No hot fix and no workaround.
+Out of scope for RAGNART and for the N0 trial, by the operator's decision: long-running notebooks (multi-day events on
+a loop of ingesting, curating and drafting, as the trial notebook is) are to be evaluated within the Claude Desktop
+Assistant's long-running sessions, where this is recorded as CDA-14 ("Long-running notebooks: scheduled, multi-day
+ingest, curate and draft loops"). No hot fix and no workaround in RAGNART.
 
 **Area:** Claude Code integration (scheduled tasks)
 
@@ -405,7 +407,7 @@ belongs to the Claude Desktop Assistant project. No hot fix and no workaround.
 
 **Status:** open; to discuss elsewhere
 
-**Tracked:** this register; "Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not
+**Tracked:** this register; the Claude Desktop Assistant's register (CDA-14); "Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not
 asked"; "A recurring collateral refresh needs a live Claude Code session".
 
 ### 2026-12-02 16:57 -- Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not asked
