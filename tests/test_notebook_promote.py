@@ -25,6 +25,7 @@ from ragnart.hashing import hash_file
 from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
 from ragnart.notebook import (
     NotebookError,
+    _orphan_label,
     acquire_commit_lock,
     collateral_show,
     commit,
@@ -585,3 +586,42 @@ def test_a_plain_commit_refuses_an_orphan_whose_label_another_item_already_uses(
     assert "Collateral-1" in rows[COLLATERAL_PATH]["reason"]
     assert _item(nb, COLLATERAL_PATH) is None
     assert _item(nb, "collateral/other.md")["label"] == "Collateral-1"
+
+
+def test_the_commit_result_rows_are_in_path_order_with_the_orphan_refusals(nb, monkeypatch):
+    _draft(nb)
+    _crash_in_commit(monkeypatch)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        _promote(nb)
+    monkeypatch.undo()
+    write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({URL}).\n")
+    commit(nb.root, nb.registry, nb.config, only={"collateral/other.md"})
+    write_text(nb.root / "resources" / "b.md", "beta\n")
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    paths = [row["path"] for row in result["files"]]
+    assert COLLATERAL_PATH in paths
+    assert "resources/b.md" in paths
+    assert paths == sorted(paths)
+
+
+def test_an_orphan_whose_label_is_below_the_counter_is_refused(nb, monkeypatch):
+    _draft(nb)
+    _crash_in_commit(monkeypatch)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        _promote(nb)
+    monkeypatch.undo()
+    provenance = _provenance(nb, "Collateral-1")
+    assert provenance["path"] == COLLATERAL_PATH
+
+    index = read_index(nb.root)
+    index["next"]["Collateral"] = 1
+    assert _orphan_label(index, nb.root, COLLATERAL_PATH) == ("Collateral-1", None)
+
+    index["next"]["Collateral"] = 2
+    label, reason = _orphan_label(index, nb.root, COLLATERAL_PATH)
+    assert label is None
+    assert "Collateral-1" in reason
+    assert "below the label counter" in reason
+    assert "nothing was added" in reason

@@ -94,3 +94,159 @@ def test_garbage_on_stdin_is_silent_and_exits_zero(sandbox):
     state, home = sandbox
     proc = _run("not json at all", state, home, cwd=home)
     assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+
+
+# ---------------------------------------------------------------------------
+# The notebook's Claude Code permissions (D70): written when absent, never overwritten
+# ---------------------------------------------------------------------------
+
+TEMPLATE = REPO_ROOT / "skills" / "ragnart" / "hooks" / "notebook-settings.local.json"
+EXPECTED_RULES = {
+    "permissions": {
+        "allow": ["Bash(ragnart *)", "Bash(mv *)", "Bash(cp *)", "Bash(mkdir *)", "Bash(ls *)", "Bash(cd *)"],
+        "ask": ["Bash(rm *)"],
+    }
+}
+
+
+def _start_in(notebook: Path, state: Path, home: Path) -> subprocess.CompletedProcess:
+    return _run(json.dumps({"cwd": str(notebook), "session_id": "sess-perm"}), state, home, cwd=notebook)
+
+
+def test_the_template_is_valid_json_with_exactly_the_agreed_rules():
+    assert json.loads(TEMPLATE.read_text(encoding="utf-8")) == EXPECTED_RULES
+
+
+def test_a_notebook_without_the_settings_file_gets_the_template(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    settings = notebook / ".claude" / "settings.local.json"
+    assert json.loads(settings.read_text(encoding="utf-8")) == EXPECTED_RULES
+    assert settings.read_bytes() == TEMPLATE.read_bytes()
+    assert proc.stdout.startswith(f"RAGNART notebook: ACME-Q2 ({notebook}), registry home, grounding strict.\n")
+
+
+def test_an_existing_valid_settings_file_is_left_byte_identical(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    (notebook / ".claude").mkdir()
+    own = b'{"permissions": {"allow": ["Bash(git status)"]}}\n'
+    (notebook / ".claude" / "settings.local.json").write_bytes(own)
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    assert (notebook / ".claude" / "settings.local.json").read_bytes() == own
+    assert sorted(p.name for p in (notebook / ".claude").iterdir()) == ["settings.local.json"]
+
+
+def test_an_existing_malformed_settings_file_is_left_byte_identical(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    (notebook / ".claude").mkdir()
+    broken = b'{"permissions": {"allow": [ this is not json\n'
+    (notebook / ".claude" / "settings.local.json").write_bytes(broken)
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    assert (notebook / ".claude" / "settings.local.json").read_bytes() == broken
+
+
+def test_a_symlink_at_the_settings_path_is_left_alone(sandbox, tmp_path):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    (notebook / ".claude").mkdir()
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("{}\n", encoding="utf-8")
+    link = notebook / ".claude" / "settings.local.json"
+    link.symlink_to(elsewhere)
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    assert link.is_symlink() and os.readlink(link) == str(elsewhere)
+    assert elsewhere.read_text(encoding="utf-8") == "{}\n"
+
+
+def test_a_dangling_symlink_at_the_settings_path_is_left_alone(sandbox, tmp_path):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    (notebook / ".claude").mkdir()
+    missing = tmp_path / "not-there.json"
+    link = notebook / ".claude" / "settings.local.json"
+    link.symlink_to(missing)
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    assert link.is_symlink() and os.readlink(link) == str(missing)
+    assert not missing.exists()
+
+
+def test_a_directory_at_the_settings_path_is_left_alone(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    (notebook / ".claude" / "settings.local.json").mkdir(parents=True)
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    assert (notebook / ".claude" / "settings.local.json").is_dir()
+    assert list((notebook / ".claude" / "settings.local.json").iterdir()) == []
+
+
+def test_a_symlinked_claude_folder_is_not_written_through(sandbox, tmp_path):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    elsewhere = tmp_path / "shared-claude"
+    elsewhere.mkdir()
+    (notebook / ".claude").symlink_to(elsewhere, target_is_directory=True)
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_outside_a_notebook_no_settings_are_written(sandbox):
+    state, home = sandbox
+    proc = _run(json.dumps({"cwd": str(home), "session_id": "sess-none"}), state, home, cwd=home)
+
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not (home / ".claude").exists()
+
+
+def test_an_unwritable_notebook_folder_exits_zero_with_the_usual_output(sandbox):
+    if os.geteuid() == 0:
+        pytest.skip("root writes to a read-only folder")
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    notebook.chmod(0o555)
+    try:
+        proc = _start_in(notebook, state, home)
+    finally:
+        notebook.chmod(0o755)
+
+    assert proc.returncode == 0
+    assert proc.stdout == (
+        f"RAGNART notebook: ACME-Q2 ({notebook}), registry home, grounding strict.\n"
+        "Answer plain questions through /ragnart ask.\n"
+    )
+    assert not (notebook / ".claude").exists()
+
+
+def test_a_notebook_path_with_a_control_character_gets_its_settings_and_a_cleaned_context_line(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME\tQ2")
+
+    proc = _start_in(notebook, state, home)
+
+    assert proc.returncode == 0
+    assert json.loads((notebook / ".claude" / "settings.local.json").read_text(encoding="utf-8")) == EXPECTED_RULES
+    cleaned = str(notebook).replace("\t", " ")
+    assert proc.stdout.splitlines()[0] == f"RAGNART notebook: ACME-Q2 ({cleaned}), registry home, grounding strict."
