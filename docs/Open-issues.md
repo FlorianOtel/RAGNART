@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm)
-updated_at: 2026-12-02--08-53
+updated_at: 2026-12-02--09-50
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -292,6 +292,45 @@ in the session's environment. The result moves this item to §1 or closes it, an
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-02 09:50 -- Drafts: the agent's working documents, apart from collateral
+
+**What it is:** In the N0 trial the driver session created collateral it was not asked for. Collateral is deliberate:
+produced when the operator asks, for a stated purpose, indexed and cited as evidence. Documents an agent writes on its
+own (drafts, work in progress, scratch) bring stale references and incomplete content into the evidence. Agreed with
+the operator (2026-12-02), to build after the status-line work (D68), with a second pass on the status line:
+- **A new managed folder `drafts/`**, beside `resources/`, `collateral/` and `inbox/` (not `inbox/`, whose role is
+  captured pages awaiting keep or drop, N14). Drafts are not indexed: `commit` skips them as it skips `inbox/`. They are
+  not shown by `collateral show` and are never cited as evidence under `strict`.
+- **The agent keeps drafts current:** the unattended refresh writes there. A draft has no freshness status.
+- **Collateral is the operator's:** the operator adds, edits, deletes or regenerates collateral freely, and `commit`
+  indexes it as today, with no gate on its origin. The skill never writes into `collateral/` and never acts on
+  collateral unasked. An unattended refresh does not regenerate or confirm collateral, so the auto-mode denial of
+  `collateral confirm` no longer blocks it.
+- **Freshness of collateral is advisory:** the skill and the status line say that a collateral file is stale (D67);
+  updating it is the operator's decision.
+- **Drafts in answers:** `/ragnart ask` does not read drafts by default. The skill may ask the operator whether to
+  start a draft on a topic; the operator decides.
+- **Promotion is deliberate, by a dedicated verb:** `ragnart promote drafts/<file> [--as <name>]` copies a snapshot of
+  the draft into `collateral/` (the draft keeps evolving), records the collateral's origin (draft path, content hash,
+  time), runs the strict format check, and commits that file, which validates it. Promoting the same draft again
+  updates the same collateral label. Not an overload of `commit` or `add`, whose meanings differ; not "publish", which
+  names the publication of a notebook's record.
+To settle in the second pass: the status-line fields (a Drafts line; stale collateral shown as advisory), the
+rewrite of the refresh loop (`docs/RAGNART-workflows.md` §2.4.4) and of the skill's refresh section for drafts, and
+whether `init` creates `drafts/` for every notebook.
+
+**Area:** notebook, CLI, skill, status line
+
+**Concern:** Notebook workflow (N workstream); collateral (N17)
+
+**Discovered:** 2026-12-02, N0 first-notebook trial (the operator's review of unrequested collateral)
+
+**Trigger:** after D68 (the status line) is merged
+
+**Status:** open; design agreed; to build
+
+**Tracked:** this register; `docs/Implementation-plan.md` N14, N17.
 
 ### 2026-12-02 00:44 -- The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built
 
