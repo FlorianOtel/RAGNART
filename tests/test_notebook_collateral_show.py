@@ -205,6 +205,21 @@ def test_a_collateral_committed_after_its_resources_is_fresh_and_names_nothing(n
     assert item["stale_since"] == _stored_validated_at(nb.root, "Collateral-1")
 
 
+def test_a_new_resource_and_its_citing_collateral_committed_in_one_commit_end_fresh(nb):
+    # Both files are new in one commit. The resource's change time is set when it is submitted, and the collateral's
+    # validated_at when its upload completes, later in the same commit, so the collateral is fresh and names nothing.
+    _write(nb.root / "resources" / "a.md", "alpha launch\n")
+    _write(nb.root / "collateral" / "summary.md", "Alpha [Resource-1].\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    view = collateral_show(nb.root)
+    [item] = view["items"]
+    assert item["committed"] is True
+    assert item["stale"] is False
+    assert item["changed"] == []
+    assert view["uncited"] == []
+
+
 def test_a_resource_added_after_the_collateral_makes_it_stale_and_is_named(nb):
     nb.add_resource("a.md", "alpha launch\n")
     nb.write_collateral("summary.md", "Alpha [Resource-1].\n")

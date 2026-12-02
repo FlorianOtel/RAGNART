@@ -1,0 +1,481 @@
+"""
+Tests for skills/ragnart/statusline/ragnart-statusline.sh: the exact text of each badge state (--format plain), the
+warning colour of the OPEN grounding (--format ansi), the silence cases (no notebook, malformed index, no jq), the JSON
+form, and the wall time of one render on a 100-resource notebook.
+
+Fixture notebooks are built under tmp_path with hand-written .ragnart/project.toml and index.json, and a HOME of their
+own so the ~ abbreviation is exercised. The state files are written by the test in the ragnart-stage format. The
+notebook name is the placeholder ACME-Q2. No registry, network or ragnart CLI is involved.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+RENDERER = REPO_ROOT / "skills" / "ragnart" / "statusline" / "ragnart-statusline.sh"
+NAME = "ACME-Q2"
+HOME_NAME = "home"
+PERF_BUDGET_SECONDS = 0.150  # the documented goal is 50 ms; this is the CI-safe bound (see the report)
+ESC = "\x1b["
+
+
+def ts(hour: int, minute: int = 0, second: int = 0) -> str:
+    """An index timestamp on 2026-12-01, as the writers record it: ISO-8601 in UTC with microseconds."""
+    return f"2026-12-01T{hour:02d}:{minute:02d}:{second:02d}.000000+00:00"
+
+
+def md5(text: str) -> str:
+    """The MD5 hex digest of a text's UTF-8 bytes, as hash_file and md5 -q compute it."""
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
+
+
+class Home:
+    """The sandbox of one test: a HOME, a state home, and the notebook folder under the HOME (so ~ applies)."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.home = tmp_path / "home"
+        self.home.mkdir()
+        self.state = tmp_path / "state"
+        self.notebook = self.home / "work" / NAME
+
+    @property
+    def sessions(self) -> Path:
+        return self.state / "ragnart" / "sessions"
+
+    def write_state(self, sid: str, values: dict[str, str]) -> None:
+        """A state file in the ragnart-stage format: KEY="value" lines, the values given already escaped."""
+        self.sessions.mkdir(parents=True, exist_ok=True)
+        body = "".join(f'{key}="{value}"\n' for key, value in values.items())
+        (self.sessions / f"{sid}.env").write_text(body, encoding="utf-8")
+
+    def make_notebook(
+        self,
+        resources: list[dict],
+        collateral: list[dict],
+        *,
+        changed_at: str | None = None,
+        removed: list[dict] | None = None,
+        registry: str = HOME_NAME,
+        grounding: str = "strict",
+        root: Path | None = None,
+    ) -> Path:
+        """
+        Write a notebook: each resource and collateral is {'file', 'label', 'text', 'updated_at', 'outcome'} (and
+        'validated_at' for collateral). The index is written after the files, and the files are settled to the past
+        so only what a test changes is newer than the index.
+        """
+        root = root or self.notebook
+        (root / ".ragnart").mkdir(parents=True, exist_ok=True)
+        (root / ".ragnart" / "project.toml").write_text(
+            f'format = 1\nname = "{NAME}"\nid = "ACME-Q2-id"\ngrounding = "{grounding}"\ncapture = true\n',
+            encoding="utf-8",
+        )
+        items = []
+        for kind, folder in (("resource", "resources"), ("collateral", "collateral")):
+            entries = resources if kind == "resource" else collateral
+            for entry in entries:
+                path = root / folder / entry["file"]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(entry["text"], encoding="utf-8")
+                item = {
+                    "path": f"{folder}/{entry['file']}",
+                    "label": entry["label"],
+                    "registry": registry,
+                    "key": f"ragnart://ACME-Q2-id/{folder}/{entry['file']}",
+                    "content_hash": md5(entry["text"]),
+                    "outcome": entry.get("outcome", "indexed"),
+                    "reason": None,
+                    "updated_at": entry["updated_at"],
+                }
+                if kind == "collateral":
+                    item["validated_at"] = entry["validated_at"]
+                items.append(item)
+        index = {
+            "format": 2,
+            "registry": registry,
+            "next": {"Resource": len(resources) + 1, "Collateral": len(collateral) + 1},
+            "items": items,
+        }
+        if changed_at is not None:
+            index["resources_changed_at"] = changed_at
+        if removed:
+            index["resources_removed"] = removed
+        (root / ".ragnart" / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        settle(root)
+        return root
+
+
+def settle(root: Path) -> None:
+    """Make the managed files older than index.json, so `find -newer` sees only the files a test edits afterwards."""
+    now = time.time()
+    for folder in ("resources", "collateral"):
+        for path in (root / folder).rglob("*"):
+            if path.is_file():
+                os.utime(path, (now - 3600, now - 3600))
+    os.utime(root / ".ragnart" / "index.json", (now - 60, now - 60))
+
+
+def touch_newer(path: Path) -> None:
+    """Make a file newer than index.json (an edit after the commit)."""
+    now = time.time()
+    os.utime(path, (now, now))
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch) -> Home:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return Home(tmp_path)
+
+
+def render(box: Home, *, cwd: Path | None, sid: str | None = "sess1", fmt: str = "plain", stdin: str = "") -> subprocess.CompletedProcess:
+    """Run the renderer the way the status line does: --cwd and --session, or Claude Code's JSON on stdin."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(box.home), "XDG_STATE_HOME": str(box.state)}
+    args = [str(RENDERER), "--format", fmt]
+    if cwd is not None:
+        args += ["--cwd", str(cwd)]
+    if sid is not None:
+        args += ["--session", sid]
+    return subprocess.run(args, input=stdin, capture_output=True, text=True, env=env, timeout=60)
+
+
+def plain_lines(box: Home, **kwargs) -> list[str]:
+    """The plain output of a render, which must exit 0."""
+    proc = render(box, fmt="plain", **kwargs)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.splitlines()
+
+
+def two_resources_and_a_summary() -> tuple[list[dict], list[dict]]:
+    resources = [
+        {"file": "a.md", "label": "Resource-1", "text": "alpha launch\n", "updated_at": ts(9)},
+        {"file": "b.md", "label": "Resource-2", "text": "beta launch\n", "updated_at": ts(10)},
+    ]
+    collateral = [
+        {
+            "file": "summary.md",
+            "label": "Collateral-1",
+            "text": "Alpha [Resource-1] and beta [Resource-2].\n",
+            "updated_at": ts(11),
+            "validated_at": ts(11),
+        }
+    ]
+    return resources, collateral
+
+
+HEADER = "RAGNART · Notebook ACME-Q2 (~/work/ACME-Q2) · @home · searching: this notebook · answers: strict (sources only)"
+RESOURCES_2 = "  Resources:    2  --  indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+
+
+# ---------------------------------------------------------------------------
+# Notebook mode
+# ---------------------------------------------------------------------------
+
+def test_notebook_idle_with_no_state_is_found_by_walking_up_from_cwd(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    cwd = box.notebook / "resources"
+    assert plain_lines(box, cwd=cwd) == [
+        HEADER,
+        "  Workflow     init ✓ · add ✓ · commit ✓",
+        RESOURCES_2,
+        "  Collateral:   1  --  Collateral-1: committed · fresh",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        ("query", "ask ▶ [query ▶ → search → collateral → answer]"),
+        ("search", "ask ▶ [query ✓ → search ▶ → collateral → answer]"),
+        ("collateral", "ask ▶ [query ✓ → search ✓ → collateral ▶ → answer]"),
+        ("answer", "ask ▶ [query ✓ → search ✓ → collateral ✓ → answer ▶]"),
+    ],
+)
+def test_notebook_active_ask_marks_each_stage(box, stage, expected):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {
+        "MODE": "notebook",
+        "NOTEBOOK_NAME": NAME,
+        "NOTEBOOK_PATH": str(box.notebook),
+        "REGISTRY": HOME_NAME,
+        "GROUNDING": "strict",
+        "WORKFLOW": "ask",
+        "STAGES": "query,search,collateral,answer",
+        "STAGE": stage,
+    })
+    lines = plain_lines(box, cwd=box.home)
+    assert lines[1] == f"  Workflow     init ✓ · add ✓ · commit ✓ · {expected}"
+
+
+def test_the_notebook_is_sticky_when_the_session_has_moved_out_of_it(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {"MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME,
+                              "GROUNDING": "strict"})
+    assert plain_lines(box, cwd=box.home)[0] == HEADER
+
+
+def test_one_off_search_inside_a_notebook(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {
+        "MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME, "GROUNDING": "strict",
+        "WORKFLOW": "search", "STAGES": "query,@home,answer", "STAGE": "@home",
+    })
+    lines = plain_lines(box, cwd=box.notebook)
+    assert lines[1] == "  Workflow     init ✓ · add ✓ · commit ✓ · search @home ▶ (one-off) [query ✓ → @home ▶ → answer]"
+
+
+def test_idle_ask_shows_its_summary(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {
+        "MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME, "GROUNDING": "strict",
+        "WORKFLOW": "ask", "STAGES": "query,search,collateral,answer", "STAGE": "done",
+        "LAST_WORKFLOW": "ask", "LAST_SUMMARY": "good_hits 2 · via Collateral-1", "LAST_AT": "2026-12-01T10:00:00Z",
+    })
+    assert plain_lines(box, cwd=box.notebook)[1] == "  Workflow     init ✓ · add ✓ · commit ✓ · ask ✓ · good_hits 2 · via Collateral-1"
+
+
+def test_idle_search_inside_a_notebook_is_shown_as_last(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {
+        "MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME, "GROUNDING": "strict",
+        "STAGE": "done", "LAST_WORKFLOW": "search", "LAST_SUMMARY": "@home · good_hits 2",
+    })
+    assert plain_lines(box, cwd=box.notebook)[1] == "  Workflow     init ✓ · add ✓ · commit ✓ · last: search @home · good_hits 2"
+
+
+def test_the_cli_idle_summary_of_add_and_commit_is_shown(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {
+        "MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME, "GROUNDING": "strict",
+        "STAGE": "done", "LAST_WORKFLOW": "add", "LAST_SUMMARY": "✓", "LAST_AT": "2026-12-01T10:00:00Z",
+    })
+    assert plain_lines(box, cwd=box.notebook)[1].endswith("commit ✓ · last: add ✓")
+
+
+def test_stale_collateral_names_the_count_and_the_minute(box):
+    resources, collateral = two_resources_and_a_summary()
+    resources[1]["updated_at"] = ts(12)
+    resources.append({"file": "c.md", "label": "Resource-3", "text": "gamma\n", "updated_at": ts(12, 30)})
+    box.make_notebook(resources, collateral, changed_at=ts(12, 30))
+    assert plain_lines(box, cwd=box.notebook)[3] == "  Collateral:   1  --  Collateral-1: committed · stale (2 changed since 11:00Z)"
+
+
+def test_removals_count_toward_the_stale_collateral(box):
+    resources, collateral = two_resources_and_a_summary()
+    resources[1]["updated_at"] = ts(12)
+    box.make_notebook(
+        resources,
+        collateral,
+        changed_at=ts(12),
+        removed=[{"label": "Resource-9", "removed_at": ts(11, 30)}],
+    )
+    assert plain_lines(box, cwd=box.notebook)[3] == "  Collateral:   1  --  Collateral-1: committed · stale (2 changed since 11:00Z)"
+
+
+def test_a_collateral_committed_after_its_resources_is_fresh(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    assert plain_lines(box, cwd=box.notebook)[3].endswith("Collateral-1: committed · fresh")
+
+
+def test_an_edited_collateral_is_uncommitted_and_its_edit_counts_as_uncommitted(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    summary = root / "collateral" / "summary.md"
+    summary.write_text("Edited after the commit.\n", encoding="utf-8")
+    touch_newer(summary)
+    lines = plain_lines(box, cwd=root)
+    assert lines[1] == "  Workflow     init ✓ · add ✓ · commit"
+    assert lines[2] == "  Resources:    2  --  indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1"
+    assert lines[3] == "  Collateral:   1  --  Collateral-1: uncommitted · fresh"
+
+
+def test_a_file_not_in_the_index_is_uncommitted_and_a_missing_file_is_removed(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    (root / "resources" / "new.md").write_text("new\n", encoding="utf-8")
+    (root / "resources" / "a.md").unlink()
+    lines = plain_lines(box, cwd=root)
+    assert lines[2] == (
+        "  Resources:    2  --  indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1 · removed: 1"
+    )
+
+
+def test_resource_outcomes_are_counted_by_kind(box):
+    resources, collateral = two_resources_and_a_summary()
+    resources.append({"file": "c.md", "label": "Resource-3", "text": "c\n", "updated_at": ts(10), "outcome": "refused"})
+    resources.append({"file": "d.md", "label": "Resource-4", "text": "d\n", "updated_at": ts(10), "outcome": "pending"})
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    assert plain_lines(box, cwd=box.notebook)[2] == (
+        "  Resources:    4  --  indexed: 2 · pending: 1 · refused: 1 · failed: 0 · uncommitted: 0"
+    )
+
+
+def test_a_notebook_without_collateral_shows_a_zero_count(box):
+    resources, _collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, [], changed_at=None)
+    lines = plain_lines(box, cwd=box.notebook)
+    assert lines[-1] == "  Collateral:   0"
+
+
+def test_the_open_grounding_is_in_warning_colour_in_the_ansi_form(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {"MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME,
+                              "GROUNDING": "open"})
+    ansi = render(box, cwd=box.notebook, fmt="ansi")
+    assert ansi.returncode == 0
+    first = ansi.stdout.splitlines()[0]
+    assert f"answers: {ESC}38;5;208mOPEN (sources + own knowledge, uncited marked){ESC}0m" in first
+    plain = plain_lines(box, cwd=box.notebook)[0]
+    assert plain.endswith("answers: OPEN (sources + own knowledge, uncited marked)")
+    assert ESC not in plain
+
+
+def test_the_ansi_form_paints_the_check_marks_and_the_plain_form_has_no_escapes(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    ansi = render(box, cwd=box.notebook, fmt="ansi").stdout
+    assert ESC in ansi
+    assert ESC not in "\n".join(plain_lines(box, cwd=box.notebook))
+
+
+def test_the_json_form_carries_the_same_lines(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    proc = render(box, cwd=box.notebook, fmt="json")
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["mode"] == "notebook"
+    assert data["grounding"] == "strict"
+    assert data["lines"] == plain_lines(box, cwd=box.notebook)
+
+
+# ---------------------------------------------------------------------------
+# Registry-search mode
+# ---------------------------------------------------------------------------
+
+REGISTRY_HEADER = "RAGNART · Registry search · @aws @home · searching: the echoed term · answers: strict (sources only)"
+
+
+def test_registry_search_idle_shows_each_registry_last_result(box):
+    box.write_state("sess1", {
+        "MODE": "registry", "REGISTRIES": "aws,home", "SCOPE": "the echoed term", "GROUNDING": "strict",
+        "STAGE": "done", "LAST_REG_aws": "good_hits 3", "LAST_REG_home": "no good hits",
+    })
+    assert plain_lines(box, cwd=box.home) == [
+        REGISTRY_HEADER,
+        "  Last: @aws good_hits 3 · @home no good hits · follow-ups searched here until /ragnart exit",
+    ]
+
+
+def test_registry_search_active_shows_the_chain_with_the_finished_registry(box):
+    box.write_state("sess1", {
+        "MODE": "registry", "REGISTRIES": "aws,home", "SCOPE": "the echoed term", "GROUNDING": "strict",
+        "STAGES": "query,@aws,@home,answer", "STAGE": "@home", "LAST_REG_aws": "good_hits 3",
+    })
+    assert plain_lines(box, cwd=box.home)[1] == "  Search       ▶ [query ✓ → @aws ✓ good_hits 3 → @home ▶ → answer]"
+
+
+def test_registry_mode_wins_over_a_notebook_under_the_cwd(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {"MODE": "registry", "REGISTRIES": "aws", "SCOPE": "s", "GROUNDING": "strict",
+                              "STAGE": "done"})
+    assert plain_lines(box, cwd=box.notebook)[0].startswith("RAGNART · Registry search")
+
+
+# ---------------------------------------------------------------------------
+# Silence: no notebook, malformed index, no jq
+# ---------------------------------------------------------------------------
+
+def test_no_notebook_and_no_state_prints_nothing_and_exits_zero(box):
+    box.home.mkdir(exist_ok=True)
+    proc = render(box, cwd=box.home)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+
+
+def test_a_malformed_index_prints_nothing_and_exits_zero(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    (root / ".ragnart" / "index.json").write_text("{not json", encoding="utf-8")
+    proc = render(box, cwd=root)
+    assert (proc.returncode, proc.stdout) == (0, "")
+
+
+def test_a_bare_ragnart_directory_does_not_make_a_notebook(box):
+    (box.home / ".ragnart").mkdir(parents=True)
+    proc = render(box, cwd=box.home)
+    assert (proc.returncode, proc.stdout) == (0, "")
+
+
+def test_without_jq_the_renderer_prints_nothing(box, tmp_path):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    env = {"PATH": str(empty_bin), "HOME": str(box.home), "XDG_STATE_HOME": str(box.state)}
+    proc = subprocess.run(
+        ["/bin/bash", str(RENDERER), "--cwd", str(box.notebook), "--session", "sess1"],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert (proc.returncode, proc.stdout) == (0, "")
+
+
+def test_claude_code_json_on_stdin_supplies_cwd_and_session(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    stdin = json.dumps({"cwd": str(box.notebook), "session_id": "sess1", "workspace": {"current_dir": "/"}})
+    proc = render(box, cwd=None, sid=None, fmt="plain", stdin=stdin)
+    assert proc.returncode == 0
+    assert proc.stdout.splitlines()[0] == HEADER
+
+
+# ---------------------------------------------------------------------------
+# Timing on a 100-resource notebook
+# ---------------------------------------------------------------------------
+
+def test_one_render_of_a_hundred_resource_notebook_is_fast(box):
+    resources = [
+        {"file": f"r{i:03d}.md", "label": f"Resource-{i}", "text": f"resource {i}\n", "updated_at": ts(8, i % 60)}
+        for i in range(1, 101)
+    ]
+    collateral = [
+        {
+            "file": "summary.md",
+            "label": "Collateral-1",
+            "text": "A summary of the hundred resources.\n",
+            "updated_at": ts(11),
+            "validated_at": ts(11),
+        }
+    ]
+    box.make_notebook(resources, collateral, changed_at=ts(8, 59))
+    box.write_state("sess1", {"MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME,
+                              "GROUNDING": "strict"})
+    render(box, cwd=box.notebook)  # warm the file cache, as a status line would
+    best = float("inf")
+    for _ in range(5):
+        started = time.perf_counter()
+        proc = render(box, cwd=box.notebook)
+        best = min(best, time.perf_counter() - started)
+        assert proc.returncode == 0
+    lines = proc.stdout.splitlines()
+    assert lines[2] == "  Resources:  100  --  indexed: 100 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+    print(f"\nrender time (best of 5, 100 resources): {best * 1000:.1f} ms")
+    assert best < PERF_BUDGET_SECONDS

@@ -1,0 +1,447 @@
+#!/bin/bash
+# ragnart-statusline: the RAGNART block of the Claude Code status line (OpenCode and octmux read --format json).
+#
+# Usage:
+#   ragnart-statusline.sh --cwd <dir> --session <session id> [--format ansi|plain|json]
+#   ragnart-statusline.sh [--format ...]     no --cwd or --session: Claude Code's JSON is read from stdin
+#
+# Prints one line per row, or nothing: nothing when the session is in no notebook and has no registry-search state,
+# and nothing on any error. It always exits 0. Reads only: the session state file written by ragnart-stage (or the
+# CLI), the notebook's .ragnart/project.toml and index.json, the names of the files under resources/ and collateral/,
+# and the MD5 of each collateral file the index records as indexed. It never runs the ragnart CLI, Python, or the
+# network, so it stays well inside the status line's refresh budget.
+#
+# Bash 3.2 compatible (macOS /bin/bash) and needs jq (jq 1.6 or later); without jq it prints nothing.
+
+export LC_ALL=C
+exec 2>/dev/null
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ragnart/sessions"
+SID_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
+KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
+
+# The index fields in one pass. Input: index.json. Arguments: --arg disk (the files under resources/ and collateral/)
+# and --arg newer (the same, newer than index.json). Output: '|'-separated lines, one kind letter each:
+#   R|count|indexed|pending|refused|failed     resources/ items and their outcomes
+#   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
+#   I|registry                                 the index's registry
+#   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order
+# A timestamp is compared as a fixed-width key (seconds, then microseconds), the same order as the CLI's datetime
+# comparison. The writers always write UTC, so anything else is an error and the block is not printed.
+read -r -d '' PROGRAM <<'JQ'
+def tk:
+  if . == null or . == "" then null
+  elif (test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(\\+00:00|Z)?$") | not) then error("bad timestamp")
+  else capture("^(?<s>[0-9T:-]{19})(?:\\.(?<f>[0-9]+))?") | .s + "." + (((.f // "") + "000000")[0:6])
+  end;
+def lnum: (split("-") | last) as $n | (try ($n | tonumber) catch 0);
+def tmpname: split("/") | last | startswith(".ragnart-tmp-");
+def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
+. as $ix
+| ($ix.items // []) as $items
+| ($items | map(select(.path | startswith("resources/")))) as $res
+| ($items | map(select(.path | startswith("collateral/")))) as $coll
+| ($ix.resources_removed // []) as $gone
+| ([ $res[] | (.updated_at | tk) | select(. != null) ] | max) as $resmax
+| (($ix.resources_changed_at | tk) // $resmax) as $rca
+| ($disk | keep) as $dl
+| ($newer | keep) as $nl
+| (reduce $dl[] as $p ({}; .[$p] = true)) as $dset
+| (reduce $items[] as $it ({}; .[$it.path] = true)) as $idx
+| ([ $dl[] | select($idx[.] == null) ] + $nl | unique | length) as $unc
+| ([ $items[] | select(.path | test("^(resources|collateral)/")) | select($dset[.path] == null) ] | length) as $rem
+| ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)"),
+  ("U|\($unc)|\($rem)"),
+  ("I|\($ix.registry // "")"),
+  ( $coll | sort_by(.label | lnum) | .[] as $c
+    | (($c.validated_at // "") | if . == "" then ($c.updated_at // "") else . end) as $v
+    | ($v | tk) as $vk
+    | (if $vk == null then true elif $rca == null then false else ($rca > $vk) end) as $stale
+    | (if $stale and $vk != null then
+         ([ $res[] | (.updated_at | tk) as $u | select($u != null and $u > $vk) ] | length)
+         + ([ $gone[] | (.removed_at | tk) as $r | select($r != null and $r > $vk) ] | length)
+       else 0 end) as $chg
+    | "C|\($c.label)|\($c.outcome // "")|\($c.content_hash // "")|\(if $stale then 1 else 0 end)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path)" )
+JQ
+
+FORMAT=ansi
+CWD=""
+SID=""
+INPUT=""
+GROUND=strict
+MODE_NAME=""
+OUT=()
+CHAIN=""
+CHAIN_HEADS=""
+
+# Sets RS_<KEY> for every valid KEY="value" line of file $1 (the format ragnart-stage writes). Never sourced.
+load_state() {
+  local line key rest
+  [ -r "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *=*) ;;
+      *) continue ;;
+    esac
+    key=${line%%=*}
+    rest=${line#*=}
+    [[ "$key" =~ $KEY_RE ]] || continue
+    case "$rest" in
+      \"*\") ;;
+      *) continue ;;
+    esac
+    rest=${rest#\"}
+    rest=${rest%\"}
+    unesc "$rest"
+    printf -v "RS_$key" '%s' "$UNESC"
+  done < "$1"
+}
+
+# UNESC = the value of an escaped string $1 (a backslash keeps the character after it).
+unesc() {
+  local s="$1" out="" i=0 n c
+  n=${#s}
+  while [ "$i" -lt "$n" ]; do
+    c=${s:$i:1}
+    if [ "$c" = '\' ] && [ $((i+1)) -lt "$n" ]; then
+      i=$((i+1))
+      out="$out${s:$i:1}"
+    else
+      out="$out$c"
+    fi
+    i=$((i+1))
+  done
+  UNESC=$out
+}
+
+# Prints the decoded value of a JSON string literal (the form project.toml uses for its string values).
+decode_string() {
+  local raw="$1" inner
+  case "$raw" in
+    *\\*) printf '%s' "$raw" | jq -r '.' ;;
+    *)
+      inner=${raw#\"}
+      inner=${inner%\"}
+      printf '%s' "$inner"
+      ;;
+  esac
+}
+
+# Prints the decoded value of `<key> = "..."` in a project.toml file $2. Prints nothing when the key is absent.
+toml_value() {
+  local key="$1" file="$2" line raw=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "$key = "\"*\")
+        raw=${line#"$key = "}
+        break
+        ;;
+    esac
+  done < "$file"
+  [ -n "$raw" ] || return 0
+  decode_string "$raw"
+}
+
+# The MD5 of file $1 as 32 hex digits: md5sum where it exists (Linux), else md5 -q (macOS).
+file_md5() {
+  if command -v md5sum >/dev/null 2>&1; then
+    md5sum < "$1" | cut -c1-32
+  else
+    md5 -q "$1"
+  fi
+}
+
+# Sets ROOT_FOUND to the nearest folder at or above $1 whose .ragnart/project.toml is a file. Returns 1 when none.
+find_root() {
+  local d="$1" next
+  d=${d%/}
+  [ -n "$d" ] || d=/
+  while :; do
+    if [ -f "$d/.ragnart/project.toml" ]; then
+      ROOT_FOUND=$d
+      return 0
+    fi
+    [ "$d" = / ] && return 1
+    next=${d%/*}
+    [ -n "$next" ] || next=/
+    [ "$next" = "$d" ] && return 1
+    d=$next
+  done
+}
+
+# Sets CHAIN to the bracketed stage chain for the stages csv $1 and the current stage $2, and CHAIN_HEADS to the
+# registry stages (@name) of the chain. A stage before the current one gets a tick; a registry stage that has a
+# per-registry result shows it after the tick. The current stage gets the arrow.
+build_chain() {
+  local stages="$1" current="$2" st=() i=0 n cur=-1 item res piece text="" heads=""
+  IFS=, read -r -a st <<< "$stages"
+  n=${#st[@]}
+  while [ "$i" -lt "$n" ]; do
+    [ "${st[$i]}" = "$current" ] && cur=$i
+    i=$((i+1))
+  done
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    item=${st[$i]}
+    case "$item" in
+      @*) heads="${heads:+$heads }$item" ;;
+    esac
+    if [ "$cur" -ge 0 ] && [ "$i" -eq "$cur" ]; then
+      piece="$item ${C_ACT}▶${C_RST}"
+    elif [ "$cur" -ge 0 ] && [ "$i" -lt "$cur" ]; then
+      piece="$item ${C_OK}✓${C_RST}"
+      case "$item" in
+        @*)
+          res=$(registry_result "${item#@}")
+          [ -n "$res" ] && piece="$piece $res"
+          ;;
+      esac
+    else
+      piece="$item"
+    fi
+    text="${text:+$text → }$piece"
+    i=$((i+1))
+  done
+  CHAIN="[$text]"
+  CHAIN_HEADS=$heads
+}
+
+# Prints the per-registry result of registry $1 (the LAST_REG_<name> state key), or nothing.
+registry_result() {
+  local name="$1" var
+  [[ "$name" =~ $NAME_RE ]] || return 0
+  var="RS_LAST_REG_${name//-/_}"
+  printf '%s' "${!var}"
+}
+
+# Prints the grounding clause of the answers line, the OPEN form in warning colour.
+answers_clause() {
+  if [ "$GROUND" = open ]; then
+    printf '%s' "answers: ${C_WARN}OPEN (sources + own knowledge, uncited marked)${C_RST}"
+  else
+    printf '%s' "answers: strict (sources only)"
+  fi
+}
+
+# True when a stage is in progress: STAGE is set and is not done.
+stage_active() {
+  [ -n "${RS_STAGE:-}" ] && [ "$RS_STAGE" != done ]
+}
+
+# Builds the registry-search block into OUT. Returns 1 when the state names no registry.
+build_registry() {
+  local names=() name heads="" last="" piece res lines=()
+  [ -n "${RS_REGISTRIES:-}" ] || return 1
+  IFS=, read -r -a names <<< "$RS_REGISTRIES"
+  for name in "${names[@]}"; do
+    [[ "$name" =~ $NAME_RE ]] || return 1
+    heads="${heads:+$heads }@$name"
+  done
+  GROUND=${RS_GROUNDING:-strict}
+  MODE_NAME=registry
+  lines[${#lines[@]}]="${C_HEAD}RAGNART${C_RST} · Registry search · $heads · searching: ${RS_SCOPE:-} · $(answers_clause)"
+  if stage_active; then
+    build_chain "${RS_STAGES:-}" "$RS_STAGE"
+    lines[${#lines[@]}]="  Search       ${C_ACT}▶${C_RST} $CHAIN"
+  else
+    for name in "${names[@]}"; do
+      res=$(registry_result "$name")
+      piece="@$name"
+      [ -n "$res" ] && piece="$piece $res"
+      last="${last:+$last · }$piece"
+    done
+    lines[${#lines[@]}]="  Last: $last · follow-ups searched here until /ragnart exit"
+  fi
+  OUT=("${lines[@]}")
+}
+
+# Prints the workflow trailer of the notebook line 2 (empty when there is nothing to show).
+notebook_trailer() {
+  local summary="${RS_LAST_SUMMARY:-}"
+  if stage_active && [ -n "${RS_WORKFLOW:-}" ]; then
+    build_chain "${RS_STAGES:-}" "$RS_STAGE"
+    if [ "$RS_WORKFLOW" = search ]; then
+      printf '%s' "search${CHAIN_HEADS:+ $CHAIN_HEADS} ${C_ACT}▶${C_RST} (one-off) $CHAIN"
+    else
+      printf '%s' "$RS_WORKFLOW ${C_ACT}▶${C_RST} $CHAIN"
+    fi
+    return 0
+  fi
+  case "${RS_LAST_WORKFLOW:-}" in
+    "") ;;
+    ask)
+      printf '%s' "ask ${C_OK}✓${C_RST}"
+      [ -n "$summary" ] && printf '%s' " · $summary"
+      ;;
+    *)
+      printf '%s' "last: $RS_LAST_WORKFLOW"
+      [ -n "$summary" ] && printf '%s' " $summary"
+      ;;
+  esac
+  return 0
+}
+
+# Builds the notebook block of the notebook at $1 into OUT. Returns 1 when the notebook cannot be shown.
+build_notebook() {
+  local root="$1" name reg="" gproject="" disp line kind a b c d e f g
+  local data disk newer committed word fresh ok trailer wf lines=() coll=()
+  local count=0 indexed=0 pending=0 refused=0 failed=0 total=0 uncommitted=0 removed=0 nindex="" committed=0
+  local project="$root/.ragnart/project.toml" index="$root/.ragnart/index.json"
+  [ -f "$project" ] && [ -f "$index" ] || return 1
+  name=$(toml_value name "$project")
+  [ -n "$name" ] || return 1
+  gproject=$(toml_value grounding "$project")
+  disk=$(cd "$root" && find resources collateral -type f 2>/dev/null)
+  newer=$(cd "$root" && find resources collateral -type f -newer .ragnart/index.json 2>/dev/null)
+  data=$(jq -r --arg disk "$disk" --arg newer "$newer" "$PROGRAM" "$index") || return 1
+
+  while IFS='|' read -r kind a b c d e f g; do
+    case "$kind" in
+      R)
+        count=$a; indexed=$b; pending=$c; refused=$d; failed=$e
+        total=$((indexed + pending + refused + failed))
+        ;;
+      U)
+        uncommitted=$a; removed=$b
+        ;;
+      I)
+        nindex=$a
+        ;;
+      C)
+        committed=0
+        if [ "$b" = indexed ] && [ -n "$c" ] && [ -f "$root/$g" ]; then
+          [ "$(file_md5 "$root/$g")" = "$c" ] && committed=1
+        fi
+        if [ "$committed" = 1 ]; then word=committed; else word=uncommitted; fi
+        if [ "$d" = 1 ]; then
+          if [ -n "$f" ]; then
+            fresh="stale ($e changed since $f)"
+          else
+            fresh="stale"
+          fi
+        else
+          fresh="fresh"
+        fi
+        coll[${#coll[@]}]="$a: $word · $fresh"
+        ;;
+    esac
+  done <<< "$data"
+
+  if [ -n "${RS_GROUNDING:-}" ]; then GROUND=$RS_GROUNDING; else GROUND=${gproject:-strict}; fi
+  case "$GROUND" in open) GROUND=open ;; *) GROUND=strict ;; esac
+  reg=${RS_REGISTRY:-$nindex}
+
+  disp=$root
+  case "$root" in
+    "$HOME"/*) disp="~${root#"$HOME"}" ;;
+  esac
+  MODE_NAME=notebook
+  line="${C_HEAD}RAGNART${C_RST} · Notebook $name ($disp)"
+  [ -n "$reg" ] && line="$line · @$reg"
+  lines[${#lines[@]}]="$line · searching: this notebook · $(answers_clause)"
+
+  ok="${C_OK}✓${C_RST}"
+  wf="  Workflow     init $ok"
+  if [ "$count" -gt 0 ]; then wf="$wf · add $ok"; else wf="$wf · add"; fi
+  if [ "$uncommitted" -eq 0 ]; then wf="$wf · commit $ok"; else wf="$wf · commit"; fi
+  trailer=$(notebook_trailer)
+  [ -n "$trailer" ] && wf="$wf · $trailer"
+  lines[${#lines[@]}]="$wf"
+
+  line=$(printf '  %-12s%3s  --  indexed: %s · pending: %s · refused: %s · failed: %s · uncommitted: %s' \
+    "Resources:" "$total" "$indexed" "$pending" "$refused" "$failed" "$uncommitted")
+  [ "$removed" -gt 0 ] && line="$line · removed: $removed"
+  lines[${#lines[@]}]="$line"
+
+  if [ "${#coll[@]}" -eq 0 ]; then
+    lines[${#lines[@]}]=$(printf '  %-12s%3s' "Collateral:" 0)
+  else
+    lines[${#lines[@]}]=$(printf '  %-12s%3s  --  %s' "Collateral:" "${#coll[@]}" "${coll[0]}")
+    local i=1
+    while [ "$i" -lt "${#coll[@]}" ]; do
+      lines[${#lines[@]}]="$(printf '%23s' '')${coll[$i]}"
+      i=$((i+1))
+    done
+  fi
+  OUT=("${lines[@]}")
+}
+
+# Prints OUT in the chosen format. Prints nothing when OUT is empty.
+emit() {
+  [ "${#OUT[@]}" -gt 0 ] || return 0
+  if [ "$FORMAT" = json ]; then
+    printf '%s\n' "${OUT[@]}" | jq -R -s -c --arg mode "$MODE_NAME" --arg grounding "$GROUND" \
+      '{mode: $mode, grounding: $grounding, lines: (split("\n") | map(select(length > 0)))}'
+  else
+    printf '%s\n' "${OUT[@]}"
+  fi
+}
+
+set_colours() {
+  if [ "$FORMAT" = ansi ]; then
+    C_RST=$'\033[0m'
+    C_HEAD=$'\033[1;38;5;108m'
+    C_OK=$'\033[38;5;142m'
+    C_ACT=$'\033[38;5;214m'
+    C_WARN=$'\033[38;5;208m'
+  else
+    C_RST=""
+    C_HEAD=""
+    C_OK=""
+    C_ACT=""
+    C_WARN=""
+  fi
+}
+
+main() {
+  local opt val root=""
+  command -v jq >/dev/null 2>&1 || return 0
+  while [ $# -gt 0 ]; do
+    opt=$1
+    val=${2-}
+    if [ $# -ge 2 ]; then shift 2; else shift; fi
+    case "$opt" in
+      --cwd) CWD=$val ;;
+      --session) SID=$val ;;
+      --format) FORMAT=$val ;;
+    esac
+  done
+  case "$FORMAT" in ansi|plain|json) ;; *) FORMAT=ansi ;; esac
+  set_colours
+
+  if [ -z "$CWD" ] || [ -z "$SID" ]; then
+    if [ ! -t 0 ]; then INPUT=$(cat); fi
+    if [ -n "$INPUT" ]; then
+      [ -n "$CWD" ] || CWD=$(printf '%s' "$INPUT" | jq -r '(.cwd // .workspace.current_dir) // empty' 2>/dev/null)
+      [ -n "$SID" ] || SID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
+    fi
+  fi
+  [ -n "$SID" ] || SID=${CLAUDE_CODE_SESSION_ID:-}
+  [ -n "$SID" ] || SID=${OPENCODE_SESSION_ID:-}
+  [ -n "$CWD" ] || CWD=$PWD
+  case "$CWD" in
+    /*) ;;
+    *) CWD="$PWD/$CWD" ;;
+  esac
+  if [ -n "$SID" ] && [[ "$SID" =~ $SID_RE ]] && [ -f "$STATE_DIR/$SID.env" ]; then
+    load_state "$STATE_DIR/$SID.env"
+  fi
+
+  if [ "${RS_MODE:-}" = registry ]; then
+    build_registry || return 0
+  else
+    if [ "${RS_MODE:-}" = notebook ] && [ -n "${RS_NOTEBOOK_PATH:-}" ] && [ -f "$RS_NOTEBOOK_PATH/.ragnart/project.toml" ]; then
+      root=$RS_NOTEBOOK_PATH
+    elif find_root "$CWD"; then
+      root=$ROOT_FOUND
+    fi
+    [ -n "$root" ] || return 0
+    build_notebook "$root" || return 0
+  fi
+  emit
+  return 0
+}
+
+main "$@"
+exit 0
