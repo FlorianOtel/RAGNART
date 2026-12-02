@@ -727,6 +727,15 @@ def _format_utc_minute(iso: str) -> str:
     return datetime.fromisoformat(iso).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
 
 
+def _display_name(item: dict) -> str:
+    """
+    The name a collateral or resource item is shown by (D69): its file's name on disk, then its label in parentheses
+    where the label is needed for reference, e.g. 'summary.md (Collateral-1)'. The name is the basename of the item's
+    current index path, so a renamed file shows its new name at once. The label stays the stable internal id.
+    """
+    return f"{Path(item['path']).name} ({item['label']})"
+
+
 def _changed_clause(item: dict) -> str:
     """
     The staleness of one collateral item, for its own status line (D67): 'fresh', or 'stale' with the resources that
@@ -773,7 +782,7 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
             print()
         state = "committed" if item["committed"] else "uncommitted"
         print(
-            f"[ragnart · {view['registry']} · {view['name']} · summary from {item['label']} · {state} · "
+            f"[ragnart · {view['registry']} · {view['name']} · summary from {_display_name(item)} · {state} · "
             f"{_changed_clause(item)} · {coverage}]"
         )
         print()
@@ -824,10 +833,10 @@ def cmd_collateral_confirm(args: argparse.Namespace) -> int:
     changed = result["changed"]
     if changed:
         names = ", ".join(f"{c['label']} (removed)" if c["removed"] else c["label"] for c in changed)
-        print(f"confirmed {result['label']} fresh against {len(changed)} changed resources: {names}")
+        print(f"confirmed {_display_name(result)} fresh against {len(changed)} changed resources: {names}")
     else:
         since = _format_utc_minute(result["old_validated_at"]) if result["old_validated_at"] else "never"
-        print(f"confirmed {result['label']} fresh: no resources changed since {since}")
+        print(f"confirmed {_display_name(result)} fresh: no resources changed since {since}")
     return EXIT_OK
 
 

@@ -28,7 +28,8 @@ KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 #   R|count|indexed|pending|refused|failed     resources/ items and their outcomes
 #   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
 #   I|registry                                 the index's registry
-#   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order
+#   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order (the status
+#                                              line shows the path's basename, not the label)
 #   D|fresh-or-stale|HH:MMZ|name               one per draft, sorted by name (a draft is stale when the notebook's
 #                                              resources changed after its mtime; no resources change: fresh)
 # A timestamp is compared as a fixed-width key (seconds, then microseconds), the same order as the CLI's datetime
@@ -363,7 +364,9 @@ build_notebook() {
         else
           fresh="fresh"
         fi
-        coll[${#coll[@]}]="$a: $word · $fresh"
+        # The display name is the file name on disk (the basename of the index path, already cleaned in the jq program);
+        # the label is the stable id and is not shown here.
+        coll[${#coll[@]}]="${g##*/}: $word · $fresh"
         ;;
       D)
         # D|fresh-or-stale|HH:MMZ|name: the name is last, so a '|' in it survives.

@@ -209,7 +209,7 @@ def test_notebook_idle_with_no_state_is_found_by_walking_up_from_cwd(box):
         HEADER,
         "Workflow: init ✓ · add ✓ · commit ✓",
         RESOURCES_2,
-        "Collateral: 1 -- Collateral-1: committed · fresh",
+        "Collateral: 1 -- summary.md: committed · fresh",
         "Drafts: 0",
     ]
 
@@ -295,7 +295,7 @@ def test_stale_collateral_names_the_count_and_the_minute(box):
     resources[1]["updated_at"] = ts(12)
     resources.append({"file": "c.md", "label": "Resource-3", "text": "gamma\n", "updated_at": ts(12, 30)})
     box.make_notebook(resources, collateral, changed_at=ts(12, 30))
-    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- Collateral-1: committed · stale, advisory (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- summary.md: committed · stale, advisory (2 changed since 11:00Z)"
 
 
 def test_removals_count_toward_the_stale_collateral(box):
@@ -307,13 +307,13 @@ def test_removals_count_toward_the_stale_collateral(box):
         changed_at=ts(12),
         removed=[{"label": "Resource-9", "removed_at": ts(11, 30)}],
     )
-    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- Collateral-1: committed · stale, advisory (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- summary.md: committed · stale, advisory (2 changed since 11:00Z)"
 
 
 def test_a_collateral_committed_after_its_resources_is_fresh(box):
     resources, collateral = two_resources_and_a_summary()
     box.make_notebook(resources, collateral, changed_at=ts(10))
-    assert plain_lines(box, cwd=box.notebook)[3].endswith("Collateral-1: committed · fresh")
+    assert plain_lines(box, cwd=box.notebook)[3].endswith("summary.md: committed · fresh")
 
 
 def test_an_edited_collateral_is_uncommitted_and_its_edit_counts_as_uncommitted(box):
@@ -325,7 +325,7 @@ def test_an_edited_collateral_is_uncommitted_and_its_edit_counts_as_uncommitted(
     lines = plain_lines(box, cwd=root)
     assert lines[1] == "Workflow: init ✓ · add ✓ · commit"
     assert lines[2] == "Resources: 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1"
-    assert lines[3] == "Collateral: 1 -- Collateral-1: uncommitted · fresh"
+    assert lines[3] == "Collateral: 1 -- summary.md: uncommitted · fresh"
 
 
 def test_a_file_not_in_the_index_is_uncommitted_and_a_missing_file_is_removed(box):
@@ -492,7 +492,7 @@ def test_stale_collateral_is_advisory_in_the_dim_colour_not_the_warning_colour(b
     assert row.startswith("Collateral:")
     assert f"{ESC}{DIM}mstale, advisory (2 changed since 11:00Z){ESC}0m" in row
     assert WARN not in row
-    assert plain_lines(box, cwd=root)[3] == "Collateral: 1 -- Collateral-1: committed · stale, advisory (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=root)[3] == "Collateral: 1 -- summary.md: committed · stale, advisory (2 changed since 11:00Z)"
 
 
 def test_a_fresh_collateral_is_not_painted_as_advisory(box):
@@ -530,7 +530,7 @@ def test_a_notebook_with_twelve_drafts_and_twelve_collateral_items_keeps_one_row
     assert lines[3].startswith("Collateral: 12 -- ") and lines[3].count(" ‖ ") == 11
     assert lines[4].startswith("Drafts: 12 -- ") and lines[4].count(" ‖ ") == 11
     for i in range(1, 13):
-        assert f"Collateral-{i}: committed · fresh" in lines[3]
+        assert f"c{i:02d}.md: committed · fresh" in lines[3]
         assert f"d{i:02d}.md: stale · updated 09:{i:02d}Z" in lines[4]
     assert "+" not in lines[3] and "+" not in lines[4]
     assert "more" not in lines[3] and "more" not in lines[4]

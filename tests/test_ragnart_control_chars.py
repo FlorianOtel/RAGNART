@@ -209,26 +209,30 @@ def test_registry_from_index_json_with_controls_is_clean(sandbox):
     assert_only_renderer_escapes(ansi.stdout)
 
 
-def test_collateral_label_from_index_json_with_controls_is_clean(sandbox):
+def test_collateral_name_from_index_json_with_controls_is_clean(sandbox):
+    # The row shows the file's name (the basename of the index path), so the controls are in the name and in the label.
     home, state = sandbox
     root = home / "work" / "ACME-Q2"
     text = "summary\n"
+    name = "summary\x1b[31m\x07.md"
     make_notebook(root, raw_name="ACME-Q2", items=[{
-        "path": "collateral/summary.md",
+        "path": f"collateral/{name}",
         "label": "Collateral-1\x1b[31m\x07",
         "registry": "home",
-        "key": "ragnart://ACME-Q2-id/collateral/summary.md",
+        "key": f"ragnart://ACME-Q2-id/collateral/{name}",
         "content_hash": hashlib.md5(text.encode("utf-8")).hexdigest(),
         "outcome": "indexed",
         "reason": None,
         "updated_at": "2026-12-01T10:00:00.000000+00:00",
         "validated_at": "2026-12-01T10:00:00.000000+00:00",
     }])
-    (root / "collateral" / "summary.md").write_text(text, encoding="utf-8")
+    (root / "collateral" / name).write_text(text, encoding="utf-8")
     plain = render(home, state, cwd=root, fmt="plain")
     assert plain.returncode == 0, plain.stderr
     assert_no_controls(plain.stdout)
-    assert "Collateral-1 [31m : committed · fresh" in plain.stdout
+    # The controls are cleaned to spaces: the name is "summary [31m .md" (the state word follows the cleaned name).
+    assert "summary [31m .md: " in plain.stdout
+    assert "Collateral-1" not in plain.stdout
     ansi = render(home, state, cwd=root, fmt="ansi")
     assert_only_renderer_escapes(ansi.stdout)
 

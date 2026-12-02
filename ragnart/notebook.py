@@ -27,6 +27,7 @@ ingestion API, the search service and the NAS run do not use it.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import posixpath
@@ -631,10 +632,12 @@ def commit(project_root: Path, registry_client, config: dict, *, only: set[str] 
          before any file is submitted.
       4. Walk resources/ and collateral/ and hash each file (R1, R2). Read the registry's items of this project.
       5. Plan: a file is submitted when it is new to the index, changed, or missing from the registry (see _needs_submit).
-         Each planned collateral/ file is then format-checked (D69, check_collateral_format); one with findings is refused
-         on its own (result["format_refused"]) and is not submitted. Unchanged indexed collateral is not checked.
-      6. Submit every planned file first, then wait for each request, so the registry works on them in parallel.
-      7. Delete the managed items of files that are gone, when the marker still names this project (R13).
+      6. Submit the planned resources first (a new one gets its label now), then format-check each planned collateral/
+         file against the index as it now stands (D69, check_collateral_format, so a resource new in this commit is
+         linkable); one with findings is refused on its own (result["format_refused"]) and is not submitted. Unchanged
+         indexed collateral is not checked. Then submit the collateral that passed.
+      7. Wait for each request, so the registry works on the files in parallel.
+      8. Delete the managed items of files that are gone, when the marker still names this project (R13).
 
     The index is written after each phase. A label therefore reaches the disk before its file is submitted.
 
@@ -680,8 +683,15 @@ def commit(project_root: Path, registry_client, config: dict, *, only: set[str] 
         result = _new_result(marker, root)
         plan_files = files if only is None else {rel: path for rel, path in files.items() if rel in only}
         candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
-        candidates = _format_gate(candidates, root, index, result)
-        submissions = _submit_candidates(registry_client, root, index, candidates, project_id, owner)
+        # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
+        # below sees it (and its provenance page URL). Then the collateral, format-checked against that index.
+        resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
+        collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
+        submissions = _submit_candidates(registry_client, root, index, resource_candidates, project_id, owner)
+        collateral_candidates = _format_gate(collateral_candidates, root, index, result)
+        submissions += _submit_candidates(registry_client, root, index, collateral_candidates, project_id, owner)
+        # Settled and reported in path order, as every candidate of a commit always was (collateral/ sorts first).
+        submissions.sort(key=lambda pair: pair[0]["path"])
         _settle_submissions(registry_client, root, index, submissions)
         result["files"] = _file_rows([item for item, _request_id in submissions])
         _delete_phase(
@@ -1250,31 +1260,90 @@ def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
     return planned
 
 
-def _place_copy(original: Path, final: Path, rel: str) -> tuple[str, str | None, str]:
+# The YAML front-matter key RAGNART writes into its own Markdown copies (D69): a reference label, which nothing reads
+# back. A hand-written collateral file never gets it, and commit never writes it.
+FRONT_MATTER_LABEL_KEY = "ragnart_label"
+MARKDOWN_SUFFIXES = (".md", ".markdown")
+_LABEL_LINE_RE = re.compile(rf"^{FRONT_MATTER_LABEL_KEY}\s*:")
+
+
+def _is_markdown(rel: str) -> bool:
+    """True when the file at `rel` is Markdown by its extension (.md or .markdown, any case)."""
+    return rel.lower().endswith(MARKDOWN_SUFFIXES)
+
+
+def with_front_matter_label(text: str, label: str) -> str:
+    """
+    Return `text` with the line `ragnart_label: <label>` in its YAML front matter (D69). Every other character is kept.
+
+    An existing front matter (a '---' first line and a closing '---' or '...') gets the line: an existing ragnart_label
+    line is replaced in place, else the line is inserted just before the closing fence. A file without front matter
+    gets a new block at its top. Applying it twice gives the same text as applying it once. A byte order mark at the
+    very start stays first. Used for the copies add makes and the snapshot promote makes; the caller decides which files.
+
+    Args:
+        text: The Markdown text.
+        label: The label to write, for example 'Resource-3' (a plain YAML scalar, written as it is).
+
+    Returns:
+        The new text.
+    """
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    body = text[len(bom):]
+    newline = "\r\n" if body.split("\n", 1)[0].endswith("\r") else "\n"
+    entry = f"{FRONT_MATTER_LABEL_KEY}: {label}"
+    lines = body.splitlines(keepends=True)
+    if lines and lines[0].strip() == "---":
+        for closing in range(1, len(lines)):
+            if lines[closing].strip() not in ("---", "..."):
+                continue
+            for index in range(1, closing):
+                if _LABEL_LINE_RE.match(lines[index]):
+                    ending = "\r\n" if lines[index].endswith("\r\n") else "\n"
+                    lines[index] = entry + ending
+                    return bom + "".join(lines)
+            lines.insert(closing, entry + newline)
+            return bom + "".join(lines)
+    return bom + "---" + newline + entry + newline + "---" + newline + body
+
+
+def _place_copy(original: Path, final: Path, rel: str, label: str) -> tuple[str, str | None, str]:
     """
     Place a copy of `original` at `final` without ever replacing a file (design §10.6 R3).
 
-    The bytes are first copied to a temporary name in final's own folder, so the hard link below stays on one
-    filesystem. os.link refuses to replace an existing file, and that is the point: the copy is linked into place
-    only when nothing is there. When something is there, the two contents are compared.
+    The bytes are first written to a temporary name in final's own folder, so the hard link below stays on one
+    filesystem. A Markdown file (see _is_markdown) is written with its ragnart_label front matter
+    (with_front_matter_label) and the original's timestamps; any other file is copied as it is. The temporary file is
+    always a new file, never the original, so the original is neither changed nor linked. os.link refuses to replace an
+    existing file, and that is the point: the copy is linked into place only when nothing is there. When something is
+    there, the two contents are compared, with the labelled bytes and with the original's bytes.
 
-    Returns (outcome, reason, content hash of the original bytes):
+    Returns (outcome, reason, content hash of the bytes placed):
       'pending': the copy is in place, and commit will index it.
-      'already present': the same bytes are already in place, so nothing new is added.
+      'already present': the placed bytes, or the original's bytes, are already in place; nothing new is added.
       'refused': different bytes, or a folder, are in place. Nothing is replaced.
     The temporary copy is removed in every case.
     """
     final.parent.mkdir(parents=True, exist_ok=True)
     temp = final.parent / f"{TEMP_PREFIX}{uuid.uuid4().hex}"
     try:
-        shutil.copy2(original, temp)
+        if _is_markdown(rel):
+            raw = original.read_bytes()
+            text = raw.decode("utf-8", errors="surrogateescape")
+            temp.write_bytes(with_front_matter_label(text, label).encode("utf-8", errors="surrogateescape"))
+            shutil.copystat(original, temp)
+            raw_digest = hashlib.md5(raw).hexdigest()
+        else:
+            shutil.copy2(original, temp)
+            raw_digest = None
         _size, digest = hash_file(str(temp))
+        raw_digest = raw_digest or digest
         try:
             os.link(temp, final)
         except FileExistsError:
             if final.is_dir():
                 return "refused", f"{rel} is a folder; nothing was added", digest
-            if hash_file(str(final))[1] == digest:
+            if hash_file(str(final))[1] in (digest, raw_digest):
                 return "already present", None, digest
             return "refused", f"{rel} already holds different content; nothing was replaced", digest
         return "pending", None, digest
@@ -1282,6 +1351,11 @@ def _place_copy(original: Path, final: Path, rel: str) -> tuple[str, str | None,
         # The temporary name is gone on every path, so a later commit never sees it (commit skips TEMP_PREFIX).
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temp)
+
+
+def _peek_label(index: dict, kind: str) -> str:
+    """The label next_label would give next for `kind`, without advancing the counter."""
+    return f"{kind}-{index['next'][kind]}"
 
 
 def _item_for_path(index: dict, rel: str) -> dict | None:
@@ -1312,8 +1386,11 @@ def _add_one(
     provenance file that already exists is kept, not replaced: its origin is the first copy's origin.
     """
     final = root / rel
-    outcome, reason, digest = _place_copy(original, final, rel)
     item = _item_for_path(index, rel)
+    # The label the copy carries (a Markdown copy is written with it, before it is hashed). A new file's label is the
+    # next one of its kind, peeked here and taken only once the copy is placed, so a refused copy takes no label.
+    label = item["label"] if item is not None else _peek_label(index, "Resource")
+    outcome, reason, digest = _place_copy(original, final, rel, label)
     if outcome == "refused":
         return {"path": rel, "label": item["label"] if item else None, "outcome": "refused", "reason": reason}
     if outcome == "already present":
@@ -1321,6 +1398,8 @@ def _add_one(
 
     if item is None:
         item = _new_item(index, rel)
+        if item["label"] != label:
+            raise NotebookError(f"{rel} was written as {label} but took {item['label']}; nothing was indexed")
     _touch_resources_changed(index, item, digest)
     _set_fields(item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None)
     write_index(root, index)
