@@ -62,9 +62,10 @@ INDEX_FILENAME = "index.json"
 COMMIT_LOCK_FILENAME = "commit.lock"
 PROVENANCE_DIRNAME = "provenance"
 
-# The three managed folders of a notebook (design §4.5). `init` creates them; only resources/ and collateral/
-# hold indexed material, and inbox/ is working material that is never indexed.
-MANAGED_FOLDERS = ("resources", "collateral", "inbox")
+# The managed folders of a notebook (design §4.5, D69). `init` creates them; only resources/ and collateral/
+# hold indexed material. inbox/ and drafts/ are working material that is never indexed: drafts/ holds the agent's
+# work-in-progress documents, and `ragnart promote` is the only way one becomes collateral.
+MANAGED_FOLDERS = ("resources", "collateral", "inbox", "drafts")
 
 # The label kinds in use in v0.4a (design §4.5, D47). Inbox- and Reference- start in v0.4b.
 LABEL_KINDS = ("Resource", "Collateral")
@@ -144,7 +145,7 @@ def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
     The next commit publishes it (design §4.5).
 
     The folder layout is `.ragnart/` (with `provenance/` and `project.toml`, and `index.json`), `resources/`,
-    `collateral/` and `inbox/`. Nothing is indexed here (design §4.5: `init` is not a commit).
+    `collateral/`, `inbox/` and `drafts/`. Nothing is indexed here (design §4.5: `init` is not a commit).
 
     Args:
         name: The notebook's name. It may not be empty and may not hold '/' or ':' (design §14 D45).
@@ -603,7 +604,7 @@ class _Candidate:
     item: dict | None
 
 
-def commit(project_root: Path, registry_client, config: dict) -> dict:
+def commit(project_root: Path, registry_client, config: dict, *, only: set[str] | None = None) -> dict:
     """
     Make the registry's copy of the notebook's managed files match the folder, and report what was done.
 
@@ -619,10 +620,16 @@ def commit(project_root: Path, registry_client, config: dict) -> dict:
 
     The index is written after each phase. A label therefore reaches the disk before its file is submitted.
 
+    `only` makes this a single-path commit (D69, `ragnart promote`). Only the files whose relative paths are in `only`
+    are walked into the plan, so every other file stays pending, whatever its state. The deletion sweep (step 7) does
+    not run: a file that is gone is not an error of a single-path commit, so result["deletion_skipped"] stays None and
+    only the index is pruned and written. With `only` None (the default) the commit is the sweep described above.
+
     Args:
         project_root: The notebook folder.
         registry_client: A RegistryClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
         config: The loaded ragnart.yaml. The filesystem source's secret proves the host; the crawl roots give the owner.
+        only: None for the whole sweep, or the set of relative paths (for example {"collateral/x.md"}) to submit alone.
 
     Returns:
         A dict with name, id, path; files (one row per file submitted this run: path, label, outcome, reason);
@@ -651,11 +658,15 @@ def commit(project_root: Path, registry_client, config: dict) -> dict:
         registry_hashes = _registry_hashes(registry_client, project_id)
         files, walk_errors = _list_content_files(root)
         result = _new_result(marker, root)
-        candidates = _plan_submissions(files, index, registry_hashes, project_id, result)
+        plan_files = files if only is None else {rel: path for rel, path in files.items() if rel in only}
+        candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
         submissions = _submit_candidates(registry_client, root, index, candidates, project_id, owner)
         _settle_submissions(registry_client, root, index, submissions)
         result["files"] = _file_rows([item for item, _request_id in submissions])
-        _delete_phase(registry_client, root, index, files, registry_hashes, project_id, walk_errors, result)
+        _delete_phase(
+            registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
+            enabled=(only is None),
+        )
     finally:
         # Closing the descriptor releases the lock. A commit started under a `run` wrapper holds no fd (None).
         if lock_fd is not None:
@@ -741,6 +752,26 @@ def _list_content_files(root: Path) -> tuple[dict[str, Path], list[str]]:
                 path = Path(dirpath) / name
                 files[path.relative_to(root).as_posix()] = path
     return files, errors
+
+
+def _list_draft_files(root: Path) -> list[str]:
+    """
+    Return the relative paths of the files under drafts/, sorted (D69).
+
+    drafts/ is not a content folder, so it is never walked by the commit. Unlike a content folder it may be missing (a
+    notebook initialised before D69 has none), which is not an error: there are simply no drafts. An in-progress copy
+    (TEMP_PREFIX) is skipped, as it is for the content folders.
+    """
+    top = root / "drafts"
+    if not top.is_dir():
+        return []
+    found: list[str] = []
+    for dirpath, _dirnames, filenames in os.walk(top):
+        for name in filenames:
+            if name.startswith(TEMP_PREFIX):
+                continue
+            found.append((Path(dirpath) / name).relative_to(root).as_posix())
+    return sorted(found)
 
 
 def _hash_if_unchanged(path: Path) -> tuple[str, str] | None:
@@ -1092,6 +1123,8 @@ def _delete_phase(
     project_id: str,
     walk_errors: list[str],
     result: dict,
+    *,
+    enabled: bool = True,
 ) -> None:
     """
     Delete the registry item of each gone file and drop its index item (design §10.6 R13).
@@ -1100,27 +1133,31 @@ def _delete_phase(
     reused, because the counter lives in index["next"]. A failed delete keeps its index item, so the next commit
     retries it. When the deletion phase is refused, the reason is recorded in result["deletion_skipped"] and nothing
     is deleted.
+
+    With `enabled` False (a single-path commit, D69) no deletion is attempted and result["deletion_skipped"] stays None,
+    because nothing was refused: only the pruning and the index write run.
     """
-    reason = _deletion_refusal(root, project_id, walk_errors)
-    if reason is not None:
-        result["deletion_skipped"] = reason
-    else:
-        prefix = _key_prefix(project_id)
-        for key in _doomed_keys(index, files, registry_hashes, project_id):
-            rel = key[len(prefix):]
-            try:
-                registry_client.delete(key)
-            except RegistryError as exc:
-                result["delete_failed"].append({"path": rel, "error": str(exc)})
-                continue
-            removed = next((item for item in index["items"] if item["key"] == key), None)
-            if removed is not None and _in_folder(removed, "resources"):
-                # A removed resource can make any collateral stale, so it is named for the freshness check (D67).
-                stamp = _utc_now()
-                index["resources_changed_at"] = stamp
-                index.setdefault("resources_removed", []).append({"label": removed["label"], "removed_at": stamp})
-            index["items"] = [item for item in index["items"] if item["key"] != key]
-            result["deleted"].append(rel)
+    if enabled:
+        reason = _deletion_refusal(root, project_id, walk_errors)
+        if reason is not None:
+            result["deletion_skipped"] = reason
+        else:
+            prefix = _key_prefix(project_id)
+            for key in _doomed_keys(index, files, registry_hashes, project_id):
+                rel = key[len(prefix):]
+                try:
+                    registry_client.delete(key)
+                except RegistryError as exc:
+                    result["delete_failed"].append({"path": rel, "error": str(exc)})
+                    continue
+                removed = next((item for item in index["items"] if item["key"] == key), None)
+                if removed is not None and _in_folder(removed, "resources"):
+                    # A removed resource can make any collateral stale, so it is named for the freshness check (D67).
+                    stamp = _utc_now()
+                    index["resources_changed_at"] = stamp
+                    index.setdefault("resources_removed", []).append({"label": removed["label"], "removed_at": stamp})
+                index["items"] = [item for item in index["items"] if item["key"] != key]
+                result["deleted"].append(rel)
     # Pruned on every commit that reaches this point, not only on one that deleted something (D67).
     _prune_resources_removed(index)
     write_index(root, index)
@@ -1405,7 +1442,8 @@ def project_status(project_root: Path) -> dict:
 
     Each file on disk gets its index item's label, outcome and reason. A file on disk with no index item is 'not
     indexed (not committed)', which includes a file placed by hand. An index item whose file is gone is 'removed,
-    pending commit': the next commit deletes its registry item. Rows are sorted by path.
+    pending commit': the next commit deletes its registry item. A file under drafts/ is 'not indexed (draft)' (D69).
+    Rows are sorted by path.
 
     Exclusion rules do not apply here: a file a rule would skip is still listed, as it is a member of the notebook
     (design D35).
@@ -1435,6 +1473,9 @@ def project_status(project_root: Path) -> dict:
     for item in index["items"]:
         if item["path"] not in files:
             rows.append(_status_row(item["label"], item["path"], "removed, pending commit", None))
+    # drafts/ is never indexed (D69): its files are listed so the operator sees them, and no commit ever submits them.
+    for rel in _list_draft_files(root):
+        rows.append(_status_row(None, rel, "not indexed (draft)", None))
     rows.sort(key=lambda row: row["path"])
     return {"name": marker["name"], "path": str(root), "files": rows, "errors": errors}
 

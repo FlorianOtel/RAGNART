@@ -63,7 +63,7 @@ def test_init_creates_the_folder_layout_and_the_marker(crawl_root, config):
     result = init("ACME-Q2", crawl_root, registry, config)
 
     folder = crawl_root / "ACME-Q2"
-    for sub in ("resources", "collateral", "inbox", ".ragnart/provenance"):
+    for sub in ("resources", "collateral", "inbox", "drafts", ".ragnart/provenance"):
         assert (folder / sub).is_dir(), sub
     marker = parse_project_toml(str(folder / ".ragnart" / "project.toml"))
     assert marker["name"] == "ACME-Q2"

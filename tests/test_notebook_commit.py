@@ -737,3 +737,113 @@ def test_resources_removed_is_capped_at_the_cap_keeping_the_newest_even_without_
 
     assert len(removed) == notebook_module.RESOURCES_REMOVED_CAP == 100
     assert [e["label"] for e in removed] == [f"Resource-{n}" for n in range(11, 111)]
+
+
+# ---------------------------------------------------------------------------
+# Single-path commit (D69, `commit(only=...)`) and the drafts/ folder
+# ---------------------------------------------------------------------------
+
+COMMIT_RESULT_KEYS = {
+    "name", "id", "path", "files", "unchanged", "skipped", "deleted", "delete_failed", "deletion_skipped", "counts",
+}
+COMMIT_COUNT_KEYS = {"indexed", "refused", "failed", "pending", "unchanged", "skipped", "deleted", "delete_failed"}
+
+
+def test_a_single_path_commit_submits_only_that_file_and_leaves_the_rest_pending(nb):
+    write(nb.root / "resources" / "a.md", "resource a")
+    write(nb.root / "resources" / "b.md", "resource b")
+    write(nb.root / "collateral" / "x.md", "collateral x")
+
+    result = commit(nb.root, nb.registry, nb.config, only={"collateral/x.md"})
+
+    assert [upsert["key"] for upsert in nb.registry.upserts] == [key_of(nb.root, "collateral/x.md")]
+    assert [row["path"] for row in result["files"]] == ["collateral/x.md"]
+    assert result["files"][0]["outcome"] == "indexed"
+    assert result["unchanged"] == 0
+    assert result["deleted"] == []
+    assert result["deletion_skipped"] is None
+    assert set(items_by_path(nb.root)) == {"collateral/x.md"}
+
+
+def test_an_ordinary_commit_after_a_single_path_commit_sweeps_everything_else(nb):
+    write(nb.root / "resources" / "a.md", "resource a")
+    write(nb.root / "resources" / "b.md", "resource b")
+    write(nb.root / "collateral" / "x.md", "collateral x")
+    commit(nb.root, nb.registry, nb.config, only={"collateral/x.md"})
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert sorted(row["path"] for row in result["files"]) == ["resources/a.md", "resources/b.md"]
+    assert result["unchanged"] == 1
+    assert result["counts"]["indexed"] == 2
+    assert set(items_by_path(nb.root)) == {"resources/a.md", "resources/b.md", "collateral/x.md"}
+
+
+def test_a_single_path_commit_does_not_delete_what_a_sweep_would(nb):
+    gone = nb.root / "resources" / "gone.md"
+    write(gone, "gone soon")
+    write(nb.root / "collateral" / "x.md", "collateral x")
+    commit(nb.root, nb.registry, nb.config)
+    gone.unlink()
+    write(nb.root / "collateral" / "x.md", "collateral x, revised")
+
+    result = commit(nb.root, nb.registry, nb.config, only={"collateral/x.md"})
+
+    assert nb.registry.deletes == []
+    assert result["deleted"] == []
+    assert result["deletion_skipped"] is None
+    assert "resources/gone.md" in items_by_path(nb.root)
+    assert [row["path"] for row in result["files"]] == ["collateral/x.md"]
+
+
+def test_a_single_path_commit_of_a_path_not_on_disk_submits_nothing(nb):
+    write(nb.root / "resources" / "a.md", "resource a")
+
+    result = commit(nb.root, nb.registry, nb.config, only={"collateral/missing.md"})
+
+    assert nb.registry.upserts == []
+    assert result["files"] == []
+    assert result["deletion_skipped"] is None
+    assert result["counts"]["indexed"] == 0
+
+
+def test_a_commit_without_only_has_the_same_result_shape_as_before(nb):
+    write(nb.root / "resources" / "a.md", "resource a")
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert set(result) == COMMIT_RESULT_KEYS
+    assert set(result["counts"]) == COMMIT_COUNT_KEYS
+    assert result["deletion_skipped"] is None
+    assert result["skipped"] == [] and result["deleted"] == [] and result["delete_failed"] == []
+    assert result["unchanged"] == 0
+
+
+def test_a_single_path_commit_has_the_same_result_shape(nb):
+    write(nb.root / "collateral" / "x.md", "collateral x")
+
+    result = commit(nb.root, nb.registry, nb.config, only={"collateral/x.md"})
+
+    assert set(result) == COMMIT_RESULT_KEYS
+    assert set(result["counts"]) == COMMIT_COUNT_KEYS
+
+
+def test_a_draft_is_never_submitted_by_a_sweep(nb):
+    write(nb.root / "drafts" / "launch-notes.md", "draft text")
+    write(nb.root / "resources" / "a.md", "resource a")
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert [upsert["key"] for upsert in nb.registry.upserts] == [key_of(nb.root, "resources/a.md")]
+    assert "drafts/launch-notes.md" not in items_by_path(nb.root)
+    assert result["deleted"] == []
+
+
+def test_a_draft_named_in_a_single_path_commit_is_not_submitted(nb):
+    write(nb.root / "drafts" / "launch-notes.md", "draft text")
+
+    result = commit(nb.root, nb.registry, nb.config, only={"drafts/launch-notes.md"})
+
+    assert nb.registry.upserts == []
+    assert result["files"] == []
+    assert items_by_path(nb.root) == {}
