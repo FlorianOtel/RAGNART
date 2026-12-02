@@ -8,7 +8,8 @@
 # Prints one line per row, or nothing: nothing when the session is in no notebook and has no registry-search state,
 # and nothing on any error. It always exits 0. Reads only: the session state file written by ragnart-stage (or the
 # CLI), the notebook's .ragnart/project.toml and index.json, the names of the files under resources/ and collateral/,
-# and the MD5 of each collateral file the index records as indexed. It never runs the ragnart CLI, Python, or the
+# the names and mtimes of the files under drafts/, and the MD5 of each collateral file the index records as indexed.
+# Every row is one kind of content on one line, with no leading whitespace. It never runs the ragnart CLI, Python, or the
 # network, so it stays well inside the status line's refresh budget.
 #
 # Bash 3.2 compatible (macOS /bin/bash) and needs jq (jq 1.6 or later); without jq it prints nothing.
@@ -21,14 +22,19 @@ SID_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
 KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 
-# The index fields in one pass. Input: index.json. Arguments: --arg disk (the files under resources/ and collateral/)
-# and --arg newer (the same, newer than index.json). Output: '|'-separated lines, one kind letter each:
+# The index fields in one pass. Input: index.json. Arguments: --rawfile disk (the files under resources/ and collateral/)
+# --rawfile newer (the same, newer than index.json) and --rawfile drafts (the drafts/ files as NUL-terminated records
+# "mtime-epoch<TAB>name"). Every list is NUL-terminated, since a name may hold a newline. Output: '|'-separated lines, one kind letter each:
 #   R|count|indexed|pending|refused|failed     resources/ items and their outcomes
 #   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
 #   I|registry                                 the index's registry
-#   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order
+#   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order (the status
+#                                              line shows the path's basename, not the label)
+#   D|fresh-or-stale|HH:MMZ|name               one per draft, sorted by name (a draft is stale when the notebook's
+#                                              resources changed after its mtime; no resources change: fresh)
 # A timestamp is compared as a fixed-width key (seconds, then microseconds), the same order as the CLI's datetime
-# comparison. The writers always write UTC, so anything else is an error and the block is not printed.
+# comparison. The writers always write UTC, so anything else is an error and the block is not printed. Draft mtimes and
+# the resources change time are compared as whole epoch seconds.
 # Every string taken from index.json is cleaned (control bytes 0x00-0x1F and 0x7F become spaces) before it is printed,
 # so a control byte in the index cannot reach the output or split a line of this program's output.
 read -r -d '' PROGRAM <<'JQ'
@@ -40,7 +46,7 @@ def tk:
   end;
 def lnum: (split("-") | last) as $n | (try ($n | tonumber) catch 0);
 def tmpname: split("/") | last | startswith(".ragnart-tmp-");
-def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
+def keep: split("\u0000") | map(select(length > 0 and (tmpname | not)));
 . as $ix
 | ($ix.items // []) as $items
 | ($items | map(select(.path | startswith("resources/")))) as $res
@@ -54,6 +60,11 @@ def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
 | (reduce $items[] as $it ({}; .[$it.path] = true)) as $idx
 | ([ $dl[] | select($idx[.] == null) ] + $nl | unique | length) as $unc
 | ([ $items[] | select(.path | test("^(resources|collateral)/")) | select($dset[.path] == null) ] | length) as $rem
+| ($rca | if . == null then null else (.[0:19] + "Z" | fromdateiso8601) end) as $re
+| ($drafts | split("\u0000") | map(select(contains("\t")) | split("\t") as $p
+    | {e: (($p[0] | split(".") | .[0] | tonumber?) // 0), n: ($p[1:] | join("\t") | (if startswith("./") then .[2:] else . end) | clean)}
+    | select((.n | split("/") | last | startswith(".ragnart-tmp-")) | not))
+  | sort_by(.n)) as $dr
 | ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)"),
   ("U|\($unc)|\($rem)"),
   ("I|\(($ix.registry // "") | clean)"),
@@ -65,7 +76,8 @@ def keep: split("\n") | map(select(length > 0 and (tmpname | not)));
          ([ $res[] | (.updated_at | tk) as $u | select($u != null and $u > $vk) ] | length)
          + ([ $gone[] | (.removed_at | tk) as $r | select($r != null and $r > $vk) ] | length)
        else 0 end) as $chg
-    | "C|\($c.label | clean)|\(($c.outcome // "") | clean)|\(($c.content_hash // "") | clean)|\(if $stale then 1 else 0 end)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path | clean)" )
+    | "C|\($c.label | clean)|\(($c.outcome // "") | clean)|\(($c.content_hash // "") | clean)|\(if $stale then 1 else 0 end)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path | clean)" ),
+  ( $dr[] | "D|\(if $re != null and $re > .e then "stale" else "fresh" end)|\(.e | todate | .[11:16])Z|\(.n)" )
 JQ
 
 FORMAT=ansi
@@ -260,7 +272,7 @@ build_registry() {
   lines[${#lines[@]}]="${C_HEAD}RAGNART${C_RST} · Registry search · $heads · searching: ${RS_SCOPE:-} · $(answers_clause)"
   if stage_active; then
     build_chain "${RS_STAGES:-}" "$RS_STAGE"
-    lines[${#lines[@]}]="  Search       ${C_ACT}▶${C_RST} $CHAIN"
+    lines[${#lines[@]}]="Search: ${C_ACT}▶${C_RST} $CHAIN"
   else
     for name in "${names[@]}"; do
       res=$(registry_result "$name")
@@ -268,7 +280,7 @@ build_registry() {
       [ -n "$res" ] && piece="$piece $res"
       last="${last:+$last · }$piece"
     done
-    lines[${#lines[@]}]="  Last: $last · follow-ups searched here until /ragnart exit"
+    lines[${#lines[@]}]="Last: $last · follow-ups searched here until /ragnart exit"
   fi
   OUT=("${lines[@]}")
 }
@@ -299,21 +311,37 @@ notebook_trailer() {
   return 0
 }
 
+# Writes the drafts/ files of the notebook at $1 to stdout as NUL-terminated records "mtime-epoch<TAB>path relative to
+# drafts/", the mtime in epoch seconds. GNU find's -printf where it exists (probed once). Elsewhere (BSD) one stat per
+# batch of files (find -exec ... {} +), its mtimes read back in order and written with the name: no process per draft.
+draft_records() {
+  [ -d "$1/drafts" ] || return 0
+  if find /dev/null -printf '' >/dev/null 2>&1; then
+    (cd "$1/drafts" && find . -type f -printf '%T@\t%P\0' 2>/dev/null)
+  else
+    (cd "$1/drafts" && find . -type f -exec sh -c \
+      'stat -f "%m" "$@" | { for f; do IFS= read -r m; printf "%s\t%s\0" "$m" "$f"; done; }' sh {} + 2>/dev/null)
+  fi
+}
+
 # Builds the notebook block of the notebook at $1 into OUT. Returns 1 when the notebook cannot be shown.
 build_notebook() {
-  local root="$1" name reg="" gproject="" disp line kind a b c d e f g
-  local data disk newer committed word fresh ok trailer wf lines=() coll=()
+  local root="$1" name reg="" gproject="" disp line kind a b c d e f g rest fw hm dn
+  local data committed word fresh ok trailer wf lines=() coll=() drafts=()
   local count=0 indexed=0 pending=0 refused=0 failed=0 total=0 uncommitted=0 removed=0 nindex="" committed=0
   local project="$root/.ragnart/project.toml" index="$root/.ragnart/index.json"
   [ -f "$project" ] && [ -f "$index" ] || return 1
   name=$(toml_value name "$project")
   [ -n "$name" ] || return 1
   gproject=$(toml_value grounding "$project")
-  disk=$(cd "$root" && find resources collateral -type f 2>/dev/null)
-  newer=$(cd "$root" && find resources collateral -type f -newer .ragnart/index.json 2>/dev/null)
-  data=$(jq -r --arg disk "$disk" --arg newer "$newer" "$PROGRAM" "$index") || return 1
+  # The file lists go to jq as NUL-terminated records through process substitution, never through a shell variable (a
+  # shell cannot hold NUL). A name may hold a newline, so no list is split on newlines; jq splits on NUL.
+  data=$(jq -r --rawfile disk <(cd "$root" && find resources collateral -type f -print0 2>/dev/null) \
+    --rawfile newer <(cd "$root" && find resources collateral -type f -newer .ragnart/index.json -print0 2>/dev/null) \
+    --rawfile drafts <(draft_records "$root") "$PROGRAM" "$index") || return 1
 
-  while IFS='|' read -r kind a b c d e f g; do
+  while IFS= read -r line; do
+    IFS='|' read -r kind a b c d e f g <<< "$line"
     case "$kind" in
       R)
         count=$a; indexed=$b; pending=$c; refused=$d; failed=$e
@@ -333,14 +361,25 @@ build_notebook() {
         if [ "$committed" = 1 ]; then word=committed; else word=uncommitted; fi
         if [ "$d" = 1 ]; then
           if [ -n "$f" ]; then
-            fresh="stale ($e changed since $f)"
+            fresh="${C_DIM}stale, advisory ($e changed since $f)${C_RST}"
           else
-            fresh="stale"
+            fresh="${C_DIM}stale, advisory${C_RST}"
           fi
         else
           fresh="fresh"
         fi
-        coll[${#coll[@]}]="$a: $word · $fresh"
+        # The display name is the file name on disk (the basename of the index path, already cleaned in the jq program);
+        # the label is the stable id and is not shown here.
+        coll[${#coll[@]}]="${g##*/}: $word · $fresh"
+        ;;
+      D)
+        # D|fresh-or-stale|HH:MMZ|name: the name is last, so a '|' in it survives.
+        rest=${line#D|}
+        fw=${rest%%|*}
+        rest=${rest#*|}
+        hm=${rest%%|*}
+        dn=${rest#*|}
+        drafts[${#drafts[@]}]="$dn: $fw · updated $hm"
         ;;
     esac
   done <<< "$data"
@@ -360,30 +399,42 @@ build_notebook() {
   [ -n "$reg" ] && line="$line · @$reg"
   lines[${#lines[@]}]="$line · searching: this notebook · $(answers_clause)"
 
+  # One row per kind of content, every item on it (rows are never indented, split, or capped).
   ok="${C_OK}✓${C_RST}"
-  wf="  Workflow     init $ok"
+  wf="Workflow: init $ok"
   if [ "$count" -gt 0 ]; then wf="$wf · add $ok"; else wf="$wf · add"; fi
   if [ "$uncommitted" -eq 0 ]; then wf="$wf · commit $ok"; else wf="$wf · commit"; fi
   trailer=$(notebook_trailer)
   [ -n "$trailer" ] && wf="$wf · $trailer"
   lines[${#lines[@]}]="$wf"
 
-  line=$(printf '  %-12s%3s  --  indexed: %s · pending: %s · refused: %s · failed: %s · uncommitted: %s' \
-    "Resources:" "$total" "$indexed" "$pending" "$refused" "$failed" "$uncommitted")
+  line="Resources: $total -- indexed: $indexed · pending: $pending · refused: $refused · failed: $failed · uncommitted: $uncommitted"
   [ "$removed" -gt 0 ] && line="$line · removed: $removed"
   lines[${#lines[@]}]="$line"
 
   if [ "${#coll[@]}" -eq 0 ]; then
-    lines[${#lines[@]}]=$(printf '  %-12s%3s' "Collateral:" 0)
+    lines[${#lines[@]}]="Collateral: 0"
   else
-    lines[${#lines[@]}]=$(printf '  %-12s%3s  --  %s' "Collateral:" "${#coll[@]}" "${coll[0]}")
-    local i=1
-    while [ "$i" -lt "${#coll[@]}" ]; do
-      lines[${#lines[@]}]="$(printf '%23s' '')${coll[$i]}"
-      i=$((i+1))
-    done
+    join_items "${coll[@]}"
+    lines[${#lines[@]}]="Collateral: ${#coll[@]} -- $JOINED"
+  fi
+
+  if [ "${#drafts[@]}" -eq 0 ]; then
+    lines[${#lines[@]}]="Drafts: 0"
+  else
+    join_items "${drafts[@]}"
+    lines[${#lines[@]}]="Drafts: ${#drafts[@]} -- $JOINED"
   fi
   OUT=("${lines[@]}")
+}
+
+# JOINED = the items $@ joined with " ‖ " on one row.
+join_items() {
+  local item out=""
+  for item in "$@"; do
+    out="${out:+$out ‖ }$item"
+  done
+  JOINED=$out
 }
 
 # Prints OUT in the chosen format. Prints nothing when OUT is empty.
@@ -404,12 +455,14 @@ set_colours() {
     C_OK=$'\033[38;5;142m'
     C_ACT=$'\033[38;5;214m'
     C_WARN=$'\033[38;5;208m'
+    C_DIM=$'\033[38;5;245m'
   else
     C_RST=""
     C_HEAD=""
     C_OK=""
     C_ACT=""
     C_WARN=""
+    C_DIM=""
   fi
 }
 

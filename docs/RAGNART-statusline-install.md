@@ -2,6 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format)
+updated_at: 2026-12-02--15-54
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -120,11 +122,13 @@ The renderer can serve OpenCode, not yet wired into it:
    printf '{"cwd": "<scratch notebook folder>", "session_id": "verify-1"}' | "<ragnart repo>/skills/ragnart/statusline/ragnart-statusline.sh" --format plain
    ```
 
-   Expect the notebook block: the `RAGNART · Notebook …` line, then the `Workflow`, `Resources:` and `Collateral:` lines.
-   An empty notebook shows `Collateral:   0`.
+   Expect the notebook block: the `RAGNART · Notebook …` line, then one row each for `Workflow:`, `Resources:`,
+   `Collateral:` and `Drafts:`. Every row starts at the left margin, with no leading space, and each kind of content is
+   one row (items joined with ` ‖ `). An empty notebook shows `Collateral: 0` and `Drafts: 0`. A notebook with a draft
+   shows it by name, `fresh` or `stale`, as `Drafts: 1 -- launch-notes.md: fresh · updated 11:40Z`.
 
 2. **A fresh Claude Code session.** Start `claude` from inside the scratch notebook folder. Expect the status line's
-   existing one-line status, followed by the four RAGNART lines, each on its own row. Then:
+   existing one-line status, followed by the RAGNART rows of the notebook block (the header, then `Workflow:`, `Resources:`, `Collateral:` and `Drafts:`), each on its own row. A stale collateral item reads `stale, advisory` in a dim colour, which is not an error. Then:
    - `/ragnart ask <question>`: the `Workflow` line shows `ask ▶ [query ✓ → search ▶ …]` while the answer is made, and
      `ask ✓ · good_hits K · via …` after it.
    - `/ragnart grounding open`: the `answers:` clause of the first line reads `OPEN (sources + own knowledge, uncited

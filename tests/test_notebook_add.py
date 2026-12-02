@@ -141,7 +141,7 @@ def test_add_copies_a_file_with_a_pending_label_and_no_commit(nb):
     assert item["label"] == "Resource-1"
     assert item["outcome"] == "pending"
     assert item["key"] == f"ragnart://{_project_id(nb.root)}/resources/notes.md"
-    assert item["content_hash"] == hash_file(str(source))[1]
+    assert item["content_hash"] == hash_file(str(nb.root / "resources" / "notes.md"))[1]
     # --no-commit submits nothing to the registry.
     assert nb.registry.upserts == []
 

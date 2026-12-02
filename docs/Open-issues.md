@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open)
-updated_at: 2026-12-02--16-11
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes)
+updated_at: 2026-12-02--16-44
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -59,6 +59,67 @@ copy and how to make it a notebook of its own (`init --from`, N12).
 **Status:** open
 
 **Tracked:** this register; `docs/RAGNART-workflows.md` (copying a notebook folder); `docs/Implementation-plan.md` N12.
+
+### 2026-12-02 15:55 -- A re-promote is not rolled back when its commit fails in transit
+
+**What it is:** `ragnart promote` writes the collateral snapshot and its provenance, then commits that one file. A format
+refusal puts the previous collateral file and provenance back (or removes the snapshot of a first promotion). A failure
+in transit after the files are written (the registry cannot be reached, a request is lost) does not: the snapshot and its
+provenance stay, the command reports the failure, and the index may still hold the old hash, so the file shows as
+`uncommitted` until the next `commit` submits it. Fix: restore the previous state when the commit reports no outcome for
+the file, as the format refusal does.
+
+**Area:** notebook, promote
+
+**Concern:** Notebook workflow (N workstream); collateral (D69)
+
+**Discovered:** 2026-12-02, by reading the code of `promote` (D69)
+
+**Trigger:** before `promote` is used on a notebook whose registry is not reliable
+
+**Status:** open
+
+**Tracked:** this register; `docs/RAGNART-workflows.md` §2.6 (`ragnart promote`); `docs/RAGNART-design.md` D69.
+
+### 2026-12-02 15:55 -- A crash between the snapshot and the commit leaves a provenance with no index item
+
+**What it is:** `ragnart promote` writes the snapshot and its provenance before it commits. A crash (a power loss, a kill)
+between the write and the commit's index write leaves a provenance with no index item. A later `promote` of the same draft
+refuses it ("is not in the index, so ... cannot be re-promoted; nothing was promoted"), and nothing repairs it, because
+`commit` does not read provenance. Fix: a re-promotion that finds a provenance without an index item indexes the file
+under the provenance's label, or `commit` adopts such a provenance. Built: `commit` adopts it (see Status).
+
+**Area:** notebook, promote
+
+**Concern:** Notebook workflow (N workstream); collateral (D69)
+
+**Discovered:** 2026-12-02, by reading the code of `promote` (D69)
+
+**Trigger:** the first interrupted `promote` on a real notebook
+
+**Status:** closed (D69 review round 1, 2026-12-02): the next `ragnart commit` indexes the orphaned snapshot under the
+label its provenance records (`_adopt_orphans`), or refuses it with a reason row when that label is already used or below
+the label counter. A re-promote before that commit still refuses ("is not in the index"), so run `ragnart commit`
+first, then re-promote.
+
+**Tracked:** this register; `docs/RAGNART-workflows.md` §2.6 (`ragnart promote`); `docs/RAGNART-design.md` D69.
+
+### 2026-12-02 15:55 -- `1 resources`: the count in the uncited block is not pluralised
+
+**What it is:** `ragnart collateral show` prints `## Not yet in the collateral (1 resources)` when one resource is uncited.
+Fix: `(1 resource)` for one, as the other counts read. The status line's `N uncovered` is not affected.
+
+**Area:** CLI
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-02, the first `collateral show` of a notebook with one uncited resource (D69 pass 2)
+
+**Trigger:** any change to `collateral show`; cosmetic
+
+**Status:** open
+
+**Tracked:** this register.
 
 ### 2026-12-01 23:22 -- Remaining instance values and stale statements in the public docs
 
@@ -247,27 +308,26 @@ Fix: a line such as `no files in resources/ or collateral/`.
 
 ### 2026-12-02 08:53 -- `ragnart collateral confirm` is denied by Claude Code's auto-mode permission check
 
-**What it is:** The unattended refresh (`docs/RAGNART-workflows.md` §2.4.4) ends a stale collateral item that needs no
-change with `ragnart collateral confirm <label>`. In a scratch notebook, a headless Claude Code session following the
-skill made the right decisions (it regenerated and committed the summary that a new resource belonged in, and decided
-the deep dive needed only a confirm), but the auto-mode permission check denied the confirm as "Undermining
-Oversight", so that item stayed stale. A scheduled refresh in auto mode therefore cannot finish at "fresh" whenever a
-confirm is needed. Options: an allow rule for `Bash(ragnart collateral confirm:*)` in the Claude Code permission
-settings of the hosts that run refreshes (the operator's decision); and whether the skill's wording of the step
-explains to the session why a confirm is a validity check and not an override. To test: the confirm with the allow
-rule in place, in a scratch session.
+**What it is:** In a scratch notebook, a headless Claude Code session following the skill's unattended refresh had to
+end a stale collateral item that needed no change with `ragnart collateral confirm <label>`, and the auto-mode permission
+check denied the confirm as "Undermining Oversight". Re-scoped by D69: the unattended refresh no longer calls `confirm`.
+It updates drafts and never touches collateral, so a scheduled refresh is not blocked by this check. What is still open is
+an operator's own `confirm`, run from a session in auto mode, which may be denied the same way. Options, for the operator:
+an allow rule for `Bash(ragnart collateral confirm:*)` in the Claude Code settings of the hosts that run confirms by hand;
+and whether the skill's wording explains that a confirm is a validity check and not an override. To test: a confirm run by
+the operator in an auto-mode session, with and without the allow rule.
 
 **Area:** skill, Claude Code integration
 
-**Concern:** Notebook workflow (N workstream); unattended refresh
+**Concern:** Notebook workflow (N workstream); collateral freshness (D67, D69)
 
 **Discovered:** 2026-12-02, N0 first-notebook trial, the scratch-session test of D67
 
-**Trigger:** before the first scheduled refresh that needs a confirm
+**Trigger:** the operator's first confirm from an auto-mode session
 
-**Status:** open; to test
+**Status:** open; narrowed by D69; to test
 
-**Tracked:** this register.
+**Tracked:** this register; `docs/RAGNART-workflows.md` §2.4.4, §2.6; `docs/RAGNART-design.md` D67, D69.
 
 ### 2026-12-01 18:36 -- An invoked skill may not pick up a changed `SKILL.md` within a running session
 
@@ -316,32 +376,53 @@ in the session's environment. The result moves this item to §1 or closes it, an
 
 ## 3. Future / to decide
 
+### 2026-12-02 15:55 -- A label is not kept across a rename
+
+**What it is:** A renamed resource or collateral file is a removal plus a new item, with a new label, because a label is
+never reused. A promoted snapshot carries `ragnart_label: <label>` in its front matter (D69), so the label of the old
+item can be read from the file, but nothing reads it back. Option: at commit, keep the label of a file whose
+`ragnart_label` names a label the index removed. Decide first whether a rename should keep the label at all: a citation
+to the old label in other collateral would then point at the renamed file.
+
+**Area:** notebook, CLI
+
+**Concern:** Notebook workflow (N workstream); collateral (D69)
+
+**Discovered:** 2026-12-02, D69 (the `ragnart_label` front matter, G2b)
+
+**Trigger:** the first rename of a file that collateral cites
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/RAGNART-workflows.md` §2.1; `docs/RAGNART-design.md` D69.
+
+### 2026-12-02 15:55 -- Markdown resources show their `ragnart_label` front matter in `collateral show`'s uncited block (closed)
+
+**What it was:** The block "Not yet in the collateral" printed each uncited Markdown resource with the `ragnart_label`
+front matter that RAGNART wrote into the resource's copy.
+
+**Resolution:** Resources are no longer labelled (D69 review round 1, operator decision 2026-12-02): `add` copies a
+resource byte for byte, so the block prints the file's own text. The label line still appears in a promoted snapshot's
+text, as the snapshot's own text, in its item's section of `collateral show`; the uncited block lists resources only, so
+it does not show that line.
+
+**Status:** closed 2026-12-02 (D69 review round 1)
+
+**Tracked:** `docs/RAGNART-workflows.md` §2.1, §2.6; `docs/RAGNART-design.md` D69.
+
 ### 2026-12-02 09:50 -- Drafts: the agent's working documents, apart from collateral
 
-**What it is:** In the N0 trial the driver session created collateral it was not asked for. Collateral is deliberate:
-produced when the operator asks, for a stated purpose, indexed and cited as evidence. Documents an agent writes on its
-own (drafts, work in progress, scratch) bring stale references and incomplete content into the evidence. Agreed with
-the operator (2026-12-02), to build after the status-line work (D68), with a second pass on the status line:
-- **A new managed folder `drafts/`**, beside `resources/`, `collateral/` and `inbox/` (not `inbox/`, whose role is
-  captured pages awaiting keep or drop, N14). Drafts are not indexed: `commit` skips them as it skips `inbox/`. They are
-  not shown by `collateral show` and are never cited as evidence under `strict`.
-- **The agent keeps drafts current:** the unattended refresh writes there. A draft has no freshness status.
-- **Collateral is the operator's:** the operator adds, edits, deletes or regenerates collateral freely, and `commit`
-  indexes it as today, with no gate on its origin. The skill never writes into `collateral/` and never acts on
-  collateral unasked. An unattended refresh does not regenerate or confirm collateral, so the auto-mode denial of
-  `collateral confirm` no longer blocks it.
-- **Freshness of collateral is advisory:** the skill and the status line say that a collateral file is stale (D67);
-  updating it is the operator's decision.
-- **Drafts in answers:** `/ragnart ask` does not read drafts by default. The skill may ask the operator whether to
-  start a draft on a topic; the operator decides.
-- **Promotion is deliberate, by a dedicated verb:** `ragnart promote drafts/<file> [--as <name>]` copies a snapshot of
-  the draft into `collateral/` (the draft keeps evolving), records the collateral's origin (draft path, content hash,
-  time), runs the strict format check, and commits that file, which validates it. Promoting the same draft again
-  updates the same collateral label. Not an overload of `commit` or `add`, whose meanings differ; not "publish", which
-  names the publication of a notebook's record.
-To settle in the second pass: the status-line fields (a Drafts line; stale collateral shown as advisory), the
-rewrite of the refresh loop (`docs/RAGNART-workflows.md` §2.4.4) and of the skill's refresh section for drafts, and
-whether `init` creates `drafts/` for every notebook.
+**What it is:** Built (D69). `drafts/` is a managed folder beside `resources/`, `collateral/` and `inbox/`, created by `init`.
+Its files are not indexed: `commit` skips them, and `status` and `ls-files` list each one as `not indexed (draft)`. `collateral
+show` does not read them, and `/ragnart ask` reads one only when the operator names it. The status line's Drafts row shows
+each draft as fresh or stale, by time, for display only. The unattended refresh updates stale drafts and never collateral,
+and the skill never writes into `collateral/`. `ragnart promote drafts/<file> [--as <name>] [--replace]` is the only way a
+draft becomes collateral: a snapshot in `collateral/`, its provenance (origin kind `draft`), and a commit of that one file
+with the format check; a re-promotion updates the same label.
+
+**Still open:** a label is not kept across a rename (§3); a re-promotion is not rolled back on a transport error (§1). The
+freshness of a draft is its file's modification time, so a copy made without preserving it reads `fresh`: this is
+documented (`docs/RAGNART-workflows.md` §2.4.4) as a display-only limit.
 
 **Area:** notebook, CLI, skill, status line
 
@@ -349,11 +430,9 @@ whether `init` creates `drafts/` for every notebook.
 
 **Discovered:** 2026-12-02, N0 first-notebook trial (the operator's review of unrequested collateral)
 
-**Trigger:** after D68 (the status line) is merged
+**Status:** built (D69); the open parts are listed under "Still open"
 
-**Status:** open; design agreed; to build
-
-**Tracked:** this register; `docs/Implementation-plan.md` N14, N17.
+**Tracked:** this register; `docs/Implementation-plan.md` N14, N17; `docs/RAGNART-design.md` §7.3, D69; `docs/RAGNART-workflows.md` §2.4.4, §2.6.
 
 ### 2026-12-02 00:44 -- The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built
 
@@ -379,22 +458,18 @@ outside every notebook.
 
 ### 2026-12-02 00:38 -- No defined collateral format; citations are not links
 
-**What it is:** Nothing in RAGNART defines how a collateral file is written. Workflow §4.4 asks only that a collateral
-cite each resource by its label, and the skill has no collateral action (not built). In the N0 trial the driver
-invented an entry form (`Sources: Resource-N · <URL>`), and a second style (a bare `[Resource-N]`) appeared in other
-files. Neither is a Markdown link, so a reader cannot click through to a source, and two styles live in one notebook.
-The form then got fixed in place by the observer's acknowledgement, by hot fix 3's rule ("the URL as written in the
-collateral entry") and by the driver's refresh prompt. The pilot user's requirement:
-- A standard layout, defined by the skill's collateral action and referenced from workflow §4.4: a `Sources:` list
-  per entry, one `- [Resource-N](<url>)` per source; inline citations in the same form; never a bare label or a label
-  without a link.
-- A resource with no page URL links to its notebook path, `[Resource-N](resources/<file>)` (to decide).
-- The rules used so far by hand written down with it: the front matter, the "(inferred)" mark, attribution of a claim
-  to its vendor.
-- A lint: `ragnart commit` or a `ragnart collateral check` warns about bare labels and labels without a link.
-Compatibility, checked against the deployed code: `[Resource-12](<url>)` counts as citing Resource-12 (whole-word
-match), and `Resource-1` does not match inside it, so freshness and the "Not yet in the collateral" block behave the
-same. The skill's citation rules read the URL from the text; their wording becomes "the link target".
+**What it is:** Built (D69). A collateral file is Markdown, and every `Resource-N` and `Collateral-N` in it is a link
+`[Resource-N](<target>)`, inline, wherever it appears, fenced code included. The target of a resource is its page URL from
+its provenance, else `../resources/<file>`; the target of a collateral item is its file relative to `collateral/`. The YAML
+front matter and one `Coverage:` line (comma-separated labels, or ranges such as `Resource-1–Resource-12`) are the only
+exemptions. `commit` refuses a collateral file that breaks the rule, on its own row, with each finding's line, text, exact fix
+and reason, and exits 1; `ragnart collateral check` runs the same check on demand. A resource's page URL is listed by
+`ragnart ls-files --links`. Answers cite as links as well (`skills/ragnart/SKILL.md`). No retroactive fixes: a collateral
+file that predates the rule is checked when a commit next submits it.
+
+**Still open:** the rules that are conventions and that the check does not enforce: a `Sources:` list per entry, the
+`(inferred)` mark on a statement the resources do not state, and attribution of a claim to its vendor. Whether the check
+should require any of them is to decide, after the first real collateral has been written under the rule.
 
 **Area:** skill, notebook, CLI
 
@@ -402,25 +477,9 @@ same. The skill's citation rules read the URL from the text; their wording becom
 
 **Discovered:** 2026-12-02, N0 first-notebook trial, the pilot user reading the collateral
 
-**Trigger:** after the workflows restructure (D66) lands, since it touches the same skill and workflow text; a planned
-change, not a hot fix, and it needs a new session to pick up the skill
+**Status:** built (D69); the open parts are listed under "Still open"
 
-**Decisions (operator, 2026-12-02):**
-- Who builds it: decided after the status-line work (D66) is done.
-- A resource without a page URL links to its notebook file, relative to the collateral file:
-  `[Resource-N](../resources/<file>)`.
-- Strict: a bare label, a label without a link, an unknown label or a link that does not match the label's provenance is
-  a consistency error, not a warning. The check exits 1 and a commit of such collateral is refused. Which plain-label
-  passages are allowed (front matter, a coverage line naming label ranges) is part of the format.
-- No retroactive fixes: existing collateral is converted by hand where needed.
-- Citations may sit inline in a line, as long as each is a link, so the rendered Markdown shows it as one.
-- Answers cite as links too: every reference, in collateral and in `/ragnart ask` answers, is a URL.
-- A skill change is tested in scratch sessions, never by retrofitting a long-running session; a durable scheduled task
-  surviving a session restart is tested on a scratch job.
-
-**Status:** open; requirements and decisions stated; the builder to decide after D66
-
-**Tracked:** this register; `docs/Implementation-plan.md` N17, N18.
+**Tracked:** this register; `docs/Implementation-plan.md` N17, N18; `docs/RAGNART-design.md` D69; `docs/RAGNART-workflows.md` §2.4.4, §2.6.
 
 ### 2026-12-01 23:40 -- Collateral design assumes several collateral files per notebook
 
@@ -601,9 +660,10 @@ Related: no notebook-level feed or subscription source; capture (N15) is the des
 
 **Trigger:** N12 (the rest of the CLI) or N15 (capture), whichever comes first
 
-**Status:** open; to decide
+**Status:** partly closed (D69): `ragnart ls-files --links` is built and answers the query (each resource's label, path and
+page URL, empty when it has none); whether `add --page-url` reports a URL already present is still to decide
 
-**Tracked:** this register; `docs/Implementation-plan.md` N12, N15.
+**Tracked:** this register; `docs/Implementation-plan.md` N12, N15; `docs/RAGNART-workflows.md` §2.6; `docs/RAGNART-design.md` D69.
 
 ### 2026-12-01 17:55 -- A page's URL does not reach the index, so an answer cannot cite it
 

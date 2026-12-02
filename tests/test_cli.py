@@ -832,7 +832,7 @@ class _NoRegistry:
 def _commit_result(files=(), deletion_skipped=None, delete_failed=()) -> dict:
     """A commit result as ragnart/notebook.py returns it, with the counts recomputed from its rows."""
     counts = {"indexed": 0, "refused": 0, "failed": 0, "pending": 0, "unchanged": 0,
-              "skipped": 0, "deleted": 0, "delete_failed": len(delete_failed)}
+              "skipped": 0, "deleted": 0, "delete_failed": len(delete_failed), "format_refused": 0}
     for row in files:
         counts[row["outcome"]] += 1
     return {
@@ -844,6 +844,7 @@ def _commit_result(files=(), deletion_skipped=None, delete_failed=()) -> dict:
         "skipped": [],
         "deleted": [],
         "delete_failed": list(delete_failed),
+        "format_refused": [],
         "deletion_skipped": deletion_skipped,
         "counts": counts,
     }
@@ -1056,7 +1057,7 @@ def test_commit_exits_one_when_a_file_was_refused_or_failed(notebook_here, capsy
     assert rc == 1
     assert "Resource-1  indexed  resources/a.md" in out
     assert "Resource-2  refused  resources/b.pdf  [file is too large]" in out
-    assert "commit ACME-Q2: indexed 1, refused 1, failed 0, pending 0, unchanged 0, deleted 0" in out
+    assert "commit ACME-Q2: indexed 1, refused 1, failed 0, pending 0, unchanged 0, deleted 0, format refused 0" in out
 
 
 def test_commit_exits_zero_when_every_file_is_indexed(notebook_here, capsys, monkeypatch):

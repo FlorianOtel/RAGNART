@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from conftest import copy_test_catalogue
+from notebook_fakes import link_citations
 from ragnart.hashing import hash_file
 from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
 from ragnart.notebook import (
@@ -83,7 +84,7 @@ class Notebook:
         add([str(source)], self.root, self.registry, self.config)
 
     def write_collateral(self, name: str, text: str) -> Path:
-        path = _write(self.root / "collateral" / name, text)
+        path = _write(self.root / "collateral" / name, link_citations(self.root, text))
         commit(self.root, self.registry, self.config)
         return path
 

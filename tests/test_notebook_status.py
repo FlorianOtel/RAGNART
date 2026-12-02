@@ -185,3 +185,37 @@ def test_project_status_refuses_an_index_of_another_format(root):
 
     with pytest.raises(NotebookError, match="format"):
         project_status(root)
+
+
+def test_a_draft_is_listed_as_not_indexed_draft(root):
+    _write(root / "drafts" / "launch-notes.md")
+    _write(root / "resources" / "notes.md")
+
+    assert _rows(root) == [
+        ("drafts/launch-notes.md", None, "not indexed (draft)", None),
+        ("resources/notes.md", None, "not indexed (not committed)", None),
+    ]
+
+
+def test_a_notebook_without_a_drafts_folder_lists_no_drafts_and_no_error(root):
+    (root / "drafts").rmdir()
+
+    view = project_status(root)
+
+    assert view["files"] == []
+    assert view["errors"] == []
+
+
+def test_an_in_progress_copy_under_drafts_is_not_listed(root):
+    _write(root / "drafts" / ".ragnart-tmp-abc123")
+
+    assert project_status(root)["files"] == []
+
+
+def test_the_plain_view_prints_a_draft_as_not_indexed_draft(root, capsys):
+    from ragnart.cli import _print_project_view
+
+    _write(root / "drafts" / "launch-notes.md")
+
+    assert _print_project_view(root, header=False) == 0
+    assert capsys.readouterr().out == "-  not indexed (draft)  drafts/launch-notes.md\n"
