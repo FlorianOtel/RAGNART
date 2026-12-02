@@ -512,7 +512,7 @@ def draft_origin(path: str, content_hash: str, promoted_at: str) -> dict:
 
     `path` is the draft's path relative to the notebook folder ("drafts/launch-notes.md"), `content_hash` the md5 of the
     DRAFT's bytes as promote read them (not the snapshot's: the snapshot adds its ragnart_label line), and `promoted_at`
-    the ISO-8601 time of the promotion. A re-promote finds its collateral item through `path`.
+    the ISO-8601 time of the promotion. It records where the copy came from; no later promote looks it up.
     """
     return {"kind": "draft", "path": path, "hash": content_hash, "promoted_at": promoted_at}
 
@@ -568,7 +568,8 @@ def write_provenance(
     The file is {"format": 1, "label", "path", "origin", "added_at"}. `rel_path` is the copy's path relative to the
     notebook folder, with '/' separators (for example "resources/notes.md"). The file is written atomically. By default
     it is never overwritten: a label is never reused, so an existing file means a bug, and it is refused. The one
-    exception is a re-promote (D69), which rewrites the provenance of the same collateral label with overwrite=True.
+    exception is a promote with --replace (D69), which rewrites the provenance of the replaced collateral label with
+    overwrite=True.
 
     Args:
         project_root: The notebook folder.
@@ -576,7 +577,7 @@ def write_provenance(
         rel_path: The copy's path relative to the notebook folder.
         origin: One of page_origin, path_origin, item_origin_for_path's result, or draft_origin's result.
         added_at: When the copy was added, as an ISO-8601 string.
-        overwrite: True to replace an existing provenance file of this label (re-promote only).
+        overwrite: True to replace an existing provenance file of this label (promote --replace only).
 
     Raises:
         ValueError: origin's kind is not one of ORIGIN_KINDS.
@@ -2315,24 +2316,6 @@ def _draft_provenances(project_root: Path) -> list[tuple[str, dict]]:
     return found
 
 
-def _promoted_from(project_root: Path, draft_rel: str) -> dict | None:
-    """
-    The provenance of the collateral promoted from `draft_rel`, or None when the draft was never promoted (D69).
-
-    The provenance folder is scanned for a copy whose origin is a draft at this path and whose path is under collateral/.
-    Raises NotebookError when more than one is found: a draft has one collateral file.
-    """
-    found: list[dict] = [
-        data
-        for _label, data in _draft_provenances(project_root)
-        if data["origin"].get("path") == draft_rel and str(data.get("path", "")).startswith(COLLATERAL_FOLDER + "/")
-    ]
-    if len(found) > 1:
-        labels = ", ".join(entry.get("label", "?") for entry in found)
-        raise NotebookError(f"{draft_rel} was promoted more than once ({labels}); nothing was promoted")
-    return found[0] if found else None
-
-
 _COLLATERAL_LABEL_RE = re.compile(r"Collateral-(\d+)")
 
 
@@ -2443,7 +2426,7 @@ def _write_bytes_atomic(path: Path, data: bytes, *, stat_from: Path | None = Non
 def _revalidate_unchanged(project_root: Path, rel: str) -> None:
     """
     Set the validated_at of the collateral item at `rel` to now, for a promote whose snapshot the commit found unchanged
-    (D69). A re-promote of the same bytes submits nothing, but it is the operator's deliberate validation, as
+    (D69). A replace with the same bytes submits nothing, but it is the operator's deliberate validation, as
     `collateral confirm` is, so the item's freshness is reset here. The caller holds the commit lock, as collateral_confirm
     does; the index is written atomically. An item that is not indexed as committed is left as it is.
     """
@@ -2474,17 +2457,22 @@ def promote(
     and the promotion time). Then commit runs for that one file alone (`only`), so the format check of collateral (D69)
     applies, and every other pending change stays pending.
 
-    The target is collateral/<as_name> (as_name is used as it is given), else collateral/<the draft's file name>. A draft
-    already promoted is found by its provenance: it is re-promoted into the same file under the same label, and `as_name`
-    must then be absent or the same name. A target that exists and was not promoted from this draft is refused unless
-    `replace` is True; a replaced file keeps its label when it has one.
+    A promote is a one-off copy: once written, the collateral file is the operator's, like any other collateral, and
+    nothing links the draft to it afterwards. The provenance's draft origin is a record of where the copy came from, not
+    a link that a later promote looks up, so renaming or deleting the draft changes nothing.
 
-    When the format check refuses the snapshot, nothing stays: a first promote removes the snapshot and its provenance,
-    and a re-promote (or a replace) puts the previous collateral bytes and provenance back. result["kept"] is then False.
+    The target is collateral/<as_name> (as_name is used as it is given), else collateral/<the draft's file name>. A target
+    that exists (an indexed collateral file, or a file on disk) is refused unless `replace` is True. A replaced file keeps
+    its label: an indexed file its item's label, a file left by an interrupted promote the label of its promote record
+    (_orphan_label; a record that cannot be kept refuses the replace). Updating a collateral file from a draft is a
+    promote onto that file's name with `replace`.
+
+    When the format check refuses the snapshot, nothing stays: a promote to a new file removes the snapshot and its
+    provenance, and a replace puts the previous collateral bytes and provenance back. result["kept"] is then False.
 
     When the snapshot is unchanged (the commit submits nothing, because the collateral already holds these bytes), the
-    item's validated_at is still set to now, under the same lock, as `collateral confirm` does: a re-promote is the
-    operator's deliberate validation, so the item leaves the stale state even though nothing was submitted.
+    item's validated_at is still set to now, under the same lock, as `collateral confirm` does: a replace with the same
+    bytes is the operator's deliberate validation, so the item leaves the stale state even though nothing was submitted.
 
     The commit lock is taken once for the whole operation (exit 75 when another process holds it).
 
@@ -2494,18 +2482,19 @@ def promote(
         registry_client: A RegistryClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
         config: The loaded ragnart.yaml, as for commit.
         as_name: The collateral file name to promote to, or None for the draft's own file name.
-        replace: True to overwrite an existing collateral file that was not promoted from this draft.
+        replace: True to overwrite an existing collateral file.
 
     Returns:
-        A dict: action ('promoted' or 're-promoted'), kept (False when the format check refused the snapshot), draft (the
+        A dict: action ('promoted'), replaced (True when an existing collateral file was overwritten), kept (False when
+        the format check refused the snapshot), draft (the
         draft's path relative to the notebook), path (the collateral path relative to the notebook), label (the
         collateral label), and commit (the commit result of the single-path commit, see commit).
 
     Raises:
         NotebookError: the draft path is not under drafts/, does not exist, or is not Markdown; the --as name is a path or
-            is not Markdown; a re-promote names another file; an existing collateral file would be replaced without
-            `replace`; the collateral folder cannot take the file; or the usual commit refusals (off host, no marker,
-            registry refused the record).
+            is not Markdown; an existing collateral file would be replaced without `replace`; a file left by an
+            interrupted promote whose label cannot be kept; the collateral folder cannot take the file; or the usual
+            commit refusals (off host, no marker, registry refused the record).
         SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
     """
     root = Path(os.path.abspath(project_root))
@@ -2526,31 +2515,24 @@ def promote(
             raise NotebookError(f"{draft_path} cannot be read ({exc})") from exc
         name = _checked_as_name(as_name) if as_name is not None else None
 
-        earlier = _promoted_from(root, draft_rel)
-        if earlier is not None:
-            target_rel = earlier["path"]
-            label = earlier["label"]
-            if name is not None and f"{COLLATERAL_FOLDER}/{name}" != target_rel:
-                raise NotebookError(
-                    f"{draft_rel} was already promoted as {target_rel}; re-promote it with that name, or omit --as"
-                )
-            if _item_for_path(index, target_rel) is None:
-                raise NotebookError(
-                    f"{label} ({target_rel}) is not in the index, so {draft_rel} cannot be re-promoted; nothing was promoted"
-                )
-            action = "re-promoted"
+        target_rel = f"{COLLATERAL_FOLDER}/{name if name is not None else draft_file.name}"
+        target_file = root / target_rel
+        item = _item_for_path(index, target_rel)
+        if target_file.is_dir():
+            raise NotebookError(f"{target_rel} is a folder; nothing was promoted")
+        replaced = item is not None or target_file.exists()
+        if replaced and not replace:
+            raise NotebookError(f"{target_rel} already exists; use --replace to overwrite it")
+        if item is not None:
+            label = item["label"]
+        elif replaced:
+            # A file with no index item: an interrupted promote's snapshot keeps the label its promote record gives it.
+            orphan, reason = _orphan_label(index, root, target_rel)
+            if reason is not None:
+                raise NotebookError(f"{target_rel} cannot be replaced: {reason.removesuffix('; nothing was added')}")
+            label = orphan if orphan is not None else _peek_label(index, "Collateral")
         else:
-            target_rel = f"{COLLATERAL_FOLDER}/{name if name is not None else draft_file.name}"
-            target_file = root / target_rel
-            item = _item_for_path(index, target_rel)
-            if target_file.is_dir():
-                raise NotebookError(f"{target_rel} is a folder; nothing was promoted")
-            if (item is not None or target_file.exists()) and not replace:
-                raise NotebookError(
-                    f"{target_rel} already exists and was not promoted from {draft_rel}; use --replace to overwrite it"
-                )
-            label = item["label"] if item is not None else _peek_label(index, "Collateral")
-            action = "promoted"
+            label = _peek_label(index, "Collateral")
 
         target_file = root / target_rel
         prov = provenance_path(root, label)
@@ -2594,7 +2576,8 @@ def promote(
         if lock_fd is not None:
             os.close(lock_fd)
     return {
-        "action": action,
+        "action": "promoted",
+        "replaced": replaced,
         "kept": not refused,
         "draft": draft_rel,
         "path": target_rel,

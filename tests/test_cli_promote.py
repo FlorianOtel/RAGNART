@@ -1,7 +1,7 @@
 """
 Tests for the D69 command-line surface of `ragnart promote <drafts/file> [--as NAME] [--replace]`: the output lines and
-exit codes of success, re-promote, a refused draft path, a missing file, a re-promote with a different --as, an existing
-collateral file without --replace, --replace, the format-check refusal (with its findings), and the commit lock (exit
+exit codes of success, a promote again onto the same file with --replace, a refused draft path, a missing file, an
+existing collateral file without --replace, --replace, the format-check refusal (with its findings), and the commit lock (exit
 75). The text is the text the command really printed in a scratch notebook; the notebook is ACME-Q2 on a FakeRegistry
 (notebook_fakes), and the configuration is a dict, so no ragnart.yaml and no live registry are read. Placeholders only.
 """
@@ -60,17 +60,17 @@ def test_first_promote_prints_the_promoted_line_and_the_commit_summary_and_exits
     assert captured.err == ""
 
 
-def test_re_promote_prints_re_promoted_with_the_same_label_and_exits_zero(nb, capsys):
+def test_promote_again_with_replace_prints_replacing_with_the_same_label_and_exits_zero(nb, capsys):
     draft = _draft(nb)
     cli.main(["promote", "drafts/launch-notes.md"])
     capsys.readouterr()
     draft.write_text(DRAFT + "\nA new line.\n", encoding="utf-8")
 
-    code = cli.main(["promote", "drafts/launch-notes.md"])
+    code = cli.main(["promote", "drafts/launch-notes.md", "--replace"])
 
     assert code == cli.EXIT_OK
     assert capsys.readouterr().out == (
-        "re-promoted drafts/launch-notes.md → collateral/launch-notes.md (Collateral-1)\n"
+        "promoted drafts/launch-notes.md → collateral/launch-notes.md (Collateral-1), replacing the previous file\n"
         "Collateral-1  indexed  collateral/launch-notes.md\n"
         "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 0\n"
     )
@@ -97,23 +97,22 @@ def test_a_missing_draft_is_refused_with_exit_one(nb, capsys):
     assert captured.err == "ragnart: refused: drafts/nope.md does not exist\n"
 
 
-def test_a_re_promote_with_a_different_as_is_refused_with_exit_one(nb, capsys):
+def test_promote_again_without_replace_is_refused_with_exit_one(nb, capsys):
     _draft(nb)
     cli.main(["promote", "drafts/launch-notes.md"])
     capsys.readouterr()
 
-    code = cli.main(["promote", "drafts/launch-notes.md", "--as", "other.md"])
+    code = cli.main(["promote", "drafts/launch-notes.md"])
 
     captured = capsys.readouterr()
     assert code == cli.EXIT_NOTEBOOK_REFUSED
     assert captured.out == ""
     assert captured.err == (
-        "ragnart: refused: drafts/launch-notes.md was already promoted as collateral/launch-notes.md; "
-        "re-promote it with that name, or omit --as\n"
+        "ragnart: refused: collateral/launch-notes.md already exists; use --replace to overwrite it\n"
     )
 
 
-def test_existing_collateral_not_from_this_draft_is_refused_without_replace(nb, capsys):
+def test_existing_collateral_is_refused_without_replace(nb, capsys):
     write_text(nb.root / "collateral" / "pricing.md", "Hand summary.\n")
     _draft(nb, text=f"Pricing per [Resource-1]({URL}).\n", name="pricing.md")
 
@@ -123,8 +122,7 @@ def test_existing_collateral_not_from_this_draft_is_refused_without_replace(nb, 
     assert code == cli.EXIT_NOTEBOOK_REFUSED
     assert captured.out == ""
     assert captured.err == (
-        "ragnart: refused: collateral/pricing.md already exists and was not promoted from drafts/pricing.md; "
-        "use --replace to overwrite it\n"
+        "ragnart: refused: collateral/pricing.md already exists; use --replace to overwrite it\n"
     )
     assert (nb.root / "collateral" / "pricing.md").read_text(encoding="utf-8") == "Hand summary.\n"
 
@@ -138,7 +136,7 @@ def test_replace_overwrites_the_existing_collateral_and_exits_zero(nb, capsys):
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK
     assert captured.out == (
-        "promoted drafts/pricing.md → collateral/pricing.md (Collateral-1)\n"
+        "promoted drafts/pricing.md → collateral/pricing.md (Collateral-1), replacing the previous file\n"
         "Collateral-1  indexed  collateral/pricing.md\n"
         "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 0\n"
     )

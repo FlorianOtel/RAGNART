@@ -729,13 +729,14 @@ def cmd_promote(args: argparse.Namespace) -> int:
 
 def _print_promote_result(result: dict) -> int:
     """
-    Print a promote's result: the line 'promoted <draft> → <collateral path> (<label>)' (or 're-promoted'), or 'not
-    promoted' with the reason when the format check refused the snapshot, then the commit's rows and summary as
+    Print a promote's result: the line 'promoted <draft> → <collateral path> (<label>)' (with ', replacing the previous
+    file' when an existing collateral file was overwritten), or 'not promoted' with the reason when the format check refused the snapshot, then the commit's rows and summary as
     _print_commit_result prints them. Returns EXIT_NOTEBOOK_REFUSED when the commit was not clean (a refusal of the format
     check is one of those), else EXIT_OK.
     """
     if result["kept"]:
-        print(f"{result['action']} {result['draft']} → {result['path']} ({result['label']})")
+        replacing = ", replacing the previous file" if result.get("replaced") else ""
+        print(f"{result['action']} {result['draft']} → {result['path']} ({result['label']}){replacing}")
     else:
         print(f"not promoted {result['draft']} → {result['path']} (the format check refused the snapshot; nothing was kept)")
     unclean = _print_commit_result(result["commit"])
@@ -1166,9 +1167,10 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Promote a Markdown draft under drafts/ into collateral/. A snapshot of the draft, with its ragnart_label in "
             "the front matter, is written to collateral/ (the draft itself is not changed), its provenance records the "
-            "draft, and only that file is committed, through the format check. A draft already promoted is re-promoted "
-            "into the same file under the same label. An existing collateral file that was not promoted from this draft "
-            "is refused unless --replace is given. A snapshot the format check refuses is taken back out, and the previous "
+            "draft, and only that file is committed, through the format check. A promote is a one-off copy: the collateral "
+            "file is then the operator's, and nothing links it to the draft. An existing collateral file is refused unless "
+            "--replace is given; a replaced file keeps its label, so updating a collateral file from a draft is a promote "
+            "onto its name with --replace. A snapshot the format check refuses is taken back out, and the previous "
             "collateral file is restored. Exit 1 when the draft is refused or the commit was not clean; exit 75 when another "
             "commit holds the notebook's lock."
         ),
@@ -1182,7 +1184,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     promote_cmd.add_argument(
         "--replace", action="store_true",
-        help="overwrite an existing collateral file that was not promoted from this draft",
+        help="overwrite an existing collateral file (it keeps its label)",
     )
     promote_cmd.set_defaults(handler=cmd_promote)
 

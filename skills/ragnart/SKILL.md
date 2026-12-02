@@ -273,13 +273,14 @@ collateral, and the operator decides when.
 
 Run `ragnart promote drafts/<file> [--as <name>] [--replace]` only when the operator asks for it. It copies the draft
 into `collateral/` as a snapshot (the draft itself is not changed), records the draft in the snapshot's provenance, and
-commits that one file through the format check. Other pending changes stay pending. Its outcomes:
+commits that one file through the format check. Other pending changes stay pending. A promotion is a one-off copy: the
+collateral is then the operator's, and nothing links it to the draft. Updating a collateral file from its draft is
+`ragnart promote drafts/<file> --replace` (with `--as <name>` when the names differ). Its outcomes:
 
-- Promoted: `promoted drafts/<file> → collateral/<file> (<label>)`, or `re-promoted` for a draft already promoted, then the
-  commit's rows and summary. Exit 0.
-- Refused, exit 1: `ragnart: refused: …` for a path that is not under `drafts/`, a missing file, a re-promote under a
-  different `--as` name, or an existing collateral file not promoted from this draft (`--replace` overwrites it, and is
-  given only when the operator asks).
+- Promoted: `promoted drafts/<file> → collateral/<file> (<label>)`, ending `, replacing the previous file` with
+  `--replace`, then the commit's rows and summary. Exit 0.
+- Refused, exit 1: `ragnart: refused: …` for a path that is not under `drafts/`, a missing file, or an existing
+  collateral file (`--replace` overwrites it and keeps its label, and is given only when the operator asks).
 - Format refused, exit 1: `not promoted drafts/<file> → collateral/<file> (the format check refused the snapshot; nothing
   was kept)`, then one row per finding. The draft stays as it was. The agent may correct the draft's citations; it does
   not promote again unless the operator asks.

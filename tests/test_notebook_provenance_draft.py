@@ -1,6 +1,6 @@
 """
 Tests for the draft provenance helpers (D69): draft_origin, the "draft" origin kind, and write_provenance's overwrite
-flag, which is the one exception to "a provenance file is never overwritten" (a re-promote rewrites its own label).
+flag, which is the one exception to "a provenance file is never overwritten" (a promote --replace rewrites its own label).
 
 Placeholders only: ACME-Q2. No registry, configuration or network is involved.
 """

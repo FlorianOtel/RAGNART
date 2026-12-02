@@ -2,9 +2,10 @@
 Tests for ragnart/notebook.py promote (D69): a draft under drafts/ becomes a collateral snapshot with its ragnart_label
 front matter and a draft provenance, and only that file is committed through the format check.
 
-Every branch and refusal is covered: the draft path checks, the --as name checks, the first promote, the re-promote
-(same file, same label, rewritten provenance, a different --as refused), the existing-collateral refusal and --replace,
-the format-check refusal with its rollback (first promote removed, re-promote and replace restored), the commit lock
+Every branch and refusal is covered: the draft path checks, the --as name checks, the first promote, a promote again (a
+one-off copy: refused without --replace, the same label with it, another name is an independent file, a renamed draft
+replaces by name), the existing-collateral refusal and --replace, the format-check refusal with its rollback (a new
+file removed, a replace restored), the commit lock
 (exit 75, nothing written), the single-path commit, and the draft left untouched. The registry is a FakeRegistry; no
 live registry or configuration file is involved. Placeholders only: the notebook is ACME-Q2, the page is zorblax.
 """
@@ -193,10 +194,24 @@ def test_a_relative_draft_path_is_taken_from_the_working_directory(nb, monkeypat
 
 
 # ---------------------------------------------------------------------------
-# re-promote
+# promote again: a one-off copy, so an update is a promote onto the file's name with --replace
 # ---------------------------------------------------------------------------
 
-def test_re_promote_rewrites_the_same_file_under_the_same_label(nb):
+def test_promoting_the_same_draft_again_without_replace_is_refused_and_changes_nothing(nb):
+    _draft(nb)
+    _promote(nb)
+    target_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
+    provenance_bytes = provenance_path(nb.root, "Collateral-1").read_bytes()
+
+    with pytest.raises(NotebookError) as refused:
+        _promote(nb)
+
+    assert str(refused.value) == "collateral/launch-notes.md already exists; use --replace to overwrite it"
+    assert (nb.root / COLLATERAL_PATH).read_bytes() == target_bytes
+    assert provenance_path(nb.root, "Collateral-1").read_bytes() == provenance_bytes
+
+
+def test_replace_from_the_same_draft_rewrites_the_file_under_its_label(nb):
     draft = _draft(nb)
     first = _promote(nb)
     validated_first = _item(nb, COLLATERAL_PATH)["validated_at"]
@@ -204,10 +219,12 @@ def test_re_promote_rewrites_the_same_file_under_the_same_label(nb):
     draft.write_bytes((DRAFT + "\nA new line about the pass.\n").encode("utf-8"))
     new_draft_bytes = draft.read_bytes()
 
-    second = _promote(nb)
+    second = _promote(nb, replace=True)
 
     assert first["action"] == "promoted"
-    assert second["action"] == "re-promoted"
+    assert first["replaced"] is False
+    assert second["action"] == "promoted"
+    assert second["replaced"] is True
     assert second["path"] == COLLATERAL_PATH
     assert second["label"] == "Collateral-1"
     assert second["kept"] is True
@@ -220,22 +237,12 @@ def test_re_promote_rewrites_the_same_file_under_the_same_label(nb):
     provenance = _provenance(nb, "Collateral-1")
     assert provenance["origin"]["hash"] == _md5(new_draft_bytes)
     assert provenance["origin"]["promoted_at"] != provenance_first["origin"]["promoted_at"]
-    # One collateral item for the draft, and the label counter did not move.
+    # One collateral item, and the label counter did not move.
     assert [i["path"] for i in read_index(nb.root)["items"] if i["path"].startswith("collateral/")] == [COLLATERAL_PATH]
     assert read_index(nb.root)["next"]["Collateral"] == 2
 
 
-def test_re_promote_with_the_same_name_is_accepted(nb):
-    _draft(nb)
-    _promote(nb, as_name="launch-notes.md")
-
-    result = _promote(nb, as_name="launch-notes.md")
-
-    assert result["action"] == "re-promoted"
-    assert result["path"] == COLLATERAL_PATH
-
-
-def test_re_promote_of_unchanged_bytes_submits_nothing_and_refreshes_validated_at(nb):
+def test_replace_with_unchanged_bytes_submits_nothing_and_refreshes_validated_at(nb):
     _draft(nb)
     _promote(nb)
     index = read_index(nb.root)
@@ -244,9 +251,9 @@ def test_re_promote_of_unchanged_bytes_submits_nothing_and_refreshes_validated_a
     assert collateral_show(nb.root)["items"][0]["stale"] is True
     snapshot_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
 
-    result = _promote(nb)
+    result = _promote(nb, replace=True)
 
-    assert result["action"] == "re-promoted"
+    assert result["replaced"] is True
     assert result["kept"] is True
     assert result["commit"]["counts"]["unchanged"] == 1
     assert result["commit"]["files"] == []
@@ -256,45 +263,62 @@ def test_re_promote_of_unchanged_bytes_submits_nothing_and_refreshes_validated_a
     assert collateral_show(nb.root)["items"][0]["stale"] is False
 
 
-def test_re_promote_with_a_different_name_is_refused_and_changes_nothing(nb):
+def test_the_same_draft_under_another_name_is_a_second_independent_collateral_file(nb):
     _draft(nb)
     _promote(nb)
-    target_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
-    provenance_bytes = provenance_path(nb.root, "Collateral-1").read_bytes()
+    first_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
 
-    with pytest.raises(NotebookError) as refused:
-        _promote(nb, as_name="other.md")
+    result = _promote(nb, as_name="other.md")
 
-    assert str(refused.value) == (
-        "drafts/launch-notes.md was already promoted as collateral/launch-notes.md; "
-        "re-promote it with that name, or omit --as"
-    )
-    assert (nb.root / COLLATERAL_PATH).read_bytes() == target_bytes
-    assert provenance_path(nb.root, "Collateral-1").read_bytes() == provenance_bytes
-    assert not (nb.root / "collateral" / "other.md").exists()
+    assert result["replaced"] is False
+    assert result["path"] == "collateral/other.md"
+    assert result["label"] == "Collateral-2"
+    assert (nb.root / COLLATERAL_PATH).read_bytes() == first_bytes
+    assert _item(nb, COLLATERAL_PATH)["label"] == "Collateral-1"
+    assert _item(nb, "collateral/other.md")["label"] == "Collateral-2"
 
 
-def test_re_promote_of_a_collateral_item_missing_from_the_index_is_refused(nb):
+def test_a_renamed_draft_replaces_its_collateral_by_name_and_keeps_the_label(nb):
+    draft = _draft(nb)
+    _promote(nb)
+    renamed = draft.with_name("launch-debrief.md")
+    draft.rename(renamed)
+
+    result = _promote(nb, draft=renamed, as_name="launch-notes.md", replace=True)
+
+    assert result["replaced"] is True
+    assert result["path"] == COLLATERAL_PATH
+    assert result["label"] == "Collateral-1"
+    assert _provenance(nb, "Collateral-1")["origin"]["path"] == "drafts/launch-debrief.md"
+    assert sorted(p.name for p in (nb.root / ".ragnart" / "provenance").glob("Collateral-*.json")) == ["Collateral-1.json"]
+
+
+def test_a_renamed_draft_promoted_under_its_new_name_leaves_the_earlier_collateral_alone(nb):
+    draft = _draft(nb)
+    _promote(nb)
+    first_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
+    renamed = draft.with_name("launch-debrief.md")
+    draft.rename(renamed)
+
+    result = _promote(nb, draft=renamed)
+
+    assert result["path"] == "collateral/launch-debrief.md"
+    assert result["label"] == "Collateral-2"
+    assert (nb.root / COLLATERAL_PATH).read_bytes() == first_bytes
+    assert _item(nb, COLLATERAL_PATH)["outcome"] == "indexed"
+
+
+def test_replace_of_a_file_whose_promote_record_cannot_be_kept_is_refused(nb):
     _draft(nb)
     _promote(nb)
     index = read_index(nb.root)
     index["items"] = [item for item in index["items"] if item["path"] != COLLATERAL_PATH]
     write_index(nb.root, index)
+    target_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
 
-    with pytest.raises(NotebookError, match="is not in the index, so drafts/launch-notes.md cannot be re-promoted"):
-        _promote(nb)
-
-
-def test_a_draft_recorded_by_two_provenance_files_is_refused(nb):
-    _draft(nb)
-    _promote(nb)
-    write_provenance(
-        nb.root, "Collateral-9", "collateral/other.md",
-        draft_origin(DRAFT_PATH, "0" * 32, "2026-12-02T10:00:00+00:00"), "2026-12-02T10:00:00+00:00",
-    )
-
-    with pytest.raises(NotebookError, match="was promoted more than once"):
-        _promote(nb)
+    with pytest.raises(NotebookError, match="collateral/launch-notes.md cannot be replaced: .*below the label counter"):
+        _promote(nb, replace=True)
+    assert (nb.root / COLLATERAL_PATH).read_bytes() == target_bytes
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +381,7 @@ def test_a_draft_path_outside_the_notebook_is_refused(nb, tmp_path):
 # existing collateral: refused without --replace, replaced with it
 # ---------------------------------------------------------------------------
 
-def test_existing_collateral_not_from_this_draft_is_refused_without_replace(nb):
+def test_existing_collateral_is_refused_without_replace(nb):
     nb.write_collateral("launch-notes.md", "hand-written summary\n")
     _draft(nb)
     target_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
@@ -367,8 +391,7 @@ def test_existing_collateral_not_from_this_draft_is_refused_without_replace(nb):
         _promote(nb)
 
     assert str(refused.value) == (
-        "collateral/launch-notes.md already exists and was not promoted from drafts/launch-notes.md; "
-        "use --replace to overwrite it"
+        "collateral/launch-notes.md already exists; use --replace to overwrite it"
     )
     assert (nb.root / COLLATERAL_PATH).read_bytes() == target_bytes
     assert read_index(nb.root) == index_before
@@ -379,7 +402,7 @@ def test_an_unindexed_file_at_the_target_is_refused_without_replace(nb):
     write_text(nb.root / COLLATERAL_PATH, "not committed yet\n")
     _draft(nb)
 
-    with pytest.raises(NotebookError, match="already exists and was not promoted from drafts/launch-notes.md"):
+    with pytest.raises(NotebookError, match="collateral/launch-notes.md already exists; use --replace"):
         _promote(nb)
     assert (nb.root / COLLATERAL_PATH).read_text(encoding="utf-8") == "not committed yet\n"
 
@@ -391,6 +414,7 @@ def test_replace_overwrites_an_indexed_collateral_file_and_keeps_its_label(nb):
     result = _promote(nb, replace=True)
 
     assert result["action"] == "promoted"
+    assert result["replaced"] is True
     assert result["label"] == "Collateral-1"
     assert result["kept"] is True
     assert (nb.root / COLLATERAL_PATH).read_text(encoding="utf-8") == with_front_matter_label(DRAFT, "Collateral-1")
@@ -448,7 +472,7 @@ def test_a_first_promote_refused_by_the_format_check_leaves_no_snapshot_and_take
     assert (nb.root / DRAFT_PATH).read_bytes() == draft_bytes
 
 
-def test_a_re_promote_refused_by_the_format_check_restores_the_previous_snapshot_and_provenance(nb):
+def test_a_replace_from_the_same_draft_refused_by_the_format_check_restores_the_previous_snapshot_and_provenance(nb):
     draft = _draft(nb)
     _promote(nb)
     target_bytes = (nb.root / COLLATERAL_PATH).read_bytes()
@@ -456,9 +480,9 @@ def test_a_re_promote_refused_by_the_format_check_restores_the_previous_snapshot
     item_before = _item(nb, COLLATERAL_PATH)
     draft.write_bytes(BARE_DRAFT.encode("utf-8"))
 
-    result = _promote(nb)
+    result = _promote(nb, replace=True)
 
-    assert result["action"] == "re-promoted"
+    assert result["replaced"] is True
     assert result["kept"] is False
     assert result["commit"]["counts"]["format_refused"] == 1
     assert (nb.root / COLLATERAL_PATH).read_bytes() == target_bytes
@@ -558,9 +582,9 @@ def test_a_plain_commit_after_a_crashed_promote_indexes_the_orphan_under_its_pro
     assert read_index(nb.root)["next"]["Collateral"] == 2
     assert _provenance(nb, "Collateral-1")["origin"]["kind"] == "draft"
 
-    again = _promote(nb)
+    again = _promote(nb, replace=True)
 
-    assert again["action"] == "re-promoted"
+    assert again["replaced"] is True
     assert again["label"] == "Collateral-1"
     assert _item(nb, COLLATERAL_PATH)["label"] == "Collateral-1"
     assert _provenance(nb, "Collateral-1")["path"] == COLLATERAL_PATH
@@ -625,3 +649,22 @@ def test_an_orphan_whose_label_is_below_the_counter_is_refused(nb, monkeypatch):
     assert "Collateral-1" in reason
     assert "below the label counter" in reason
     assert "nothing was added" in reason
+
+
+def test_replace_before_the_commit_after_a_crashed_promote_keeps_the_promote_record_label(nb, monkeypatch):
+    draft = _draft(nb)
+    _crash_in_commit(monkeypatch)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        _promote(nb)
+    monkeypatch.undo()
+    assert _item(nb, COLLATERAL_PATH) is None
+    draft.write_bytes((DRAFT + "\nAfter the crash.\n").encode("utf-8"))
+
+    result = _promote(nb, replace=True)
+
+    assert result["replaced"] is True
+    assert result["label"] == "Collateral-1"
+    assert result["kept"] is True
+    assert _item(nb, COLLATERAL_PATH)["label"] == "Collateral-1"
+    assert read_index(nb.root)["next"]["Collateral"] == 2
+    assert sorted(p.name for p in (nb.root / ".ragnart" / "provenance").glob("Collateral-*.json")) == ["Collateral-1.json"]

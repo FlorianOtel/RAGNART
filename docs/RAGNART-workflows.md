@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups)
-updated_at: 2026-12-02--17-11
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)
+updated_at: 2026-12-02--23-30
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -765,7 +765,7 @@ acts on it, and no index field holds it.
 
 The status depends on the file's modification time, not its content. A copy of a draft made without preserving its
 modification time (for example `cp` without `-p`) shows as `fresh`, whatever its content. Editing a draft refreshes its
-time, and so does a re-promote (below).
+time, and so does a promotion onto an existing collateral file (below).
 
 ##### Promotion: `ragnart promote`
 
@@ -778,14 +778,19 @@ The agent runs it only when the operator asks it to. It does, in order:
 2. Writes the provenance of the collateral: the draft's path, the MD5 of the bytes copied, and the time of promotion.
 3. Commits that one file, so the format check applies, and every other pending change stays pending.
 
-A draft that was promoted before is recognised by its recorded path. It is promoted again into the same file, under the
-same label, so the collateral keeps its label and its citations. `--as` must then be absent or name that same file. A
-target that already exists and was not promoted from this draft is refused unless `--replace` is given; a replaced file
-keeps its label. When the format check refuses the snapshot, nothing is kept: a first promotion removes the snapshot and
-its provenance, and a re-promotion or a replacement puts the previous collateral file and provenance back.
+A promotion is a one-off copy. Once written, the collateral file is the operator's, like any other collateral, and
+nothing links it to the draft: the draft's path in the provenance records where the copy came from, and no later command
+looks it up. Renaming, editing or deleting the draft changes nothing in the collateral.
 
-A re-promotion of a draft whose bytes are unchanged submits nothing: the snapshot is the same bytes the collateral already
-holds, so the commit counts it as `unchanged 1`. That re-promotion is the operator's deliberate validation, so it refreshes
+A target that already exists is refused unless `--replace` is given. A replaced file keeps its label, so its citations
+stay valid. Updating a collateral file from a draft is a promotion onto that file's name with `--replace`: the draft's
+own name by default, or `--as <name>` when the draft was renamed or the collateral has another name. The same draft
+promoted under another name makes a second, independent collateral file with its own label. When the format check
+refuses the snapshot, nothing is kept: a promotion to a new file removes the snapshot and its provenance, and a
+replacement puts the previous collateral file and provenance back.
+
+A replacement with bytes that are unchanged submits nothing: the snapshot is the same bytes the collateral already
+holds, so the commit counts it as `unchanged 1`. That promotion is the operator's deliberate validation, so it refreshes
 the collateral's `validated_at` under the same lock, as `collateral confirm` does: the collateral shows `fresh` again
 (§2.4.4, "Fresh and stale collateral"). A changed draft is submitted as usual, and its commit counts it as `indexed`.
 
@@ -807,7 +812,7 @@ Each collateral item has two signals, reported separately and never merged into 
   line says `N uncovered`, or `all resources covered`, and the `## Not yet in the collateral (N resources)` block lists
   those resources.
 
-An item is validated by a `ragnart commit` that changes its file and the registry indexes it, by a re-promotion of an
+An item is validated by a `ragnart commit` that changes its file and the registry indexes it, by a replacement from an
 unchanged draft (above), or by `ragnart collateral confirm` (§2.6). A commit that leaves the file unchanged does not
 validate it. Any resource added, changed or removed makes every collateral item in the notebook stale, whichever resources
 that item cites: citing a resource gives no protection against changes to the others. The check is by time, not by
@@ -1011,10 +1016,10 @@ The output and the exit code are those of that commit.
 | Option | Effect |
 |---|---|
 | `--as <name>` | The collateral file name in `collateral/`, instead of the draft's own file name. A Markdown file name, not a path |
-| `--replace` | Overwrites an existing collateral file that was not promoted from this draft. The replaced file keeps its label |
+| `--replace` | Overwrites an existing collateral file. The replaced file keeps its label |
 
-A draft promoted before is found by its recorded path: it is promoted again into the same file, under the same label.
-With `--as`, the name must then be the same file. The output says `re-promoted` in place of `promoted`.
+A promotion is a one-off copy (§2.4.4): nothing links the draft to the collateral afterwards. Updating a collateral file
+from a draft is a promotion onto its name with `--replace`; the output then ends with `, replacing the previous file`.
 
 Promoted (the first time), then committed:
 
@@ -1025,21 +1030,21 @@ Collateral-1  indexed  collateral/launch-notes.md
 commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 0
 ```
 
-Promoted again, after the draft was edited:
+Promoted again onto the same file, after the draft was edited:
 
 ```
-$ ragnart promote drafts/launch-notes.md
-re-promoted drafts/launch-notes.md → collateral/launch-notes.md (Collateral-1)
+$ ragnart promote drafts/launch-notes.md --replace
+promoted drafts/launch-notes.md → collateral/launch-notes.md (Collateral-1), replacing the previous file
 Collateral-1  indexed  collateral/launch-notes.md
 commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 0
 ```
 
-Promoted again with the draft unchanged: nothing is submitted (the commit counts the snapshot as `unchanged 1`), and the
-collateral's validation is refreshed, so it shows `fresh` again:
+Promoted again onto the same file with the draft unchanged: nothing is submitted (the commit counts the snapshot as
+`unchanged 1`), and the collateral's validation is refreshed, so it shows `fresh` again:
 
 ```
-$ ragnart promote drafts/launch-notes.md
-re-promoted drafts/launch-notes.md → collateral/launch-notes.md (Collateral-1)
+$ ragnart promote drafts/launch-notes.md --replace
+promoted drafts/launch-notes.md → collateral/launch-notes.md (Collateral-1), replacing the previous file
 commit ACME-Q2: indexed 0, refused 0, failed 0, pending 0, unchanged 1, deleted 0, format refused 0
 ```
 
@@ -1047,13 +1052,13 @@ Replacing a collateral file that was written by hand:
 
 ```
 $ ragnart promote drafts/pricing.md --replace
-promoted drafts/pricing.md → collateral/pricing.md (Collateral-2)
+promoted drafts/pricing.md → collateral/pricing.md (Collateral-2), replacing the previous file
 Collateral-2  indexed  collateral/pricing.md
 commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 0
 ```
 
-The snapshot fails the format check. Nothing is kept: the snapshot and its provenance are removed (a re-promotion or a
-replacement restores the previous file instead), and the draft stays a draft:
+The snapshot fails the format check. Nothing is kept: the snapshot and its provenance are removed (a replacement
+restores the previous file instead), and the draft stays a draft:
 
 ```
 $ ragnart promote drafts/bare.md
@@ -1072,11 +1077,8 @@ ragnart: refused: collateral/x.md is not under drafts/
 $ ragnart promote drafts/nope.md
 ragnart: refused: drafts/nope.md does not exist
 
-$ ragnart promote drafts/launch-notes.md --as other.md
-ragnart: refused: drafts/launch-notes.md was already promoted as collateral/launch-notes.md; re-promote it with that name, or omit --as
-
 $ ragnart promote drafts/pricing.md
-ragnart: refused: collateral/pricing.md already exists and was not promoted from drafts/pricing.md; use --replace to overwrite it
+ragnart: refused: collateral/pricing.md already exists; use --replace to overwrite it
 ```
 
 Another commit or promote holds the notebook's lock: exit 75, the holder printed as `commit` prints it:
@@ -1086,11 +1088,11 @@ $ ragnart promote drafts/launch-notes.md
 ragnart: another writer holds the ingestion lock (<notebook folder>/.ragnart/commit.lock): pid <pid> on <host>, <command>, since <time>
 ```
 
-Exit codes for `promote`: 0 promoted (or re-promoted) and committed; 1 refused, or the format check refused the snapshot,
+Exit codes for `promote`: 0 promoted and committed; 1 refused, or the format check refused the snapshot,
 or the commit refused the file; 75 another writer holds the lock. Refused without a commit: a path that is not under
 `drafts/`, a file that does not exist, a file that is not Markdown (`.md` or `.markdown`), an `--as` that is a path or not
-Markdown, a re-promotion under another name, and an existing collateral file not promoted from this draft without
-`--replace`. A draft that was promoted more than once (its provenance says so) is refused, and nothing is promoted.
+Markdown, an existing collateral file without `--replace`, and a replacement of a file left by an interrupted promotion
+whose recorded label cannot be kept.
 
 #### `ragnart where`
 

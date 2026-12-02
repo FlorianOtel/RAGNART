@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups)
-updated_at: 2026-12-02--18-46
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)
+updated_at: 2026-12-02--23-30
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -60,10 +60,10 @@ copy and how to make it a notebook of its own (`init --from`, N12).
 
 **Tracked:** this register; `docs/RAGNART-workflows.md` (copying a notebook folder); `docs/Implementation-plan.md` N12.
 
-### 2026-12-02 15:55 -- A re-promote is not rolled back when its commit fails in transit
+### 2026-12-02 15:55 -- A promote is not rolled back when its commit fails in transit
 
 **What it is:** `ragnart promote` writes the collateral snapshot and its provenance, then commits that one file. A format
-refusal puts the previous collateral file and provenance back (or removes the snapshot of a first promotion). A failure
+refusal puts the previous collateral file and provenance back (or removes the snapshot of a promotion to a new file). A failure
 in transit after the files are written (the registry cannot be reached, a request is lost) does not: the snapshot and its
 provenance stay, the command reports the failure, and the index may still hold the old hash, so the file shows as
 `uncommitted` until the next `commit` submits it. Fix: restore the previous state when the commit reports no outcome for
@@ -84,10 +84,8 @@ the file, as the format refusal does.
 ### 2026-12-02 15:55 -- A crash between the snapshot and the commit leaves a provenance with no index item
 
 **What it is:** `ragnart promote` writes the snapshot and its provenance before it commits. A crash (a power loss, a kill)
-between the write and the commit's index write leaves a provenance with no index item. A later `promote` of the same draft
-refuses it ("is not in the index, so ... cannot be re-promoted; nothing was promoted"), and nothing repairs it, because
-`commit` does not read provenance. Fix: a re-promotion that finds a provenance without an index item indexes the file
-under the provenance's label, or `commit` adopts such a provenance. Built: `commit` adopts it (see Status).
+between the write and the commit's index write leaves a provenance with no index item. Nothing repairs it, because `commit`
+does not read provenance. Fix: `commit` adopts such a provenance. Built: `commit` adopts it (see Status).
 
 **Area:** notebook, promote
 
@@ -99,8 +97,8 @@ under the provenance's label, or `commit` adopts such a provenance. Built: `comm
 
 **Status:** closed (D69 review round 1, 2026-12-02): the next `ragnart commit` indexes the orphaned snapshot under the
 label its provenance records (`_adopt_orphans`), or refuses it with a reason row when that label is already used or below
-the label counter. A re-promote before that commit still refuses ("is not in the index"), so run `ragnart commit`
-first, then re-promote.
+the label counter. A `promote --replace` onto that file before the commit keeps the same label, or refuses with the same
+reason.
 
 **Tracked:** this register; `docs/RAGNART-workflows.md` §2.6 (`ragnart promote`); `docs/RAGNART-design.md` D69.
 
@@ -520,9 +518,10 @@ show` does not read them, and `/ragnart ask` reads one only when the operator na
 each draft as fresh or stale, by time, for display only. The unattended refresh updates stale drafts and never collateral,
 and the skill never writes into `collateral/`. `ragnart promote drafts/<file> [--as <name>] [--replace]` is the only way a
 draft becomes collateral: a snapshot in `collateral/`, its provenance (origin kind `draft`), and a commit of that one file
-with the format check; a re-promotion updates the same label.
+with the format check. A promotion is a one-off copy: nothing links the draft to the collateral afterwards, and updating a
+collateral file is a promotion onto its name with `--replace`, which keeps its label.
 
-**Still open:** a label is not kept across a rename (§3); a re-promotion is not rolled back on a transport error (§1). The
+**Still open:** a label is not kept across a rename (§3); a promotion is not rolled back on a transport error (§1). The
 freshness of a draft is its file's modification time, so a copy made without preserving it reads `fresh`: this is
 documented (`docs/RAGNART-workflows.md` §2.4.4) as a display-only limit.
 
