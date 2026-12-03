@@ -137,7 +137,8 @@ one deck.
 
 **Trigger:** a second notebook whose work product lives outside it; or the NB5 design discussion of collateral
 
-**Status:** open; to decide in NB5
+**Status:** parked by the operator (2026-12-03); to decide in NB5. Until then: a `primary_copy:` link in the draft's
+front matter, by convention
 
 **Tracked:** this register; `docs/Implementation-plan.md` N batches (NB5).
 
