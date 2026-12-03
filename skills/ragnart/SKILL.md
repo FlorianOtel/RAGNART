@@ -318,3 +318,12 @@ notebook's resources were committed. It updates drafts only. It never writes int
    `touch drafts/<file>` instead, so it shows fresh without a content change.
 4. Collateral is never touched. `ragnart collateral show` may report a collateral item as `stale`; report that, with
    its changed resources, and do not regenerate, confirm or commit collateral because of it.
+
+## notebook-specific tools (suggested)
+
+A notebook that needs its own scripts or steps (a feed pull, a converter, a check) keeps them in the notebook's own
+harness folder, for example `<notebook>/.claude/skills/<name>/` in Claude Code or `<notebook>/.opencode/` in OpenCode,
+not under `~/`. RAGNART never indexes anything in a notebook outside `resources/` and `collateral/`, so they are safe
+there, and they move with the notebook. Write them with paths relative to the notebook folder (take it from `$PWD` or
+`ragnart where`), never absolute ones, so they keep working after the notebook is moved or copied. Note in the
+project's memory what each tool is for and how to run it, so a later session finds it. Scratch files go under `/tmp`.

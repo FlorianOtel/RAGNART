@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence)
-updated_at: 2026-12-03--12-40
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy)
+updated_at: 2026-12-03--18-20
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -111,6 +111,33 @@ the answer.
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-03 18:20 -- A notebook's harness project memory and absolute paths do not follow a rename, move or copy
+
+**What it is:** a notebook's folder carries everything RAGNART manages and the notebook's own harness folder
+(`<notebook>/.claude/`), but not the harness's project memory, which Claude Code keys by the folder's path
+(`~/.claude/projects/<name derived from the path>/memory/`), nor the session-only scheduled jobs. Absolute paths written
+into a notebook's tools, loop prompts or drafts break on a rename or move, and point at the original after a copy; the
+skill's citation fallback for a resource with no page URL is an absolute path (`<folder>/<path>`), which a draft keeps.
+Renames and copies are exceptions, so per-instance work is acceptable: the hand steps are in `docs/RAGNART-workflows.md`
+("Removing, renaming and moving"), and the skill asks for notebook-relative paths in notebook tools. To decide with
+NB4: whether `ragnart mv` and `init --from` move or copy the project memory and the harness folder (regenerating
+`settings.local.json` rather than copying it), and whether drafts cite a pathless resource relatively
+(`../resources/<file>`, as collateral does).
+
+**Area:** notebook, skill, harness
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-03, N0 pilot (the trial's tools were lost when a folder under `~/` was deleted; their
+re-homing into the notebook raised the question)
+
+**Trigger:** the first rename, move or copy of a notebook in use; batch NB4 (`ragnart mv`, `init --from`)
+
+**Status:** open; the hand steps documented; to decide in NB4
+
+**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB4); `docs/RAGNART-workflows.md` (Removing,
+renaming and moving); `skills/ragnart/SKILL.md` (notebook-specific tools).
 
 ### 2026-12-03 08:58 -- Forking a notebook: a throwaway exploration of a notebook's material
 
