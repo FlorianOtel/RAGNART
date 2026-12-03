@@ -53,6 +53,10 @@ Assistant project); draft ownership is a working convention, as the drafts desig
 
 **Deviations from the process.** None.
 
+**Afterwards, the operator's choice.** The fork runs a refresh job again, offset by three hours from the driver's, so
+two sessions refresh the notebook on alternating slots. Both skip the fork's own draft, stop and report on a held lock
+(exit 75), dedupe new items against the notebook's page URLs, and re-read a draft before editing it.
+
 **Open items.** For the long-running-session work elsewhere: a fork carries its parent's session-only jobs.
 
 ### 2026-12-03--12-30 -- an internal sales-content connector for the trial (environment, not RAGNART)
