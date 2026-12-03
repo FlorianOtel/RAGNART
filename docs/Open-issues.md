@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment)
-updated_at: 2026-12-02--23-30
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer)
+updated_at: 2026-12-03--09-00
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -32,6 +32,9 @@ Each item carries these fields, as far as they apply: **What it is:**, **Area:**
 as `notebook`), **Concern:** (the workstream it belongs to), **Discovered:**, **Trigger:** (what brings it back to
 the front), **Status:**, and **Tracked:** (where else it is recorded).
 
+The order in which the items are taken up, in batches of one session each, is in `docs/Implementation-plan.md` §6 N,
+"N batches". An item's **Tracked:** field names its batch where one is assigned.
+
 Cite an item by this document and its heading title, not by its section number, since an item can move between
 sections as its state changes, and its title does not change.
 
@@ -54,11 +57,13 @@ copy and how to make it a notebook of its own (`init --from`, N12).
 
 **Discovered:** 2026-12-02, D69 docs review (a commit in a copy of the scratch notebook)
 
-**Trigger:** any change to `commit`; before notebooks are copied for real
+**Trigger:** soon: a recursive copy is the first thing an operator tries to fork a notebook (see the item "Forking a
+notebook: a throwaway exploration of a notebook's material"); at the latest before notebooks are copied for real
 
-**Status:** open
+**Status:** open; first in batch NB1
 
-**Tracked:** this register; `docs/RAGNART-workflows.md` (copying a notebook folder); `docs/Implementation-plan.md` N12.
+**Tracked:** this register; `docs/RAGNART-workflows.md` (copying a notebook folder); `docs/Implementation-plan.md` N12
+and the N batches (NB1).
 
 ### 2026-12-02 15:55 -- A promote is not rolled back when its commit fails in transit
 
@@ -78,27 +83,6 @@ the file, as the format refusal does.
 **Trigger:** before `promote` is used on a notebook whose registry is not reliable
 
 **Status:** open
-
-**Tracked:** this register; `docs/RAGNART-workflows.md` §2.6 (`ragnart promote`); `docs/RAGNART-design.md` D69.
-
-### 2026-12-02 15:55 -- A crash between the snapshot and the commit leaves a provenance with no index item
-
-**What it is:** `ragnart promote` writes the snapshot and its provenance before it commits. A crash (a power loss, a kill)
-between the write and the commit's index write leaves a provenance with no index item. Nothing repairs it, because `commit`
-does not read provenance. Fix: `commit` adopts such a provenance. Built: `commit` adopts it (see Status).
-
-**Area:** notebook, promote
-
-**Concern:** Notebook workflow (N workstream); collateral (D69)
-
-**Discovered:** 2026-12-02, by reading the code of `promote` (D69)
-
-**Trigger:** the first interrupted `promote` on a real notebook
-
-**Status:** closed (D69 review round 1, 2026-12-02): the next `ragnart commit` indexes the orphaned snapshot under the
-label its provenance records (`_adopt_orphans`), or refuses it with a reason row when that label is already used or below
-the label counter. A `promote --replace` onto that file before the commit keeps the same label, or refuses with the same
-reason.
 
 **Tracked:** this register; `docs/RAGNART-workflows.md` §2.6 (`ragnart promote`); `docs/RAGNART-design.md` D69.
 
@@ -374,6 +358,38 @@ in the session's environment. The result moves this item to §1 or closes it, an
 
 ## 3. Future / to decide
 
+### 2026-12-03 08:58 -- Forking a notebook: a throwaway exploration of a notebook's material
+
+**What it is:** The operator wants to explore a tangent from a notebook's material, most likely a throwaway discussion,
+without changing the notebook: the notebook equivalent of forking a Claude Code session. What exists:
+
+- A read-only exploration needs no notebook fork. A fresh session in the notebook folder, or a fork of the current one
+  (`claude --resume <id> --fork-session`), with `/ragnart grounding open`, reads the notebook and writes nothing to it.
+  A scratch document goes in `drafts/`, which is never indexed, and is deleted afterwards.
+- A recursive copy (`cp -r`, `rsync`) of the folder keeps the original's `id`. Reading in the copy is harmless: `ask`
+  searches the original's index by id. Writing is not: `add`, `commit` or `promote` in the copy takes over the
+  original's registry record (the bug "`commit` from a copy of a notebook folder takes over the original's record"),
+  and the NAS run reports the copy as an error.
+- An exploration that adds material needs a notebook of its own: `ragnart init` in a new folder, the resources it needs
+  added again (pages with `--page-url`, so their URLs are kept), and the folder deleted afterwards; the next NAS run
+  drops its record. It works, by hand, and indexes the copied resources again.
+
+To decide: whether `ragnart init --from <notebook>` (N12) is the fork: a new id, the resources copied byte-identical
+with their provenance, drafts optionally. No `/ragnart fork` in the skill: session forking is the harness's, and the
+skill names the read-only route.
+
+**Area:** notebook, CLI, skill
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-03, N0 pilot (the operator, an exploration based on the trial notebook)
+
+**Trigger:** the copy guard (batch NB1) and `init --from` (batch NB4)
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/Implementation-plan.md` N12 and the N batches (NB1, NB4).
+
 ### 2026-12-02 22:57 -- The badge needs octmux and the notebook on the same host
 
 **What it is:** The octmux badge runs the shared renderer on octmux's own host, in the session's working directory, so
@@ -574,20 +590,6 @@ to the old label in other collateral would then point at the renamed file.
 **Status:** open; to decide
 
 **Tracked:** this register; `docs/RAGNART-workflows.md` §2.1; `docs/RAGNART-design.md` D69.
-
-### 2026-12-02 15:55 -- Markdown resources show their `ragnart_label` front matter in `collateral show`'s uncited block (closed)
-
-**What it was:** The block "Not yet in the collateral" printed each uncited Markdown resource with the `ragnart_label`
-front matter that RAGNART wrote into the resource's copy.
-
-**Resolution:** Resources are no longer labelled (D69 review round 1, operator decision 2026-12-02): `add` copies a
-resource byte for byte, so the block prints the file's own text. The label line still appears in a promoted snapshot's
-text, as the snapshot's own text, in its item's section of `collateral show`; the uncited block lists resources only, so
-it does not show that line.
-
-**Status:** closed 2026-12-02 (D69 review round 1)
-
-**Tracked:** `docs/RAGNART-workflows.md` §2.1, §2.6; `docs/RAGNART-design.md` D69.
 
 ### 2026-12-02 09:50 -- Drafts: the agent's working documents, apart from collateral
 
