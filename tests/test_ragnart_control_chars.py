@@ -31,10 +31,10 @@ SESSION = "ctl123"
 
 # Every byte 0x00-0x1F and 0x7F, as a character of the text.
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-# The only ESC sequences the renderer emits (ansi format): the reset, its four colours (1;38;5;108 the heading,
-# 38;5;142 ok, 38;5;214 act, 38;5;208 warn) and C_DIM (38;5;245), the neutral grey of the advisory stale collateral
-# clause (D69). C_DIM is deliberately not C_WARN: a stale collateral item is advisory, not a warning.
-SGR_RE = re.compile(r"\x1b\[(?:0|1;38;5;108|38;5;(?:142|214|208|245))m")
+# The only ESC sequences the renderer emits (ansi format): the reset, its colours (1;38;5;108 the heading,
+# 38;5;142 ok, 38;5;214 act, 38;2;152;195;121 the OPEN grounding) and C_DIM (38;5;245), the neutral grey of the
+# advisory stale collateral clause (D69).
+SGR_RE = re.compile(r"\x1b\[(?:0|1;38;5;108|38;5;(?:142|214|245)|38;2;152;195;121)m")
 # The control bytes the tests inject: ESC, BEL, BS, DEL, with an OSC-0 title sequence around them.
 INJECTED = "\x1b]0;PWNED\x07\x08\x7f"
 # The same text after the rule (each control byte a space).

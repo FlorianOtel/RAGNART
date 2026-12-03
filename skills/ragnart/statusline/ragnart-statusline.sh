@@ -244,10 +244,11 @@ registry_result() {
   printf '%s' "${!var}"
 }
 
-# Prints the grounding clause of the answers line, the OPEN form in warning colour.
+# Prints the grounding clause of the answers line, the OPEN form in the open colour (the host status line's project-name
+# colour, #98C379): a mode, not a warning.
 answers_clause() {
   if [ "$GROUND" = open ]; then
-    printf '%s' "answers: ${C_WARN}OPEN (sources + own knowledge, uncited marked)${C_RST}"
+    printf '%s' "answers: ${C_OPEN}OPEN (sources + own knowledge, uncited marked)${C_RST}"
   else
     printf '%s' "answers: strict (sources only)"
   fi
@@ -454,14 +455,14 @@ set_colours() {
     C_HEAD=$'\033[1;38;5;108m'
     C_OK=$'\033[38;5;142m'
     C_ACT=$'\033[38;5;214m'
-    C_WARN=$'\033[38;5;208m'
+    C_OPEN=$'\033[38;2;152;195;121m'
     C_DIM=$'\033[38;5;245m'
   else
     C_RST=""
     C_HEAD=""
     C_OK=""
     C_ACT=""
-    C_WARN=""
+    C_OPEN=""
     C_DIM=""
   fi
 }

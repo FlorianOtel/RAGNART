@@ -31,7 +31,8 @@ HOME_NAME = "home"
 PERF_BUDGET_SECONDS = 0.150  # the documented goal is 50 ms; this is the CI-safe bound (see the report)
 ESC = "\x1b["
 DIM = "38;5;245"  # the advisory colour of stale collateral (C_DIM)
-WARN = "38;5;208"  # the warning colour of the OPEN grounding (C_WARN)
+OPEN = "38;2;152;195;121"  # the colour of the OPEN grounding (C_OPEN), the host status line's project-name colour
+WARN = "38;5;208"  # a warning colour the renderer does not emit (an advisory clause must never use it)
 
 
 def ts(hour: int, minute: int = 0, second: int = 0) -> str:
@@ -365,7 +366,7 @@ def test_the_open_grounding_is_in_warning_colour_in_the_ansi_form(box):
     ansi = render(box, cwd=box.notebook, fmt="ansi")
     assert ansi.returncode == 0
     first = ansi.stdout.splitlines()[0]
-    assert f"answers: {ESC}38;5;208mOPEN (sources + own knowledge, uncited marked){ESC}0m" in first
+    assert f"answers: {ESC}{OPEN}mOPEN (sources + own knowledge, uncited marked){ESC}0m" in first
     plain = plain_lines(box, cwd=box.notebook)[0]
     assert plain.endswith("answers: OPEN (sources + own knowledge, uncited marked)")
     assert ESC not in plain
