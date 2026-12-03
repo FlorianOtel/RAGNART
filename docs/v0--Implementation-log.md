@@ -49,7 +49,9 @@ log records what happened, including what diverged.
   - §0 points to the batches.
 - `docs/Implementation-plan.md` §6 N:
   - what the N0 pilot built of N17, N18 and N19;
-  - the N batches NB1 to NB9, each mapping N items and Open-issues items to one session or a short run of sessions;
+  - the N batches, each mapping N items and Open-issues items to one session or a short run of sessions; at the
+    operator's question, the docs and skill-text batch (NB2) and the CLI-output batch (NB3) are folded into NB1, which
+    changes the same code, so NB1 is one session in three parts;
   - the items that are watched and not batched;
   - the order.
 
