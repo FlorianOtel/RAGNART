@@ -14,6 +14,10 @@ Two layers:
     per line (blank lines and lines starting with '#' are skipped). It holds the values that have no public shape:
     real names, host names, collection names. When the variable is unset, or names no file, the layer is skipped.
 
+Scope: every tracked file, docs/ included, except EXCLUDED_DOCS: three history files whose records name the values
+they were written with (the design history, the implementation log, and the implementation plan's session records).
+Those files are exempt as whole files, not line by line; every other document must hold placeholders only.
+
 Exemptions: tests/instance_values_exemptions.txt, one entry per line, `path:pattern  # rationale`. `path` is a
 repository-relative path (fnmatch wildcards allowed), `pattern` is a regular expression searched in the matched
 text. Every entry must carry a rationale. Keep the file small: an exemption is for a value that must stay.
@@ -37,8 +41,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXEMPTIONS_FILE = REPO_ROOT / "tests" / "instance_values_exemptions.txt"
 DENYLIST_ENV = "RAGNART_DENYLIST"
 
-# TODO: scan docs/ as well once its migration to placeholders is finished (another workstream owns docs/).
-EXCLUDED_PREFIXES: tuple[str, ...] = ("docs/",)
+# The history files, exempt as whole files: their records name the values they were written with.
+EXCLUDED_DOCS: tuple[str, ...] = (
+    "docs/design-history.md",
+    "docs/v0--Implementation-log.md",
+    "docs/Implementation-plan.md",
+)
 
 IPV4_LABEL = "IPv4 address"
 ALLOWED_IPV4 = frozenset({"127.0.0.1", "0.0.0.0"})
@@ -89,14 +97,14 @@ class Finding:
 # ---------------------------------------------------------------------------
 
 def tracked_files() -> list[str]:
-    """Every file `git ls-files` lists, minus the excluded prefixes and the macOS ._* sidecars."""
+    """Every file `git ls-files` lists, minus the EXCLUDED_DOCS history files and the macOS ._* sidecars."""
     result = subprocess.run(
         ["git", "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True,
     )
     paths = [p for p in result.stdout.decode("utf-8", errors="surrogateescape").split("\0") if p]
     return [
         p for p in paths
-        if not p.startswith(EXCLUDED_PREFIXES) and not os.path.basename(p).startswith("._")
+        if p not in EXCLUDED_DOCS and not os.path.basename(p).startswith("._")
     ]
 
 

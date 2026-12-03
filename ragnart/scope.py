@@ -193,7 +193,7 @@ def _ids_for_path_term(
     """
     typed_source, separator, path = term.partition(":")
     if not separator:
-        raise ScopeError(f"{term}: a path term must name its source, e.g. nas:<path>")
+        raise ScopeError(f"{term}: a path term must name its source, as <source>:<path>, e.g. nas:<path>")
     stored_source = source_ids.get(typed_source.casefold())
     if stored_source is None:
         raise ScopeError(f"{term}: unknown source '{typed_source}'")

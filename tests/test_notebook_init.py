@@ -7,6 +7,8 @@ pytest's tmp_path with a config whose only crawl root is a folder under tmp_path
 
 from __future__ import annotations
 
+import os
+import stat
 import uuid
 from pathlib import Path
 
@@ -87,6 +89,17 @@ def test_init_writes_the_empty_index_for_its_registry_and_indexes_nothing(crawl_
         "items": [],
     }
     assert list((crawl_root / "ACME-Q2" / "resources").iterdir()) == []
+
+
+def test_index_json_gets_the_umask_mode_not_0600(crawl_root, config):
+    previous = os.umask(0o027)
+    try:
+        init("ACME-Q2", crawl_root, FakeRegistry(), config)
+    finally:
+        os.umask(previous)
+
+    index_file = crawl_root / "ACME-Q2" / ".ragnart" / "index.json"
+    assert stat.S_IMODE(os.stat(index_file).st_mode) == 0o640
 
 
 def test_init_publishes_the_planned_path_with_the_id_name_and_owner(crawl_root, config):

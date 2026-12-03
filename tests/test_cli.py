@@ -879,6 +879,47 @@ def test_status_inside_a_notebook_shows_its_files_with_the_project_header(notebo
     assert rc == 0
     assert out.splitlines()[0] == f"ragnart project ACME-Q2 at {notebook_here}"
     assert "-  not indexed (not committed)  resources/notes.md" in out
+    assert out.splitlines()[-1] == (
+        "status ACME-Q2: indexed 0, refused 0, failed 0, pending 0, not committed 1, draft 0, removed pending commit 0"
+    )
+
+
+def test_status_hides_indexed_rows_and_counts_them(notebook_here, capsys):
+    # One file of each outcome the view can show, plus an indexed file that is hidden. The rows come out by path.
+    (notebook_here / "resources" / "a.md").write_text("a", encoding="utf-8")
+    (notebook_here / "resources" / "b.md").write_text("b", encoding="utf-8")
+    (notebook_here / "collateral" / "c.md").write_text("c", encoding="utf-8")
+    (notebook_here / "drafts").mkdir()
+    (notebook_here / "drafts" / "d.md").write_text("d", encoding="utf-8")
+    notebook_module.write_index(notebook_here, {
+        "format": notebook_module.INDEX_FORMAT_VERSION, "registry": "home",
+        "next": {"Resource": 4, "Collateral": 2},
+        "items": [
+            {"path": "resources/a.md", "label": "Resource-1", "outcome": "indexed", "reason": None},
+            {"path": "resources/b.md", "label": "Resource-2", "outcome": "refused", "reason": "the registry refused it"},
+            {"path": "collateral/c.md", "label": "Collateral-1", "outcome": "pending", "reason": None},
+            {"path": "resources/gone.md", "label": "Resource-3", "outcome": "indexed", "reason": None},
+        ],
+    })
+
+    rc, out, _ = _run(capsys, "status")
+
+    assert rc == 0
+    assert out.splitlines() == [
+        f"ragnart project ACME-Q2 at {notebook_here}",
+        "Collateral-1  pending  collateral/c.md",
+        "-  not indexed (draft)  drafts/d.md",
+        "Resource-2  refused  resources/b.md  [the registry refused it]",
+        "Resource-3  removed, pending commit  resources/gone.md",
+        "status ACME-Q2: indexed 1, refused 1, failed 0, pending 1, not committed 0, draft 1, removed pending commit 1",
+    ]
+
+
+def test_status_on_an_empty_notebook_prints_the_no_files_line(notebook_here, capsys):
+    rc, out, _ = _run(capsys, "status")
+
+    assert rc == 0
+    assert out == f"ragnart project ACME-Q2 at {notebook_here}\nno files in resources/ or collateral/\n"
 
 
 def test_ls_files_inside_a_notebook_lists_its_files_without_a_header(notebook_here, capsys):
@@ -948,14 +989,24 @@ def test_init_prints_the_notebook_logic_message(tmp_path, capsys, monkeypatch):
 
     def fake_init(name, cwd, registry, config):
         calls.update(name=name, cwd=cwd, config=config)
-        return {"message": "notebook ACME-Q2 created at somewhere and published to the registry"}
+        return {
+            "message": "notebook ACME-Q2 created at somewhere and published to the registry",
+            "id": "11111111-2222-3333-4444-555555555555",
+            "owner": "owner-a",
+            "registry": "home",
+        }
 
     monkeypatch.setattr(notebook_module, "init", fake_init)
 
     rc, out, _ = _run(capsys, "init", "ACME-Q2")
 
     assert rc == 0
-    assert out == "notebook ACME-Q2 created at somewhere and published to the registry\n"
+    assert out == (
+        "notebook ACME-Q2 created at somewhere and published to the registry\n"
+        "id: 11111111-2222-3333-4444-555555555555\n"
+        "owner: owner-a\n"
+        "index registry: home\n"
+    )
     assert calls == {"name": "ACME-Q2", "cwd": tmp_path, "config": {"config": True}}
 
 

@@ -569,7 +569,7 @@ def test_cli_prints_the_not_yet_block_when_stale(nb, at, capsys):
         f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from summary.md (Collateral-1) · uncommitted · "
         f"stale (1 resources changed since {_since(nb.root)}: Resource-2) · 1 uncovered]"
     )
-    block = out[out.index("## Not yet in the collateral (1 resources)"):]
+    block = out[out.index("## Not yet in the collateral (1 resource)"):]
     assert "Resource-2 — resources/b.md — https://example.org/beta" in block
     assert "beta launch" in block
 
@@ -591,7 +591,7 @@ def test_cli_one_item_output_is_exact(nb, at, capsys):
         "# Summary\n"
         "Alpha [Resource-1](../resources/a.md).\n"
         "\n"
-        "## Not yet in the collateral (1 resources)\n"
+        "## Not yet in the collateral (1 resource)\n"
         "\n"
         "### Resource-2 — resources/b.md — https://example.test/beta\n"
         "\n"
@@ -622,7 +622,7 @@ def test_cli_several_items_each_show_their_own_staleness(nb, at, capsys):
         "\n"
         "Beta [Resource-2](../resources/b.md).\n"
         "\n"
-        "## Not yet in the collateral (1 resources)\n"
+        "## Not yet in the collateral (1 resource)\n"
         "\n"
         "### Resource-3 — resources/c.md\n"
         "\n"

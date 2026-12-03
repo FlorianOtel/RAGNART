@@ -5,7 +5,7 @@ front matter and a draft provenance, and only that file is committed through the
 Every branch and refusal is covered: the draft path checks, the --as name checks, the first promote, a promote again (a
 one-off copy: refused without --replace, the same label with it, another name is an independent file, a renamed draft
 replaces by name), the existing-collateral refusal and --replace, the format-check refusal with its rollback (a new
-file removed, a replace restored), the commit lock
+file removed, a replace restored), the undo of a failed, pending or raising commit (a definitive failure restores the index; an ambiguous one keeps it agreeing with the registry, and the next commit converges), the commit lock
 (exit 75, nothing written), the single-path commit, and the draft left untouched. The registry is a FakeRegistry; no
 live registry or configuration file is involved. Placeholders only: the notebook is ACME-Q2, the page is zorblax.
 """
@@ -19,9 +19,11 @@ import os
 import time
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 
 from notebook_fakes import Notebook, make_notebook, write_text
+from ragnart.endpoint_client import RegistryError
 from ragnart.hashing import hash_file
 from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
 from ragnart.notebook import (
@@ -553,22 +555,22 @@ def test_promote_refuses_a_notebook_without_a_marker(nb, tmp_path):
 # An interrupted promote: the snapshot and its provenance are on disk, the commit never ran (D69 review round 1)
 # ---------------------------------------------------------------------------
 
-def _crash_in_commit(monkeypatch) -> None:
-    """Make promote's single-path commit raise, as a crash between the snapshot and the commit would."""
-    import ragnart.notebook as notebook
+def _write_orphan_state(nb: Notebook, label: str = "Collateral-1", text: str = DRAFT) -> None:
+    """
+    Leave the state a kill between promote's snapshot and its commit leaves on disk: the snapshot (its ragnart_label
+    front matter) and its draft provenance, written directly. The index is not touched and no commit runs. No rollback
+    runs either, since a killed process cannot run one.
+    """
+    promoted_at = "2026-12-01T10:00:00+00:00"
+    write_text(nb.root / COLLATERAL_PATH, with_front_matter_label(text, label))
+    write_provenance(
+        nb.root, label, COLLATERAL_PATH, draft_origin(DRAFT_PATH, _md5(text.encode("utf-8")), promoted_at), promoted_at,
+    )
 
-    def boom(*_args, **_kwargs):
-        raise RuntimeError("simulated crash after the snapshot")
 
-    monkeypatch.setattr(notebook, "_commit_locked", boom)
-
-
-def test_a_plain_commit_after_a_crashed_promote_indexes_the_orphan_under_its_provenance_label(nb, monkeypatch):
+def test_a_plain_commit_after_a_crashed_promote_indexes_the_orphan_under_its_provenance_label(nb):
     _draft(nb)
-    _crash_in_commit(monkeypatch)
-    with pytest.raises(RuntimeError, match="simulated crash"):
-        _promote(nb)
-    monkeypatch.undo()
+    _write_orphan_state(nb)
     assert (nb.root / COLLATERAL_PATH).exists()
     assert _item(nb, COLLATERAL_PATH) is None
     assert _provenance(nb, "Collateral-1")["path"] == COLLATERAL_PATH
@@ -591,12 +593,9 @@ def test_a_plain_commit_after_a_crashed_promote_indexes_the_orphan_under_its_pro
     assert sorted(p.name for p in (nb.root / ".ragnart" / "provenance").glob("Collateral-*.json")) == ["Collateral-1.json"]
 
 
-def test_a_plain_commit_refuses_an_orphan_whose_label_another_item_already_uses(nb, monkeypatch):
+def test_a_plain_commit_refuses_an_orphan_whose_label_another_item_already_uses(nb):
     _draft(nb)
-    _crash_in_commit(monkeypatch)
-    with pytest.raises(RuntimeError, match="simulated crash"):
-        _promote(nb)
-    monkeypatch.undo()
+    _write_orphan_state(nb)
     # Another hand-written collateral file is committed first and takes Collateral-1, so the orphan's label is in use.
     write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({URL}).\n")
     commit(nb.root, nb.registry, nb.config, only={"collateral/other.md"})
@@ -612,30 +611,25 @@ def test_a_plain_commit_refuses_an_orphan_whose_label_another_item_already_uses(
     assert _item(nb, "collateral/other.md")["label"] == "Collateral-1"
 
 
-def test_the_commit_result_rows_are_in_path_order_with_the_orphan_refusals(nb, monkeypatch):
+def test_the_commit_result_rows_are_in_label_order_with_the_orphan_refusals_last(nb):
     _draft(nb)
-    _crash_in_commit(monkeypatch)
-    with pytest.raises(RuntimeError, match="simulated crash"):
-        _promote(nb)
-    monkeypatch.undo()
+    _write_orphan_state(nb)
     write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({URL}).\n")
     commit(nb.root, nb.registry, nb.config, only={"collateral/other.md"})
     write_text(nb.root / "resources" / "b.md", "beta\n")
 
     result = commit(nb.root, nb.registry, nb.config)
 
-    paths = [row["path"] for row in result["files"]]
-    assert COLLATERAL_PATH in paths
-    assert "resources/b.md" in paths
-    assert paths == sorted(paths)
+    # The labelled submission comes first; the orphan refusal (no label) comes last, though its path sorts before it.
+    assert [(row["label"], row["path"]) for row in result["files"]] == [
+        ("Resource-2", "resources/b.md"),
+        (None, COLLATERAL_PATH),
+    ]
 
 
-def test_an_orphan_whose_label_is_below_the_counter_is_refused(nb, monkeypatch):
+def test_an_orphan_whose_label_is_below_the_counter_is_refused(nb):
     _draft(nb)
-    _crash_in_commit(monkeypatch)
-    with pytest.raises(RuntimeError, match="simulated crash"):
-        _promote(nb)
-    monkeypatch.undo()
+    _write_orphan_state(nb)
     provenance = _provenance(nb, "Collateral-1")
     assert provenance["path"] == COLLATERAL_PATH
 
@@ -651,12 +645,9 @@ def test_an_orphan_whose_label_is_below_the_counter_is_refused(nb, monkeypatch):
     assert "nothing was added" in reason
 
 
-def test_replace_before_the_commit_after_a_crashed_promote_keeps_the_promote_record_label(nb, monkeypatch):
+def test_replace_before_the_commit_after_a_crashed_promote_keeps_the_promote_record_label(nb):
     draft = _draft(nb)
-    _crash_in_commit(monkeypatch)
-    with pytest.raises(RuntimeError, match="simulated crash"):
-        _promote(nb)
-    monkeypatch.undo()
+    _write_orphan_state(nb)
     assert _item(nb, COLLATERAL_PATH) is None
     draft.write_bytes((DRAFT + "\nAfter the crash.\n").encode("utf-8"))
 
@@ -668,3 +659,152 @@ def test_replace_before_the_commit_after_a_crashed_promote_keeps_the_promote_rec
     assert _item(nb, COLLATERAL_PATH)["label"] == "Collateral-1"
     assert read_index(nb.root)["next"]["Collateral"] == 2
     assert sorted(p.name for p in (nb.root / ".ragnart" / "provenance").glob("Collateral-*.json")) == ["Collateral-1.json"]
+
+
+# ---------------------------------------------------------------------------
+# A promote whose one-file commit does not make the file collateral is rolled back in full (the snapshot, its
+# provenance and the index are restored, whether the row is failed or pending, or the commit raises in this process)
+# ---------------------------------------------------------------------------
+
+INDEX_FILE = ".ragnart/index.json"
+CHANGED_TEXT = DRAFT + "\nA change the registry does not take.\n"
+
+
+def _fault(nb: Notebook, monkeypatch, kind: str) -> None:
+    """
+    Make the one-file commit of a promote fail in one of three ways. `failed`: the upload is refused as a request
+    (RegistryError), so the row is failed and the registry holds nothing new. `pending`: the upload reaches the registry and
+    completes there, but the wait times out, so the row stays pending. `raises`: the upload reaches the registry and
+    completes there, but a transport error escapes into this process before the answer is read.
+    """
+    upsert = nb.registry.upsert_bytes
+    wait = nb.registry.wait
+
+    if kind == "failed":
+        def failing_upsert(*_args, **_kwargs):
+            raise RegistryError(422, "the registry does not take this file type")
+
+        monkeypatch.setattr(nb.registry, "upsert_bytes", failing_upsert)
+    elif kind == "pending":
+        def late_wait(request_id, *args, **kwargs):
+            wait(request_id, *args, **kwargs)
+            raise TimeoutError("the registry did not finish within 90 seconds")
+
+        monkeypatch.setattr(nb.registry, "wait", late_wait)
+    else:
+        def lost_answer(path, key, file_type, *args, **kwargs):
+            answer = upsert(path, key, file_type, *args, **kwargs)
+            wait(answer["request_id"])
+            raise httpx.TransportError("connection reset by peer")
+
+        monkeypatch.setattr(nb.registry, "upsert_bytes", lost_answer)
+
+
+def _held_key(nb: Notebook, rel: str) -> str | None:
+    """The registry key the fake registry holds for the notebook file at `rel`, or None."""
+    return next((key for key in nb.registry.held if key.endswith("/" + rel)), None)
+
+
+def _run_faulted_promote(nb: Notebook, fault: str, **kwargs) -> dict | None:
+    """Run a promote whose commit is faulted: returns its result, or None when it raises (the transport error)."""
+    if fault == "raises":
+        with pytest.raises(httpx.TransportError, match="connection reset"):
+            _promote(nb, **kwargs)
+        return None
+    return _promote(nb, **kwargs)
+
+
+@pytest.mark.parametrize("fault", ["failed", "pending", "raises"])
+def test_a_new_file_promote_whose_commit_does_not_make_it_collateral_removes_the_file(nb, monkeypatch, fault):
+    _draft(nb)
+    index_before = (nb.root / INDEX_FILE).read_bytes()
+    _fault(nb, monkeypatch, fault)
+
+    result = _run_faulted_promote(nb, fault)
+
+    if result is not None:
+        assert result["kept"] is False
+        [row] = [row for row in result["commit"]["files"] if row["path"] == COLLATERAL_PATH]
+        assert row["outcome"] == fault
+    assert not (nb.root / COLLATERAL_PATH).exists()
+    assert not provenance_path(nb.root, "Collateral-1").exists()
+    if fault == "failed":
+        # Definitive: the registry holds nothing new, so the index is exactly as it was.
+        assert (nb.root / INDEX_FILE).read_bytes() == index_before
+        assert _item(nb, COLLATERAL_PATH) is None
+    else:
+        # Ambiguous: the registry may hold the key, so the index keeps the pending item, and it agrees with the registry.
+        item = _item(nb, COLLATERAL_PATH)
+        assert item["outcome"] == "pending"
+        assert item["label"] == "Collateral-1"
+        assert _held_key(nb, COLLATERAL_PATH) == item["key"]
+        assert read_index(nb.root)["next"]["Collateral"] == 2
+
+
+@pytest.mark.parametrize("fault", ["failed", "pending", "raises"])
+def test_a_replace_whose_commit_does_not_make_it_collateral_restores_the_previous_bytes_and_provenance(nb, monkeypatch, fault):
+    draft = _draft(nb)
+    _promote(nb)
+    target_before = (nb.root / COLLATERAL_PATH).read_bytes()
+    provenance_before = provenance_path(nb.root, "Collateral-1").read_bytes()
+    index_before = (nb.root / INDEX_FILE).read_bytes()
+    item_before = _item(nb, COLLATERAL_PATH)
+    draft.write_bytes(CHANGED_TEXT.encode("utf-8"))
+    _fault(nb, monkeypatch, fault)
+
+    result = _run_faulted_promote(nb, fault, replace=True)
+
+    if result is not None:
+        assert result["kept"] is False
+        [row] = [row for row in result["commit"]["files"] if row["path"] == COLLATERAL_PATH]
+        assert row["outcome"] == fault
+    assert (nb.root / COLLATERAL_PATH).read_bytes() == target_before
+    assert provenance_path(nb.root, "Collateral-1").read_bytes() == provenance_before
+    if fault == "failed":
+        assert (nb.root / INDEX_FILE).read_bytes() == index_before
+        assert _item(nb, COLLATERAL_PATH) == item_before
+    else:
+        # Ambiguous: the item is pending with its prior hash, so the next commit resubmits the restored bytes.
+        item = _item(nb, COLLATERAL_PATH)
+        assert item["outcome"] == "pending"
+        assert item["content_hash"] == item_before["content_hash"]
+        assert item["key"] == item_before["key"]
+        assert item["label"] == item_before["label"]
+        assert nb.registry.held[item["key"]] != item_before["content_hash"]
+
+
+@pytest.mark.parametrize("fault", ["pending", "raises"])
+def test_the_next_commit_removes_the_key_of_an_ambiguous_new_file_promote(nb, monkeypatch, fault):
+    _draft(nb)
+    _fault(nb, monkeypatch, fault)
+    _run_faulted_promote(nb, fault)
+    key = _item(nb, COLLATERAL_PATH)["key"]
+    assert key in nb.registry.held
+    monkeypatch.undo()
+
+    commit(nb.root, nb.registry, nb.config)
+
+    assert key not in nb.registry.held
+    assert _item(nb, COLLATERAL_PATH) is None
+    assert read_index(nb.root)["next"]["Collateral"] == 2
+
+
+@pytest.mark.parametrize("fault", ["pending", "raises"])
+def test_the_next_commit_resubmits_the_old_bytes_of_an_ambiguous_replace(nb, monkeypatch, fault):
+    draft = _draft(nb)
+    _promote(nb)
+    item_before = _item(nb, COLLATERAL_PATH)
+    draft.write_bytes(CHANGED_TEXT.encode("utf-8"))
+    _fault(nb, monkeypatch, fault)
+    _run_faulted_promote(nb, fault, replace=True)
+    key = item_before["key"]
+    assert nb.registry.held[key] != item_before["content_hash"]
+    monkeypatch.undo()
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert nb.registry.held[key] == item_before["content_hash"]
+    item = _item(nb, COLLATERAL_PATH)
+    assert item["outcome"] == "indexed"
+    assert item["content_hash"] == item_before["content_hash"]
+    assert [row["outcome"] for row in result["files"] if row["path"] == COLLATERAL_PATH] == ["indexed"]

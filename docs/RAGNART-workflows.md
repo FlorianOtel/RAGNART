@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment)
-updated_at: 2026-12-02--23-30
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text)
+updated_at: 2026-12-03--10-49
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -329,7 +329,7 @@ ragnart init <name>         create the folder, publish the record to the registr
       ├── a page: web-fetch tool → saved file → ragnart add <file> --page-url … --fetched-at …
       │
       ├── /ragnart ask "<question>"    cited answer from the notebook, or "no good hits"
-      ├── ragnart status               every file with its label and outcome
+      ├── ragnart status               the files not indexed, and a count line (ragnart ls-files lists every file)
       │
       └── delete the folder            the next crawl run removes the notebook and its index entries
 ```
@@ -551,7 +551,7 @@ RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: t
 Workflow: init ✓ · add ✓ · commit ✓ · last: search @<registry> · good_hits 2
 ```
 
-Notebook, with the grounding set to `open` (`/ragnart grounding open`); the clause is in the warning colour:
+Notebook, with the grounding set to `open` (`/ragnart grounding open`); the clause is in the open colour, the host status line's project-name colour:
 
 ```
 RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: OPEN (sources + own knowledge, uncited marked)
@@ -795,9 +795,17 @@ looks it up. Renaming, editing or deleting the draft changes nothing in the coll
 A target that already exists is refused unless `--replace` is given. A replaced file keeps its label, so its citations
 stay valid. Updating a collateral file from a draft is a promotion onto that file's name with `--replace`: the draft's
 own name by default, or `--as <name>` when the draft was renamed or the collateral has another name. The same draft
-promoted under another name makes a second, independent collateral file with its own label. When the format check
-refuses the snapshot, nothing is kept: a promotion to a new file removes the snapshot and its provenance, and a
-replacement puts the previous collateral file and provenance back.
+promoted under another name makes a second, independent collateral file with its own label. A promotion that does not
+end as collateral (the format check refuses the snapshot, the registry refuses or fails the file, or its outcome is not
+known) is rolled back on disk, in one of two ways:
+
+- A definitive failure (the format check refused the snapshot, or the registry refused or failed the file): every file
+  is put back as it was, and the index is restored byte for byte. A promotion to a new file removes the snapshot and its
+  provenance; a replacement puts the previous collateral file and its provenance back.
+- An ambiguous outcome (the file's row is `pending`, or the commit raised an error in the process, so the registry may hold
+  the new bytes): the collateral file and its provenance are put back as above, and the index is left for the next
+  `commit`. A replacement's index item is marked pending with its prior hash, so the next commit resubmits the restored
+  bytes. A new file's index item stays pending, and the next commit removes its registry key, since the file is gone.
 
 A replacement with bytes that are unchanged submits nothing: the snapshot is the same bytes the collateral already
 holds, so the commit counts it as `unchanged 1`. That promotion is the operator's deliberate validation, so it refreshes
@@ -828,7 +836,7 @@ validate it. Any resource added, changed or removed makes every collateral item 
 that item cites: citing a resource gives no protection against changes to the others. The check is by time, not by
 content, so a change the collateral does not need to reflect still makes the item stale until it is confirmed.
 
-The stale status is advisory. The status line shows it in a dim colour, not the warning colour, and says so
+The stale status is advisory. The status line shows it in a dim colour, not a warning colour, and says so
 (`stale, advisory`). Nothing regenerates, drops or confirms collateral on its own. Updating a stale item is the
 operator's decision: edit the file and commit it, promote a draft over it, or confirm it with `ragnart collateral confirm`.
 
@@ -838,7 +846,8 @@ the notebook folder. It updates drafts and never touches collateral:
 1. After `ragnart commit` has changed the resources, find the drafts that are stale (their file is older than the last
    change to the resources, the rule of the status line above).
 2. For each stale draft, read only the resources its own topic names, and update the draft in the format of the
-   collateral (every label a link). Saving the draft refreshes its time, so it shows `fresh`.
+   collateral (every label a link). Saving the draft refreshes its time, so it shows `fresh`. When no change belongs in
+   the draft, leave its text as it is and run `touch drafts/<file>` instead, so it shows `fresh` without a content change.
 3. Leave collateral alone: no regeneration, no commit of a collateral file, and no `collateral confirm`. A stale collateral
    item stays stale, advisory, until the operator acts on it.
 
@@ -913,7 +922,7 @@ lane for interactive submissions; uncommitted changes shown by the status line.
 | Remove a file | Delete it from `resources/` or `collateral/`, then `ragnart commit` |
 | Remove a notebook | Delete its folder. The next crawl run removes its record and deletes its index entries |
 | Rename or move a notebook on the same host | The next crawl run finds it at the new path by its `id` and updates its record. The index entries keep their keys; their stored locations are not rewritten (**Not built (v0.4c)**) |
-| Copy a notebook folder | The copy is refused with an ERROR in the crawl run's log and is not indexed; the original keeps its id |
+| Copy a notebook folder | The copy is refused with an ERROR in the crawl run's log and is not indexed; the original keeps its id. A `commit`, `add` (with its commit) or `promote` run in the copy is refused before anything is submitted, naming the registered path; the original's record is not taken over |
 | `ragnart mv`, `ragnart repair` | **Not built (v0.4c)** |
 
 ### 2.6 Command reference: notebooks
@@ -933,7 +942,7 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart collateral show [<label-or-path>]` | Prints the collateral items (all, or the one named): each item's committed state and its fresh or stale state, and the count of resources none of them cites | No |
 | `ragnart collateral check [<label-or-path>]` | Checks the links of the collateral: every file, or the one named; prints each finding (exit 1) | No |
 | `ragnart collateral confirm <label-or-path>` | Resets one committed collateral item to fresh after its resources changed, and names those resources | Yes (`index.json`) |
-| `ragnart status` | Inside a notebook: its files. Elsewhere: queue and index counts | No |
+| `ragnart status` | Inside a notebook: the files not indexed, and a count line. Elsewhere: queue and index counts | No |
 | `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed filesystem files | No |
 | `ragnart ls-files --links` | Inside a notebook: each resource's label, path and page URL (empty when it has none) | No |
 | `ragnart check-ignore <path>…` | Which `.ragignore` rule excludes each path | No |
@@ -948,9 +957,12 @@ that cannot be opened.
 ```
 $ ragnart init ACME-Q2
 notebook ACME-Q2 created at <notebook folder>/ACME-Q2 and published to the registry
+id: <id>
+owner: <owner>
+index registry: <registry>
 ```
 
-`init` works at any path the client can write to. Refused: a name with `/` or `:`; an existing folder;
+The message is followed by the notebook's id, its owner and its index registry, one line each. `init` works at any path the client can write to. Refused: a name with `/` or `:`; an existing folder;
 an owner that cannot be decided (a folder outside every crawl root, when `ragnart.yaml` does not list
 exactly one user); a registry that has no `registry.name`; a name another notebook holds.
 
@@ -974,8 +986,9 @@ Resource-2  indexed  resources/zorblax.md
 A path inside the notebook itself is refused. The file of an `add --page-url` is a saved page, which belongs to no
 registry: it is admitted from anywhere, a temporary file included, except under a denied real path of the filesystem
 source. Any other file that the notebook's index registry does not admit
-is refused, and nothing is copied: it can be added only by reference (a file of another registry enters
-only by reference, N5). The other files of the same `add` go on. `add` also refuses a notebook whose index
+is refused, and nothing is copied. Its row names the file by its own path (the file the operator gave, not a copy in
+`resources/`), and its reason names the registry and the cause, and says that the file cannot be added to this notebook.
+A file of another registry can enter a notebook only by reference (N5, not built). The other files of the same `add` go on. `add` also refuses a notebook whose index
 belongs to another registry than the host's `registry.name`.
 
 #### `ragnart commit`
@@ -1098,11 +1111,38 @@ $ ragnart promote drafts/launch-notes.md
 ragnart: another writer holds the ingestion lock (<notebook folder>/.ragnart/commit.lock): pid <pid> on <host>, <command>, since <time>
 ```
 
-Exit codes for `promote`: 0 promoted and committed; 1 refused, or the format check refused the snapshot,
-or the commit refused the file; 75 another writer holds the lock. Refused without a commit: a path that is not under
+Exit codes for `promote`: 0 promoted and committed; 1 refused, or the format check refused the snapshot, or the registry
+did not take or did not confirm the file (the file is rolled back, as above); 75 another writer holds the lock. Refused without a commit: a path that is not under
 `drafts/`, a file that does not exist, a file that is not Markdown (`.md` or `.markdown`), an `--as` that is a path or not
 Markdown, an existing collateral file without `--replace`, and a replacement of a file left by an interrupted promotion
 whose recorded label cannot be kept.
+
+A promotion that does not end as collateral is rolled back on disk, as described in §2.4.4 (Promotion): the definitive
+failures restore every file and the index, and the ambiguous outcomes restore the collateral file and its provenance and
+leave the index for the next `commit`. Its output is a `not promoted` line naming the cause, then the commit's rows and
+summary. It exits 1, pending included.
+
+The registry did not take the snapshot (the file's row is `failed` or `refused`), with the row's reason:
+
+```
+$ ragnart promote drafts/launch-notes.md
+not promoted drafts/launch-notes.md → collateral/launch-notes.md (the registry did not take the snapshot: <reason>; nothing was kept)
+Collateral-1  failed  collateral/launch-notes.md  [<reason>]
+commit ACME-Q2: indexed 0, refused 0, failed 1, pending 0, unchanged 0, deleted 0, format refused 0
+```
+
+The registry did not confirm the upload in time (the file's row is `pending`); the collateral file is put back, and the
+next `commit` settles the index:
+
+```
+$ ragnart promote drafts/launch-notes.md
+not promoted drafts/launch-notes.md → collateral/launch-notes.md (the registry did not confirm the upload in time; the collateral file is put back, and the next `ragnart commit` settles the index)
+Collateral-1  pending  collateral/launch-notes.md  [<reason>]
+commit ACME-Q2: indexed 0, refused 0, failed 0, pending 1, unchanged 0, deleted 0, format refused 0
+```
+
+A format refusal prints `not promoted … (the format check refused the snapshot; nothing was kept)`, then one row per
+finding, as above.
 
 #### `ragnart where`
 
@@ -1136,7 +1176,7 @@ ragnart_label: Collateral-2
 
 Tides per [Resource-1](https://example.org/zorblax/zorblax-tide-tables) and the quarter per [Resource-3](https://example.org/zorblax/zorblax-ledger).
 
-## Not yet in the collateral (1 resources)
+## Not yet in the collateral (1 resource)
 
 ### Resource-2 — resources/b.md
 
@@ -1292,12 +1332,24 @@ Exit codes for `collateral check`: 0 every checked file is clean; 1 a file has f
 
 #### `ragnart status` and `ragnart ls-files`
 
-Inside a notebook, with no option. The drafts are listed as `not indexed (draft)`, and the collateral and resources as
-their outcomes:
+Inside a notebook, with no option. `status` prints a header, the files that are not `indexed` (the drafts are listed as
+`not indexed (draft)`), and one count line. A notebook with no files prints `no files in resources/ or collateral/` in
+place of the rows:
 
 ```
 $ ragnart status
 ragnart project ACME-Q2 at <notebook folder>/ACME-Q2
+-  not indexed (draft)  drafts/launch-notes.md
+-  not indexed (draft)  drafts/pricing.md
+-  not indexed (not committed)  resources/new-notes.md
+Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
+status ACME-Q2: indexed 4, refused 1, failed 0, pending 0, not committed 1, draft 2, removed pending commit 0
+```
+
+`ls-files` prints every file, the indexed ones too, with no header and no count line:
+
+```
+$ ragnart ls-files
 Collateral-2  indexed  collateral/launch-notes.md
 Collateral-1  indexed  collateral/summary.md
 -  not indexed (draft)  drafts/launch-notes.md
@@ -1308,9 +1360,8 @@ Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
 Resource-2  indexed  resources/zorblax.md
 ```
 
-`ls-files` prints the same lines without the header. With an option (`status --user`,
-`status --ignored`, `ls-files --ignored | --others | --stage`, or paths), both show the filesystem
-corpus views, as outside a notebook.
+With an option (`status --user`, `status --ignored`, `ls-files --ignored | --others | --stage`, or paths), both show the
+filesystem corpus views, as outside a notebook.
 
 #### `ragnart ls-files --links`
 

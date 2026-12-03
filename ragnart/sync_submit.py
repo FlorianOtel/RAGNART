@@ -200,12 +200,15 @@ def _submit_projects(plan: SyncPlan, nas: RegistryClient, counts: Counter) -> No
     A removal deletes the project's managed items first, and removes the row only when all of them are
     accepted (_delete_managed_items). This ordering is what lets a failed item delete be retried: a removed
     project would never be planned again.
+
+    Each publish passes move=True: the scanner has already adjudicated a marker that sits at a new path
+    (a move) from a copy, so the registry takes the planned path as the project's new registered path.
     """
     for marker in plan.project_upserts:
         try:
             answer = nas.publish_project(
                 marker["id"], marker["name"], path=marker["path"],
-                owner=marker["owner"], tags=marker["tags"],
+                owner=marker["owner"], tags=marker["tags"], move=True,
             )
         except REGISTRY_ERRORS as exc:
             counts["project_failed"] += 1

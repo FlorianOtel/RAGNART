@@ -15,6 +15,7 @@ import pytest
 
 from notebook_fakes import Notebook, make_notebook, write_text
 from ragnart import cli
+from ragnart.endpoint_client import RegistryError
 from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
 from ragnart.notebook import acquire_commit_lock
 
@@ -204,3 +205,57 @@ def test_promote_outside_a_notebook_is_refused_with_exit_one(tmp_path, monkeypat
 
     assert code == cli.EXIT_NOTEBOOK_REFUSED
     assert "not inside a ragnart project" in capsys.readouterr().err
+
+
+def _registry_fault(nb: Notebook, monkeypatch, kind: str) -> None:
+    """Make the one-file upload of a promote fail as a refused request (`failed`) or stay unconfirmed (`pending`)."""
+    if kind == "failed":
+        def failing_upsert(*_args, **_kwargs):
+            raise RegistryError(422, "the registry does not take this file type")
+
+        monkeypatch.setattr(nb.registry, "upsert_bytes", failing_upsert)
+    else:
+        wait = nb.registry.wait
+
+        def late_wait(request_id, *args, **kwargs):
+            wait(request_id, *args, **kwargs)
+            raise TimeoutError("the registry did not finish within 90 seconds")
+
+        monkeypatch.setattr(nb.registry, "wait", late_wait)
+
+
+def test_a_promote_the_registry_does_not_take_says_so_with_the_reason_and_exits_one(nb, monkeypatch, capsys):
+    _draft(nb)
+    _registry_fault(nb, monkeypatch, "failed")
+
+    code = cli.main(["promote", "drafts/launch-notes.md"])
+
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert lines[0].startswith(
+        "not promoted drafts/launch-notes.md → collateral/launch-notes.md "
+        "(the registry did not take the snapshot: "
+    )
+    assert "does not take this file type" in lines[0]
+    assert lines[0].endswith("; nothing was kept)")
+    assert "the format check" not in captured.out
+    assert not (nb.root / "collateral" / "launch-notes.md").exists()
+
+
+def test_a_promote_the_registry_does_not_confirm_in_time_says_so_and_exits_one(nb, monkeypatch, capsys):
+    _draft(nb)
+    _registry_fault(nb, monkeypatch, "pending")
+
+    code = cli.main(["promote", "drafts/launch-notes.md"])
+
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert lines[0] == (
+        "not promoted drafts/launch-notes.md → collateral/launch-notes.md (the registry did not confirm the upload in "
+        "time; the collateral file is put back, and the next `ragnart commit` settles the index)"
+    )
+    assert any(line.startswith("Collateral-1  pending  collateral/launch-notes.md") for line in lines)
+    assert "the format check" not in captured.out
+    assert not (nb.root / "collateral" / "launch-notes.md").exists()

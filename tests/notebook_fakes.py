@@ -29,8 +29,20 @@ class FakeRegistry:
         self.held: dict[str, str] = {}
         self.upserts: list[str] = []
         self._requests: dict[str, tuple[str, str]] = {}
+        self.projects: dict[str, str] = {}
 
-    def publish_project(self, project_id, name, path=None, *, owner=None, tags=None):
+    def publish_project(self, project_id, name, path=None, *, owner=None, tags=None, move=False):
+        """Like the registry's copy guard: a known project published at another path is refused unless move is set."""
+        registered = self.projects.get(project_id)
+        if registered is not None and path is not None and path != registered and not move:
+            return {
+                "refused": True,
+                "reason": (f"project {project_id} ({name!r}) is registered at {registered!r}, not at {path!r}; "
+                           "send move: true for a move, nothing for a copy"),
+                "registered_path": registered,
+            }
+        if path is not None:
+            self.projects[project_id] = path
         return {"published": True}
 
     def upsert_bytes(

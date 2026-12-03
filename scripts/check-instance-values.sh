@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the instance-values guard alone: tests/test_no_instance_values.py.
 #
-# The guard scans every tracked file (git ls-files, docs/ excluded for now) for the shapes of instance values
+# The guard scans every tracked file (git ls-files, minus three history files under docs/) for the shapes of instance values
 # (addresses, real home and mount paths, emails, install roots), plus the private denylist named by
 # RAGNART_DENYLIST when it is set. It is meant for a pre-push hook; this script installs no hook. To use it as one,
 # call it from .git/hooks/pre-push yourself.

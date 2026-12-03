@@ -48,7 +48,8 @@ def test_other_files_in_the_same_commit_proceed(nb):
 
     result = commit(nb.root, nb.registry, nb.config)
 
-    assert [row["path"] for row in result["files"]] == ["collateral/good.md", "resources/notes.md"]
+    # Label order: the Resource row before the Collateral row, whatever the paths' order.
+    assert [row["path"] for row in result["files"]] == ["resources/notes.md", "collateral/good.md"]
     assert [row["outcome"] for row in result["files"]] == ["indexed", "indexed"]
     assert [r["path"] for r in result["format_refused"]] == ["collateral/bad.md"]
     assert result["counts"]["indexed"] == 2

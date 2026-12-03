@@ -108,7 +108,7 @@ def test_bare_path_scope_returns_422_with_message(seeded, served):
 
     assert response.status_code == 422
     assert response.json() == {
-        "detail": f"{RAGNART_PATH}: a path term must name its source, e.g. nas:<path>",
+        "detail": f"{RAGNART_PATH}: a path term must name its source, as <source>:<path>, e.g. nas:<path>",
     }
     # A bad scope must fail before any embedding or Qdrant call.
     assert served.calls == []

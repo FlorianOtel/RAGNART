@@ -782,7 +782,7 @@ def test_projects_are_published_before_the_uploads_that_name_them(state, store, 
     assert order.index("publish_project") < order.index("upsert_bytes")
     publish = _calls_of(calls, "publish_project")[0]
     assert publish[2] == ("new-proj", "New-Proj")
-    assert publish[3] == {"path": "/srv/nas/owner-a/new-proj", "owner": "owner-a", "tags": {"kind": "repo"}}
+    assert publish[3] == {"path": "/srv/nas/owner-a/new-proj", "owner": "owner-a", "tags": {"kind": "repo"}, "move": True}
     assert _calls_of(calls, "upsert_bytes")[0][3]["project_id"] == "global"
 
 

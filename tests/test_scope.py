@@ -185,7 +185,7 @@ def test_trailing_slash_term_with_no_projects_below_raises(tmp_path):
 def test_bare_path_term_is_refused_as_unqualified(tmp_path, bare_term):
     store_db = _new_db(tmp_path)
 
-    with pytest.raises(ScopeError, match="a path term must name its source, e.g. nas:<path>"):
+    with pytest.raises(ScopeError, match="a path term must name its source, as <source>:<path>"):
         resolve_scope([bare_term], store_db)
 
 

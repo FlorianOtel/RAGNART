@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer)
-updated_at: 2026-12-03--09-00
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed)
+updated_at: 2026-12-03--10-49
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -40,178 +40,14 @@ sections as its state changes, and its title does not change.
 
 ## 1. Bug fixes
 
-### 2026-12-02 16:11 -- `commit` from a copy of a notebook folder takes over the original's record
-
-**What it is:** A copy of a notebook folder keeps the original's `id`. The workflow says a copy is refused (an ERROR in
-the NAS run log) and is not indexed, but that check is the NAS run's only: `ragnart commit` run in the copy publishes
-the notebook's record with the copy's path, and indexes the copy's files under the original's keys
-(`ragnart://<id>/...`). Seen in the D69 review: a reviewer committed in a temporary copy of the scratch notebook; the
-registry's record then pointed at the temporary folder and held a collateral entry with no file in the original. A
-commit from the original folder repaired both (the record re-published, the extra entry deleted). Fix: `commit` (and
-`promote`, `add`) refuse when the registry's record for this id names another existing path, saying the folder is a
-copy and how to make it a notebook of its own (`init --from`, N12).
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-02, D69 docs review (a commit in a copy of the scratch notebook)
-
-**Trigger:** soon: a recursive copy is the first thing an operator tries to fork a notebook (see the item "Forking a
-notebook: a throwaway exploration of a notebook's material"); at the latest before notebooks are copied for real
-
-**Status:** open; first in batch NB1
-
-**Tracked:** this register; `docs/RAGNART-workflows.md` (copying a notebook folder); `docs/Implementation-plan.md` N12
-and the N batches (NB1).
-
-### 2026-12-02 15:55 -- A promote is not rolled back when its commit fails in transit
-
-**What it is:** `ragnart promote` writes the collateral snapshot and its provenance, then commits that one file. A format
-refusal puts the previous collateral file and provenance back (or removes the snapshot of a promotion to a new file). A failure
-in transit after the files are written (the registry cannot be reached, a request is lost) does not: the snapshot and its
-provenance stay, the command reports the failure, and the index may still hold the old hash, so the file shows as
-`uncommitted` until the next `commit` submits it. Fix: restore the previous state when the commit reports no outcome for
-the file, as the format refusal does.
-
-**Area:** notebook, promote
-
-**Concern:** Notebook workflow (N workstream); collateral (D69)
-
-**Discovered:** 2026-12-02, by reading the code of `promote` (D69)
-
-**Trigger:** before `promote` is used on a notebook whose registry is not reliable
-
-**Status:** open
-
-**Tracked:** this register; `docs/RAGNART-workflows.md` §2.6 (`ragnart promote`); `docs/RAGNART-design.md` D69.
-
-### 2026-12-02 15:55 -- `1 resources`: the count in the uncited block is not pluralised
-
-**What it is:** `ragnart collateral show` prints `## Not yet in the collateral (1 resources)` when one resource is uncited.
-Fix: `(1 resource)` for one, as the other counts read. The status line's `N uncovered` is not affected.
-
-**Area:** CLI
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-02, the first `collateral show` of a notebook with one uncited resource (D69 pass 2)
-
-**Trigger:** any change to `collateral show`; cosmetic
-
-**Status:** open
-
-**Tracked:** this register.
-
-### 2026-12-01 23:22 -- Remaining instance values and stale statements in the public docs
-
-**What it is:** After D65, a few items remain:
-- Real owner names and paths in `docs/Implementation-plan.md` outside the session records: around lines 348, 351,
-  362 and 377 (owner and shared-owner names, a shared root), 567 (the repository's NFS path) and 708 (a secrets path
-  under a home directory); and real IP addresses and home-directory paths in its session records.
-- `docs/RAG-strategy.md` §10 says "No authentication", although bearer-token authentication is built.
-- The plan's §7 gives the intake cadence as every 10 minutes; it runs every minute.
-- `ragnart/scope.py` gives `nas:<path>` as the example in an error message, where the docs say `<source>:<path>`.
-- The guard test does not scan `docs/` yet (a TODO constant in the test).
-Fix: placeholders and corrections, then add `docs/` to the guard with exemptions for the history files.
-
-**Area:** docs, code (one message), tests
-
-**Concern:** D65, functionality and instance
-
-**Discovered:** 2026-12-01, the D65 reviews
-
-**Trigger:** the next docs change; before the guard covers `docs/`
-
-**Status:** open
-
-**Tracked:** this register; `docs/RAGNART-design.md` D65.
-
-### 2026-12-01 20:02 -- The skill's overview triggers lost their enumeration examples
-
-**What it is:** Step 6 of the skill's ask flow reads the collateral when the search has 0 good hits, or when the
-request asks for an overview or an enumeration. Its examples are "a summary, an overview, a recap, a list, what is
-new, what changed". A request phrased "what was released for <topic>" is no longer named as an example, so it reads
-the collateral only through 0 good hits. Fix, in the skill text: generic enumeration examples ("what was released or
-announced for <topic>"), with no subject matter of any notebook.
-
-**Area:** skill
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, step 6 (driver observation m)
-
-**Trigger:** the next change to the skill text
-
-**Status:** open
-
-**Tracked:** this register.
-
-### 2026-12-01 18:36 -- A source line for a "Not yet in the collateral" entry gives its path, not its URL
-
-**What it is:** The skill's sources list gives a resource cited through the collateral with its URL, and a resource
-cited from the "Not yet in the collateral" block with its path, `resources/<file>`. The block's entry header
-(`### Resource-N — <path> — <url>`) carries the URL too. One answer therefore lists the primary sources two ways (N0
-trial, step 5, test 5). Fix, in the skill text: a block entry's source line gives the URL its header carries, or the
-path when the header has none.
-
-**Area:** skill
-
-**Concern:** Notebook workflow (N workstream); librarian answers (citations)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, step 5, test 5 (driver's question)
-
-**Trigger:** the next change to the skill's citation rules
-
-**Status:** open
-
-**Tracked:** this register.
-
-### 2026-12-01 18:27 -- `commit` prints its rows out of label order
-
-**What it is:** `ragnart commit` prints one row per file in the order the uploads complete, not by label: the N0
-trial's third pull printed Resource-30, Resource-28, Resource-34 and so on. The summary line is correct. Fix: sort
-the rows by label number before printing, as `collateral show` orders its entries.
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, feed pull 3 (Resource-24 to Resource-41)
-
-**Trigger:** any change to `commit`; cosmetic
-
-**Status:** open
-
-**Tracked:** this register.
-
-### 2026-12-01 17:46 -- An `add` refusal names a copy that does not exist and a way that is not built
-
-**What it is:** A file refused by admission is printed as `-  refused  resources/<file>  [<source> can be added only
-by reference: …]`. The row names `resources/<file>`, a copy that was never made, and the reason points to the
-`item` reference (N5), which is not built, so the operator has no way forward from the message. Fix: name the source
-path in the row; while N5 is not built, say that the file cannot be added to this notebook, and why.
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, step 2 (the 21 refused page adds)
-
-**Trigger:** any change to `add`; the wording changes again with N5
-
-**Status:** open
-
-**Tracked:** this register; `docs/Implementation-plan.md` N5.
-
-### 2026-12-01 17:34 -- `init` does not print the notebook's id, owner and index registry
-
-**What it is:** `ragnart init` prints one line: `notebook <name> created at <folder> and published to the registry`.
-`docs/RAGNART-design.md` §7.3 (creation from inside a session, step 1) has the operator see the folder, `name`, `id`,
-`grounding = strict` and `capture = on`, and the skill reads the folder and the `id` from that output. The id, the
-owner and the index registry are visible today only by reading `.ragnart/project.toml` and `.ragnart/index.json`. Fix:
-print the id, owner, index registry, grounding and capture, in a form the skill can parse; `docs/RAGNART-workflows.md`
-§2.2 and §2.6 show the new output.
+### 2026-12-01 17:34 -- `init` does not print the notebook's grounding and capture
+
+**What it is:** `ragnart init` prints the message `notebook <name> created at <folder> and published to the registry`,
+then the notebook's `id`, `owner` and `index registry`. `docs/RAGNART-design.md` §7.3 (creation from inside a session,
+step 1) has the operator see the folder, `name`, `id`, `grounding = strict` and `capture = on`, and the skill reads the
+folder and the `id` from that output. The grounding and the capture are visible today only by reading
+`.ragnart/project.toml`. Fix: print the grounding and the capture too, in a form the skill can parse;
+`docs/RAGNART-workflows.md` §2.6 shows the output.
 
 **Area:** notebook, CLI
 
@@ -222,69 +58,9 @@ print the id, owner, index registry, grounding and capture, in a form the skill 
 **Trigger:** before N8 (creation from inside a session), which depends on it; independent of every other item, so it
 can be fixed at any time
 
-**Status:** open
+**Status:** open for the grounding and the capture; the id, owner and index registry lines are built (batch NB1)
 
-**Tracked:** this register.
-
-### 2026-12-01 17:34 -- `index.json` is created owner-only (0600)
-
-**What it is:** `init` creates `.ragnart/index.json` with mode 0600, and `project.toml` with 0644. The 0600 is not a
-decision: `_write_json_atomic` in `ragnart/notebook.py` writes through `tempfile.mkstemp`, which creates the file
-0600, and `os.replace` keeps that mode. Every rewrite by `commit` keeps it too. No reader is known to fail today,
-because every RAGNART process on a notebook's host runs as the operator. Fix: give the file the mode the umask gives
-(as `project.toml` has), or decide that `.ragnart/` state is owner-only and apply it to the whole folder.
-
-**Area:** notebook
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial (creating its notebook on aws)
-
-**Trigger:** any change to `ragnart/notebook.py`; at the latest before a notebook is read by a process running as
-another user (F5)
-
-**Status:** open
-
-**Tracked:** this register.
-
-### 2026-12-01 17:55 -- `status` inside a notebook repeats `ls-files`
-
-**What it is:** Inside a notebook, `ragnart status` prints its header line and then the same per-file rows as
-`ragnart ls-files` (21 `indexed` rows in the N0 trial). It shows no summary: no count of indexed, pending, refused
-and failed files, and no uncommitted changes. Uncommitted changes counted is N10/N19 work (the hook and the status
-line); the counts need no new state. Fix: `status` prints the counts and only the files that are not `indexed`, as
-`git status` does; `ls-files` stays the full listing.
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, step 2
-
-**Trigger:** with the item "`status` prints only a header for an empty notebook", the same function; uncommitted
-changes with N10
-
-**Status:** open
-
-**Tracked:** this register; `docs/Implementation-plan.md` N10, N19.
-
-### 2026-12-01 17:34 -- `status` prints only a header for an empty notebook
-
-**What it is:** In a notebook with no files, `ragnart status` prints `ragnart project <name> at <folder>` and nothing
-else: no counts and no line saying the notebook is empty. An empty notebook and a listing that failed look alike.
-Fix: a line such as `no files in resources/ or collateral/`.
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial (creating its notebook on aws)
-
-**Trigger:** none; can be fixed at any time, alone or with the `init` output item
-
-**Status:** open
-
-**Tracked:** this register.
+**Tracked:** this register; `docs/Implementation-plan.md` N8 and the N batches (NB1).
 
 ## 2. To test
 
@@ -334,28 +110,6 @@ the answer.
 
 **Tracked:** this register.
 
-### 2026-12-01 17:34 -- `/ragnart status` and the page add without `RAGNART_CONFIG`
-
-**What it is:** The `/ragnart` skill (`skills/ragnart/SKILL.md`) runs `ragnart status` and `ragnart add` but never
-sets `RAGNART_CONFIG` or `--config`. By the code, both need the instance's configuration and exit 128 when it is
-missing (`ragnart/cli.py`). On the aws registry nothing sets `RAGNART_CONFIG` in an ordinary shell, so a Claude Code
-session started in a notebook folder is expected to fail both commands, while `/ragnart ask` (`where` plus the
-client card) works. To test: from a session in the trial notebook, `/ragnart status` with and without `RAGNART_CONFIG`
-in the session's environment. The result moves this item to §1 or closes it, and feeds the item "No default
-`RAGNART_CONFIG` on a notebook's host".
-
-**Area:** notebook, skill
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, by reading the skill and the CLI
-
-**Trigger:** the N0 trial's first session in the notebook folder
-
-**Status:** open; to test
-
-**Tracked:** this register.
-
 ## 3. Future / to decide
 
 ### 2026-12-03 08:58 -- Forking a notebook: a throwaway exploration of a notebook's material
@@ -367,9 +121,9 @@ without changing the notebook: the notebook equivalent of forking a Claude Code 
   (`claude --resume <id> --fork-session`), with `/ragnart grounding open`, reads the notebook and writes nothing to it.
   A scratch document goes in `drafts/`, which is never indexed, and is deleted afterwards.
 - A recursive copy (`cp -r`, `rsync`) of the folder keeps the original's `id`. Reading in the copy is harmless: `ask`
-  searches the original's index by id. Writing is not: `add`, `commit` or `promote` in the copy takes over the
-  original's registry record (the bug "`commit` from a copy of a notebook folder takes over the original's record"),
-  and the NAS run reports the copy as an error.
+  searches the original's index by id. Writing is refused: a `commit`, `add` (with its commit) or `promote` run in the
+  copy is refused before anything is submitted, naming the registered path (the original), so the original's record is
+  not taken over. The NAS run reports the copy as an error.
 - An exploration that adds material needs a notebook of its own: `ragnart init` in a new folder, the resources it needs
   added again (pages with `--page-url`, so their URLs are kept), and the folder deleted afterwards; the next NAS run
   drops its record. It works, by hand, and indexes the copied resources again.
@@ -384,11 +138,11 @@ skill names the read-only route.
 
 **Discovered:** 2026-12-03, N0 pilot (the operator, an exploration based on the trial notebook)
 
-**Trigger:** the copy guard (batch NB1) and `init --from` (batch NB4)
+**Trigger:** `init --from` (batch NB4)
 
 **Status:** open; to decide
 
-**Tracked:** this register; `docs/Implementation-plan.md` N12 and the N batches (NB1, NB4).
+**Tracked:** this register; `docs/Implementation-plan.md` N12 and the N batches (NB4).
 
 ### 2026-12-02 22:57 -- The badge needs octmux and the notebook on the same host
 
@@ -468,29 +222,6 @@ OpenCode
 **Status:** mitigated by the precedence (documented in D71); the variable is not removed
 
 **Tracked:** `docs/RAGNART-design.md` D71; `docs/RAGNART-statusline-install.md`
-
-### 2026-12-02 18:46 -- A draft checked and left unchanged stays stale
-
-**What it is:** A draft is stale when its modification time is older than the notebook's last resource change (D69;
-the status line's Drafts row). The unattended refresh updates a stale draft from the new resources only, and leaves a
-draft unchanged when nothing new belongs in it. That draft then stays stale for good, and every later refresh examines
-it again against a growing set of resources. Drafts have no counterpart of `ragnart collateral confirm`. In the N0
-trial the driver bumps the file's modification time (`touch drafts/<file>`) after deciding a draft needs no change,
-which is what the rule means: checked, current as of now. To decide: whether that is the documented step of the
-refresh (in the skill's refresh section and `docs/RAGNART-workflows.md` §2.4.4), or whether drafts get a recorded
-"checked" time of their own.
-
-**Area:** skill, notebook, status line
-
-**Concern:** Notebook workflow (N workstream); drafts (D69)
-
-**Discovered:** 2026-12-02, N0 first-notebook trial (the refresh after 13 new resources, one draft out of scope)
-
-**Trigger:** the next change to the skill's refresh section
-
-**Status:** open; to decide
-
-**Tracked:** this register; `docs/RAGNART-design.md` D69.
 
 ### 2026-12-02 17:12 -- The notebook permissions template is broad: `mv` and `cp` can overwrite without asking
 
@@ -602,7 +333,7 @@ draft becomes collateral: a snapshot in `collateral/`, its provenance (origin ki
 with the format check. A promotion is a one-off copy: nothing links the draft to the collateral afterwards, and updating a
 collateral file is a promotion onto its name with `--replace`, which keeps its label.
 
-**Still open:** a label is not kept across a rename (§3); a promotion is not rolled back on a transport error (§1). The
+**Still open:** a label is not kept across a rename (§3). The
 freshness of a draft is its file's modification time, so a copy made without preserving it reads `fresh`: this is
 documented (`docs/RAGNART-workflows.md` §2.4.4) as a display-only limit.
 
@@ -796,10 +527,6 @@ the grounding, nor what the skill is doing. The operator wanted a RAGNART mode t
 
 **Still open:**
 
-- The operator's install of the status line block and the SessionStart entry, after reading the diff in
-  `docs/RAGNART-statusline-install.md`.
-- A live check, in a fresh Claude Code session, that the status line renders the RAGNART lines as separate rows. Not done
-  at build time. The install doc's fallback applies if it does not.
 - Registry search follow-up persistence (a plain follow-up searched with the last request's registries and scope, with no
   `/ragnart search`). Not built; see the item "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built".
 - `/ragnart scope` and `/ragnart source`, and the Inbox and References lines of the badge (`Inbox-<n>`, `Reference-<n>`):
@@ -817,7 +544,7 @@ octmux and the notebook on the same host (see the item "The badge needs octmux a
 
 **Discovered:** 2026-12-01, N0 first-notebook trial, operator request during step 5
 
-**Trigger:** the operator's install and the live multi-line check (each in "Still open")
+**Trigger:** the next change to the status line, or to the registry search workflow's persistence (N18, N19)
 
 **Status:** built (D68, D71); the open parts are listed under "Still open"
 
@@ -880,7 +607,7 @@ that is built: the skill has `ask`, `status`, `search`, `registry list` and the 
 from a shell and no session belongs to it. The N0 trial met this gap at its first step. To decide at the N checkpoint:
 build N7 (the session's current project), N8 (creation from a session) and N9 (`/ragnart open`) first, before N1
 (marker guards). They depend on N19 (the session-start hook) for resume, and N8 on the item "`init` does not print
-the notebook's id, owner and index registry".
+the notebook's grounding and capture".
 
 **Area:** notebook, skill
 
@@ -931,7 +658,7 @@ in `~/.ragnart/`, written by the setup tool), the variable set by the shell prof
 
 **Discovered:** 2026-12-01, N0 first-notebook trial (creating its notebook on aws)
 
-**Trigger:** the result of the item "`/ragnart status` and the page add without `RAGNART_CONFIG`"; at the latest N18
+**Trigger:** the first session of the skill in a notebook folder on a host without `RAGNART_CONFIG`; at the latest N18
 
 **Status:** open; to decide
 

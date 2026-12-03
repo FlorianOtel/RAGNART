@@ -247,13 +247,16 @@ class RegistryClient:
         *,
         owner: str | None = None,
         tags: dict[str, str] | None = None,
+        move: bool = False,
     ) -> dict:
         """
         Ask the registry to publish a ragnart project from this source (session B2: the registry writes the store).
 
         owner and tags are sent only when given: owner for a source with no fixed owner (nas), tags as the
         project's whole tag set. A project homed on another source is refused with 409 first (D21); then a source whose
-        project support is not built (not nas yet, v0.4) is refused with 409 too. A refusal is an answer, not a failure,
+        project support is not built (not nas yet, v0.4) is refused with 409 too. A project registered at another path
+        is refused with 409 unless move is True (the copy guard); the body then names the registered_path. move is sent
+        only when True. A refusal is an answer, not a failure,
         so its body ({'refused': True, 'reason': ...}) is returned rather than raised.
         """
         body = {"id": project_id, "name": name, "path": path}
@@ -261,6 +264,8 @@ class RegistryClient:
             body["owner"] = owner
         if tags is not None:
             body["tags"] = tags
+        if move:
+            body["move"] = True
         response = self._send("POST", "/v1/projects", json=body)
         if response.status_code == 409:
             return response.json()

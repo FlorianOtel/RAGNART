@@ -401,6 +401,18 @@ def test_publish_project_from_nas_sends_owner_and_tags(nas, sent, config):
         store.close()
 
 
+def test_publish_project_with_move_sends_the_move_flag(nas, sent):
+    """move=True adds move: true to the body; a publish without it never carries the key (checked above)."""
+    answer = nas.publish_project(
+        "marker-proj", "Marker Project", path="/srv/nas/owner-a/moved-proj",
+        owner="owner-a", tags={"kind": "repo"}, move=True,
+    )
+
+    assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/projects")
+    assert _body(sent[-1])["move"] is True
+    assert answer == {"published": True, "id": "marker-proj"}
+
+
 def test_publish_project_from_nas_refused_for_a_project_homed_elsewhere(nas, config):
     """A 409 from a publish is returned as the refusal body, not raised, as for the Mac."""
     _seed_project(config, "mbp-proj", home="MBP")

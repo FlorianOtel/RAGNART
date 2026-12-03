@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sqlite3
+import stat
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -144,6 +146,17 @@ def test_add_copies_a_file_with_a_pending_label_and_no_commit(nb):
     assert item["content_hash"] == hash_file(str(nb.root / "resources" / "notes.md"))[1]
     # --no-commit submits nothing to the registry.
     assert nb.registry.upserts == []
+
+
+def test_provenance_file_gets_the_umask_mode_not_0600(nb):
+    source = _write(nb.downloads / "notes.md", "hello\n")
+    previous = os.umask(0o027)
+    try:
+        add([str(source)], nb.root, nb.registry, nb.config, no_commit=True)
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE(os.stat(provenance_path(nb.root, "Resource-1")).st_mode) == 0o640
 
 
 def test_add_with_commit_submits_the_copy_and_indexes_it(nb):
@@ -373,8 +386,8 @@ def test_a_file_outside_the_registry_admission_is_refused_and_nothing_is_copied(
 
     [row] = result["copies"]
     assert row["outcome"] == "refused"
-    assert row["path"] == "resources/secret.md"
-    assert "can be added only by reference" in row["reason"]
+    assert row["path"] == str(outside)
+    assert "cannot be added to this notebook" in row["reason"]
     assert not (nb.root / "resources" / "secret.md").exists()
     assert read_index(nb.root)["items"] == []
     assert nb.registry.upserts == []
@@ -387,8 +400,8 @@ def test_a_refused_file_does_not_stop_the_admitted_files_of_the_same_add(nb):
     result = add([str(outside), str(admitted)], nb.root, nb.registry, nb.config, no_commit=True)
 
     by_path = {row["path"]: row for row in result["copies"]}
-    assert by_path["resources/no.md"]["outcome"] == "refused"
-    assert "can be added only by reference" in by_path["resources/no.md"]["reason"]
+    assert by_path[str(outside)]["outcome"] == "refused"
+    assert "cannot be added to this notebook" in by_path[str(outside)]["reason"]
     assert by_path["resources/ok.md"]["outcome"] == "pending"
     assert (nb.root / "resources" / "ok.md").read_text(encoding="utf-8") == "ok\n"
     assert not (nb.root / "resources" / "no.md").exists()

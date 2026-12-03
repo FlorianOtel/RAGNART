@@ -157,7 +157,8 @@ def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
             becomes the notebook's index registry.
 
     Returns:
-        A dict with name, id, path (absolute), owner, published (bool) and message (a line for the operator).
+        A dict with name, id, path (absolute), owner, registry (the index registry's name), published (bool) and message
+        (a line for the operator).
 
     Raises:
         NotebookError: the name is invalid, the folder exists, the owner cannot be decided (see _notebook_owner), or the
@@ -193,6 +194,7 @@ def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
         "id": project_id,
         "path": str(folder),
         "owner": owner,
+        "registry": registry_name,
         "published": published,
         "message": message,
     }
@@ -434,12 +436,20 @@ def next_label(index: dict, kind: Literal["Resource", "Collateral"]) -> str:
     return f"{kind}-{number}"
 
 
+def _default_file_mode() -> int:
+    """The mode of a new file under the process umask, 0o666 & ~umask (the umask is read and set back at once)."""
+    umask = os.umask(0)
+    os.umask(umask)
+    return 0o666 & ~umask
+
+
 def _write_json_atomic(path: Path, data: dict) -> None:
     """
     Write `data` as JSON to `path` so that a reader sees the old file or the new one, never a part-written file.
 
     The text goes to a temporary file in the same folder, which is then moved over `path` with os.replace. The
-    temporary file is removed again when the write fails.
+    temporary file gets the mode a new file gets under the umask (mkstemp creates it owner-only), so the file is not
+    left 0600. The temporary file is removed again when the write fails.
     """
     fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
     try:
@@ -448,6 +458,7 @@ def _write_json_atomic(path: Path, data: dict) -> None:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(temp_name, _default_file_mode())
         os.replace(temp_name, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -722,11 +733,11 @@ def _commit_locked(
         registry_client, root, index, collateral_candidates, project_id, owner, orphan_labels,
     )
     # Settled in path order, as every candidate of a commit always was (collateral/ sorts first). The result rows are in
-    # path order too, the refusals of orphans (_adopt_orphans) merged in with the submitted items.
+    # label order (_result_row_sort_key), the refusals of orphans (_adopt_orphans) merged in with the submitted items.
     submissions.sort(key=lambda pair: pair[0]["path"])
     _settle_submissions(registry_client, root, index, submissions)
     result["files"] = sorted(
-        _file_rows([item for item, _request_id in submissions]) + orphan_refusals, key=lambda row: row["path"],
+        _file_rows([item for item, _request_id in submissions]) + orphan_refusals, key=_result_row_sort_key,
     )
     _delete_phase(
         registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
@@ -770,14 +781,55 @@ def _read_marker_or_none(root: Path) -> dict | None:
         return None
 
 
+def _same_directory(path: str, root: Path) -> bool:
+    """True when `path` exists and is the same directory as `root` (os.path.samefile); False when either cannot be stat'ed."""
+    try:
+        return os.path.samefile(path, root)
+    except OSError:
+        return False
+
+
+def _resolve_copy_refusal(registry_client, marker: dict, root: Path, owner: str, registered_path: str) -> dict:
+    """
+    Answer a registry refusal of a record published at a path other than the one it is registered at.
+
+    The notebook is a copy when the marker at the registered path still holds the same id: the original is still
+    there, so this folder is refused and nothing is committed. Otherwise the original moved away (its folder is gone,
+    or its marker now names another notebook), so this folder is the record's new home and the publish is repeated
+    with move=True. Returns the answer of that publish.
+
+    A registered path that is the same directory as root under another spelling (a symlink, a case difference on
+    macOS, a logical cwd against its realpath) is this notebook itself, so the record takes this spelling with move=True
+    and the marker is not read.
+    """
+    if _same_directory(registered_path, root):
+        return registry_client.publish_project(
+            marker["id"], marker["name"], path=str(root), owner=owner, tags=marker["tags"], move=True,
+        )
+    original = _read_marker_or_none(Path(registered_path))
+    if original is not None and original.get("id") == marker["id"]:
+        raise NotebookError(
+            f"{root} is a copy of the notebook registered at {registered_path} (the same id, {marker['id']}); "
+            "nothing was committed. Make this folder its own notebook with `ragnart init` in a new folder "
+            "(copying an existing notebook's history is not supported yet)"
+        )
+    return registry_client.publish_project(
+        marker["id"], marker["name"], path=str(root), owner=owner, tags=marker["tags"], move=True,
+    )
+
+
 def _publish_record_for_commit(registry_client, marker: dict, root: Path, owner: str) -> None:
     """
     Publish the project record on every commit, so a record that `init` could not publish appears now.
 
-    The publish is idempotent. A refusal (409: the name is held by another project, or the project is homed on
-    another source) raises NotebookError before any file is submitted.
+    The publish is idempotent. A refusal at another registered path is resolved by _resolve_copy_refusal: a copy
+    is refused with the registered path named, a moved notebook is republished at its new path. Any other refusal
+    (409: the name is held by another project, or the project is homed on another source) raises NotebookError
+    before any file is submitted.
     """
     answer = registry_client.publish_project(marker["id"], marker["name"], path=str(root), owner=owner, tags=marker["tags"])
+    if answer.get("refused") and answer.get("registered_path"):
+        answer = _resolve_copy_refusal(registry_client, marker, root, owner, answer["registered_path"])
     if answer.get("refused"):
         raise NotebookError(
             f"the registry refused the record of notebook {marker['name']!r}: {answer.get('reason')}; nothing was submitted"
@@ -1451,18 +1503,19 @@ def _refused_by_admission(index: dict, original: Path, rel: str, refusal: str, c
     """
     Return the row of a file the index registry's filesystem source does not admit (design §2.4.2, D28). Nothing is copied.
 
-    The file is refused on its own: the other files of the same add go on. The reason says the file can be added only
-    by reference, and names the registry and the cause.
+    The file is refused on its own: the other files of the same add go on. The row names the file by its original path
+    (the file the operator gave, which is not in the notebook), and the reason names the registry, the cause, and that
+    the file cannot be added to this notebook.
     """
     item = _item_for_path(index, rel)
     registry = index.get("registry", config.get("registry", {}).get("name"))
     return {
-        "path": rel,
+        "path": str(original),
         "label": item["label"] if item else None,
         "outcome": "refused",
         "reason": (
-            f"{original} can be added only by reference: the filesystem source of registry {registry!r} "
-            f"does not admit it ({refusal})"
+            f"the filesystem source of registry {registry!r} does not admit it ({refusal}); "
+            "it cannot be added to this notebook"
         ),
     }
 
@@ -1624,6 +1677,19 @@ def _label_number(label: str) -> int:
     """The number of a label ('Resource-24' gives 24), so labels sort as 2, 10, 24 and not as text."""
     _kind, _sep, number = label.rpartition("-")
     return int(number) if number.isdigit() else 0
+
+
+def _result_row_sort_key(row: dict) -> tuple:
+    """
+    The order of a commit's result rows: labelled rows first, by LABEL_KINDS order (Resource before Collateral) and then
+    by label number; unlabelled rows last, by path. Every row of a kind is printed together, in label order.
+    """
+    label = row.get("label")
+    if not label:
+        return (1, 0, 0, row["path"])
+    kind = label.rpartition("-")[0]
+    kind_rank = LABEL_KINDS.index(kind) if kind in LABEL_KINDS else len(LABEL_KINDS)
+    return (0, kind_rank, _label_number(label), row["path"])
 
 
 def _label_cited(label: str, text: str) -> bool:
@@ -2467,8 +2533,19 @@ def promote(
     (_orphan_label; a record that cannot be kept refuses the replace). Updating a collateral file from a draft is a
     promote onto that file's name with `replace`.
 
-    When the format check refuses the snapshot, nothing stays: a promote to a new file removes the snapshot and its
-    provenance, and a replace puts the previous collateral bytes and provenance back. result["kept"] is then False.
+    A promote that does not make the file collateral is undone on disk: the snapshot and its provenance are removed (a
+    promote to a new file) or the previous collateral bytes and provenance are put back (a replace). The outcome of the
+    upload decides what the index keeps. There are two kinds:
+
+    - Definitive (the target's row is failed or refused, or the format check refused the snapshot): the registry holds no
+      new bytes for the file, so the index is restored byte for byte, as it was before the promote.
+    - Ambiguous (the target's row is pending, or the commit raises in this process): the upload may have reached the
+      registry. A new file keeps the index item this commit wrote (pending, with its label); the next commit's deletion
+      phase removes the registry key, since the file is gone. A replace restores the prior index and marks the item
+      pending with its prior content_hash, so the next commit resubmits the restored bytes and the registry converges on
+      them.
+
+    result["kept"] is False in both cases.
 
     When the snapshot is unchanged (the commit submits nothing, because the collateral already holds these bytes), the
     item's validated_at is still set to now, under the same lock, as `collateral confirm` does: a replace with the same
@@ -2486,7 +2563,7 @@ def promote(
 
     Returns:
         A dict: action ('promoted'), replaced (True when an existing collateral file was overwritten), kept (False when
-        the format check refused the snapshot), draft (the
+        the file is not kept as collateral: the format check refused it, or its row is refused, failed or pending), draft (the
         draft's path relative to the notebook), path (the collateral path relative to the notebook), label (the
         collateral label), and commit (the commit result of the single-path commit, see commit).
 
@@ -2536,8 +2613,45 @@ def promote(
 
         target_file = root / target_rel
         prov = provenance_path(root, label)
+        index_file = index_path(root)
         prior_target = _prior_state(target_file)
         prior_prov = _prior_state(prov)
+        prior_index = _prior_state(index_file)
+        had_item = item is not None
+
+        def restore_target() -> None:
+            _restore_state(target_file, prior_target)
+            _restore_state(prov, prior_prov)
+
+        def restore_definitively() -> None:
+            # The registry holds no new bytes for the target (a failed upload, or a format refusal): every file is put back
+            # as it was, the index included.
+            restore_target()
+            _restore_state(index_file, prior_index)
+
+        def settle_ambiguous() -> None:
+            # The registry may hold the new bytes: the upload was sent and its outcome is not known (a pending row, or an
+            # exception from this process). The index must then agree with the registry on what comes next, not with the
+            # old state. The target file and its provenance go back as they were, on disk.
+            #  - A replace of an indexed file: the prior index is restored and its item is marked pending with its prior
+            #    content_hash. The next commit finds the restored bytes under a pending item, and resubmits them (_needs_submit),
+            #    so the registry converges on the old bytes.
+            #  - A new file, or an orphan of an earlier promote: the index keeps what this commit wrote (the item, pending, with
+            #    its label; its key when the upload was sent). The file is gone for a new file, so the next commit's deletion
+            #    phase removes the key (_doomed_keys); an orphan's file is back, so the next commit resubmits it.
+            restore_target()
+            if not had_item:
+                return
+            _restore_state(index_file, prior_index)
+            restored = read_index(root)
+            restored_item = _item_for_path(restored, target_rel)
+            _set_fields(
+                restored_item,
+                outcome="pending",
+                reason="a promote's upload was not confirmed; the next commit resubmits this file",
+            )
+            write_index(root, restored)
+
         # Publish the project record before anything is written, as commit does, so a refused record leaves nothing behind.
         _publish_record_for_commit(registry_client, marker, root, owner)
         promoted_at = _utc_now()
@@ -2557,20 +2671,29 @@ def promote(
             _restore_state(prov, prior_prov)
             raise
 
-        commit_result = _commit_locked(
-            registry_client, config, root, marker, owner, only={target_rel}, publish=False,
-        )
-        # Refused by the format check, or as an orphan of an earlier promote (_adopt_orphans: a row with no label).
-        refused = any(entry["path"] == target_rel for entry in commit_result["format_refused"]) or any(
-            row["path"] == target_rel and row["outcome"] == "refused" and row["label"] is None
-            for row in commit_result["files"]
-        )
-        if refused:
-            _restore_state(target_file, prior_target)
-            _restore_state(prov, prior_prov)
-        elif commit_result["unchanged"] == 1:
-            # The single-path commit found the snapshot unchanged (the same bytes as the collateral already committed).
-            _revalidate_unchanged(root, target_rel)
+        try:
+            commit_result = _commit_locked(
+                registry_client, config, root, marker, owner, only={target_rel}, publish=False,
+            )
+        except BaseException:
+            # An exception from this process: the upload may have reached the registry (an ambiguous outcome).
+            settle_ambiguous()
+            raise
+        target_row = next((row for row in commit_result["files"] if row["path"] == target_rel), None)
+        format_refused = any(entry["path"] == target_rel for entry in commit_result["format_refused"])
+        if format_refused or (target_row is not None and target_row["outcome"] in ("refused", "failed")):
+            # Definitive: the registry refused the snapshot, or the format check did; nothing new is held.
+            restore_definitively()
+            kept = False
+        elif target_row is not None and target_row["outcome"] == "pending":
+            # Ambiguous: the wait did not confirm the upload, so the registry may hold the new bytes.
+            settle_ambiguous()
+            kept = False
+        else:
+            kept = True
+            if commit_result["unchanged"] == 1:
+                # The single-path commit found the snapshot unchanged (the same bytes as the collateral already committed).
+                _revalidate_unchanged(root, target_rel)
     finally:
         # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
         if lock_fd is not None:
@@ -2578,7 +2701,7 @@ def promote(
     return {
         "action": "promoted",
         "replaced": replaced,
-        "kept": not refused,
+        "kept": kept,
         "draft": draft_rel,
         "path": target_rel,
         "label": label,

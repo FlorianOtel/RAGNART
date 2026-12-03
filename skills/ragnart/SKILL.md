@@ -101,7 +101,7 @@ drafts in `drafts/` are not read here unless the operator names one.
 6. Also run `ragnart collateral show` (from the notebook, no argument) when either holds:
    - the search gave 0 good hits; or
    - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what is new",
-     "what changed".
+     "what changed", "what was released or announced for <topic>".
 
    Record the stage `collateral` before it runs, or `answer` when the route is search only (the session state section).
    It prints one section per collateral item, in label order. Each section starts with its status line, and the
@@ -235,8 +235,10 @@ answer. Do not read the card to answer this.
 
 ## status
 
-Run `ragnart status` and show its output. Inside a notebook it prints the notebook's files with their labels and
-outcomes. Outside one it prints the queue view.
+Run `ragnart status` and show its output. Inside a notebook it prints a header, the files that are not `indexed` with
+their labels and outcomes, and one count line (`status <name>: indexed N, refused N, ...`). A notebook with no files
+says so. Outside a notebook it prints the queue view. For every file's outcome, including the indexed ones, run
+`ragnart ls-files` (inside a notebook, the full listing with no header and no count line) and show that.
 
 ## pages: add a web page the operator asks for
 
@@ -284,7 +286,18 @@ collateral is then the operator's, and nothing links it to the draft. Updating a
 - Format refused, exit 1: `not promoted drafts/<file> → collateral/<file> (the format check refused the snapshot; nothing
   was kept)`, then one row per finding. The draft stays as it was. The agent may correct the draft's citations; it does
   not promote again unless the operator asks.
+- Not taken by the registry, exit 1: `not promoted drafts/<file> → collateral/<file> (the registry did not take the
+  snapshot: <reason>; nothing was kept)`, when the file's row is `failed` or `refused`, then the commit's rows and summary.
+- Not confirmed in time, exit 1: `not promoted drafts/<file> → collateral/<file> (the registry did not confirm the upload
+  in time; the collateral file is put back, and the next `ragnart commit` settles the index)`, when the row is `pending`.
 - Exit 75: another commit holds the notebook's lock. Report it; try again only when the operator asks.
+
+A promote that does not make the file collateral is rolled back on disk, in one of two ways. A definitive failure (the
+format check refused the snapshot, or the registry refused or failed the file) puts back the collateral file, its
+provenance and the index exactly as they were. An ambiguous one (the file's row is `pending`, or the commit raised an
+error) puts back the collateral file and its provenance and leaves the index to the next `ragnart commit`: a replaced
+file's restored bytes are submitted again, and a new file's registry key is removed. The agent does not promote again
+unless the operator asks.
 
 Report the output as the CLI prints it.
 
@@ -301,6 +314,7 @@ notebook's resources were committed. It updates drafts only. It never writes int
 2. For each stale draft, read only the resources whose files are newer than the draft, and nothing else in the notebook.
    If a resource cannot be read, say so for that draft and leave the draft as it is.
 3. Update the draft where the changed resources bear on it, keeping the drafts format above. Saving the file updates its
-   mtime, so the draft is fresh again.
+   mtime, so the draft is fresh again. When no change belongs in the draft, leave its text as it is and run
+   `touch drafts/<file>` instead, so it shows fresh without a content change.
 4. Collateral is never touched. `ragnart collateral show` may report a collateral item as `stale`; report that, with
    its changed resources, and do not regenerate, confirm or commit collateral because of it.

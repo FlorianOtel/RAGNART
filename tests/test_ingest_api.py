@@ -770,7 +770,7 @@ def test_home_comparison_is_case_insensitive(api, config):
 
     response = api.post(
         "/v1/projects", headers=_auth(NAS_SECRET),
-        json=_publish_body(id="upper-proj", name="Same Source"),
+        json=_publish_body(id="upper-proj", name="Same Source", path="/srv/nas/owner-a/upper-proj"),
     )
 
     assert response.status_code == 200
@@ -1404,3 +1404,54 @@ def test_republishing_a_project_under_its_own_name_is_not_a_clash(api, config):
     )
 
     assert response.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The copy guard: a project registered at one path is refused at another unless the request says move
+# ---------------------------------------------------------------------------
+
+def test_publish_at_a_different_path_without_move_is_refused_with_the_registered_path(api, config):
+    """PROJECT_ID is registered at /srv/nas/owner-a/proj: a publish at another path is 409 and names that path; the row is unchanged."""
+    response = api.post(
+        "/v1/projects", headers=_auth(NAS_SECRET),
+        json=_publish_body(id=PROJECT_ID, name="My Project", path="/srv/nas/owner-a/copy-of-proj"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["refused"] is True
+    assert response.json()["registered_path"] == "/srv/nas/owner-a/proj"
+    assert "/srv/nas/owner-a/proj" in response.json()["reason"]
+    store = _store(config)
+    try:
+        project = next(p for p in store.list_projects() if p["id"] == PROJECT_ID)
+        assert project["path"] == "/srv/nas/owner-a/proj"
+    finally:
+        store.close()
+
+
+def test_publish_at_a_different_path_with_move_updates_the_row(api, config):
+    """With move: true the same publish is accepted and the registered path becomes the new one."""
+    response = api.post(
+        "/v1/projects", headers=_auth(NAS_SECRET),
+        json=_publish_body(id=PROJECT_ID, name="My Project", path="/srv/nas/owner-a/moved-proj", move=True),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"published": True, "id": PROJECT_ID}
+    store = _store(config)
+    try:
+        project = next(p for p in store.list_projects() if p["id"] == PROJECT_ID)
+        assert project["path"] == "/srv/nas/owner-a/moved-proj"
+    finally:
+        store.close()
+
+
+def test_publish_at_the_same_path_is_unaffected_by_the_guard(api, config):
+    """A re-publish at the registered path is accepted without move, as before the guard."""
+    response = api.post(
+        "/v1/projects", headers=_auth(NAS_SECRET),
+        json=_publish_body(id=PROJECT_ID, name="My Project", path="/srv/nas/owner-a/proj"),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"published": True, "id": PROJECT_ID}

@@ -490,14 +490,18 @@ class ProjectBody(BaseModel):
     id, name and path are the marker's fields. owner is the project's owner: it is required for a
     source with no fixed owner (nas) and must be configured in ragnart.yaml, and it may not be sent
     to a source with a fixed owner (checked by _checked_owner). tags is the marker's tag set, each
-    value a string; the store replaces the project's whole tag set with it. A request from a
-    source whose project support is not built is refused before these fields are checked.
+    value a string; the store replaces the project's whole tag set with it. move says the project
+    really moved to path (its registered path is replaced); without it a request whose path differs
+    from the registered one is refused, so a copy of a notebook folder cannot take over the
+    original's record. A request from a source whose project support is not built is refused
+    before these fields are checked.
     """
     id: str
     name: str
     path: str | None = None
     owner: str | None = None
     tags: dict[str, str] = {}
+    move: bool = False
 
 
 class ProjectRemoveBody(BaseModel):
@@ -805,26 +809,30 @@ async def info(
 # Projects (session B2): the store is written here, synchronously
 #
 # A project is not an item, so it does not go through the intake queue: the store row and its
-# tags are written when the request arrives. Two refusals, both 409, checked in this order:
+# tags are written when the request arrives. Three refusals, all 409, checked in this order:
 #   1. D21 (one home): a project id homed on another source is refused, so one source can never
 #      take over another source's project.
 #   2. Project support: only a source whose catalogue entry says projects: true (ragnart/catalogue.py)
 #      has project support built in its ingestion; endpoint project support is v0.4. Every other source
 #      is refused until then.
+#   3. Path (copy guard): a project id registered at another path is refused unless the request says
+#      move, so a copy of a notebook folder cannot take over the original's record. The refusal names
+#      the registered path.
 # ---------------------------------------------------------------------------
 
-def _project_refusal(source: dict, project_id: str, name: str, why: str) -> JSONResponse:
+def _project_refusal(source: dict, project_id: str, name: str, why: str, **extra) -> JSONResponse:
     """
     The 409 refusal of a project request, logged at WARNING with the source and the project.
 
-    The body keeps the B1 shape: {'refused': True, 'reason': ...}. The client reads the refusal as
-    an answer (ragnart/endpoint_client.py publish_project), not as a failure.
+    The body keeps the B1 shape: {'refused': True, 'reason': ...}, with any extra keys (the path
+    refusal adds registered_path) merged into it. The client reads the refusal as an answer
+    (ragnart/endpoint_client.py publish_project), not as a failure.
     """
     logger.warning(
         "refused project request: source=%s project=%s name=%s reason=%s",
         source["id"], project_id, name, why,
     )
-    return JSONResponse(status_code=409, content={"refused": True, "reason": why})
+    return JSONResponse(status_code=409, content={"refused": True, "reason": why, **extra})
 
 
 def _unsupported_refusal(source: dict, project_id: str, name: str) -> JSONResponse:
@@ -897,6 +905,15 @@ async def publish_project(
             source, body.id, body.name,
             f"project name {body.name!r} is already held by project {holder['id']!r} (names are unique)",
         )
+    # A project registered at another path is refused unless the request says it moved (the copy guard).
+    if existing is not None and body.path is not None and existing["path"] is not None:
+        if existing["path"] != body.path and not body.move:
+            return _project_refusal(
+                source, body.id, body.name,
+                f"project {body.id} ({body.name!r}) is registered at {existing['path']!r}, not at "
+                f"{body.path!r}; send move: true for a move, nothing for a copy",
+                registered_path=existing["path"],
+            )
     checked_owner = _checked_owner(request.app.state.config, source, body.owner)
 
     # The project row and its tags are written in turn. Both writes are idempotent, so a failure

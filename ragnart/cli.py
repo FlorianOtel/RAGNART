@@ -485,17 +485,48 @@ def _print_commit_result(result: dict) -> bool:
     )
 
 
+# The project view's outcomes, in the fixed order of the count line: (the outcome project_status emits, the word shown).
+_STATUS_OUTCOME_LABELS = (
+    ("indexed", "indexed"),
+    ("refused", "refused"),
+    ("failed", "failed"),
+    ("pending", "pending"),
+    ("not indexed (not committed)", "not committed"),
+    ("not indexed (draft)", "draft"),
+    ("removed, pending commit", "removed pending commit"),
+)
+
+
+def _status_counts_line(name: str, rows: list[dict]) -> str:
+    """
+    The one count line of the status view: 'status <name>: indexed N, refused N, ...', every outcome in the fixed order
+    of _STATUS_OUTCOME_LABELS, a zero count included.
+    """
+    counts = [f"{word} {sum(1 for row in rows if row['outcome'] == outcome)}" for outcome, word in _STATUS_OUTCOME_LABELS]
+    return f"status {name}: " + ", ".join(counts)
+
+
 def _print_project_view(root: Path, header: bool) -> int:
     """
     Print the notebook's files, one line each, and any managed folder that could not be read.
 
-    With `header`, the first line names the notebook (status shows it; ls-files does not, as git ls-files does not).
+    With `header` (status, as git status), the view is shortened: the first line names the notebook, the rows that are
+    'indexed' are not printed, and one count line closes it; a notebook with no files says so. Without it (ls-files,
+    as git ls-files), every file is printed and no count line is.
     """
     view = notebook.project_status(root)
     if header:
         print(f"ragnart project {view['name']} at {view['path']}")
-    for row in view["files"]:
-        _print_outcome_row(row)
+        if not view["files"]:
+            print("no files in resources/ or collateral/")
+        else:
+            for row in view["files"]:
+                if row["outcome"] != "indexed":
+                    _print_outcome_row(row)
+            print(_status_counts_line(view["name"], view["files"]))
+    else:
+        for row in view["files"]:
+            _print_outcome_row(row)
     for error in view["errors"]:
         print(f"ragnart: warning: {error}", file=sys.stderr)
     return EXIT_OK
@@ -654,6 +685,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     registry = build_registry_client(config)
     result = notebook.init(args.name, Path(logical_cwd()), registry, config)
     print(result["message"])
+    print(f"id: {result['id']}")
+    print(f"owner: {result['owner']}")
+    print(f"index registry: {result['registry']}")
     return EXIT_OK
 
 
@@ -730,17 +764,34 @@ def cmd_promote(args: argparse.Namespace) -> int:
 def _print_promote_result(result: dict) -> int:
     """
     Print a promote's result: the line 'promoted <draft> → <collateral path> (<label>)' (with ', replacing the previous
-    file' when an existing collateral file was overwritten), or 'not promoted' with the reason when the format check refused the snapshot, then the commit's rows and summary as
-    _print_commit_result prints them. Returns EXIT_NOTEBOOK_REFUSED when the commit was not clean (a refusal of the format
-    check is one of those), else EXIT_OK.
+    file' when an existing collateral file was overwritten), or, when the file is not kept, a 'not promoted' line that
+    names the cause: the format check refused the snapshot; the registry did not take it (failed or refused, with its
+    reason); or the registry did not confirm the upload in time (pending). Then the commit's rows and summary, as
+    _print_commit_result prints them. Returns EXIT_NOTEBOOK_REFUSED when the file is not kept, or the commit was not
+    clean, else EXIT_OK. A pending promote is not kept, so it exits 1 even though the commit's own rule counts pending as
+    clean.
     """
     if result["kept"]:
         replacing = ", replacing the previous file" if result.get("replaced") else ""
         print(f"{result['action']} {result['draft']} → {result['path']} ({result['label']}){replacing}")
     else:
-        print(f"not promoted {result['draft']} → {result['path']} (the format check refused the snapshot; nothing was kept)")
+        head = f"not promoted {result['draft']} → {result['path']}"
+        target_row = next((row for row in result["commit"]["files"] if row["path"] == result["path"]), None)
+        format_refused = any(entry["path"] == result["path"] for entry in result["commit"]["format_refused"])
+        if format_refused:
+            print(f"{head} (the format check refused the snapshot; nothing was kept)")
+        elif target_row is None:
+            print(f"{head} (nothing was kept)")
+        elif target_row["outcome"] == "pending":
+            print(
+                f"{head} (the registry did not confirm the upload in time; the collateral file is put back, and the "
+                "next `ragnart commit` settles the index)"
+            )
+        else:
+            reason = target_row.get("reason") or target_row["outcome"]
+            print(f"{head} (the registry did not take the snapshot: {reason}; nothing was kept)")
     unclean = _print_commit_result(result["commit"])
-    return EXIT_NOTEBOOK_REFUSED if unclean else EXIT_OK
+    return EXIT_NOTEBOOK_REFUSED if (unclean or not result["kept"]) else EXIT_OK
 
 
 def cmd_where(args: argparse.Namespace) -> int:
@@ -821,7 +872,8 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
         print(text, end="" if text.endswith("\n") else "\n")
     if uncited:
         print()
-        print(f"## Not yet in the collateral ({len(uncited)} resources)")
+        n = len(uncited)
+        print(f"## Not yet in the collateral ({n} resource{'s' if n != 1 else ''})")
         for res in uncited:
             print()
             line = f"### {res['label']} — {res['path']}"
