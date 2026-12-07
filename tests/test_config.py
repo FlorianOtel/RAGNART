@@ -9,6 +9,7 @@ address or path of any real deployment. No test reads the repository's ragnart.y
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 import pytest
 import yaml
@@ -58,9 +59,25 @@ def _write(path, data) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _no_ambient_config(monkeypatch):
-    """Start every test with RAGNART_CONFIG unset, so only the test's own setting applies."""
+def _no_ambient_config(monkeypatch, tmp_path):
+    """
+    Start every test with RAGNART_CONFIG unset, HOME in a temporary folder and the pointer at its documented
+    location under that HOME, so the pointer file (~/.ragnart/config-path) is never the real one.
+    """
     monkeypatch.delenv("RAGNART_CONFIG", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(exist_ok=True)
+    # The pointer is the documented HOME-relative path, so its `~` expansion is exercised for real (under the
+    # HOME above). tests/conftest.py points it elsewhere for every other test.
+    monkeypatch.setattr(config_module, "CONFIG_POINTER_PATH", "~/.ragnart/config-path")
+
+
+def _write_pointer(text: str) -> Path:
+    """Write the pointer file under the test's HOME (see _no_ambient_config) and return its path."""
+    pointer = Path(config_module.CONFIG_POINTER_PATH).expanduser()
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    pointer.write_text(text)
+    return pointer
 
 
 # ---------------------------------------------------------------------------
@@ -79,8 +96,76 @@ def test_environment_is_used_without_an_explicit_path(monkeypatch, tmp_path):
 
 def test_neither_explicit_nor_environment_refuses(tmp_path):
     # No default path exists: with nothing named, the loader refuses rather than guessing.
-    with pytest.raises(ConfigError, match="RAGNART_CONFIG"):
+    with pytest.raises(ConfigError, match="RAGNART_CONFIG") as info:
         resolve_config_path()
+    # The refusal offers the pointer file as the third way to name a configuration.
+    assert "~/.ragnart/config-path" in str(info.value)
+
+
+def test_pointer_is_used_when_nothing_else_names_a_configuration(tmp_path):
+    target = tmp_path / "registry" / "ragnart.yaml"
+    target.parent.mkdir()
+    target.write_text("")
+    _write_pointer(f"{target}\n")
+    assert resolve_config_path() == target
+
+
+def test_pointer_value_is_stripped_and_tilde_expanded(tmp_path):
+    home = tmp_path / "home"
+    target = home / "registry" / "ragnart.yaml"
+    target.parent.mkdir(parents=True)
+    target.write_text("")
+    _write_pointer("   ~/registry/ragnart.yaml  \r\n\n")
+    assert resolve_config_path() == target
+
+
+def test_environment_wins_over_pointer(monkeypatch, tmp_path):
+    target = tmp_path / "pointed.yaml"
+    target.write_text("")
+    _write_pointer(f"{target}\n")
+    monkeypatch.setenv("RAGNART_CONFIG", str(tmp_path / "from-env.yaml"))
+    assert resolve_config_path() == tmp_path / "from-env.yaml"
+
+
+def test_explicit_wins_over_pointer(tmp_path):
+    target = tmp_path / "pointed.yaml"
+    target.write_text("")
+    _write_pointer(f"{target}\n")
+    assert resolve_config_path(str(tmp_path / "explicit.yaml")) == tmp_path / "explicit.yaml"
+
+
+def test_relative_pointer_value_is_refused_naming_pointer_and_value(tmp_path):
+    _write_pointer("relative/ragnart.yaml\n")
+    with pytest.raises(ConfigError, match="must hold an absolute path") as info:
+        resolve_config_path()
+    message = str(info.value)
+    assert "~/.ragnart/config-path" in message
+    assert "relative/ragnart.yaml" in message
+
+
+def test_missing_pointer_target_is_refused_naming_pointer_and_target(tmp_path):
+    absent = tmp_path / "absent.yaml"
+    _write_pointer(f"{absent}\n")
+    with pytest.raises(ConfigError, match="does not exist") as info:
+        resolve_config_path()
+    message = str(info.value)
+    assert "~/.ragnart/config-path" in message
+    assert str(absent) in message
+
+
+def test_empty_pointer_is_refused_naming_pointer(tmp_path):
+    _write_pointer("  \n")
+    with pytest.raises(ConfigError, match="is empty") as info:
+        resolve_config_path()
+    assert "~/.ragnart/config-path" in str(info.value)
+
+
+def test_pointer_is_not_read_when_explicit_or_environment_names_a_path(monkeypatch, tmp_path):
+    # A broken pointer does not affect a command that already names its configuration.
+    _write_pointer("relative/ragnart.yaml\n")
+    assert resolve_config_path(str(tmp_path / "explicit.yaml")) == tmp_path / "explicit.yaml"
+    monkeypatch.setenv("RAGNART_CONFIG", str(tmp_path / "from-env.yaml"))
+    assert resolve_config_path() == tmp_path / "from-env.yaml"
 
 
 # ---------------------------------------------------------------------------

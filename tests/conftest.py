@@ -28,6 +28,7 @@ from ragnart.schema import (  # noqa: E402
     SOURCE_ID_NAS,
     SOURCE_ID_OPENCODE_K11,
 )
+from ragnart import config as config_module  # noqa: E402
 
 # The source catalogue every test configuration uses: one source of each connector type, under the labels
 # the tests already use (SOURCE_ID_* in ragnart/schema.py). Only the filesystem source holds projects.
@@ -143,6 +144,22 @@ def isolated_session_state(tmp_path, monkeypatch) -> Path:
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
     return state_home
+
+
+@pytest.fixture(autouse=True)
+def isolated_config_pointer(tmp_path, monkeypatch) -> Path:
+    """
+    Keep every test independent of the operator's pointer file (~/.ragnart/config-path).
+
+    ragnart/config.py reads the pointer when neither --config nor RAGNART_CONFIG names a configuration. On a host
+    where the deployment wrote the pointer, a test that expects that refusal would otherwise pick up the real file.
+    Here the pointer is an absolute path under tmp_path that does not exist, so the refusal is what a test sees
+    unless it sets its own pointer. HOME is not changed here: other tests depend on it (the client card). A test
+    that exercises the pointer patches CONFIG_POINTER_PATH itself, as tests/test_config.py does.
+    """
+    pointer = tmp_path / "no-pointer" / "config-path"
+    monkeypatch.setattr(config_module, "CONFIG_POINTER_PATH", str(pointer))
+    return pointer
 
 
 def answer_alias(client):

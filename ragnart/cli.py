@@ -61,6 +61,7 @@ import argparse
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -1097,6 +1098,29 @@ def _positive_seconds(text: str) -> float:
 # Argument parsing and entry point
 # ---------------------------------------------------------------------------
 
+# The longest `git rev-parse` may run for --version before the command gives up and prints 'unknown'.
+VERSION_TIMEOUT_SECONDS = 5
+
+
+def ragnart_version() -> str:
+    """
+    Return the short commit of the checkout the package was loaded from, or "unknown".
+
+    The checkout root is the parent of the ragnart package directory. `git rev-parse --short HEAD` runs there.
+    Any failure (no git binary, not a repository, a nonzero exit, a timeout) gives "unknown"; the command never raises.
+    """
+    checkout = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        completed = subprocess.run(
+            ["git", "-C", checkout, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=VERSION_TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    sha = completed.stdout.strip() if completed.returncode == 0 else ""
+    return sha or "unknown"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser with one subcommand per command."""
     parser = argparse.ArgumentParser(
@@ -1105,6 +1129,11 @@ def build_parser() -> argparse.ArgumentParser:
             "RAGNART notebooks and the NAS corpus. check-ignore, ls-files, status, where and collateral show only read; "
             "init, add and commit create and index a notebook through the registry."
         ),
+    )
+    # main() answers --version before parsing, so this entry only lists the option in the help text.
+    parser.add_argument(
+        "--version", action="store_true",
+        help="print 'ragnart <short-sha>' of the installed checkout (or 'ragnart unknown') and exit",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
@@ -1416,7 +1445,14 @@ def main(argv: list[str] | None = None) -> int:
 
     Fatal errors are reported on stderr and return 128, so the caller never sees a traceback
     for an expected failure.
+
+    `--version` as the first word is answered before any parsing or configuration is read: it prints
+    `ragnart <short-sha>` (see ragnart_version) and returns 0.
     """
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words[:1] == ["--version"]:
+        print(f"ragnart {ragnart_version()}")
+        return 0
     parser = build_parser()
     args = _parse(parser, argv)
     try:

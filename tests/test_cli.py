@@ -1212,3 +1212,74 @@ def test_build_registry_client_refuses_a_config_without_the_nas_settings():
             "sources": copy_test_catalogue(),
             "rag": {"nas_ingest": {"registry_url": "http://registry.example.test:8101", "secrets": {}}},
         })
+
+
+# ---------------------------------------------------------------------------
+# --version
+# ---------------------------------------------------------------------------
+
+def _checkout_sha() -> str:
+    """
+    The short commit of the checkout the tests run from, as git reports it.
+
+    Skips the test when the checkout is not a git repository (for example an unpacked archive), since the
+    expected value does not exist there.
+    """
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        pytest.skip("git is not available")
+    if completed.returncode != 0 or not completed.stdout.strip():
+        pytest.skip("the checkout is not a git repository")
+    return completed.stdout.strip()
+
+
+def test_version_prints_the_checkout_short_sha_and_returns_zero(capsys):
+    rc, out, err = _run(capsys, "--version")
+    assert rc == 0
+    assert out == f"ragnart {_checkout_sha()}\n"
+    assert err == ""
+
+
+def test_version_is_answered_before_any_configuration_is_read(capsys, monkeypatch):
+    # No configuration is named, and load_config is a tripwire: --version must not touch it.
+    monkeypatch.delenv("RAGNART_CONFIG", raising=False)
+
+    def tripwire(*args, **kwargs):
+        raise AssertionError("--version must not read the configuration")
+
+    monkeypatch.setattr(cli, "load_config", tripwire)
+    rc, out, _ = _run(capsys, "--version")
+    assert rc == 0
+    assert out.startswith("ragnart ")
+
+
+@pytest.mark.parametrize("failure", [
+    FileNotFoundError("git"),
+    subprocess.TimeoutExpired(cmd="git", timeout=5),
+    "nonzero",
+    "empty",
+])
+def test_version_falls_back_to_unknown_when_git_fails(capsys, monkeypatch, failure):
+    def fake_run(*args, **kwargs):
+        if isinstance(failure, BaseException):
+            raise failure
+        if failure == "nonzero":
+            return subprocess.CompletedProcess(args, 128, stdout="", stderr="fatal: not a git repository")
+        return subprocess.CompletedProcess(args, 0, stdout="\n", stderr="")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    rc, out, err = _run(capsys, "--version")
+    assert rc == 0
+    assert out == "ragnart unknown\n"
+    assert err == ""
+
+
+def test_version_is_listed_in_the_top_level_help(capsys):
+    with pytest.raises(SystemExit) as info:
+        cli.main(["--help"])
+    assert info.value.code == 0
+    assert "--version" in capsys.readouterr().out

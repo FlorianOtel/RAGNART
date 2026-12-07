@@ -3,10 +3,11 @@ The configuration loader: the one place that finds and validates a registry's ra
 
 A deployment has no default configuration path. Every entry point names its configuration in one of
 two ways:
-  - the `--config PATH` option, where the command offers one; or
-  - the `RAGNART_CONFIG` environment variable (a per-host shell variable, or a unit's Environment=).
+  - the `--config PATH` option, where the command offers one;
+  - the `RAGNART_CONFIG` environment variable (a per-host shell variable, or a unit's Environment=); or
+  - the pointer file `~/.ragnart/config-path` (one line: the absolute path of ragnart.yaml).
 
-With neither set, resolve_config_path() refuses. Nothing falls back to a built-in host or address.
+With none of them, resolve_config_path() refuses. Nothing falls back to a built-in host or address.
 
 Run as `python -m ragnart.config get <dotted.key> [--config PATH]` to print one value, for the
 generic shell scripts under scripts/, which read every deployment value through this command.
@@ -42,6 +43,10 @@ from .schema import validate_registry_name
 # The environment variable that names the configuration file when --config is not given.
 RAGNART_CONFIG_ENV = "RAGNART_CONFIG"
 
+# The per-user pointer file, read when neither --config nor RAGNART_CONFIG names the configuration. It holds
+# one line: the absolute path of ragnart.yaml. It is expanded at each call, so a test can redirect HOME.
+CONFIG_POINTER_PATH = "~/.ragnart/config-path"
+
 # The keys every configuration must contain, as dotted paths. These are host and identity values
 # only: a tuning knob (top_k, a rerank weight, a threshold) keeps its default in the code and is
 # never listed here. rag.nas_ingest.registry_url is the URL of the registry's ingestion API, which
@@ -73,10 +78,17 @@ class ConfigError(Exception):
 
 def resolve_config_path(explicit: str | None = None) -> Path:
     """
-    Return the configuration path: the explicit `--config` value if given, else RAGNART_CONFIG.
+    Return the configuration path, in this order:
+      1. the explicit `--config` value, if given;
+      2. the RAGNART_CONFIG environment variable, if set;
+      3. the pointer file CONFIG_POINTER_PATH, if it exists.
 
-    There is no default path. With neither set, ConfigError says how to name one.
-    The file is not opened here; load_config() does that.
+    The pointer file holds one line: the absolute path of the registry's ragnart.yaml. Surrounding whitespace
+    is stripped and a leading `~` is expanded. A relative value, or a value naming a missing file, is refused
+    with a ConfigError that names the pointer and the value (or the target).
+
+    With none of the three, ConfigError says how to name one. There is no default path.
+    The configuration file itself is not opened here; load_config() does that.
     """
     # An explicit value wins over the environment, so one command can point elsewhere.
     if explicit:
@@ -84,9 +96,37 @@ def resolve_config_path(explicit: str | None = None) -> Path:
     from_env = os.environ.get(RAGNART_CONFIG_ENV)
     if from_env:
         return Path(from_env)
+    pointer = Path(CONFIG_POINTER_PATH).expanduser()
+    if pointer.exists():
+        return _read_pointer(pointer)
     raise ConfigError(
-        f"no configuration given: pass --config PATH or set {RAGNART_CONFIG_ENV}"
+        f"no configuration given: pass --config PATH, set {RAGNART_CONFIG_ENV}, "
+        f"or write the configuration path into {CONFIG_POINTER_PATH}"
     )
+
+
+def _read_pointer(pointer: Path) -> Path:
+    """
+    Return the configuration path named by the pointer file. Refuses an unreadable, empty, relative or missing target.
+
+    Every refusal names the pointer file, and names the value or the target, so the operator sees what to fix.
+    """
+    try:
+        value = pointer.read_text().strip()
+    except OSError as exc:
+        raise ConfigError(f"cannot read configuration pointer {CONFIG_POINTER_PATH}: {exc}") from exc
+    if not value:
+        raise ConfigError(f"configuration pointer {CONFIG_POINTER_PATH} is empty; write the absolute path of ragnart.yaml into it")
+    target = Path(value).expanduser()
+    if not target.is_absolute():
+        raise ConfigError(
+            f"configuration pointer {CONFIG_POINTER_PATH} must hold an absolute path, not '{value}'"
+        )
+    if not target.exists():
+        raise ConfigError(
+            f"configuration pointer {CONFIG_POINTER_PATH} names {target}, which does not exist"
+        )
+    return target
 
 
 def _lookup(data: dict, dotted: str) -> Any:
