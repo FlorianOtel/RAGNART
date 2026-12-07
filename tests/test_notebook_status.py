@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+import ragnart.notebook as notebook_module
 from ragnart.notebook import NotebookError, init, project_status, read_index, where, write_index
 
 
@@ -219,3 +220,63 @@ def test_the_plain_view_prints_a_draft_as_not_indexed_draft(root, capsys):
 
     assert _print_project_view(root, header=False) == 0
     assert capsys.readouterr().out == "-  not indexed (draft)  drafts/launch-notes.md\n"
+
+
+# ---------------------------------------------------------------------------
+# provenance left with no file (the orphan report)
+# ---------------------------------------------------------------------------
+
+_PATH_ORIGIN = {"kind": "path", "path": "/downloads/x.md"}
+_ADDED_AT = "2026-12-01T10:00:00+00:00"
+
+
+def test_provenance_with_no_item_and_no_file_is_reported(root):
+    notebook_module.write_provenance(root, "Resource-1", "resources/gone.md", _PATH_ORIGIN, _ADDED_AT)
+    notebook_module.write_provenance(root, "Resource-2", "resources/also-gone.md", _PATH_ORIGIN, _ADDED_AT)
+
+    assert project_status(root)["orphan_provenance"] == ["Resource-1", "Resource-2"]
+
+
+def test_orphan_provenance_is_sorted_by_kind_then_number(root):
+    for label, rel in (("Resource-10", "resources/a.md"), ("Resource-2", "resources/b.md"), ("Collateral-1", "collateral/c.md")):
+        notebook_module.write_provenance(root, label, rel, _PATH_ORIGIN, _ADDED_AT)
+
+    assert project_status(root)["orphan_provenance"] == ["Collateral-1", "Resource-2", "Resource-10"]
+
+
+def test_orphan_provenance_is_reported_and_nothing_is_deleted(root):
+    notebook_module.write_provenance(root, "Resource-1", "resources/gone.md", _PATH_ORIGIN, _ADDED_AT)
+    _write(root / "resources" / "kept.md")
+
+    def files() -> list[str]:
+        return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+
+    before = files()
+    view = project_status(root)
+
+    assert view["orphan_provenance"] == ["Resource-1"]
+    assert files() == before
+    assert (root / ".ragnart" / "provenance" / "Resource-1.json").is_file()
+
+
+def test_provenance_that_has_an_item_or_a_file_is_not_reported(root):
+    # Committed, with an item for the label: the file being gone is the commit's to report, not this view's.
+    notebook_module.write_provenance(root, "Resource-1", "resources/gone.md", _PATH_ORIGIN, _ADDED_AT)
+    write_index(root, {**read_index(root), "items": [_item("resources/gone.md", "Resource-1", "indexed")]})
+    # An add with --no-commit: the file is on disk and has no item yet.
+    notebook_module.write_provenance(root, "Resource-2", "resources/new.md", _PATH_ORIGIN, _ADDED_AT)
+    _write(root / "resources" / "new.md")
+
+    assert project_status(root)["orphan_provenance"] == []
+
+
+def test_no_provenance_means_no_orphan_report(root):
+    assert project_status(root)["orphan_provenance"] == []
+
+
+def test_an_unreadable_or_other_format_provenance_file_is_skipped(root):
+    _write(root / ".ragnart" / "provenance" / "Resource-1.json", "not json")
+    other = {"format": 99, "label": "Resource-2", "path": "resources/x.md"}
+    _write(root / ".ragnart" / "provenance" / "Resource-2.json", json.dumps(other))
+
+    assert project_status(root)["orphan_provenance"] == []

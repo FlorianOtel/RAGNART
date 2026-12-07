@@ -57,6 +57,8 @@ PROJECT_FORMAT_VERSION = 1
 
 # The format version of `.ragnart/index.json` (design §4.5, §14 D43). Format 2 adds the notebook's index registry at the
 # top of the file and `registry` on every item row. Format 1 (v0.4a) files need the F1 index migration before they read.
+# The optional key `deletes_requested` (a list of {key, requested_at}, the deletes a commit has sent and the registry may
+# not yet have applied) is not a format change: an index written without it reads as having none.
 INDEX_FORMAT_VERSION = 2
 
 # The file names inside `.ragnart/`.
@@ -601,7 +603,8 @@ def write_provenance(
         rel_path: The copy's path relative to the notebook folder.
         origin: One of page_origin, external_origin, path_origin, item_origin_for_path's result, or draft_origin's result.
         added_at: When the copy was added, as an ISO-8601 string.
-        overwrite: True to replace an existing provenance file of this label (promote --replace only).
+        overwrite: True to replace an existing provenance file of this label (promote --replace, or an --origin on a file
+            already present).
 
     Raises:
         ValueError: origin's kind is not one of ORIGIN_KINDS.
@@ -1253,13 +1256,40 @@ def _doomed_keys(index: dict, files: dict[str, Path], registry_hashes: dict[str,
     """
     Return the registry keys whose files are gone: the keys of index items with no file on disk, and the managed keys the
     registry holds with no file on disk (an item the index never recorded). Sorted, so the run is repeatable.
+
+    A key in index["deletes_requested"] is left out: an earlier commit has already asked for its deletion, and the
+    registry applies that delete asynchronously, so its listing may still show the key (see _reconcile_deletes_requested).
     """
     keys = {item["key"] for item in index["items"] if item["path"] not in files}
     for key in registry_hashes:
         rel = _managed_rel(key, project_id)
         if rel is not None and rel not in files:
             keys.add(key)
+    keys -= {entry["key"] for entry in index.get("deletes_requested", [])}
     return sorted(keys)
+
+
+def _reconcile_deletes_requested(index: dict, files: dict[str, Path], registry_hashes: dict[str, str | None], project_id: str) -> None:
+    """
+    Drop from index["deletes_requested"] the keys that no longer need remembering (changed in place).
+
+    The field is optional: an index written before it existed has none, and one with no remembered delete has none
+    written (so the file is unchanged for a notebook that never deleted). A remembered key is dropped when the
+    registry's listing no longer shows it (the delete was applied), and when its file is back on disk (the file was
+    re-added, so the next submission is the item the key names now). A key the registry still lists with no file stays,
+    so the next commit does not send the delete again.
+    """
+    if "deletes_requested" not in index:
+        return
+    prefix = _key_prefix(project_id)
+    kept = []
+    for entry in index["deletes_requested"]:
+        key = entry["key"]
+        rel = key[len(prefix):] if key.startswith(prefix) else None
+        if key not in registry_hashes or (rel is not None and rel in files):
+            continue
+        kept.append(entry)
+    index["deletes_requested"] = kept
 
 
 def _delete_phase(
@@ -1279,12 +1309,14 @@ def _delete_phase(
 
     Nothing is tombstoned: the delete is sent at once. The index item is removed, and its label is retired, never
     reused, because the counter lives in index["next"]. A failed delete keeps its index item, so the next commit
-    retries it. When the deletion phase is refused, the reason is recorded in result["deletion_skipped"] and nothing
-    is deleted.
+    retries it. A delete that was sent is remembered in index["deletes_requested"] until the registry's listing no
+    longer shows the key, so a commit made before the registry applies it does not send it again or report it again.
+    When the deletion phase is refused, the reason is recorded in result["deletion_skipped"] and nothing is deleted.
 
     With `enabled` False (a single-path commit, D69) no deletion is attempted and result["deletion_skipped"] stays None,
     because nothing was refused: only the pruning and the index write run.
     """
+    _reconcile_deletes_requested(index, files, registry_hashes, project_id)
     if enabled:
         reason = _deletion_refusal(root, project_id, walk_errors)
         if reason is not None:
@@ -1305,6 +1337,7 @@ def _delete_phase(
                     index["resources_changed_at"] = stamp
                     index.setdefault("resources_removed", []).append({"label": removed["label"], "removed_at": stamp})
                 index["items"] = [item for item in index["items"] if item["key"] != key]
+                index.setdefault("deletes_requested", []).append({"key": key, "requested_at": _utc_now()})
                 result["deleted"].append(rel)
     # Pruned on every commit that reaches this point, not only on one that deleted something (D67).
     _prune_resources_removed(index)
@@ -1775,6 +1808,36 @@ def _status_row(label: str | None, rel: str, outcome: str, reason: str | None) -
     return {"path": rel, "label": label, "outcome": outcome, "reason": reason}
 
 
+def _orphan_provenance(root: Path, index: dict) -> list[str]:
+    """
+    The labels of the provenance files whose copy is gone: no index item has the label and the file it names is not on
+    disk (design §4.5, the provenance row: an entry whose file is gone is reported and ignored).
+
+    A provenance file of a copy not yet committed (an add with --no-commit) has its file on disk, so it is not reported.
+    Nothing is deleted or changed. A file that cannot be read, or is not of the current format, is skipped. Sorted by
+    kind and then by number, so Resource-2 comes before Resource-10.
+    """
+    held = {item["label"] for item in index["items"]}
+    folder = Path(root) / RAGNART_DIRNAME / PROVENANCE_DIRNAME
+    orphans: list[str] = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        label = path.stem
+        if label in held:
+            continue
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+            continue
+        rel = data.get("path")
+        if not isinstance(rel, str) or os.path.lexists(root / rel):
+            continue
+        orphans.append(label)
+    return sorted(orphans, key=lambda label: (label.rpartition("-")[0], _label_number(label)))
+
+
 def project_status(project_root: Path) -> dict:
     """
     Describe every file of the notebook's content folders, from the index and the folders on disk. Only reads.
@@ -1788,8 +1851,9 @@ def project_status(project_root: Path) -> dict:
     (design D35).
 
     Returns:
-        A dict with name, path, files (the rows) and errors (a managed folder that is missing or unreadable, so its
-        files may be missing from the rows).
+        A dict with name, path, files (the rows), errors (a managed folder that is missing or unreadable, so its files
+        may be missing from the rows) and orphan_provenance (the labels of provenance files with no index item and no
+        file, see _orphan_provenance; they are reported, never deleted).
 
     Raises:
         NotebookError: no readable marker, or an index of another format.
@@ -1801,6 +1865,7 @@ def project_status(project_root: Path) -> dict:
     index = read_index(root)
     items_by_path = {item["path"]: item for item in index["items"]}
     files, errors = _list_content_files(root)
+    orphans = _orphan_provenance(root, index)
 
     rows: list[dict] = []
     for rel in files:
@@ -1816,7 +1881,9 @@ def project_status(project_root: Path) -> dict:
     for rel in _list_draft_files(root):
         rows.append(_status_row(None, rel, "not indexed (draft)", None))
     rows.sort(key=lambda row: row["path"])
-    return {"name": marker["name"], "path": str(root), "files": rows, "errors": errors}
+    return {
+        "name": marker["name"], "path": str(root), "files": rows, "errors": errors, "orphan_provenance": orphans,
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -512,8 +512,9 @@ def _print_project_view(root: Path, header: bool) -> int:
     Print the notebook's files, one line each, and any managed folder that could not be read.
 
     With `header` (status, as git status), the view is shortened: the first line names the notebook, the rows that are
-    'indexed' are not printed, and one count line closes it; a notebook with no files says so. Without it (ls-files,
-    as git ls-files), every file is printed and no count line is.
+    'indexed' are not printed, and one count line closes it; a notebook with no files says so. Provenance left with no
+    file (see project_status) is named on a line of its own after the count line. Without `header` (ls-files, as git
+    ls-files), every file is printed and no count line is.
     """
     view = notebook.project_status(root)
     if header:
@@ -525,6 +526,8 @@ def _print_project_view(root: Path, header: bool) -> int:
                 if row["outcome"] != "indexed":
                     _print_outcome_row(row)
             print(_status_counts_line(view["name"], view["files"]))
+        if view["orphan_provenance"]:
+            print("provenance without a file: " + ", ".join(view["orphan_provenance"]))
     else:
         for row in view["files"]:
             _print_outcome_row(row)

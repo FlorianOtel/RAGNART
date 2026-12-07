@@ -922,6 +922,36 @@ def test_status_on_an_empty_notebook_prints_the_no_files_line(notebook_here, cap
     assert out == f"ragnart project ACME-Q2 at {notebook_here}\nno files in resources/ or collateral/\n"
 
 
+def test_status_names_provenance_with_no_file_after_the_count_line_and_deletes_nothing(notebook_here, capsys):
+    notebook_module.write_provenance(
+        notebook_here, "Resource-2", "resources/gone.md", {"kind": "path", "path": "/x.md"}, "2026-12-01T10:00:00+00:00",
+    )
+
+    (notebook_here / "resources" / "notes.md").write_text("x", encoding="utf-8")
+
+    rc, out, _ = _run(capsys, "status")
+
+    assert rc == 0
+    assert out.splitlines() == [
+        f"ragnart project ACME-Q2 at {notebook_here}",
+        "-  not indexed (not committed)  resources/notes.md",
+        "status ACME-Q2: indexed 0, refused 0, failed 0, pending 0, not committed 1, draft 0, removed pending commit 0",
+        "provenance without a file: Resource-2",
+    ]
+    assert (notebook_here / ".ragnart" / "provenance" / "Resource-2.json").is_file()
+
+
+def test_ls_files_does_not_name_provenance_with_no_file(notebook_here, capsys):
+    notebook_module.write_provenance(
+        notebook_here, "Resource-2", "resources/gone.md", {"kind": "path", "path": "/x.md"}, "2026-12-01T10:00:00+00:00",
+    )
+
+    rc, out, _ = _run(capsys, "ls-files")
+
+    assert rc == 0
+    assert out == ""
+
+
 def test_ls_files_inside_a_notebook_lists_its_files_without_a_header(notebook_here, capsys):
     (notebook_here / "collateral" / "brochure.md").write_text("x", encoding="utf-8")
 
