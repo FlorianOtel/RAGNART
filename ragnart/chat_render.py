@@ -16,11 +16,13 @@ import functools
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from .opencode_client import get_json, load_password
 from .scanner import claude_dot_claude_dir
+from .turn_time import normalize_turn_timestamp
 from .schema import FIELD_PROJECT, FIELD_SESSION_ID, FIELD_SESSION_TITLE
 
 logger = logging.getLogger(__name__)
@@ -102,22 +104,121 @@ def _synthesize_title(path: Path, max_chars: int = 60) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _parse_claude_chat(path: Path) -> tuple[str, dict, str | None]:
+@dataclass(frozen=True)
+class ChatTurn:
     """
-    Extract user/assistant text turns from a Claude Code session JSONL.
+    One rendered turn of a Claude Code transcript.
 
-    Returns (text, metadata, launch_dir):
-      - metadata contains session_id, project and session_title for storage as
-        Qdrant payload fields.
-      - launch_dir is the first non-empty `cwd` in the transcript, verbatim (never
-        normalised), or None. It goes to the SQLite `launch_dir` column only, never
-        into the Qdrant payload.
+    message_id is the JSONL line's `uuid`, or "" when the line has none (older transcripts). A turn with no
+    id is never shared with another session, so it is always rendered (design §4.2, D11).
 
-    Skips: meta entries, tool_use blocks, tool_result blocks, thinking blocks,
-    XML-tagged command strings, and file-history-snapshot entries.
+    origin_session is the uuid the line names as its session: its `session_id`, else its `requestSessionId`, else "".
+    A forked session's copied turns keep the uuid of the session that first wrote them, so this names the writer
+    of a shared turn (ragnart/message_owner.py). It is not rendered.
     """
-    import json as _json
 
+    message_id: str
+    timestamp: str
+    line: str
+    origin_session: str = ""
+
+
+@dataclass(frozen=True)
+class ParsedChat:
+    """
+    A Claude Code transcript read once: its turns, and the header fields the rendering uses.
+
+    metadata and launch_dir describe the file as a whole. A file with no turns has metadata {} and
+    launch_dir None, which is what _parse_claude_chat has always returned for it.
+    """
+
+    session_id: str
+    cwd: str
+    timestamp: str
+    model: str
+    git_branch: str
+    version: str
+    turns: tuple[ChatTurn, ...]
+    metadata: dict
+    launch_dir: str | None
+
+    @property
+    def message_ids(self) -> tuple[str, ...]:
+        """The distinct non-empty message ids of the turns, in file order."""
+        return tuple(dict.fromkeys(turn.message_id for turn in self.turns if turn.message_id))
+
+    @property
+    def first_turn_at(self) -> str:
+        """
+        The earliest turn time, normalised to UTC (ragnart/turn_time.py), or "" when no turn has a usable one.
+
+        Unparseable timestamps are skipped, as missing ones are (design §4.2, D11).
+        """
+        stamps = [normalize_turn_timestamp(turn.timestamp) for turn in self.turns]
+        stamps = [stamp for stamp in stamps if stamp]
+        return min(stamps) if stamps else ""
+
+    @property
+    def message_origins(self) -> dict[str, str]:
+        """
+        Each distinct message id of the turns, with the origin session its copies name (design §4.2, D11).
+
+        When several lines carry one id, the smallest non-empty origin is kept, so the value does not depend on the
+        line order. An id whose lines name no session maps to "".
+        """
+        origins: dict[str, str] = {}
+        for turn in self.turns:
+            if not turn.message_id:
+                continue
+            current = origins.get(turn.message_id, "")
+            candidates = [value for value in (current, turn.origin_session) if value]
+            origins[turn.message_id] = min(candidates) if candidates else ""
+        return origins
+
+    @property
+    def named_sessions(self) -> tuple[str, ...]:
+        """Every session uuid the turns name, the session's own uuid included, sorted and distinct (design §4.2, D11)."""
+        return tuple(sorted({turn.origin_session for turn in self.turns if turn.origin_session}))
+
+
+def _claude_session_title(path: Path) -> str:
+    """
+    The session title of a transcript, as the registry's title map or the first user message gives it.
+
+    Subagent transcripts are titled after their parent session, with " [subagent]" appended.
+    """
+    # Not in the Claude Code layout (e.g. a plain notes.jsonl on the NAS). There is no `.claude` directory
+    # or parent session to look up, so the synthesized title is the only title. This is what such a file got
+    # before the Claude Code re-key.
+    if "projects" not in path.parts:
+        return _synthesize_title(path)
+    # The .claude directory is found by anchoring on the `projects` component, so the same code handles main
+    # sessions, direct subagents and workflow-depth subagents.
+    dot_claude_dir = claude_dot_claude_dir(path)
+    if "subagents" in path.parts:
+        # Subagent path: .../projects/<mangled>/<uuid>/subagents/[workflows/wf_X/]agent-xxx.jsonl
+        # The parent session is <mangled>/<uuid>.jsonl, whatever the depth below <uuid>.
+        idx = path.parts.index("subagents")
+        session_uuid = path.parts[idx - 1]
+        parent_jsonl = Path(*path.parts[: idx - 1]) / f"{session_uuid}.jsonl"
+        title_map = _build_title_map(dot_claude_dir)
+        parent_title = title_map.get(str(parent_jsonl.resolve())) or _synthesize_title(parent_jsonl)
+        return f"{parent_title} [subagent]"
+    # Main session path: .../projects/<mangled>/<uuid>.jsonl
+    title_map = _build_title_map(dot_claude_dir)
+    return title_map.get(str(path.resolve())) or _synthesize_title(path)
+
+
+def parse_claude_chat_turns(path: Path) -> ParsedChat:
+    """
+    Read a Claude Code session JSONL once into its turns, each with the line's message id and timestamp.
+
+    Skips: meta entries, tool_use blocks, tool_result blocks, thinking blocks, XML-tagged command strings,
+    and file-history-snapshot entries. A file that cannot be read has no turns.
+
+    metadata (session_id, project, session_title) and launch_dir (the first non-empty `cwd`, verbatim, or
+    None) are set only when the file has turns. launch_dir goes to the SQLite `launch_dir` column only.
+    """
     session_id = ""
     cwd = ""
     timestamp = ""
@@ -125,20 +226,26 @@ def _parse_claude_chat(path: Path) -> tuple[str, dict, str | None]:
     git_branch = ""
     version = ""
 
-    turns: list[str] = []
+    turns: list[ChatTurn] = []
+
+    def _empty() -> ParsedChat:
+        return ParsedChat(
+            session_id="", cwd="", timestamp="", model="", git_branch="", version="",
+            turns=(), metadata={}, launch_dir=None,
+        )
 
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return "", {}, None
+        return _empty()
 
     for raw_line in lines:
         raw_line = raw_line.strip()
         if not raw_line:
             continue
         try:
-            entry = _json.loads(raw_line)
-        except _json.JSONDecodeError:
+            entry = json.loads(raw_line)
+        except json.JSONDecodeError:
             continue
 
         entry_type = entry.get("type", "")
@@ -152,6 +259,12 @@ def _parse_claude_chat(path: Path) -> tuple[str, dict, str | None]:
             git_branch = entry.get("gitBranch", "")
         if not version:
             version = entry.get("version", "")
+
+        message_id = entry.get("uuid") or ""
+        line_timestamp = entry.get("timestamp") or ""
+        origin_session = entry.get("session_id") or entry.get("requestSessionId") or ""
+        if not isinstance(origin_session, str):
+            origin_session = ""
 
         if entry_type == "user":
             if entry.get("isMeta"):
@@ -174,7 +287,7 @@ def _parse_claude_chat(path: Path) -> tuple[str, dict, str | None]:
             if text:
                 if not timestamp:
                     timestamp = entry.get("timestamp", "")
-                turns.append(f"**User**: {text}")
+                turns.append(ChatTurn(message_id, line_timestamp, f"**User**: {text}", origin_session))
 
         elif entry_type == "assistant":
             msg = entry.get("message", {})
@@ -190,57 +303,73 @@ def _parse_claude_chat(path: Path) -> tuple[str, dict, str | None]:
                             parts.append(t)
                 text = "\n".join(parts)
                 if text:
-                    turns.append(f"**Claude**: {text}")
+                    turns.append(ChatTurn(message_id, line_timestamp, f"**Claude**: {text}", origin_session))
 
     if not turns:
-        return "", {}, None
+        return _empty()
 
     project = Path(cwd).name if cwd else "unknown"
-
-    header = (
-        f"# Claude Code Session\n\n"
-        f"Session: {session_id}\n"
-        f"Project: {project}  ({cwd})\n"
-        f"Date: {timestamp}\n"
-        f"Model: {model}\n"
-        f"Branch: {git_branch}\n"
-        f"Version: {version}\n\n"
-        f"---\n\n"
-    )
-
-    body = "\n\n".join(turns)
-    text = header + body
-
-    # --- session_title derivation ---
-    if "projects" not in path.parts:
-        # Not in the Claude Code layout (e.g. a plain notes.jsonl on the NAS). There is no
-        # `.claude` directory or parent session to look up, so the synthesized title is the
-        # only title. This is what such a file got before the Claude Code re-key.
-        session_title = _synthesize_title(path)
-    else:
-        # The .claude directory is found by anchoring on the `projects` component, so the
-        # same code handles main sessions, direct subagents and workflow-depth subagents.
-        dot_claude_dir = claude_dot_claude_dir(path)
-        if "subagents" in path.parts:
-            # Subagent path: .../projects/<mangled>/<uuid>/subagents/[workflows/wf_X/]agent-xxx.jsonl
-            # The parent session is <mangled>/<uuid>.jsonl, whatever the depth below <uuid>.
-            idx = path.parts.index("subagents")
-            session_uuid = path.parts[idx - 1]
-            parent_jsonl = Path(*path.parts[: idx - 1]) / f"{session_uuid}.jsonl"
-            title_map = _build_title_map(dot_claude_dir)
-            parent_title = title_map.get(str(parent_jsonl.resolve())) or _synthesize_title(parent_jsonl)
-            session_title = f"{parent_title} [subagent]"
-        else:
-            # Main session path: .../projects/<mangled>/<uuid>.jsonl
-            title_map = _build_title_map(dot_claude_dir)
-            session_title = title_map.get(str(path.resolve())) or _synthesize_title(path)
-
     metadata = {
         FIELD_SESSION_ID:    session_id,
         FIELD_PROJECT:       project,
-        FIELD_SESSION_TITLE: session_title,
+        FIELD_SESSION_TITLE: _claude_session_title(path),
     }
-    return text, metadata, cwd or None
+    return ParsedChat(
+        session_id=session_id, cwd=cwd, timestamp=timestamp, model=model,
+        git_branch=git_branch, version=version, turns=tuple(turns),
+        metadata=metadata, launch_dir=cwd or None,
+    )
+
+
+def render_claude_text(parsed: ParsedChat, owned_message_ids: set[str] | frozenset[str] | None = None) -> str:
+    """
+    The searchable text of a parsed session, with the turns this session may index.
+
+    owned_message_ids is the set of message ids this session owns (the ownership rule of design §4.2, D11,
+    applied by the store that holds the message-id table). A turn is kept when it has no id, or when its id is
+    owned. None keeps every turn, which is the unfiltered rendering. A session whose turns are all dropped
+    renders as "", so the caller sends an empty session, as for any session with no text.
+    """
+    kept = [
+        turn.line
+        for turn in parsed.turns
+        if owned_message_ids is None or not turn.message_id or turn.message_id in owned_message_ids
+    ]
+    if not kept:
+        return ""
+
+    project = Path(parsed.cwd).name if parsed.cwd else "unknown"
+    header = (
+        f"# Claude Code Session\n\n"
+        f"Session: {parsed.session_id}\n"
+        f"Project: {project}  ({parsed.cwd})\n"
+        f"Date: {parsed.timestamp}\n"
+        f"Model: {parsed.model}\n"
+        f"Branch: {parsed.git_branch}\n"
+        f"Version: {parsed.version}\n\n"
+        f"---\n\n"
+    )
+    return header + "\n\n".join(kept)
+
+
+def _parse_claude_chat(path: Path) -> tuple[str, dict, str | None]:
+    """
+    Extract user/assistant text turns from a Claude Code session JSONL, unfiltered.
+
+    Returns (text, metadata, launch_dir):
+      - metadata contains session_id, project and session_title for storage as
+        Qdrant payload fields.
+      - launch_dir is the first non-empty `cwd` in the transcript, verbatim (never
+        normalised), or None. It goes to the SQLite `launch_dir` column only, never
+        into the Qdrant payload.
+
+    A file with no text turns returns ("", {}, None). See parse_claude_chat_turns for what is skipped.
+    """
+    parsed = parse_claude_chat_turns(path)
+    text = render_claude_text(parsed)
+    if not text:
+        return "", {}, None
+    return text, parsed.metadata, parsed.launch_dir
 
 
 # ---------------------------------------------------------------------------

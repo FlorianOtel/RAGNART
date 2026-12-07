@@ -72,6 +72,7 @@ enforced by tests/test_ingestion_side_imports.py.
 from __future__ import annotations
 
 import logging
+import os
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -79,7 +80,7 @@ from pathlib import Path
 import httpx
 
 from .catalogue import CONNECTOR_FILESYSTEM, single_source_id, source_id_for_key, source_ids
-from .chat_render import _parse_claude_chat, _parse_opencode_session
+from .chat_render import ParsedChat, _parse_opencode_session, parse_claude_chat_turns, render_claude_text
 from .endpoint_client import RegistryClient, RegistryError
 from .hashing import hash_file
 from .store import StoreDB
@@ -273,7 +274,9 @@ def _submit_moves(
         logger.info("Moved %s -> %s (content unchanged, no re-embed)", old_path, new_path)
 
 
-def _submit_local_tombstones(plan: SyncPlan, state_db: StateDB, now_iso: str, counts: Counter) -> None:
+def _submit_local_tombstones(
+    plan: SyncPlan, state_db: StateDB, now_iso: str, catalogue: dict, counts: Counter,
+) -> None:
     """Steps 3, 4 and 6. These change the local state only, and need no request."""
     for path in plan.reappeared:
         state_db.clear_missing(path)
@@ -290,6 +293,8 @@ def _submit_local_tombstones(plan: SyncPlan, state_db: StateDB, now_iso: str, co
 
     for path in plan.stale_rows:
         logger.info("Queue row removed (%s): %s", plan.reasons.get(path, "gone"), path)
+    for path in plan.stale_rows:
+        _release_session(state_db, source_id_for_key(path, catalogue), path)
     if plan.stale_rows:
         state_db.purge_deleted(plan.stale_rows)
         counts["stale_removed"] += len(plan.stale_rows)
@@ -310,6 +315,7 @@ def _submit_purges(
             counts["purge_failed"] += 1
             logger.warning("purge of %s not sent (retried next run): %s", path, exc)
             continue
+        _release_session(state_db, source_id_for_key(path, catalogue), path)
         state_db.purge_deleted([path])
         counts["purged"] += 1
         logger.info(
@@ -339,11 +345,61 @@ def _submit_attachments(
 # Step 8: upserts
 # ---------------------------------------------------------------------------
 
+def _claim_session(state_db: StateDB, source_id: str, key: str, parsed: ParsedChat) -> None:
+    """
+    Record a session's turns, and force pending every row whose rendered text the ownership change makes stale.
+
+    A shared message id belongs to the session its copies name as the writer, found by the three-step rule of
+    ragnart/message_owner.py (design §4.2, D11). Forced rows are the other sessions whose owned turns change, and
+    this session when it does not own every id it carries. They are forced at the moment of recording, not after the
+    send, so a send that fails cannot lose the force: the next run re-sends them. A session is always recorded, even
+    with no message id, so it is not parsed again for the backfill.
+    """
+    for changed in state_db.record_session_turns(
+        source_id, key, parsed.first_turn_at, parsed.message_origins, parsed.named_sessions,
+    ):
+        state_db.force_pending(changed)
+    if parsed.message_ids and state_db.owned_message_ids(source_id, key, parsed.message_ids) != set(parsed.message_ids):
+        state_db.force_pending(key)
+
+
+def _backfill_session_ownership(state_db: StateDB, catalogue: dict, counts: Counter) -> None:
+    """
+    Record every claude session the message table does not know yet, before any row is submitted (design §4.2, D11).
+
+    A session indexed before the table existed is not rendered again while its file is unchanged, so the submit
+    path would never record it. All such sessions are recorded here first, and only then is the rendering
+    decided: the forced rows are submitted in this same run, with the final owners of the run.
+    A session whose origin file is gone is left alone.
+    """
+    for row in state_db.claude_session_rows():
+        key = row["file_path"]
+        source_id = source_id_for_key(key, catalogue)
+        if state_db.has_first_turn(source_id, key) or not os.path.isfile(row["origin_path"]):
+            continue
+        _claim_session(state_db, source_id, key, parse_claude_chat_turns(Path(row["origin_path"])))
+        counts["ownership_recorded"] += 1
+
+
+def _release_session(state_db: StateDB, source_id: str, key: str) -> None:
+    """
+    Drop a removed claude session from the message table, and force pending the sessions that regain its turns.
+
+    Called once the removal is accepted (purge) or the row is dropped as stale. Other keys are left alone.
+    """
+    if not key.startswith(CLAUDE_KEY_PREFIX):
+        return
+    for successor in state_db.forget_session(source_id, key):
+        state_db.force_pending(successor)
+
+
 def _send_item(
     row: dict,
     client: RegistryClient,
     oc_api_url: str,
     oc_password_env_file: str | None,
+    state_db: StateDB,
+    source_id: str,
 ) -> tuple[dict, str | None, tuple[int, str, str] | None]:
     """
     Render (for a session) and send one pending row. Every item is sent with project_id 'global'.
@@ -362,16 +418,19 @@ def _send_item(
     modified_at = _iso_utc(row["last_modified"])
 
     if key.startswith(CLAUDE_KEY_PREFIX):
-        # The key is a session identity, not a path. The real .jsonl is origin_path.
+        # The key is a session identity, not a path. The real .jsonl is origin_path. The session keeps only the
+        # turns it owns (design §4.2, D11). Its metadata is the file's, and an empty result is sent as an empty session.
         origin = row["origin_path"]
         if not origin:
             raise RuntimeError(f"claude-session key with no origin_path recorded: {key}")
-        text, metadata, launch_dir = _parse_claude_chat(Path(origin))
+        parsed = parse_claude_chat_turns(Path(origin))
+        _claim_session(state_db, source_id, key, parsed)
+        text = render_claude_text(parsed, state_db.owned_message_ids(source_id, key, parsed.message_ids))
         answer = client.upsert_text(
-            key, text, metadata=metadata, modified_at=modified_at,
+            key, text, metadata=parsed.metadata, modified_at=modified_at,
             owner=row["owner"], project_id=GLOBAL_PROJECT_ID,
         )
-        return answer, launch_dir, None
+        return answer, parsed.launch_dir, None
 
     if key.startswith(OPENCODE_KEY_PREFIX):
         text, metadata, launch_dir = _parse_opencode_session(key, oc_api_url, oc_password_env_file)
@@ -430,7 +489,7 @@ def _submit_upserts(state_db: StateDB, clients: dict[str, RegistryClient], confi
         client = clients[source_id_for_key(key, catalogue)]
         try:
             answer, launch_dir, fingerprint = _send_item(
-                row, client, oc_api_url, oc_password_env_file,
+                row, client, oc_api_url, oc_password_env_file, state_db, source_id_for_key(key, catalogue),
             )
         except RegistryError as exc:
             if exc.status_code == ADMISSION_REFUSED:
@@ -514,8 +573,9 @@ def submit_plan(
     counts: Counter = Counter()
     _submit_projects(plan, clients[filesystem_id], counts)
     _submit_moves(plan, state_db, clients, catalogue, counts)
-    _submit_local_tombstones(plan, state_db, now_iso, counts)
+    _submit_local_tombstones(plan, state_db, now_iso, catalogue, counts)
     _submit_purges(plan, state_db, clients, catalogue, counts)
     _submit_attachments(plan, state_db, clients, catalogue, counts)
+    _backfill_session_ownership(state_db, catalogue, counts)
     _submit_upserts(state_db, clients, config, counts)
     return counts

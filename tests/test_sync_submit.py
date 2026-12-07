@@ -508,7 +508,7 @@ def test_claude_session_that_does_not_render_is_marked_failed(state, store, clie
     def broken(path):
         raise ValueError("not a transcript")
 
-    monkeypatch.setattr(sync_submit, "_parse_claude_chat", broken)
+    monkeypatch.setattr(sync_submit, "parse_claude_chat_turns", broken)
     key = f"claude-session://{CLAUDE_UUID}"
     state.discover_or_update(key, "owner-a", MTIME, origin_path="/x/bad.jsonl", source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
 
@@ -952,3 +952,135 @@ def test_a_source_without_a_client_refuses_before_anything_is_sent(state, store,
         _run(SyncPlan(), state, store, clients)
 
     assert calls == []
+
+
+# ---------------------------------------------------------------------------
+# One turn, one place (design §4.2, D11) on the registry-local queue
+# ---------------------------------------------------------------------------
+
+FORK_PARENT_UUID = "aaaaaaaa-0000-4000-8000-00000000000a"
+FORK_CHILD_UUID = "bbbbbbbb-0000-4000-8000-00000000000b"
+
+
+def _write_session(path: Path, session_id: str, turns: list[tuple]) -> str:
+    """
+    Write a transcript from (uuid, role, text, timestamp[, origin]) turns, and return its claude-session key.
+
+    origin is the session_id the line carries, the writer of the turn. It defaults to session_id (a session's own turns
+    name it). A copied turn names the parent it was copied from, and an origin of "" writes no session_id.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for turn in turns:
+        uuid, role, text, timestamp = turn[:4]
+        origin = turn[4] if len(turn) == 5 else session_id
+        message = ({"role": "user", "content": text} if role == "user"
+                   else {"role": "assistant", "model": "m", "content": [{"type": "text", "text": text}]})
+        entry = {"type": role, "sessionId": session_id, "cwd": "/home/x/demo", "timestamp": timestamp,
+                 "message": message}
+        if origin:
+            entry["session_id"] = origin
+        if uuid is not None:
+            entry["uuid"] = uuid
+        entries.append(entry)
+    path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+    return f"claude-session://{session_id}"
+
+
+def _fork_parent_turns():
+    return [
+        ("p-u1", "user", "shared question", "2026-11-18T09:00:00Z"),
+        ("p-a1", "assistant", "shared answer", "2026-11-18T09:00:05Z"),
+        ("p-u2", "user", "parent only question", "2026-11-18T09:30:00Z"),
+    ]
+
+
+def _fork_child_turns(parent_uuid: str = FORK_PARENT_UUID):
+    """A fork: its copies of the parent's turns keep the parent's uuid, timestamp and session_id (design §4.2, D11)."""
+    return [
+        ("p-u1", "user", "shared question", "2026-11-18T09:00:00Z", parent_uuid),
+        ("p-a1", "assistant", "shared answer", "2026-11-18T09:00:05Z", parent_uuid),
+        ("f-u1", "user", "fork only question", "2026-11-18T10:00:00Z"),
+    ]
+
+
+def _last_sent_text(calls: list, key: str) -> str:
+    sent = [call for call in _calls_of(calls, "upsert_text") if call[2][0] == key]
+    return sent[-1][2][1]
+
+
+def test_fork_and_parent_pending_together_send_the_fork_without_the_shared_turns_once(
+    state, store, clients, calls, tmp_path,
+):
+    """The fork is sent first with every turn. Its parent is recorded next and owns the shared turns; the fork is forced and resent."""
+    child_key = _write_session(tmp_path / "projects" / f"{FORK_CHILD_UUID}.jsonl", FORK_CHILD_UUID, _fork_child_turns())
+    parent_key = _write_session(tmp_path / "projects" / f"{FORK_PARENT_UUID}.jsonl", FORK_PARENT_UUID, _fork_parent_turns())
+    state.discover_or_update(child_key, "owner-a", MTIME, origin_path=str(tmp_path / "projects" / f"{FORK_CHILD_UUID}.jsonl"),
+                             source_type="claude_session", source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
+    state.discover_or_update(parent_key, "owner-a", MTIME, origin_path=str(tmp_path / "projects" / f"{FORK_PARENT_UUID}.jsonl"),
+                             source_type="claude_session", source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
+
+    _run(SyncPlan(), state, store, clients)
+    # The backfill records both pending sessions before any send, so the fork is rendered once, without the shared turns.
+    assert "shared question" not in _last_sent_text(calls, child_key)
+    assert "fork only question" in _last_sent_text(calls, child_key)
+    assert "shared question" in _last_sent_text(calls, parent_key)
+    assert len(_calls_of(calls, "upsert_text")) == 2
+
+    _run(SyncPlan(), state, store, clients)
+    assert len(_calls_of(calls, "upsert_text")) == 2, "a second run sends nothing"
+
+
+def test_removing_the_owner_on_the_queue_forces_the_fork_to_resend_with_its_turns(
+    state, store, clients, calls, tmp_path,
+):
+    child_key = _write_session(tmp_path / "projects" / f"{FORK_CHILD_UUID}.jsonl", FORK_CHILD_UUID, _fork_child_turns())
+    parent_key = _write_session(tmp_path / "projects" / f"{FORK_PARENT_UUID}.jsonl", FORK_PARENT_UUID, _fork_parent_turns())
+    state.discover_or_update(parent_key, "owner-a", MTIME, origin_path=str(tmp_path / "projects" / f"{FORK_PARENT_UUID}.jsonl"),
+                             source_type="claude_session", source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
+    state.discover_or_update(child_key, "owner-a", MTIME, origin_path=str(tmp_path / "projects" / f"{FORK_CHILD_UUID}.jsonl"),
+                             source_type="claude_session", source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
+    _run(SyncPlan(), state, store, clients)
+    assert "shared question" not in _last_sent_text(calls, child_key)
+    assert _row(state, child_key)["status"] == "processing"
+
+    _tombstoned(state, parent_key, "2026-11-10T00:00:00+00:00")
+    counts = _run(SyncPlan(purge_ready=[parent_key]), state, store, clients)
+
+    assert counts["purged"] == 1
+    # The release forces the fork pending before the upserts run, so the same run sends it with its shared turns.
+    assert "shared question" in _last_sent_text(calls, child_key)
+    assert _row(state, child_key)["status"] == "processing"
+
+
+@pytest.mark.parametrize(
+    "parent_uuid, child_uuid",
+    [(FORK_PARENT_UUID, FORK_CHILD_UUID), (FORK_CHILD_UUID, FORK_PARENT_UUID)],
+    ids=["parent-key-first", "fork-key-first"],
+)
+def test_existing_completed_fork_and_parent_are_recorded_by_the_backfill_and_the_fork_is_sent_once(
+    state, store, clients, calls, tmp_path, parent_uuid, child_uuid,
+):
+    """
+    The registry-local queue after the migration: both sessions are completed and unrecorded. One run records
+    them, sends the fork without the shared turns, and sends nothing else. A second run sends nothing. The fork's
+    uuid sorts before its parent's in the second case, and the result does not change (design §4.2, D11).
+    """
+    parent_file = tmp_path / "projects" / f"{parent_uuid}.jsonl"
+    child_file = tmp_path / "projects" / f"{child_uuid}.jsonl"
+    parent_key = _write_session(parent_file, parent_uuid, _fork_parent_turns())
+    child_key = _write_session(child_file, child_uuid, _fork_child_turns(parent_uuid))
+    for key, path in ((parent_key, parent_file), (child_key, child_file)):
+        state.discover_or_update(key, "owner-a", MTIME, origin_path=str(path), source_type="claude_session",
+                                 source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
+        state.mark_completed(key, chunk_count=3)
+
+    _run(SyncPlan(), state, store, clients)
+
+    sent_keys = [call[2][0] for call in _calls_of(calls, "upsert_text")]
+    assert sent_keys == [child_key]
+    assert "shared question" not in _last_sent_text(calls, child_key)
+    assert "fork only question" in _last_sent_text(calls, child_key)
+
+    _run(SyncPlan(), state, store, clients)
+    assert len(_calls_of(calls, "upsert_text")) == 1, "a second run sends nothing"

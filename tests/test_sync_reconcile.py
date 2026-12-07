@@ -901,3 +901,83 @@ def _raw_rows(state: StateDB) -> list[dict]:
         return [dict(row) for row in conn.execute("SELECT * FROM ingestion_queue ORDER BY file_path")]
     finally:
         conn.close()
+
+
+def _write_turns(path: Path, session_id: str, turns: list[tuple]) -> None:
+    """
+    Write a transcript from (uuid, role, text, timestamp[, origin]) turns, each line with its uuid.
+
+    origin is the session_id the line carries (its writer). It defaults to session_id; a copied turn names its parent,
+    and "" writes no session_id.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for turn in turns:
+        uuid, role, text, timestamp = turn[:4]
+        origin = turn[4] if len(turn) == 5 else session_id
+        message = ({"role": "user", "content": text} if role == "user"
+                   else {"role": "assistant", "model": "m", "content": [{"type": "text", "text": text}]})
+        entry = {"type": role, "uuid": uuid, "sessionId": session_id, "cwd": "/home/x/demo",
+                 "timestamp": timestamp, "message": message}
+        if origin:
+            entry["session_id"] = origin
+        lines.append(json.dumps(entry))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _registry_item(key: str, content_hash: str) -> dict:
+    """A registry listing entry for one claude session, with the fields the restore reads."""
+    return {"key": key, "owner": "owner-a", "content_hash": content_hash, "source_type": "claude_session",
+            "file_type": "jsonl", "chunk_count": 3, "pipeline_version": "1", "project_id": "global"}
+
+
+def test_restore_session_matches_the_filtered_text_of_a_fork_whose_shared_turns_the_parent_owns(tmp_path):
+    """A fork restored from the registry matches when its stored hash is the hash of the text it keeps, not of the whole transcript."""
+    from collections import Counter
+
+    from ragnart.chat_render import parse_claude_chat_turns, render_claude_text
+    from ragnart.hashing import hash_text
+    from ragnart.state import StateDB
+    from ragnart.sync_reconcile import _restore_session
+
+    source = SOURCE_ID_CLAUDE_LINUX_SHARED_NFS
+    parent_uuid = "aaaaaaaa-0000-4000-8000-00000000000a"
+    fork_uuid = "bbbbbbbb-0000-4000-8000-00000000000b"
+    parent_file = tmp_path / "projects" / f"{parent_uuid}.jsonl"
+    fork_file = tmp_path / "projects" / f"{fork_uuid}.jsonl"
+    parent_key = f"claude-session://{parent_uuid}"
+    fork_key = f"claude-session://{fork_uuid}"
+    _write_turns(parent_file, parent_uuid, [
+        ("p-u1", "user", "shared question", "2026-11-18T09:00:00Z"),
+        ("p-a1", "assistant", "shared answer", "2026-11-18T09:00:05Z"),
+    ])
+    _write_turns(fork_file, fork_uuid, [
+        ("p-u1", "user", "shared question", "2026-11-18T09:00:00Z", parent_uuid),
+        ("p-a1", "assistant", "shared answer", "2026-11-18T09:00:05Z", parent_uuid),
+        ("f-u1", "user", "fork only question", "2026-11-18T10:00:00Z"),
+    ])
+
+    db = StateDB(str(tmp_path / "queue.db"))
+    try:
+        parent = parse_claude_chat_turns(parent_file)
+        fork = parse_claude_chat_turns(fork_file)
+        db.record_session_turns(source, parent_key, parent.first_turn_at, parent.message_origins, parent.named_sessions)
+        db.record_session_turns(source, fork_key, fork.first_turn_at, fork.message_origins, fork.named_sessions)
+
+        kept_text = render_claude_text(fork, {"f-u1"})  # the shared turns belong to the parent
+        assert "shared question" not in kept_text
+        mtime = fork_file.stat().st_mtime
+
+        counts = Counter()
+        row = _restore_session(_registry_item(fork_key, hash_text(kept_text)), source,
+                               (mtime, str(fork_file)), counts, db)
+        assert row is not None
+        assert counts["session_restored"] == 1
+
+        counts = Counter()
+        whole = render_claude_text(fork)
+        assert _restore_session(_registry_item(fork_key, hash_text(whole)), source,
+                                (mtime, str(fork_file)), counts, db) is None
+        assert counts["session_resubmit"] == 1
+    finally:
+        db.close()

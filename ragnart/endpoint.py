@@ -48,7 +48,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from ragnart.chat_render import _parse_claude_chat
+from ragnart.chat_render import ParsedChat, parse_claude_chat_turns, render_claude_text
 from ragnart.endpoint_client import RegistryClient, RegistryError
 from ragnart.endpoint_state import EndpointState
 from ragnart.hashing import hash_file, hash_text
@@ -513,27 +513,64 @@ def _claude_may_enter_folder(dirpath: str, name: str, root_real: str, deny_real_
     return allowed_real_path(os.path.realpath(full), root_real, deny_real_paths)
 
 
-def _describe_session(key: str, path: str, row: dict | None) -> FoundFile:
-    """
-    Return one session's size, mtime and content hash.
+def _clear_hash(state: EndpointState, source_id: str, key: str, rows: dict[str, dict] | None) -> None:
+    """Clear one session's stored content hash, in the state and in the scan's row dict, so the next plan sees it."""
+    state.clear_content_hash(source_id, key)
+    if rows is not None and key in rows:
+        rows[key]["content_hash"] = None
 
-    The content hash is the hash of the rendered text, so it is computed only when the file's size or
-    mtime differs from the stored row. Otherwise the stored hash stands and the transcript is not rendered.
+
+def _claim_session(
+    state: EndpointState, source_id: str, key: str, parsed: ParsedChat, rows: dict[str, dict] | None = None,
+) -> None:
     """
-    stat = os.stat(path)
-    if (
+    Record a session's turns, and clear every stored hash the ownership change makes out of date.
+
+    A message id shared by several sessions belongs to the session its copies name as the writer, found by the
+    three-step rule of ragnart/message_owner.py (design §4.2, D11). Cleared are the other sessions whose owned turns
+    change, and this session when it does not own every id it carries. The next render then keeps only the turns
+    owned. rows is the scan's row dict, updated in place, or None on the send path.
+    """
+    changed = state.record_session_turns(
+        source_id, key, parsed.first_turn_at, parsed.message_origins, parsed.named_sessions,
+    )
+    for other in changed:
+        _clear_hash(state, source_id, other, rows)
+    if parsed.message_ids and state.owned_message_ids(source_id, key, parsed.message_ids) != set(parsed.message_ids):
+        _clear_hash(state, source_id, key, rows)
+
+
+def _stored_hash_stands(row: dict | None, stat: os.stat_result) -> bool:
+    """True when the row's size and mtime still match the file and its content hash is set, so no render is needed."""
+    return (
         row is not None
         and row["size"] == stat.st_size
         and row["mtime"] == stat.st_mtime
-        and row["content_hash"]
-    ):
+        and bool(row["content_hash"])
+    )
+
+
+def _describe_session(
+    key: str, path: str, row: dict | None, *, state: EndpointState, source_id: str, parsed: ParsedChat | None,
+) -> FoundFile:
+    """
+    Return one session's size, mtime and content hash.
+
+    The content hash is the hash of the text this session keeps (design §4.2, D11), the same text _send_upsert
+    sends. The transcript is rendered only when the stored hash does not stand (see _stored_hash_stands). parsed is
+    the transcript already read by the claim pass of scan_claude_code, or None to read it here.
+    """
+    stat = os.stat(path)
+    if _stored_hash_stands(row, stat):
         content_hash = row["content_hash"]
     else:
-        # _parse_claude_chat returns empty text when the file cannot be read, and an empty session would
-        # delete the item's points on the registry. So readability is checked first, and an OSError propagates.
+        # The file must be readable before it is rendered: an empty session would delete the item's points on
+        # the registry. So readability is checked first, and an OSError propagates.
         with open(path, "rb"):
             pass
-        text, _metadata, _launch_dir = _parse_claude_chat(Path(path))
+        if parsed is None:
+            parsed = parse_claude_chat_turns(Path(path))
+        text = render_claude_text(parsed, state.owned_message_ids(source_id, key, parsed.message_ids))
         content_hash = hash_text(text)
     return FoundFile(
         key=key,
@@ -545,7 +582,7 @@ def _describe_session(key: str, path: str, row: dict | None) -> FoundFile:
     )
 
 
-def scan_claude_code(root_real: str, source: SourceConfig, rows: dict[str, dict]) -> Scan:
+def scan_claude_code(root_real: str, source: SourceConfig, rows: dict[str, dict], state: EndpointState, *, claim: bool) -> Scan:
     """
     Walk the root for Claude Code transcripts and return one FoundFile per session key.
 
@@ -592,9 +629,30 @@ def scan_claude_code(root_real: str, source: SourceConfig, rows: dict[str, dict]
             if best is None or (mtime, full) > best:
                 winners[key] = (mtime, full)
 
+    # Claim pass (a dry run and a rebuild skip it). Every session not yet in the message table is recorded, and so is
+    # every session about to be rendered. The whole walk is recorded before any hash is computed, so the hashes
+    # below use the final owners of this scan, whatever the order of the walk. A session already recorded whose
+    # stored hash stands is left alone, so an unchanged run does nothing.
+    parsed_by_key: dict[str, ParsedChat] = {}
+    if claim:
+        for key, (_mtime, path) in winners.items():
+            try:
+                stat = os.stat(path)
+                if _stored_hash_stands(rows.get(key), stat) and state.has_first_turn(source.id, key):
+                    continue
+                with open(path, "rb"):
+                    pass
+            except OSError:
+                continue  # the describe pass reports an unreadable session as an incomplete scan
+            parsed = parse_claude_chat_turns(Path(path))
+            parsed_by_key[key] = parsed
+            _claim_session(state, source.id, key, parsed, rows)
+
     for key, (_mtime, path) in winners.items():
         try:
-            scan.found[key] = _describe_session(key, path, rows.get(key))
+            scan.found[key] = _describe_session(
+                key, path, rows.get(key), state=state, source_id=source.id, parsed=parsed_by_key.get(key),
+            )
         except OSError as exc:
             # An unreadable session makes the scan incomplete, so nothing is treated as vanished.
             scan.complete = False
@@ -740,19 +798,25 @@ def _describe(action: Action) -> str:
     return f"{action.kind} {action.key}"
 
 
-def _send_upsert(action: Action, source: SourceConfig, client: RegistryClient) -> dict:
+def _send_upsert(action: Action, source: SourceConfig, client: RegistryClient, state: EndpointState) -> tuple[dict, str]:
     """
-    Send one item to the registry and return the registry's answer.
+    Send one item to the registry. Returns (the registry's answer, the content hash of what was sent).
 
-    A filesystem file goes as its bytes. A claude_code session is rendered here, and goes as text with
-    the three chat fields the API allows as metadata. An empty session still goes: the registry records it
-    completed with no chunks (ragnart/ingest.py ingest_content).
+    A filesystem file goes as its bytes, with its scan hash. A claude_code session is rendered here, keeping
+    only the turns this session owns (design §4.2, D11), and goes as text with the chat fields the API allows as
+    metadata. Its hash is the hash of that text, so the row matches what the registry holds even when the
+    ownership changed after the scan. An empty session still goes: the registry records it completed with no
+    chunks (ragnart/ingest.py ingest_content).
     """
     found = action.found
     if source.connector == CONNECTOR_CLAUDE_CODE:
-        text, metadata, _launch_dir = _parse_claude_chat(Path(found.path))
-        return client.upsert_text(found.key, text, metadata=metadata, modified_at=_iso_utc(found.mtime))
-    return client.upsert_bytes(found.key, found.key, found.file_type, modified_at=_iso_utc(found.mtime))
+        parsed = parse_claude_chat_turns(Path(found.path))
+        _claim_session(state, source.id, found.key, parsed)
+        text = render_claude_text(parsed, state.owned_message_ids(source.id, found.key, parsed.message_ids))
+        answer = client.upsert_text(found.key, text, metadata=parsed.metadata, modified_at=_iso_utc(found.mtime))
+        return answer, hash_text(text)
+    answer = client.upsert_bytes(found.key, found.key, found.file_type, modified_at=_iso_utc(found.mtime))
+    return answer, found.content_hash
 
 
 def _submit_upsert(
@@ -777,7 +841,7 @@ def _submit_upsert(
     """
     found = action.found
     try:
-        answer = _send_upsert(action, source, client)
+        answer, sent_hash = _send_upsert(action, source, client, state)
     except RegistryError as exc:
         if exc.status_code == REQUEST_REFUSED:
             counts["request_error"] += 1
@@ -808,7 +872,7 @@ def _submit_upsert(
         return
     state.put(
         source.id, found.key,
-        size=found.size, mtime=found.mtime, content_hash=found.content_hash,
+        size=found.size, mtime=found.mtime, content_hash=sent_hash,
         status="pending", request_id=answer["request_id"],
     )
     logger.info("%s: submitted %s (request %s)", source.id, found.key, answer["request_id"])
@@ -857,6 +921,12 @@ def _execute(
             # reconcile step above sends it again if the registry still lists the key on a later run.
             client.delete(action.key)
             state.delete(source.id, action.key)
+            if source.connector == CONNECTOR_CLAUDE_CODE:
+                # A removed session releases its shared turns. The sessions that now own them are submitted
+                # again, with the turns they regain, on the next run (design §4.2, D11).
+                for successor in state.forget_session(source.id, action.key):
+                    state.clear_content_hash(source.id, successor)
+                    logger.info("%s: %s regains its shared turns after %s was removed", source.id, successor, action.key)
             logger.info("%s: deleted %s", source.id, action.key)
         else:
             raise ValueError(f"unknown action kind {action.kind!r}")
@@ -954,7 +1024,7 @@ def run_source(
 
     info = client.info()
     if source.connector == CONNECTOR_CLAUDE_CODE:
-        scan = scan_claude_code(root_real, source, rows)
+        scan = scan_claude_code(root_real, source, rows, state, claim=not state.read_only)
     else:
         accepted = {ext.lstrip(".").lower() for ext in info["accepted_file_types"]}
         scan = scan_filesystem(root_real, source, accepted, rows)
@@ -1125,7 +1195,10 @@ def rebuild_from_registry(config: EndpointConfig, *, source_id: str | None = Non
             items = client.items()
             found: dict[str, FoundFile] = {}
             if source.connector == CONNECTOR_CLAUDE_CODE:
-                scan = scan_claude_code(_checked_root(source.root, source.deny_real_paths), source, {})
+                # A rebuild writes nothing before phase 2, so it reads the message table without claiming.
+                scan = scan_claude_code(
+                    _checked_root(source.root, source.deny_real_paths), source, {}, state, claim=False,
+                )
                 if not scan.complete:
                     raise RuntimeError(f"{source.id}: the transcript walk was incomplete; nothing is rebuilt")
                 found = scan.found

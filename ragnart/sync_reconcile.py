@@ -84,7 +84,7 @@ from .catalogue import (
     source_id_for_key,
     source_ids,
 )
-from .chat_render import _parse_claude_chat
+from .chat_render import parse_claude_chat_turns, render_claude_text
 from .endpoint_client import RegistryClient
 from .hashing import hash_file, hash_text
 from .scanner import collect_claude_session_winners, nfs_roots_from_config
@@ -456,9 +456,14 @@ def _restore_file(item: dict, source_id: str, counts: Counter) -> dict | None:
     )
 
 
-def _restore_session(item: dict, source_id: str, found: tuple[float, str] | None, counts: Counter) -> dict | None:
+def _restore_session(
+    item: dict, source_id: str, found: tuple[float, str] | None, counts: Counter, state_db: StateDB,
+) -> dict | None:
     """
     A Claude session. Returns its completed row, or None when no row should be written (see the module docstring).
+
+    The rendered text is the one the submit path sends: the turns this session owns in the message table
+    (design §4.2, D11). The table is only read here.
     """
     if found is None:
         # Gone from disk: restored with last_modified 0, so the next sync tombstones it, as for any vanished session.
@@ -467,7 +472,9 @@ def _restore_session(item: dict, source_id: str, found: tuple[float, str] | None
 
     mtime, path = found
     try:
-        text, _metadata, launch_dir = _parse_claude_chat(Path(path))
+        parsed = parse_claude_chat_turns(Path(path))
+        text = render_claude_text(parsed, state_db.owned_message_ids(source_id, item["key"], parsed.message_ids))
+        launch_dir = parsed.launch_dir
         # The two accepted hashes: the rendered text (B2 rule), or the .jsonl bytes (points written before B2).
         matches = item["content_hash"] == hash_text(text) or item["content_hash"] == hash_file(path)[1]
     except (OSError, ValueError) as exc:
@@ -549,7 +556,7 @@ def rebuild_from_registry(
                 counts["opencode_resubmit"] += 1
                 continue
             if connector == CONNECTOR_CLAUDE_CODE:
-                row = _restore_session(item, source_id, sessions.get(key), counts)
+                row = _restore_session(item, source_id, sessions.get(key), counts, state_db)
             elif connector == CONNECTOR_FILESYSTEM:
                 row = _restore_file(item, source_id, counts)
             else:

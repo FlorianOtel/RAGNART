@@ -17,8 +17,8 @@ import pytest
 
 from ragnart.state import StateDB, StateOutdatedError
 
-# The schema version that the newest migration produces (5: the request_id column, session B2).
-LATEST_VERSION = 7
+# The schema version that the newest migration produces (8: the Claude Code message-id tables, N6).
+LATEST_VERSION = 8
 
 # Columns added by migration version 2 (ragnart/state.py _MIGRATIONS).
 NEW_COLUMNS = {

@@ -101,7 +101,7 @@ def test_state_v6_queue_with_registry_name_ends_at_v7_with_registry_name(tmp_pat
 
     StateDB(path).close()
 
-    assert _user_version(path) == 7
+    assert _user_version(path) == 8
     assert _meta(path) == {"registry_name": "X"}
 
 
@@ -116,7 +116,7 @@ def test_state_migration_seven_leaves_a_queue_without_a_name_unchanged(tmp_path)
 
     StateDB(path).close()
 
-    assert _user_version(path) == 7
+    assert _user_version(path) == 8
     assert _meta(path) == {}
 
 
@@ -138,7 +138,7 @@ def test_writable_open_with_the_same_name_succeeds_and_migrates_both(tmp_path, m
     finally:
         store.close()
 
-    assert _user_version(state_path) == 7
+    assert _user_version(state_path) == 8
     assert _user_version(store_path) == store_module.latest_store_version() == 8
     assert _meta(state_path) == {"registry_name": "home"}
     assert _meta(store_path) == {"registry_name": "home"}

@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import identity
 from .identity import META_TABLE_SQL
+from .message_owner import HolderFacts, changed_owners, choose_owner
+from .turn_time import normalize_turn_timestamp
 from .schema import GLOBAL_PROJECT_ID
 
 logger = logging.getLogger(__name__)
@@ -156,6 +159,30 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
     # user_version write that follows it. On a queue with no name stored yet, the UPDATE changes nothing.
     (7, [
         "UPDATE meta SET key = 'registry_name' WHERE key = 'registrar_name'",
+    ]),
+    # Version 8 (N6, design §4.2, D11): one turn, one place. Every message id (the uuid of a transcript line)
+    # that a Claude Code session carries, the session that names the copy (origin_session), each session's first
+    # turn time, and every session uuid the session's turns name. The owner of a shared message id is decided by
+    # ragnart/message_owner.py. Additive: three tables and an index.
+    (8, [
+        "CREATE TABLE IF NOT EXISTS claude_message_sessions ("
+        "    source_id       TEXT NOT NULL,"
+        "    message_id      TEXT NOT NULL,"
+        "    session_key     TEXT NOT NULL,"
+        "    origin_session  TEXT NOT NULL DEFAULT '',"
+        "    PRIMARY KEY (source_id, message_id, session_key))",
+        "CREATE TABLE IF NOT EXISTS claude_session_first_turn ("
+        "    source_id     TEXT NOT NULL,"
+        "    session_key   TEXT NOT NULL,"
+        "    first_turn_at TEXT NOT NULL,"
+        "    PRIMARY KEY (source_id, session_key))",
+        "CREATE TABLE IF NOT EXISTS claude_session_names ("
+        "    source_id    TEXT NOT NULL,"
+        "    session_key  TEXT NOT NULL,"
+        "    named_uuid   TEXT NOT NULL,"
+        "    PRIMARY KEY (source_id, session_key, named_uuid))",
+        "CREATE INDEX IF NOT EXISTS claude_message_sessions_by_message "
+        "ON claude_message_sessions (source_id, message_id)",
     ]),
 ]
 
@@ -1019,6 +1046,163 @@ class StateDB:
                 "FROM ingestion_queue WHERE status = 'ignored' ORDER BY file_path"
             )
         return [dict(row) for row in cur.fetchall()]
+
+    # ------------------------------------------------------------------
+    # Claude Code message ownership (design §4.2, D11)
+    #
+    # A message id shared by several sessions of one source belongs to the session with the smallest
+    # (first_turn_at, session_key). The other sessions drop those turns (chat_render.render_claude_text).
+    # The methods below keep the message-id table; they never render. A caller that takes or loses
+    # ownership forces the affected sessions' rows pending (force_pending), so they are sent again.
+
+    def _holder_facts(self, source_id: str, message_id: str) -> dict[str, HolderFacts]:
+        """The facts of every session that holds a message id, for the owner rule (ragnart/message_owner.py). Read only."""
+        rows = self._conn.execute(
+            "SELECT m.session_key, m.origin_session, f.first_turn_at "
+            "FROM claude_message_sessions m "
+            "JOIN claude_session_first_turn f "
+            "  ON f.source_id = m.source_id AND f.session_key = m.session_key "
+            "WHERE m.source_id = ? AND m.message_id = ? ORDER BY m.session_key",
+            (source_id, message_id),
+        ).fetchall()
+        if not rows:
+            return {}
+        keys = [row["session_key"] for row in rows]
+        named: dict[str, set[str]] = {key: set() for key in keys}
+        for row in self._conn.execute(
+            "SELECT session_key, named_uuid FROM claude_session_names "
+            f"WHERE source_id = ? AND session_key IN ({','.join('?' * len(keys))})",
+            (source_id, *keys),
+        ).fetchall():
+            named[row["session_key"]].add(row["named_uuid"])
+        return {
+            row["session_key"]: HolderFacts(
+                first_turn_at=row["first_turn_at"],
+                copy_origin=row["origin_session"],
+                named=frozenset(named[row["session_key"]]),
+            )
+            for row in rows
+        }
+
+    def _owner_of(self, source_id: str, message_id: str, exclude: str | None = None) -> str | None:
+        """The session key that owns a message id, or None when no session holds it (ragnart/message_owner.py). Read only."""
+        facts = self._holder_facts(source_id, message_id)
+        if exclude is not None:
+            facts.pop(exclude, None)
+        return choose_owner(facts)
+
+    def _owners(self, source_id: str, message_ids: Iterable[str]) -> dict[str, str | None]:
+        """The owner of each message id, as _owner_of gives it. Read only."""
+        return {message_id: self._owner_of(source_id, message_id) for message_id in message_ids}
+
+    def record_session_turns(
+        self,
+        source_id: str,
+        session_key: str,
+        first_turn_at: str,
+        origins: Mapping[str, str],
+        named_sessions: Iterable[str],
+    ) -> set[str]:
+        """
+        Record a session's turns, and return the other sessions whose owned turns change (design §4.2, D11).
+
+        origins maps each message id of the session to the origin session its copy names ("" when none).
+        named_sessions is every session uuid its turns name, its own included. first_turn_at is stored on the
+        session's first call and kept after that. The returned keys gained or lost a message id through this
+        recording; the caller forces them, so they are sent again.
+        """
+        first_turn_at = normalize_turn_timestamp(first_turn_at)
+        with self._conn:
+            before = self._owners(source_id, origins)
+            existing = self._conn.execute(
+                "SELECT 1 FROM claude_session_first_turn WHERE source_id = ? AND session_key = ?",
+                (source_id, session_key),
+            ).fetchone()
+            if existing is None:
+                self._conn.execute(
+                    "INSERT INTO claude_session_first_turn (source_id, session_key, first_turn_at) VALUES (?, ?, ?)",
+                    (source_id, session_key, first_turn_at),
+                )
+            for named in named_sessions:
+                if named:
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO claude_session_names (source_id, session_key, named_uuid) "
+                        "VALUES (?, ?, ?)",
+                        (source_id, session_key, named),
+                    )
+            for message_id, origin in origins.items():
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO claude_message_sessions "
+                    "(source_id, message_id, session_key, origin_session) VALUES (?, ?, ?, ?)",
+                    (source_id, message_id, session_key, origin),
+                )
+            after = self._owners(source_id, origins)
+        return changed_owners(before, after, session_key)
+
+    def has_first_turn(self, source_id: str, session_key: str) -> bool:
+        """True when the session has been recorded in the message table (read only)."""
+        return self._conn.execute(
+            "SELECT 1 FROM claude_session_first_turn WHERE source_id = ? AND session_key = ?",
+            (source_id, session_key),
+        ).fetchone() is not None
+
+    def owned_message_ids(self, source_id: str, session_key: str, message_ids: tuple[str, ...]) -> set[str]:
+        """
+        The subset of message_ids this session owns. An id no session has recorded is owned by the caller.
+
+        Read only. Sessions record their turns first (record_session_turns), so the answer covers every
+        session the table knows.
+        """
+        owned: set[str] = set()
+        for message_id in message_ids:
+            owner = self._owner_of(source_id, message_id)
+            if owner is None or owner == session_key:
+                owned.add(message_id)
+        return owned
+
+    def forget_session(self, source_id: str, session_key: str) -> set[str]:
+        """
+        Drop a removed session from the message table. Returns the other sessions whose owned turns change (design §4.2, D11).
+
+        A message id the session owned can pass to another holder, and the session's names go with it. The caller
+        forces the returned sessions, so they are sent again with the turns they gain or lose.
+        """
+        with self._conn:
+            message_ids = [
+                row["message_id"] for row in self._conn.execute(
+                    "SELECT message_id FROM claude_message_sessions WHERE source_id = ? AND session_key = ?",
+                    (source_id, session_key),
+                ).fetchall()
+            ]
+            before = self._owners(source_id, message_ids)
+            for table in ("claude_message_sessions", "claude_session_names", "claude_session_first_turn"):
+                self._conn.execute(
+                    f"DELETE FROM {table} WHERE source_id = ? AND session_key = ?",
+                    (source_id, session_key),
+                )
+            after = self._owners(source_id, message_ids)
+        return changed_owners(before, after, session_key)
+
+    def claude_session_rows(self) -> list[dict]:
+        """The queue rows of claude sessions that have an origin_path, as file_path and origin_path (read only)."""
+        cur = self._conn.execute(
+            "SELECT file_path, origin_path FROM ingestion_queue "
+            "WHERE file_path LIKE 'claude-session://%' AND origin_path IS NOT NULL ORDER BY rowid"
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+    def force_pending(self, file_path: str) -> None:
+        """
+        Set a row to pending with no retries used, whatever its mtime or status, so it is submitted again.
+
+        Used when a session's rendered text changes because its ownership changed (design §4.2, D11).
+        A row that does not exist is left alone.
+        """
+        with self._conn:
+            self._conn.execute(
+                "UPDATE ingestion_queue SET status = 'pending', retry_count = 0 WHERE file_path = ?",
+                (file_path,),
+            )
 
     def close(self) -> None:
         self._conn.close()
