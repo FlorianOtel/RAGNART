@@ -287,7 +287,7 @@ def main() -> int:
                    help="Run mode (default: both)")
     p.add_argument("--rerank-url", default=None,
                    help="Override reranker server URL")
-    p.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    p.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = p.parse_args()
 
     config = load_config(args.config)

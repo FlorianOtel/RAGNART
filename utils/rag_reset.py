@@ -170,7 +170,7 @@ def main() -> None:
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print counts of what would change; change nothing")
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args()
 
     config = load_config(args.config)

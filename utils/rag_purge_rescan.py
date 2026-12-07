@@ -501,7 +501,7 @@ def main(argv: list[str] | None = None) -> None:
         metavar="FILE",
         help="Write the full candidate list as TSV to FILE",
     )
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
 
     # --rescan is the default report unless only --requeue-transient was asked for.

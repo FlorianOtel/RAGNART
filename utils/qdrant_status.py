@@ -90,7 +90,7 @@ def main() -> None:
         "--collection", default=None,
         help="Collection name (default: rag.qdrant_collection from the configuration)",
     )
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args()
 
     config = load_config(args.config)

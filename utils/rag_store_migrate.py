@@ -402,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="After a passed verification, drop the legacy tables and set user_version 4. Needs --apply.",
     )
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
     if args.drop_legacy_tables and not args.apply:
         parser.error("--drop-legacy-tables needs --apply: the dry-run never drops anything")

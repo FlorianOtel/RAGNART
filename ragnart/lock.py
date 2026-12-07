@@ -403,7 +403,7 @@ def _build_parser():
         "--config",
         type=str,
         default=None,
-        help="Path to ragnart.yaml (default: the RAGNART_CONFIG environment variable; no other default).",
+        help="Path to ragnart.yaml (default: $RAGNART_CONFIG, then ~/.ragnart/config-path; no other default).",
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
 

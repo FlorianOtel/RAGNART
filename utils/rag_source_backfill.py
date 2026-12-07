@@ -356,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Report only (the default).")
     mode.add_argument("--apply", action="store_true", help="Write source_id and pipeline_version.")
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

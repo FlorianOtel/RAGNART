@@ -275,7 +275,7 @@ def stamp_identity(config: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Read the configuration, pre-check the identity, set up the alias on the configured Qdrant, stamp the identity, and return the exit code."""
     parser = argparse.ArgumentParser(description="Create the registry's Qdrant alias and store its identity (one-time setup).")
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")

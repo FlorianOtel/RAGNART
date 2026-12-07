@@ -218,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Report what would change, write nothing (the default).")
     mode.add_argument("--apply", action="store_true", help="Write the backups and the format 2 indexes.")
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
     apply = bool(args.apply)
 

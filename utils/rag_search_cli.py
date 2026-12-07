@@ -107,7 +107,7 @@ def main() -> None:
                         help="Disable cross-encoder reranking (use Qdrant cosine order only)")
     parser.add_argument("--max-hits-per-source", type=positive_int, default=None, metavar="N",
                         help="Per-source cap on results (default: ragnart.yaml rag.search.max_hits_per_source)")
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args()
 
     if not args.no_filter and not args.user:

@@ -653,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         help="Progress file for --apply, one line per 100 rows. Default: next to rag_state.db.",
     )
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

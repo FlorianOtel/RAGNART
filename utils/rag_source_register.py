@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Report only (the default).")
     mode.add_argument("--apply", action="store_true", help="Register the source (or rotate its secret) and write the secret file.")
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
     if args.apply and not args.secret_out:
         parser.error("--apply needs --secret-out: the secret is written only to that file")

@@ -563,7 +563,7 @@ def main() -> None:
         help="Use this rag_state.db instead of the live one. Only with --rebuild-from-registry, so a rebuild can be "
              "checked against a scratch file. Usage error without --rebuild-from-registry.",
     )
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args()
     if args.dry_run and args.rebuild_from_registry:
         parser.error("--rebuild-from-registry writes rag_state.db, so it has no dry run. Run it without --dry-run.")

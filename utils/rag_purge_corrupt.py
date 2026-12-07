@@ -183,7 +183,7 @@ def main() -> None:
         metavar="FILE",
         help="Write corrupt source_path list (one per line) to FILE",
     )
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args()
 
     config = load_config(args.config)

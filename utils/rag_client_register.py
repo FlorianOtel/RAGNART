@@ -345,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--apply", action="store_true",
                       help="Register the client (or rotate its secret) and write the secret file.")
     mode.add_argument("--list", action="store_true", help="List the registered clients (read-only).")
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args(argv)
 
     if args.list:

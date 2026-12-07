@@ -309,7 +309,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help=f"how many requests are applied at once (default {DEFAULT_WORKERS}); requests for one item stay in order",
     )
     # The configuration file. Without it, the RAGNART_CONFIG environment variable names it (see ragnart/config.py).
-    parser.add_argument("--config", metavar="PATH", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", metavar="PATH", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     # An argument list of None means "no flags". The command-line entry point passes sys.argv[1:]
     # explicitly, so a caller that imports main() (a test, say) never parses its own process arguments.
     return parser.parse_args([] if argv is None else argv)

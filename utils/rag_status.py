@@ -348,7 +348,7 @@ def main() -> None:
         nargs="?", type=int, const=-1, default=None, metavar="LIMIT",
         help="Print pending file paths (one per line). Optional LIMIT caps output. Honors --user.",
     )
-    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG)")
+    parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args()
 
     config = load_config(args.config)
