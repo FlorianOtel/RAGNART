@@ -590,15 +590,16 @@ def write_provenance(
 
     The file is {"format": 1, "label", "path", "origin", "added_at"}. `rel_path` is the copy's path relative to the
     notebook folder, with '/' separators (for example "resources/notes.md"). The file is written atomically. By default
-    it is never overwritten: a label is never reused, so an existing file means a bug, and it is refused. The one
-    exception is a promote with --replace (D69), which rewrites the provenance of the replaced collateral label with
+    it is never overwritten: a label is never reused, so an existing file means a bug, and it is refused. The two
+    exceptions are a promote with --replace (D69), which rewrites the provenance of the replaced collateral label, and
+    an add with --origin for a file already present (CF6 fix), which records its external origin; both pass
     overwrite=True.
 
     Args:
         project_root: The notebook folder.
         label: The copy's label, e.g. 'Resource-3'.
         rel_path: The copy's path relative to the notebook folder.
-        origin: One of page_origin, path_origin, item_origin_for_path's result, or draft_origin's result.
+        origin: One of page_origin, external_origin, path_origin, item_origin_for_path's result, or draft_origin's result.
         added_at: When the copy was added, as an ISO-8601 string.
         overwrite: True to replace an existing provenance file of this label (promote --replace only).
 
@@ -1331,15 +1332,15 @@ def _check_external_origin(origin: str, parent: str | None, allowed_schemes: fro
     """
     match = URI_PATTERN.fullmatch(origin)
     if match is None:
-        raise NotebookError(f"refused: --origin '{origin}' is not a URI of the form <scheme>://...")
+        raise NotebookError(f"--origin '{origin}' is not a URI of the form <scheme>://...")
     if match.group("scheme").lower() not in allowed_schemes:
         allowed = ", ".join(sorted(allowed_schemes)) or "none"
         raise NotebookError(
-            f"refused: origin scheme '{match.group('scheme')}' is not in this registry's external_origins.schemes "
+            f"origin scheme '{match.group('scheme')}' is not in this registry's external_origins.schemes "
             f"(allowed: {allowed})"
         )
     if parent is not None and URI_PATTERN.fullmatch(parent) is None:
-        raise NotebookError(f"refused: --parent '{parent}' is not a URI of the form <scheme>://...")
+        raise NotebookError(f"--parent '{parent}' is not a URI of the form <scheme>://...")
 
 
 def _check_add_arguments(
@@ -1509,6 +1510,70 @@ def _item_for_path(index: dict, rel: str) -> dict | None:
     return next((item for item in index["items"] if item["path"] == rel), None)
 
 
+def _read_provenance_or_none(project_root: Path, label: str) -> dict | None:
+    """
+    The provenance data of the copy with this label, or None when it has no provenance file.
+
+    A file that exists but is not readable provenance of this RAGNART's format (or holds no origin) raises NotebookError:
+    an origin is never recorded over a file that cannot be read.
+    """
+    path = provenance_path(project_root, label)
+    if not path.exists():
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = None
+    if (
+        not isinstance(data, dict)
+        or data.get("format") != PROJECT_FORMAT_VERSION
+        or not isinstance(data.get("origin"), dict)
+    ):
+        raise NotebookError(f"the provenance of {label} at {path} cannot be read; nothing was changed")
+    return data
+
+
+def _record_origin_on_present_copy(
+    root: Path, item: dict | None, rel: str, external: dict, added_at: str,
+) -> dict:
+    """
+    Record an external --origin for a file already in resources/ with the same bytes (CF6 fix, operator decision).
+
+    Only the copy's provenance can change; its label is kept and the file is not touched. The cases are:
+      - no provenance file, or one whose origin is a path or a page: the external origin is written and the row is
+        'origin recorded'. The earlier origin is replaced, so a page URL it held stops being the link target of
+        collateral that cites the copy.
+      - the same external uri is already recorded: nothing changes, and the row is 'already present' (idempotent).
+      - a different external uri, or an item origin (a file taken from the queue), is already recorded: NotebookError;
+        the provenance is unchanged.
+    Provenance is local: commit submits content only (its change test is the content hash), so the add's own commit
+    (unless --no-commit) runs as for any add and this copy is not submitted again.
+
+    Raises:
+        NotebookError: the file is not indexed (it has no label to record against), its provenance cannot be read, or
+            a different external origin is already recorded.
+    """
+    if item is None:
+        raise NotebookError(f"{rel} is already present but is not indexed; no origin was recorded")
+    label = item["label"]
+    recorded = _read_provenance_or_none(project_root=root, label=label)
+    kept_added_at = added_at
+    if recorded is not None:
+        old = recorded["origin"]
+        if old.get("kind") == "external":
+            if old.get("uri") == external["uri"]:
+                return {"path": rel, "label": label, "outcome": "already present", "reason": None}
+            raise NotebookError(f"already present with origin {old.get('uri')}; not changed")
+        if old.get("kind") == "item":
+            raise NotebookError(
+                f"already present with origin item {old.get('source_id')}:{old.get('key')}; not changed",
+            )
+        kept_added_at = recorded.get("added_at") or added_at
+    write_provenance(root, label, rel, external, kept_added_at, overwrite=True)
+    return {"path": rel, "label": label, "outcome": "origin recorded", "reason": None}
+
+
 def _add_one(
     root: Path,
     index: dict,
@@ -1530,7 +1595,8 @@ def _add_one(
     on disk, so no label is reused.
 
     A file already in the index under the same path keeps its label, since it is the same file coming back. A
-    provenance file that already exists is kept, not replaced: its origin is the first copy's origin.
+    provenance file that already exists is kept, not replaced: its origin is the first copy's origin. The one exception
+    is an external --origin given for a file already present (_record_origin_on_present_copy).
     """
     final = root / rel
     outcome, reason, digest = _place_copy(original, final, rel)
@@ -1538,7 +1604,9 @@ def _add_one(
     if outcome == "refused":
         return {"path": rel, "label": item["label"] if item else None, "outcome": "refused", "reason": reason}
     if outcome == "already present":
-        return {"path": rel, "label": item["label"] if item else None, "outcome": "already present", "reason": None}
+        if external is None:
+            return {"path": rel, "label": item["label"] if item else None, "outcome": "already present", "reason": None}
+        return _record_origin_on_present_copy(root, item, rel, external, added_at)
 
     if item is None:
         item = _new_item(index, rel)
@@ -1618,12 +1686,14 @@ def add(
 
     Returns:
         A dict: copies (one row per file: path, label, outcome, reason, where the outcome is 'pending', 'already
-        present' or 'refused'), and commit (the commit result, or None when no_commit). When commit ran, its rows give
-        the final outcome of each pending copy.
+        present', 'origin recorded' or 'refused'), and commit (the commit result, or None when no_commit). When commit
+        ran, its rows give the final outcome of each pending copy. 'origin recorded' is an --origin given for a file
+        already present whose provenance held no external origin (_record_origin_on_present_copy).
 
     Raises:
         NotebookError: the arguments are inconsistent, a path does not exist or overlaps the notebook, this is not the
-            ingestion host, or the folder has no readable marker.
+            ingestion host, the folder has no readable marker, or an --origin is given for a file already present
+            whose recorded external origin has another uri (nothing is changed).
         SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
     """
     root = Path(os.path.abspath(project_root))

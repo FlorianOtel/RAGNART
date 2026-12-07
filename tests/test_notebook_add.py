@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from conftest import copy_test_catalogue
+from ragnart import cli
 from ragnart.config import state_db_path
 from ragnart.hashing import hash_file
 from ragnart.notebook import TEMP_PREFIX, NotebookError, add, commit, init, provenance_path, read_index
@@ -535,7 +536,7 @@ def test_a_disallowed_scheme_is_refused_naming_the_scheme_and_the_allowed_list(n
             origin="sharepoint://site/doc-1")
 
     assert str(info.value) == (
-        "refused: origin scheme 'sharepoint' is not in this registry's external_origins.schemes "
+        "origin scheme 'sharepoint' is not in this registry's external_origins.schemes "
         "(allowed: chat, mail)"
     )
     assert not (nb.root / "resources" / "report.md").exists()
@@ -548,7 +549,7 @@ def test_an_empty_allowlist_names_none_as_allowed(nb):
     with pytest.raises(NotebookError) as info:
         add([str(report)], nb.root, nb.registry, _external_config(nb, ()), no_commit=True, origin=EXTERNAL_URI)
     assert str(info.value) == (
-        "refused: origin scheme 'mail' is not in this registry's external_origins.schemes (allowed: none)"
+        "origin scheme 'mail' is not in this registry's external_origins.schemes (allowed: none)"
     )
 
     with pytest.raises(NotebookError, match="allowed: none"):
@@ -562,7 +563,7 @@ def test_https_gets_no_exemption_on_origin(nb):
         add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True,
             origin="https://example.test/report")
     assert str(info.value) == (
-        "refused: origin scheme 'https' is not in this registry's external_origins.schemes (allowed: mail)"
+        "origin scheme 'https' is not in this registry's external_origins.schemes (allowed: mail)"
     )
 
     result = add([str(report)], nb.root, nb.registry, _external_config(nb, ("mail", "https")), no_commit=True,
@@ -579,7 +580,7 @@ def test_the_scheme_is_compared_lowercased_and_shown_as_typed_when_refused(nb):
 
     with pytest.raises(NotebookError) as info:
         add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin="Chat://room/1")
-    assert str(info.value).startswith("refused: origin scheme 'Chat' is not in")
+    assert str(info.value).startswith("origin scheme 'Chat' is not in")
 
 
 @pytest.mark.parametrize("origin", ["mail:/box/1", "mail://", "no-scheme-here", "mail://has space", "://nothing"])
@@ -589,7 +590,7 @@ def test_a_malformed_origin_is_refused_as_not_a_uri(nb, origin):
     with pytest.raises(NotebookError) as info:
         add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin=origin)
 
-    assert str(info.value) == f"refused: --origin '{origin}' is not a URI of the form <scheme>://..."
+    assert str(info.value) == f"--origin '{origin}' is not a URI of the form <scheme>://..."
 
 
 def test_a_malformed_parent_is_refused_and_nothing_is_copied(nb):
@@ -599,7 +600,7 @@ def test_a_malformed_parent_is_refused_and_nothing_is_copied(nb):
         add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True,
             origin=EXTERNAL_URI, parent="thread 9")
 
-    assert str(info.value) == "refused: --parent 'thread 9' is not a URI of the form <scheme>://..."
+    assert str(info.value) == "--parent 'thread 9' is not a URI of the form <scheme>://..."
     assert not (nb.root / "resources" / "report.md").exists()
 
 
@@ -652,3 +653,192 @@ def test_a_denied_path_is_still_refused_for_an_external_file(nb):
     assert "denied real path" in row["reason"]
     assert not (nb.root / "resources" / "report.md").exists()
     assert read_index(nb.root)["items"] == []
+
+
+# ---------------------------------------------------------------------------
+# CF6 fix: an --origin given for a file already present (operator decision)
+# ---------------------------------------------------------------------------
+
+PRESENT_TEXT = "same bytes already in resources\n"
+
+
+def _first_copy(nb, text: str = PRESENT_TEXT) -> dict:
+    """Add notes.md from the downloads folder (a path origin) without a commit and return the copy row."""
+    source = _write(nb.downloads / "notes.md", text)
+    [row] = add([str(source)], nb.root, nb.registry, nb.config, no_commit=True)["copies"]
+    return row
+
+
+def _again_external(nb, uri: str = EXTERNAL_URI, text: str = PRESENT_TEXT, **kwargs) -> dict:
+    """Add the same bytes again from outside every crawl root, with an external --origin, and return the result."""
+    again = _outside_every_crawl_root(nb, "notes.md", text)
+    return add([str(again)], nb.root, nb.registry, _external_config(nb), origin=uri, **kwargs)
+
+
+def test_an_origin_on_a_path_origin_resource_already_present_records_it_and_keeps_the_label(nb, capsys):
+    first = _first_copy(nb)
+    before = json.loads(provenance_path(nb.root, first["label"]).read_text(encoding="utf-8"))
+    assert before["origin"]["kind"] == "path"
+
+    result = _again_external(
+        nb, no_commit=True, parent=EXTERNAL_PARENT, title="Q2 notes", accessed_at="2026-12-05T10:00:00+00:00",
+    )
+
+    assert result["copies"] == [
+        {"path": "resources/notes.md", "label": "Resource-1", "outcome": "origin recorded", "reason": None}
+    ]
+    record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    assert record == {
+        "format": 1,
+        "label": "Resource-1",
+        "path": "resources/notes.md",
+        "origin": {
+            "kind": "external",
+            "uri": EXTERNAL_URI,
+            "parent": EXTERNAL_PARENT,
+            "title": "Q2 notes",
+            "accessed_at": "2026-12-05T10:00:00+00:00",
+        },
+        "added_at": before["added_at"],
+    }
+    assert (nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == PRESENT_TEXT
+    assert len(read_index(nb.root)["items"]) == 1
+    cli._print_add_result(result)
+    assert capsys.readouterr().out == "Resource-1  origin recorded  resources/notes.md\n"
+
+
+def test_an_origin_on_a_page_origin_resource_replaces_the_page_origin(nb):
+    source = _write(nb.downloads / "page.html", "<p>page</p>\n")
+    add(
+        [str(source)], nb.root, nb.registry, nb.config, no_commit=True,
+        page_url="https://example.test/page", fetched_at="2026-12-01T00:00:00+00:00",
+    )
+    again = _outside_every_crawl_root(nb, "page.html", "<p>page</p>\n")
+
+    result = add([str(again)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin=EXTERNAL_URI)
+
+    assert result["copies"][0]["outcome"] == "origin recorded"
+    record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    assert record["origin"]["kind"] == "external"
+    assert record["origin"]["uri"] == EXTERNAL_URI
+
+
+def test_an_origin_on_a_resource_with_no_provenance_file_writes_one(nb, capsys):
+    first = _first_copy(nb)
+    provenance_path(nb.root, first["label"]).unlink()
+
+    result = _again_external(nb, no_commit=True)
+
+    assert result["copies"][0]["outcome"] == "origin recorded"
+    assert result["copies"][0]["label"] == "Resource-1"
+    record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    assert record["origin"]["kind"] == "external"
+    assert record["origin"]["uri"] == EXTERNAL_URI
+    assert record["origin"]["accessed_at"] == record["added_at"]
+    assert record["path"] == "resources/notes.md"
+    cli._print_add_result(result)
+    assert capsys.readouterr().out == "Resource-1  origin recorded  resources/notes.md\n"
+
+
+def test_a_different_external_origin_already_recorded_is_refused_and_nothing_changes(nb):
+    _again_external(nb, no_commit=True)
+    provenance = provenance_path(nb.root, "Resource-1")
+    before = provenance.read_bytes()
+
+    with pytest.raises(NotebookError) as refused:
+        _again_external(nb, uri="mail://mailbox/other-message", no_commit=True)
+
+    assert str(refused.value) == f"already present with origin {EXTERNAL_URI}; not changed"
+    assert provenance.read_bytes() == before
+    assert _temp_files(nb.root) == []
+    assert read_index(nb.root)["next"]["Resource"] == 2
+
+
+def test_an_item_origin_already_recorded_is_refused_and_not_replaced(nb):
+    first = _first_copy(nb)
+    provenance = provenance_path(nb.root, first["label"])
+    record = json.loads(provenance.read_text(encoding="utf-8"))
+    record["origin"] = {"kind": "item", "source_id": "nas", "key": "ragnart://nas/report-7"}
+    provenance.write_text(json.dumps(record), encoding="utf-8")
+    before = provenance.read_bytes()
+
+    with pytest.raises(NotebookError) as refused:
+        _again_external(nb, no_commit=True)
+
+    assert str(refused.value) == "already present with origin item nas:ragnart://nas/report-7; not changed"
+    assert provenance.read_bytes() == before
+
+
+def test_the_same_external_origin_again_is_idempotent_and_prints_already_present(nb, capsys):
+    _again_external(nb, no_commit=True, title="first title")
+    provenance = provenance_path(nb.root, "Resource-1")
+    before = provenance.read_bytes()
+
+    result = _again_external(nb, no_commit=True, title="second title")
+
+    assert result["copies"] == [
+        {"path": "resources/notes.md", "label": "Resource-1", "outcome": "already present", "reason": None}
+    ]
+    assert provenance.read_bytes() == before
+    cli._print_add_result(result)
+    assert capsys.readouterr().out == "Resource-1  already present  resources/notes.md\n"
+
+
+def test_without_an_origin_a_file_already_present_keeps_its_origin(nb):
+    first = _first_copy(nb)
+    provenance = provenance_path(nb.root, first["label"])
+    before = provenance.read_bytes()
+
+    result = add([str(nb.downloads / "notes.md")], nb.root, nb.registry, nb.config, no_commit=True)
+
+    assert result["copies"] == [
+        {"path": "resources/notes.md", "label": "Resource-1", "outcome": "already present", "reason": None}
+    ]
+    assert provenance.read_bytes() == before
+
+
+def test_an_origin_on_a_committed_file_already_present_is_not_submitted_again(nb):
+    source = _write(nb.downloads / "notes.md", PRESENT_TEXT)
+    add([str(source)], nb.root, nb.registry, nb.config, no_commit=False)
+    assert len(nb.registry.upserts) == 1
+
+    result = _again_external(nb, no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "origin recorded"
+    assert result["commit"] is not None
+    assert len(nb.registry.upserts) == 1
+    record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    assert record["origin"]["kind"] == "external"
+
+
+def test_an_origin_on_a_pending_file_already_present_is_submitted_by_the_add_commit(nb):
+    _first_copy(nb)
+    assert nb.registry.upserts == []
+
+    result = _again_external(nb, no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "origin recorded"
+    [submitted] = nb.registry.upserts
+    assert submitted["content_hash"] == hash_file(str(nb.root / "resources" / "notes.md"))[1]
+    assert submitted["metadata"]["label"] == "Resource-1"
+
+
+def test_an_origin_on_a_file_already_present_that_is_not_indexed_is_refused(nb):
+    _write(nb.root / "resources" / "notes.md", PRESENT_TEXT)
+
+    with pytest.raises(NotebookError, match="is already present but is not indexed"):
+        _again_external(nb, no_commit=True)
+
+    assert not provenance_path(nb.root, "Resource-1").exists()
+    assert read_index(nb.root)["items"] == []
+
+
+def test_an_unreadable_provenance_file_is_refused_and_not_overwritten(nb):
+    first = _first_copy(nb)
+    provenance = provenance_path(nb.root, first["label"])
+    provenance.write_text("{not json", encoding="utf-8")
+
+    with pytest.raises(NotebookError, match="^the provenance of Resource-1 at .* cannot be read"):
+        _again_external(nb, no_commit=True)
+
+    assert provenance.read_text(encoding="utf-8") == "{not json"
