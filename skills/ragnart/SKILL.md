@@ -237,8 +237,8 @@ answer. Do not read the card to answer this.
 
 Run `ragnart status` and show its output. Inside a notebook it prints a header, the files that are not `indexed` with
 their labels and outcomes, and one count line (`status <name>: indexed N, refused N, ...`). When provenance is left with
-no file, a line `provenance without a file: <labels>` follows the count line; show it as it is. A notebook with no files
-says so. Outside a notebook it prints the queue view. For every file's outcome, including the indexed ones, run
+no file, a line `provenance without a file: <labels>` follows the count line, or the no-files line on an empty notebook;
+show it as it is. A notebook with no files says so. Outside a notebook it prints the queue view. For every file's outcome, including the indexed ones, run
 `ragnart ls-files` (inside a notebook, the full listing with no header and no count line) and show that.
 
 ## pages: add a web page the operator asks for
