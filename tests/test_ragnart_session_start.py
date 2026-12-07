@@ -350,3 +350,174 @@ def test_the_flag_path_ignores_a_session_id_in_the_environment(sandbox):
     assert proc.returncode == 0
     assert (state / "ragnart" / "sessions" / "flag-sess.env").exists()
     assert not (state / "ragnart" / "sessions" / "env-sess.env").exists()
+
+
+# ---------------------------------------------------------------------------
+# The Claude Code flag mode (--client claude-code): the entry step after /cd
+# ---------------------------------------------------------------------------
+
+def _run_claude_flags(sid: str, folder: Path, state: Path, home: Path, cwd: Path, env_extra: dict | None = None,
+                      stdin: str = "") -> subprocess.CompletedProcess:
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_STATE_HOME": str(state)}
+    env.update(env_extra or {})
+    args = ["--client", "claude-code", "--cwd", str(folder), "--session", sid]
+    return subprocess.run(["/bin/bash", str(HOOK), *args], input=stdin, capture_output=True, text=True, env=env,
+                          cwd=str(cwd), timeout=60)
+
+
+def _write_state(state: Path, sid: str, lines: list[str]) -> None:
+    sessions = state / "ragnart" / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    (sessions / f"{sid}.env").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+
+
+def test_the_claude_code_flag_mode_gives_the_same_state_and_stdout_as_the_stdin_path(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    state_stdin, state_flags = tmp_path / "state-stdin", tmp_path / "state-flags"
+
+    by_stdin = _run(json.dumps({"cwd": str(notebook), "session_id": "sess-cc"}), state_stdin, home, cwd=notebook)
+    by_flags = _run_claude_flags("sess-cc", notebook, state_flags, home, cwd=home)
+
+    assert (by_flags.returncode, by_flags.stdout, by_flags.stderr) == (0, by_stdin.stdout, "")
+    sessions = "ragnart/sessions/sess-cc.env"
+    assert (state_flags / sessions).read_bytes() == (state_stdin / sessions).read_bytes()
+
+
+def test_the_claude_code_flag_mode_writes_the_notebook_permissions_like_the_stdin_path(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+
+    proc = _run_claude_flags("sess-cc", notebook, state, home, cwd=home)
+
+    assert proc.returncode == 0
+    assert (notebook / ".claude" / "settings.local.json").read_bytes() == TEMPLATE.read_bytes()
+
+
+def test_the_claude_code_flag_mode_keeps_the_claude_session_and_ignores_opencode(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+
+    proc = _run_claude_flags("cc-flag", notebook, state, home, cwd=home,
+                             env_extra={"OPENCODE": "1", "OPENCODE_SESSION_ID": "oc-env",
+                                        "CLAUDE_CODE_SESSION_ID": "cc-env"})
+
+    assert proc.returncode == 0
+    assert (state / "ragnart" / "sessions" / "cc-flag.env").exists()
+    assert not (state / "ragnart" / "sessions" / "oc-env.env").exists()
+    assert not (state / "ragnart" / "sessions" / "cc-env.env").exists()
+
+
+def test_the_claude_code_flag_mode_outside_a_notebook_is_silent_and_writes_nothing(sandbox):
+    state, home = sandbox
+    proc = _run_claude_flags("cc-none", home, state, home, cwd=home)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not state.exists()
+
+
+def test_an_explicit_opencode_client_is_the_same_as_no_client_selector(sandbox, tmp_path):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    plain_state, explicit_state = tmp_path / "plain", tmp_path / "explicit"
+
+    plain = _run_flags(["--cwd", str(notebook), "--session", "oc-same"], plain_state, home, cwd=home)
+    explicit = _run_flags(["--client", "opencode", "--cwd", str(notebook), "--session", "oc-same"], explicit_state,
+                          home, cwd=home)
+
+    assert (explicit.returncode, explicit.stdout, explicit.stderr) == (0, plain.stdout, "")
+    assert (explicit_state / "ragnart" / "sessions" / "oc-same.env").read_bytes() == \
+        (plain_state / "ragnart" / "sessions" / "oc-same.env").read_bytes()
+    assert not (notebook / ".claude").exists()
+
+
+def test_an_unknown_client_is_silent_and_writes_nothing(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    proc = _run_flags(["--client", "desktop", "--cwd", str(notebook), "--session", "x-1"], state, home, cwd=home)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not state.exists()
+    assert not (notebook / ".claude").exists()
+
+
+# ---------------------------------------------------------------------------
+# The registry-search resume block (MODE=registry in the session state, outside any notebook)
+# ---------------------------------------------------------------------------
+
+REGISTRY_BLOCK = (
+    "RAGNART registry search: registries aws, home, scope the echoed term, grounding strict.\n"
+    "Follow-ups continue this registry search until /ragnart exit.\n"
+)
+REGISTRY_LINES = ['MODE="registry"', 'REGISTRIES="aws,home"', 'SCOPE="the echoed term"', 'GROUNDING="strict"',
+                  'STAGE="done"', 'LAST_REG_aws="good_hits 3"']
+
+
+def test_a_registry_session_outside_a_notebook_gets_the_resume_block_on_stdin(sandbox):
+    state, home = sandbox
+    _write_state(state, "sess-reg", REGISTRY_LINES)
+
+    proc = _run(json.dumps({"cwd": str(home), "session_id": "sess-reg", "source": "resume"}), state, home, cwd=home)
+
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, REGISTRY_BLOCK, "")
+
+
+def test_the_resume_block_comes_from_the_claude_code_flag_mode_too(sandbox):
+    state, home = sandbox
+    _write_state(state, "sess-reg2", REGISTRY_LINES)
+
+    proc = _run_claude_flags("sess-reg2", home, state, home, cwd=home)
+
+    assert (proc.returncode, proc.stdout) == (0, REGISTRY_BLOCK)
+
+
+def test_the_resume_block_unescapes_the_scope_and_cleans_its_controls(sandbox):
+    state, home = sandbox
+    _write_state(state, "sess-esc", ['MODE="registry"', 'REGISTRIES="home"', r'SCOPE="say \"hi\" \\ now"',
+                                     'GROUNDING="open"'])
+
+    proc = _run(json.dumps({"cwd": str(home), "session_id": "sess-esc"}), state, home, cwd=home)
+
+    assert proc.stdout == (
+        'RAGNART registry search: registries home, scope say "hi" \\ now, grounding open.\n'
+        "Follow-ups continue this registry search until /ragnart exit.\n"
+    )
+
+
+def test_the_opencode_flag_path_never_prints_the_resume_block(sandbox):
+    state, home = sandbox
+    _write_state(state, "oc-reg", REGISTRY_LINES)
+
+    proc = _run_flags(["--cwd", str(home), "--session", "oc-reg"], state, home, cwd=home)
+
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+
+
+def test_a_notebook_state_outside_the_notebook_prints_nothing(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    _write_state(state, "sess-nb", ['MODE="notebook"', 'NOTEBOOK_NAME="ACME-Q2"', f'NOTEBOOK_PATH="{notebook}"',
+                                    'REGISTRY="home"', 'GROUNDING="strict"'])
+
+    proc = _run(json.dumps({"cwd": str(home), "session_id": "sess-nb"}), state, home, cwd=home)
+
+    assert (proc.returncode, proc.stdout) == (0, "")
+
+
+def test_a_registry_state_without_registries_prints_nothing(sandbox):
+    state, home = sandbox
+    _write_state(state, "sess-noreg", ['MODE="registry"', 'SCOPE="s"'])
+
+    proc = _run(json.dumps({"cwd": str(home), "session_id": "sess-noreg"}), state, home, cwd=home)
+
+    assert (proc.returncode, proc.stdout) == (0, "")
+
+
+def test_inside_a_notebook_a_registry_state_still_gets_the_notebook_context(sandbox):
+    state, home = sandbox
+    notebook = _notebook(home / "work" / "ACME-Q2")
+    _write_state(state, "sess-both", REGISTRY_LINES)
+
+    proc = _run(json.dumps({"cwd": str(notebook), "session_id": "sess-both"}), state, home, cwd=notebook)
+
+    assert proc.stdout.startswith(f"RAGNART notebook: ACME-Q2 ({notebook}), registry home, grounding strict.\n")
+    assert "registry search" not in proc.stdout

@@ -1,16 +1,28 @@
 #!/bin/bash
 # RAGNART session-start hook. When a session starts, resumes, clears or compacts inside a notebook (a folder with
 # .ragnart/project.toml at it or above it), it records the notebook in the session state (ragnart-stage enter-notebook)
-# and prints a short context block for the model. Anywhere else it prints nothing and writes nothing. Never prints an
-# error and always exits 0.
+# and prints a short context block for the model. Anywhere else it prints nothing and writes nothing, except the
+# registry-search resume block below. Never prints an error and always exits 0.
 #
-# Two invocations, the same state file and the same two stdout lines:
-#   Claude Code: the hook's JSON on stdin (cwd, session_id). Inside a notebook it also writes the notebook's Claude Code
-#     permissions, <notebook>/.claude/settings.local.json, when that file does not exist (D70).
-#   OpenCode (or any caller that has the values): session-start.sh --cwd <dir> --session <id>. The flags select this
-#     path, and stdin is then never read. This path never writes anything under .claude/: the settings file is Claude
-#     Code's own. OpenCode's permissions are set by its plugin for the session, not in the notebook.
+# Three invocations, the same state file and the same stdout lines:
+#   Claude Code, SessionStart: the hook's JSON on stdin (cwd, session_id). Inside a notebook it also writes the notebook's
+#     Claude Code permissions, <notebook>/.claude/settings.local.json, when that file does not exist (D70).
+#   Claude Code, after /cd: session-start.sh --client claude-code --cwd <dir> --session <id>. SessionStart does not fire
+#     on /cd (Claude Code 2.1.337), so after /cd the skill runs the hook in this mode, with the running session's id from
+#     CLAUDE_CODE_SESSION_ID. It is the same sequence as the stdin path (notebook, state, permissions, context), and the
+#     session is always Claude Code's: OPENCODE_SESSION_ID and OPENCODE are ignored in this mode.
+#   OpenCode (or any caller that has the values): session-start.sh --cwd <dir> --session <id>, with no --client or with
+#     --client opencode. This path never writes anything under .claude/: the settings file is Claude Code's own. OpenCode's
+#     permissions are set by its plugin for the session, not in the notebook. It sets OPENCODE_SESSION_ID for the session
+#     and empties CLAUDE_CODE_SESSION_ID so the helper cannot pick another session from the environment.
 #     --cwd defaults to the current directory; without --session no session state is recorded.
+#   --client selects the flag mode: claude-code (above), opencode or no --client (the OpenCode path), anything else exits 0
+#     silently. Any --cwd, --session or --client flag selects a flag mode; the stdin JSON is then never read.
+#
+# Registry-search resume: when the folder is in no notebook and the Claude Code session's state file (written by
+# ragnart-stage enter-registry) has MODE=registry, the stdin and claude-code invocations print a short context block
+# (registries, scope, grounding, and that follow-ups continue this registry search until /ragnart exit). The OpenCode path
+# never prints it.
 #
 # Bash 3.2 compatible; uses jq when it is present to read the JSON and the index.
 
@@ -19,6 +31,7 @@ exec 2>/dev/null
 
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 0
 HELPER="$HERE/../bin/ragnart-stage"
+SID_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 
 # CLEAN = $1 with every control byte (0x00-0x1F and 0x7F) replaced by a space. Same rule as the renderer's clean().
 # Applied to every value this hook prints or passes on (name, path, registry, grounding).
@@ -103,14 +116,75 @@ write_notebook_settings() {
   return 0
 }
 
+# UNESCAPED = the value of an escaped state-file string $1 (a backslash keeps the character after it). Same rule as
+# ragnart-stage's unesc and the renderer's unesc.
+unescape() {
+  local s="$1" out="" i=0 n c
+  n=${#s}
+  while [ "$i" -lt "$n" ]; do
+    c=${s:$i:1}
+    if [ "$c" = '\' ] && [ $((i+1)) -lt "$n" ]; then
+      i=$((i+1))
+      out="$out${s:$i:1}"
+    else
+      out="$out$c"
+    fi
+    i=$((i+1))
+  done
+  UNESCAPED=$out
+}
+
+# Prints the registry-search resume block for the Claude Code session CLAUDE_CODE_SESSION_ID, when its state file has
+# MODE=registry and at least one registry. Prints nothing otherwise. The state file (ragnart-stage's format, the same one
+# the status line reads) is read line by line and never sourced; only the keys of the block are taken.
+resume_registry() {
+  local sid="${CLAUDE_CODE_SESSION_ID:-}" file line key rest mode="" regs="" scope="" ground=""
+  local state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/ragnart/sessions"
+  [[ "$sid" =~ $SID_RE ]] || return 0
+  file="$state_dir/$sid.env"
+  [ -r "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *=*) ;;
+      *) continue ;;
+    esac
+    key=${line%%=*}
+    rest=${line#*=}
+    case "$rest" in
+      \"*\") ;;
+      *) continue ;;
+    esac
+    rest=${rest#\"}
+    rest=${rest%\"}
+    unescape "$rest"
+    case "$key" in
+      MODE) mode=$UNESCAPED ;;
+      REGISTRIES) regs=$UNESCAPED ;;
+      SCOPE) scope=$UNESCAPED ;;
+      GROUNDING) ground=$UNESCAPED ;;
+    esac
+  done < "$file"
+  [ "$mode" = registry ] || return 0
+  [ -n "$regs" ] || return 0
+  clean "$regs"
+  regs=$CLEAN
+  clean "$scope"
+  scope=$CLEAN
+  case "$ground" in open) ground=open ;; *) ground=strict ;; esac
+  printf 'RAGNART registry search: registries %s, scope %s, grounding %s.\n' "${regs//,/, }" "$scope" "$ground"
+  printf 'Follow-ups continue this registry search until /ragnart exit.\n'
+  return 0
+}
+
 main() {
-  local input cwd sid root shown name grounding registry mode=stdin
+  local input cwd sid root shown name grounding registry client="" mode=stdin
   cwd=""
   sid=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --cwd) mode=flags; cwd=${2-}; shift ;;
       --session) mode=flags; sid=${2-}; shift ;;
+      --client) mode=flags; client=${2-}; shift ;;
     esac
     shift
   done
@@ -119,12 +193,33 @@ main() {
     cwd=$(json_field cwd "$input")
     sid=$(json_field session_id "$input")
   fi
+  case "$client" in
+    ""|opencode|claude-code) ;;
+    *) return 0 ;;
+  esac
+  if [ "$mode" = stdin ]; then
+    if [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -z "${OPENCODE_SESSION_ID:-}" ] && [ -n "$sid" ]; then
+      export CLAUDE_CODE_SESSION_ID="$sid"
+    fi
+  elif [ "$client" = claude-code ]; then
+    unset OPENCODE OPENCODE_SESSION_ID
+    export CLAUDE_CODE_SESSION_ID="$sid"
+  fi
+  claude_code=0
+  if [ "$mode" = stdin ] || [ "$client" = claude-code ]; then
+    claude_code=1
+  fi
   [ -n "$cwd" ] || cwd=$PWD
   case "$cwd" in
     /*) ;;
     *) cwd="$PWD/$cwd" ;;
   esac
-  find_root "$cwd" || return 0
+  if ! find_root "$cwd"; then
+    if [ "$claude_code" = 1 ]; then
+      resume_registry
+    fi
+    return 0
+  fi
   root=$ROOT_FOUND
   name=$(toml_value name "$root/.ragnart/project.toml")
   [ -n "$name" ] || return 0
@@ -139,10 +234,7 @@ main() {
   clean "$root"
   shown=$CLEAN
 
-  if [ "$mode" = stdin ]; then
-    if [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -z "${OPENCODE_SESSION_ID:-}" ] && [ -n "$sid" ]; then
-      export CLAUDE_CODE_SESSION_ID="$sid"
-    fi
+  if [ "$claude_code" = 1 ]; then
     if [ -f "$HELPER" ]; then
       bash "$HELPER" enter-notebook "$name" "$shown" "$registry" "$grounding" >/dev/null 2>&1
     fi

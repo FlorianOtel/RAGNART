@@ -5,6 +5,15 @@
 #   ragnart-statusline.sh --cwd <dir> --session <session id> [--format ansi|plain|json]
 #   ragnart-statusline.sh [--format ...]     no --cwd or --session: Claude Code's JSON is read from stdin
 #
+# The session folder is the folder the session was started in and /cd moved it to: workspace.project_dir of Claude
+# Code's JSON (it follows /cd and not a shell cd), or --cwd. Without workspace.project_dir the JSON's cwd is used.
+# Which notebook a session is in is decided by that folder, never by the shell's cwd and never by a sticky state:
+#   - registry-search state (MODE=registry): the registry block, whatever the folder;
+#   - notebook state (MODE=notebook, NOTEBOOK_PATH): the notebook block when the session folder is NOTEBOOK_PATH or inside
+#     it (real paths compared) and NOTEBOOK_PATH/.ragnart/project.toml exists; otherwise one loud "notebook unclear" line
+#     naming the state's notebook and the session folder;
+#   - no state: the notebook the session folder is in (the nearest folder at or above it with .ragnart/project.toml).
+#
 # Prints one line per row, or nothing: nothing when the session is in no notebook and has no registry-search state,
 # and nothing on any error. It always exits 0. Reads only: the session state file written by ragnart-stage (or the
 # CLI), the notebook's .ragnart/project.toml and index.json, the names of the files under resources/ and collateral/,
@@ -325,6 +334,51 @@ draft_records() {
   fi
 }
 
+# Prints the real path of the folder $1 (cd -P and pwd -P, so a symlinked spelling such as /tmp for /private/tmp gives the
+# real folder); the path itself when the folder cannot be entered. No trailing slash.
+real_path() {
+  local p
+  p=$(cd -P "$1" 2>/dev/null && pwd -P) || p=$1
+  p=${p%/}
+  printf '%s' "$p"
+}
+
+# True when the session folder $1 is the notebook folder $2 or inside it, by real paths. A sibling whose name starts the
+# same way (ACME-Q2-old beside ACME-Q2) is not inside it.
+session_in_notebook() {
+  local s n
+  s=$(real_path "$1")
+  n=$(real_path "$2")
+  case "$s/" in
+    "$n/"*) return 0 ;;
+  esac
+  return 1
+}
+
+# TILDE = the path $1 with the HOME folder shown as ~, and cleaned.
+tilde_of() {
+  TILDE=$1
+  case "$1" in
+    "$HOME"/*) TILDE="~${1#"$HOME"}" ;;
+  esac
+  clean "$TILDE"
+  TILDE=$CLEAN
+}
+
+# Sets OUT to the one loud line of a session whose notebook state does not match its folder $1 (the folder is outside the
+# notebook, or the notebook's marker is gone). The line names the state's notebook and path, and the session folder.
+build_unclear() {
+  local folder="$1" shown_nb shown_folder
+  tilde_of "$RS_NOTEBOOK_PATH"
+  shown_nb=$TILDE
+  tilde_of "$folder"
+  shown_folder=$TILDE
+  GROUND=${RS_GROUNDING:-strict}
+  case "$GROUND" in open) GROUND=open ;; *) GROUND=strict ;; esac
+  MODE_NAME=notebook
+  OUT=("${C_ACT}RAGNART · notebook unclear${C_RST}: session state says ${RS_NOTEBOOK_NAME:-notebook} ($shown_nb), this session's folder is $shown_folder")
+}
+
 # Builds the notebook block of the notebook at $1 into OUT. Returns 1 when the notebook cannot be shown.
 build_notebook() {
   local root="$1" name reg="" gproject="" disp line kind a b c d e f g rest fw hm dn
@@ -486,7 +540,7 @@ main() {
   if [ -z "$CWD" ] || [ -z "$SID" ]; then
     if [ ! -t 0 ]; then INPUT=$(cat); fi
     if [ -n "$INPUT" ]; then
-      [ -n "$CWD" ] || CWD=$(printf '%s' "$INPUT" | jq -r '(.cwd // .workspace.current_dir) // empty' 2>/dev/null)
+      [ -n "$CWD" ] || CWD=$(printf '%s' "$INPUT" | jq -r '(.workspace.project_dir // .cwd // .workspace.current_dir) // empty' 2>/dev/null)
       [ -n "$SID" ] || SID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
     fi
   fi
@@ -508,14 +562,15 @@ main() {
 
   if [ "${RS_MODE:-}" = registry ]; then
     build_registry || return 0
-  else
-    if [ "${RS_MODE:-}" = notebook ] && [ -n "${RS_NOTEBOOK_PATH:-}" ] && [ -f "$RS_NOTEBOOK_PATH/.ragnart/project.toml" ]; then
-      root=$RS_NOTEBOOK_PATH
-    elif find_root "$CWD"; then
-      root=$ROOT_FOUND
+  elif [ "${RS_MODE:-}" = notebook ] && [ -n "${RS_NOTEBOOK_PATH:-}" ]; then
+    if session_in_notebook "$CWD" "$RS_NOTEBOOK_PATH" && [ -f "$RS_NOTEBOOK_PATH/.ragnart/project.toml" ]; then
+      build_notebook "$RS_NOTEBOOK_PATH" || return 0
+    else
+      build_unclear "$CWD"
     fi
-    [ -n "$root" ] || return 0
-    build_notebook "$root" || return 0
+  else
+    find_root "$CWD" || return 0
+    build_notebook "$ROOT_FOUND" || return 0
   fi
   emit
   return 0

@@ -237,16 +237,138 @@ def test_notebook_active_ask_marks_each_stage(box, stage, expected):
         "STAGES": "query,search,collateral,answer",
         "STAGE": stage,
     })
-    lines = plain_lines(box, cwd=box.home)
+    lines = plain_lines(box, cwd=box.notebook)
     assert lines[1] == f"Workflow: init ✓ · add ✓ · commit ✓ · {expected}"
 
 
-def test_the_notebook_is_sticky_when_the_session_has_moved_out_of_it(box):
+# ---------------------------------------------------------------------------
+# The session folder decides the notebook (no stickiness)
+# ---------------------------------------------------------------------------
+
+def notebook_state(box: Home, sid: str = "sess1") -> None:
+    box.write_state(sid, {"MODE": "notebook", "NOTEBOOK_NAME": NAME, "NOTEBOOK_PATH": str(box.notebook),
+                          "REGISTRY": HOME_NAME, "GROUNDING": "strict"})
+
+
+def render_json(box: Home, *, cwd: Path, project_dir: Path | None, sid: str = "sess1") -> subprocess.CompletedProcess:
+    """Claude Code's JSON on stdin: cwd is the shell's folder; workspace.project_dir is the session folder when given."""
+    payload = {"cwd": str(cwd), "session_id": sid, "workspace": {"current_dir": str(cwd)}}
+    if project_dir is not None:
+        payload["workspace"]["project_dir"] = str(project_dir)
+    return render(box, cwd=None, sid=None, fmt="plain", stdin=json.dumps(payload))
+
+
+def test_a_session_folder_inside_the_notebook_shows_it_when_the_shell_is_elsewhere(box):
     resources, collateral = two_resources_and_a_summary()
     box.make_notebook(resources, collateral, changed_at=ts(10))
-    box.write_state("sess1", {"MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME,
-                              "GROUNDING": "strict"})
-    assert plain_lines(box, cwd=box.home)[0] == HEADER
+    notebook_state(box)
+    proc = render_json(box, cwd=box.home, project_dir=box.notebook / "resources")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines()[0] == HEADER
+
+
+def test_a_shell_cd_into_the_notebook_does_not_move_a_session_folder_outside_it(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    notebook_state(box)
+    scratch = box.home / "scratch"
+    scratch.mkdir()
+    proc = render_json(box, cwd=box.notebook, project_dir=scratch)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [
+        "RAGNART · notebook unclear: session state says ACME-Q2 (~/work/ACME-Q2), this session's folder is ~/scratch"
+    ]
+
+
+def test_a_mismatch_is_one_loud_line_naming_the_state_and_the_session_folder(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    notebook_state(box)
+    scratch = box.home / "scratch"
+    scratch.mkdir()
+    proc = render(box, cwd=None, sid=None, fmt="plain",
+                  stdin=json.dumps({"cwd": str(scratch), "session_id": "sess1",
+                                    "workspace": {"project_dir": str(scratch)}}))
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == (
+        "RAGNART · notebook unclear: session state says ACME-Q2 (~/work/ACME-Q2), this session's folder is ~/scratch\n"
+    )
+
+
+def test_the_mismatch_line_in_json_carries_the_state_grounding(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    box.write_state("sess1", {"MODE": "notebook", "NOTEBOOK_NAME": NAME, "NOTEBOOK_PATH": str(box.notebook),
+                              "REGISTRY": HOME_NAME, "GROUNDING": "open"})
+    scratch = box.home / "scratch"
+    scratch.mkdir()
+    proc = render(box, cwd=None, sid=None, fmt="json",
+                  stdin=json.dumps({"cwd": str(scratch), "session_id": "sess1",
+                                    "workspace": {"project_dir": str(scratch)}}))
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert payload["grounding"] == "open"
+    assert payload["lines"] == [
+        "RAGNART · notebook unclear: session state says ACME-Q2 (~/work/ACME-Q2), this session's folder is ~/scratch"
+    ]
+
+
+def test_a_sibling_folder_whose_name_starts_like_the_notebook_is_a_mismatch(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    notebook_state(box)
+    sibling = box.home / "work" / "ACME-Q2-old"
+    sibling.mkdir()
+    proc = render_json(box, cwd=sibling, project_dir=sibling)
+    assert proc.stdout.splitlines() == [
+        "RAGNART · notebook unclear: session state says ACME-Q2 (~/work/ACME-Q2), this session's folder is ~/work/ACME-Q2-old"
+    ]
+
+
+def test_a_state_whose_notebook_marker_is_gone_is_a_loud_line_not_a_block(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    notebook_state(box)
+    (root / ".ragnart" / "project.toml").unlink()
+    proc = render_json(box, cwd=root, project_dir=root)
+    assert proc.stdout.splitlines() == [
+        "RAGNART · notebook unclear: session state says ACME-Q2 (~/work/ACME-Q2), this session's folder is ~/work/ACME-Q2"
+    ]
+
+
+def test_without_notebook_state_the_session_folder_finds_the_notebook(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    proc = render_json(box, cwd=box.home, project_dir=box.notebook / "resources")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines()[0] == HEADER
+
+
+def test_without_project_dir_the_cwd_is_the_session_folder(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    proc = render_json(box, cwd=box.notebook, project_dir=None)
+    assert proc.stdout.splitlines()[0] == HEADER
+    notebook_state(box)
+    proc = render_json(box, cwd=box.notebook, project_dir=None)
+    assert proc.stdout.splitlines()[0] == HEADER
+
+
+def test_a_symlinked_notebook_path_matches_its_real_folder_both_ways(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    link = box.home / "work-link"
+    os.symlink(box.notebook, link)
+    # The state holds the symlinked spelling; the session folder is the real one (as /private/tmp is for /tmp).
+    box.write_state("sess1", {"MODE": "notebook", "NOTEBOOK_NAME": NAME, "NOTEBOOK_PATH": str(link),
+                              "REGISTRY": HOME_NAME, "GROUNDING": "strict"})
+    proc = render_json(box, cwd=box.home, project_dir=box.notebook / "resources")
+    assert proc.stdout.splitlines()[0].startswith("RAGNART · Notebook ACME-Q2 (~/work-link)"), proc.stdout
+    # The state holds the real spelling; the session folder is the symlink.
+    box.write_state("sess1", {"MODE": "notebook", "NOTEBOOK_NAME": NAME, "NOTEBOOK_PATH": str(box.notebook),
+                              "REGISTRY": HOME_NAME, "GROUNDING": "strict"})
+    proc = render_json(box, cwd=box.home, project_dir=link / "resources")
+    assert proc.stdout.splitlines()[0].startswith("RAGNART · Notebook ACME-Q2 (~/work/ACME-Q2)"), proc.stdout
 
 
 def test_one_off_search_inside_a_notebook(box):
