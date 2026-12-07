@@ -711,6 +711,10 @@ def cmd_add(args: argparse.Namespace) -> int:
         no_commit=args.no_commit,
         page_url=args.page_url,
         fetched_at=args.fetched_at,
+        origin=args.origin,
+        parent=args.parent,
+        title=args.title,
+        accessed_at=args.accessed_at,
     )
     code = _print_add_result(result)
     session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
@@ -936,9 +940,10 @@ def _scope_text(echo: object) -> str:
     """The scope the registry applied, as the status line shows it, built from its echo."""
     if not isinstance(echo, dict):
         return "?"
-    parts: list[str] = []
+    # The all scope covers every notebook: it is shown alone, not with the notebooks its echo lists.
     if echo.get("all"):
-        parts.append("all")
+        return "all"
+    parts: list[str] = []
     if echo.get("global"):
         parts.append("global")
     parts.extend(f"project {project.get('name')}" for project in echo.get("projects") or [])
@@ -1228,6 +1233,17 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd.add_argument(
         "--fetched-at", metavar="TIME", help="when the page was fetched, as an ISO-8601 time with a UTC offset",
     )
+    add_cmd.add_argument(
+        "--origin", metavar="URI",
+        help="the URI of the external system the one file came from, e.g. mail://...; its scheme must be allowed by "
+        "the registry's external_origins.schemes",
+    )
+    add_cmd.add_argument("--parent", metavar="URI", help="the URI of the item the external file belongs to (with --origin)")
+    add_cmd.add_argument("--title", metavar="TEXT", help="the file's title in the external system (with --origin)")
+    add_cmd.add_argument(
+        "--accessed-at", metavar="TIME",
+        help="when the file was read from the external system, as an ISO-8601 time (with --origin; default: now)",
+    )
     add_cmd.set_defaults(handler=cmd_add)
 
     commit_cmd = sub.add_parser(
@@ -1420,7 +1436,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--config",
             metavar="PATH",
             default=None,
-            help="configuration file (default: the RAGNART_CONFIG environment variable)",
+            help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)",
         )
 
     return parser

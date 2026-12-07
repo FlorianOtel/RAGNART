@@ -493,3 +493,67 @@ def test_shared_owner_is_none_when_the_key_is_absent_or_empty():
     assert shared_owner({}) is None
     assert shared_owner({"shared": {}}) is None
     assert shared_owner({"shared": {"owner": ""}}) is None
+
+
+# ---------------------------------------------------------------------------
+# external_origins (CF6, D74): the per-registry allowlist of schemes for add --origin
+# ---------------------------------------------------------------------------
+
+def test_absent_external_origins_accepts_no_scheme(tmp_path):
+    data = load_config(_write(tmp_path / "ragnart.yaml", _complete_config()))
+    assert config_module.external_origin_schemes(data) == frozenset()
+
+
+@pytest.mark.parametrize("block", [{"schemes": []}, {"schemes": None}, None])
+def test_empty_external_origins_accepts_no_scheme(block, tmp_path):
+    # The shape the home registry carries is exactly {schemes: []}; an empty or null key means the same.
+    data = _complete_config()
+    data["external_origins"] = block
+    loaded = load_config(_write(tmp_path / "ragnart.yaml", data))
+    assert config_module.external_origin_schemes(loaded) == frozenset()
+
+
+def test_valid_external_origins_are_loaded_lowercased(tmp_path):
+    data = _complete_config()
+    data["external_origins"] = {"schemes": ["Mail", "chat", "ms-teams", "x+y.z"]}
+    loaded = load_config(_write(tmp_path / "ragnart.yaml", data))
+    assert config_module.external_origin_schemes(loaded) == frozenset({"mail", "chat", "ms-teams", "x+y.z"})
+
+
+def test_external_origin_schemes_on_a_plain_mapping_validates_too():
+    assert config_module.external_origin_schemes({"external_origins": {"schemes": ["MAIL"]}}) == frozenset({"mail"})
+    with pytest.raises(ConfigError, match="'1chat'"):
+        config_module.external_origin_schemes({"external_origins": {"schemes": ["1chat"]}})
+
+
+@pytest.mark.parametrize("block", ["mail", ["mail"]])
+def test_external_origins_that_is_not_a_mapping_is_refused(block, tmp_path):
+    data = _complete_config()
+    data["external_origins"] = block
+    with pytest.raises(ConfigError, match="'external_origins' must be a mapping"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+@pytest.mark.parametrize("schemes", ["mail", {"mail": 1}])
+def test_schemes_that_is_not_a_list_is_refused(schemes, tmp_path):
+    data = _complete_config()
+    data["external_origins"] = {"schemes": schemes}
+    with pytest.raises(ConfigError, match="'external_origins.schemes' must be a list"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+@pytest.mark.parametrize("entry", [42, ["mail"], None])
+def test_scheme_entry_that_is_not_a_string_is_refused(entry, tmp_path):
+    data = _complete_config()
+    data["external_origins"] = {"schemes": ["mail", entry]}
+    with pytest.raises(ConfigError, match="is not a string"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+@pytest.mark.parametrize("entry", ["1mail", "mail:", "my mail", "", "-mail", "mail/x", "ümail"])
+def test_scheme_entry_that_is_not_a_scheme_is_refused_naming_it(entry, tmp_path):
+    data = _complete_config()
+    data["external_origins"] = {"schemes": [entry]}
+    with pytest.raises(ConfigError, match="is not a URI scheme") as info:
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+    assert repr(entry) in str(info.value)

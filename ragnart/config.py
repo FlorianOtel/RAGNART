@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -74,6 +75,56 @@ _REQUIRED_KEYS: tuple[str, ...] = (
 
 class ConfigError(Exception):
     """A configuration is missing, unreadable, or lacks a required key. The message names the cause."""
+
+
+# The optional key that names the URI schemes this registry accepts as external origins on `add --origin` (D74):
+# external_origins: {schemes: [...]}. Absent, null, or an empty list means no scheme is accepted. The mechanism is
+# core; each instance supplies its own list. Schemes are compared lowercased, as RFC 3986 schemes are.
+_EXTERNAL_ORIGINS_KEY = "external_origins"
+_SCHEME_PATTERN = re.compile(r"[a-z][a-z0-9+.-]*")
+
+
+def _external_schemes(data: dict, where: str) -> frozenset[str]:
+    """
+    Return the lowercased schemes of the external_origins.schemes list in `data`, validated.
+
+    `where` names the configuration in each refusal. A non-mapping external_origins, a schemes value that is not a
+    list, an entry that is not a string, and an entry that is not a scheme after lowercasing, are each a ConfigError
+    that names the entry.
+    """
+    block = data.get(_EXTERNAL_ORIGINS_KEY)
+    if block is None:
+        return frozenset()
+    if not isinstance(block, dict):
+        raise ConfigError(f"configuration {where}: the key '{_EXTERNAL_ORIGINS_KEY}' must be a mapping with a 'schemes' list")
+    schemes = block.get("schemes")
+    if schemes is None:
+        return frozenset()
+    if not isinstance(schemes, list):
+        raise ConfigError(f"configuration {where}: the key '{_EXTERNAL_ORIGINS_KEY}.schemes' must be a list of URI schemes")
+    allowed: set[str] = set()
+    for entry in schemes:
+        if not isinstance(entry, str):
+            raise ConfigError(
+                f"configuration {where}: the entry {entry!r} of '{_EXTERNAL_ORIGINS_KEY}.schemes' is not a string"
+            )
+        folded = entry.lower()
+        if not _SCHEME_PATTERN.fullmatch(folded):
+            raise ConfigError(
+                f"configuration {where}: the entry {entry!r} of '{_EXTERNAL_ORIGINS_KEY}.schemes' is not a URI scheme "
+                "(a letter, then letters, digits, '+', '-' or '.')"
+            )
+        allowed.add(folded)
+    return frozenset(allowed)
+
+
+def external_origin_schemes(config: dict) -> frozenset[str]:
+    """
+    Return the URI schemes this registry accepts on `add --origin`, lowercased (D74). The empty set accepts none.
+
+    The same validation as load_config() applies, so a malformed external_origins block is a ConfigError here too.
+    """
+    return _external_schemes(config, "(in memory)")
 
 
 def resolve_config_path(explicit: str | None = None) -> Path:
@@ -205,6 +256,8 @@ def load_config(path: str | None = None) -> dict:
             "configuration key 'rag.opencode_api_url' must be set and not empty: the catalogue has an "
             f"opencode source ({', '.join(opencode_ids)})"
         )
+    # The external-origin schemes (D74) are optional; a malformed block refuses the start, naming the entry.
+    _external_schemes(data, str(config_path))
     return data
 
 
@@ -285,7 +338,9 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     get_parser = subparsers.add_parser("get", help="print one configuration value")
     get_parser.add_argument("key", help="dotted key, e.g. rag.qdrant_url")
-    get_parser.add_argument("--config", default=None, help=f"configuration file (default: ${RAGNART_CONFIG_ENV})")
+    get_parser.add_argument(
+        "--config", default=None, help=f"configuration file (default: ${RAGNART_CONFIG_ENV}, then ~/.ragnart/config-path)",
+    )
     args = parser.parse_args(argv)
 
     try:

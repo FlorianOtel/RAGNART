@@ -388,7 +388,8 @@ def _lock_path_from_file(config_path: str | None, which: str) -> str:
     """
     Load the configuration and return the path of the named lock. Used by the command-line entry points only.
 
-    config_path is the --config value, or None to use RAGNART_CONFIG. load_config() refuses with neither set.
+    config_path is the --config value, or None to fall back to RAGNART_CONFIG, then the per-host pointer ~/.ragnart/config-path;
+    load_config() refuses only when none of the three resolves.
     """
     return lock_path_for(load_config(config_path), which)
 

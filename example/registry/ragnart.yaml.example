@@ -29,6 +29,12 @@ db_base_path: "/path/to/your/RAGNART--databases"
 auth:
   mode: shared-secret                  # the only mode this build implements
 
+# optional: the URI schemes this registry accepts as external origins on `ragnart add --origin <uri>` (D74).
+# Each instance lists the schemes of its own external systems here; a file from a scheme not listed is refused.
+# Left out, or an empty list, accepts none. Schemes are compared lowercased; https gets no exemption.
+# external_origins:
+#   schemes: ["mail", "chat"]
+
 #### -- RAG settings -----------------------------------------------------------------
 rag:
   # The embedding model. The pipeline accepts only the model it was built for.
@@ -82,7 +88,8 @@ rag:
 #   connector:      the connector type: filesystem, claude_code or opencode
 #   projects:       true when the source holds ragnart projects (only a filesystem source may say true)
 #   owner_binding:  free text saying where the source's roots and owner are configured
-#   deny_real_paths:        optional; absolute real paths this source never admits (e.g. a mounted-volumes folder)
+#   deny_real_paths:        optional; absolute real paths this source never admits (e.g. a mounted-volumes folder). It also
+#                           lists other registries' crawl roots visible on this host: `add --origin` must not copy from them (D59)
 #   symlinks_outside_roots: optional; follow (default) or refuse a symbolic link that leads outside the roots
 # The roots and owners themselves stay in their own blocks (users and shared, claude_chats, opencode).
 sources:

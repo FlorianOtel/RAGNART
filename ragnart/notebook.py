@@ -43,7 +43,7 @@ from typing import Literal
 
 import httpx
 
-from .config import state_db_path
+from .config import external_origin_schemes, state_db_path
 from .endpoint_client import RegistryError
 from .hashing import hash_file
 from .lock import acquire_or_exit
@@ -83,7 +83,11 @@ _KIND_OF_FOLDER = {"resources": "Resource", "collateral": "Collateral"}
 TEMP_PREFIX = ".ragnart-tmp-"
 
 # The kinds of origin a provenance entry can record (design §15.2 P3, D44; "draft" is D69, `ragnart promote`).
-ORIGIN_KINDS = ("item", "page", "path", "draft")
+ORIGIN_KINDS = ("item", "page", "path", "draft", "external")
+
+# A well-formed URI for `add --origin` and `--parent` (D72): a scheme, '://', then a non-empty rest with no white space.
+# It is checked for shape only; the URI is never resolved.
+URI_PATTERN = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?P<rest>\S+)")
 
 # The most `resources_removed` entries an index keeps (D67). Older entries are pruned first; see _prune_resources_removed.
 RESOURCES_REMOVED_CAP = 100
@@ -510,6 +514,14 @@ def provenance_path(project_root: Path, label: str) -> Path:
 def page_origin(url: str, fetched_at: str) -> dict:
     """The origin of a web page that was saved to a file and added (design §15.2 P3): its URL and fetch time."""
     return {"kind": "page", "url": url, "fetched_at": fetched_at}
+
+
+def external_origin(uri: str, parent: str | None, title: str | None, accessed_at: str) -> dict:
+    """
+    The origin of a file brought in from an external system (D72, D73): its URI, the item it belongs to, its title in
+    that system, and when it was read from there. `parent` and `title` are None when the operator gave none.
+    """
+    return {"kind": "external", "uri": uri, "parent": parent, "title": title, "accessed_at": accessed_at}
 
 
 def path_origin(original: Path) -> dict:
@@ -1310,17 +1322,60 @@ def _state_db_path(config: dict) -> Path:
     return Path(state_db_path(config))
 
 
-def _check_add_arguments(paths: list[str], page_url: str | None, fetched_at: str | None) -> None:
+def _check_external_origin(origin: str, parent: str | None, allowed_schemes: frozenset[str]) -> None:
+    """
+    Refuse an --origin or --parent that is not a well-formed URI, or an --origin whose scheme is not allowed (D74).
+
+    The scheme is compared lowercased; https gets no exemption. The refusal texts are the ones the skill reports
+    verbatim, so they are not reworded here.
+    """
+    match = URI_PATTERN.fullmatch(origin)
+    if match is None:
+        raise NotebookError(f"refused: --origin '{origin}' is not a URI of the form <scheme>://...")
+    if match.group("scheme").lower() not in allowed_schemes:
+        allowed = ", ".join(sorted(allowed_schemes)) or "none"
+        raise NotebookError(
+            f"refused: origin scheme '{match.group('scheme')}' is not in this registry's external_origins.schemes "
+            f"(allowed: {allowed})"
+        )
+    if parent is not None and URI_PATTERN.fullmatch(parent) is None:
+        raise NotebookError(f"refused: --parent '{parent}' is not a URI of the form <scheme>://...")
+
+
+def _check_add_arguments(
+    paths: list[str],
+    page_url: str | None,
+    fetched_at: str | None,
+    origin: str | None = None,
+    parent: str | None = None,
+    title: str | None = None,
+    accessed_at: str | None = None,
+    allowed_schemes: frozenset[str] = frozenset(),
+) -> None:
     """
     Refuse an add whose arguments do not make sense, before anything is copied.
 
     A page is added with both --page-url and --fetched-at, or with neither. A page is one saved file, so --page-url
     takes exactly one path, and that path must be a file.
+
+    An external file is added with --origin, which takes exactly one path that is a file, and is exclusive with
+    --page-url. --parent, --title and --accessed-at go only with --origin. The origin and parent URIs must be
+    well-formed, and the origin's scheme must be in allowed_schemes (D73, D74).
     """
     if not paths:
         raise NotebookError("add needs at least one path")
+    if origin is not None and page_url is not None:
+        raise NotebookError("--origin and --page-url are two routes for a file: give one of them, not both")
+    if origin is None and any(value is not None for value in (parent, title, accessed_at)):
+        raise NotebookError("--parent, --title and --accessed-at go only with --origin")
     if (page_url is None) != (fetched_at is None):
         raise NotebookError("--page-url and --fetched-at go together: give both for a web page, or neither")
+    if origin is not None:
+        _check_external_origin(origin, parent, allowed_schemes)
+        if len(paths) != 1:
+            raise NotebookError("an external file is added one file at a time: give exactly one path with --origin")
+        if not os.path.isfile(paths[0]):
+            raise NotebookError(f"{paths[0]} is not a file: an external file is one file taken from outside the notebook")
     if page_url is not None:
         if len(paths) != 1:
             raise NotebookError("a web page is added one saved file at a time: give exactly one path with --page-url")
@@ -1464,6 +1519,7 @@ def _add_one(
     page_url: str | None,
     fetched_at: str | None,
     added_at: str,
+    external: dict | None = None,
 ) -> dict:
     """
     Copy one file into the notebook and record it. Returns its row: path, label, outcome and reason.
@@ -1490,7 +1546,9 @@ def _add_one(
     _set_fields(item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None)
     write_index(root, index)
 
-    if page_url is not None:
+    if external is not None:
+        origin = external
+    elif page_url is not None:
         origin = page_origin(page_url, fetched_at)
     else:
         origin = file_origin(original, _state_db_path(config), config["sources"])
@@ -1528,6 +1586,10 @@ def add(
     no_commit: bool = False,
     page_url: str | None = None,
     fetched_at: str | None = None,
+    origin: str | None = None,
+    parent: str | None = None,
+    title: str | None = None,
+    accessed_at: str | None = None,
 ) -> dict:
     """
     Copy files or folders into the notebook's resources/ folder, and by default commit them (design §7.3, §10.6 R3).
@@ -1547,6 +1609,12 @@ def add(
         no_commit: When True, the copies are indexed as `pending` but nothing is submitted to the registry.
         page_url: The URL of a web page that was saved to the one file in `paths`.
         fetched_at: When that page was fetched, as an ISO-8601 string. Given with page_url, and only then.
+        origin: The URI of the external system the one file in `paths` was read from (D73). It must be well-formed and
+            its scheme must be in config's external_origins.schemes (D74). Exclusive with page_url.
+        parent: The URI of the item the external file belongs to. Given with origin, and only then.
+        title: The file's title in the external system. Given with origin, and only then.
+        accessed_at: When the file was read from the external system, as an ISO-8601 string. Given with origin, and only
+            then; the default is the time of this add.
 
     Returns:
         A dict: copies (one row per file: path, label, outcome, reason, where the outcome is 'pending', 'already
@@ -1559,13 +1627,19 @@ def add(
         SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
     """
     root = Path(os.path.abspath(project_root))
-    _check_add_arguments(paths, page_url, fetched_at)
+    _check_add_arguments(
+        paths, page_url, fetched_at, origin, parent, title, accessed_at,
+        external_origin_schemes(config) if origin is not None else frozenset(),
+    )
     _refuse_off_host(config)
     marker = _read_marker_or_none(root)
     if marker is None:
         raise NotebookError(f"{root} has no readable .ragnart/project.toml; add needs a notebook")
     planned = _planned_copies(paths, root)
     added_at = datetime.now(timezone.utc).isoformat()
+    external = None
+    if origin is not None:
+        external = external_origin(origin, parent, title, accessed_at if accessed_at is not None else added_at)
 
     rows: list[dict] = []
     lock_fd = acquire_commit_lock(root)
@@ -1573,13 +1647,19 @@ def add(
         index = read_index(root)
         _refuse_registry_mismatch(index, config)
         for original, rel in planned:
-            # A saved web page belongs to no registry (D28): it is admitted from anywhere but a denied real path.
-            refusal = filesystem_path_refusal(str(original), config, under_crawl_root=page_url is None)
+            # A saved web page and an external file belong to no crawl root (D28, D73): each is admitted from anywhere
+            # but a denied real path. Files under another registry's crawl roots are refused by listing them in the
+            # sources' deny_real_paths (D59).
+            refusal = filesystem_path_refusal(
+                str(original), config, under_crawl_root=page_url is None and origin is None,
+            )
             if refusal is not None:
                 rows.append(_refused_by_admission(index, original, rel, refusal, config))
                 continue
             rows.append(
-                _add_one(root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at)
+                _add_one(
+                    root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at, external=external,
+                )
             )
     finally:
         # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).

@@ -61,7 +61,7 @@ def stubbed_cli(tmp_path, monkeypatch):
     box = {"commit": _commit_result(), "add": None}
     monkeypatch.setattr(cli.notebook, "commit", lambda _root, _registry, _config: box["commit"])
 
-    def fake_add(paths, root, registry, config, *, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registry, config, *, no_commit, page_url, fetched_at, **external):
         copies = [{"path": "resources/a.md", "label": "Resource-1", "outcome": "pending", "reason": None}]
         commit = None if no_commit else box["commit"]
         return {"copies": copies, "commit": commit}

@@ -439,3 +439,216 @@ def test_add_without_commit_bumps_resources_changed_at_at_add_time(nb):
     assert index["resources_changed_at"] is not None
     assert datetime.fromisoformat(index["resources_changed_at"]) <= datetime.fromisoformat(item["updated_at"])
     assert nb.registry.upserts == []
+
+
+# ---------------------------------------------------------------------------
+# add --origin (CF6, D72 to D74): external material, admitted outside the crawl roots
+# ---------------------------------------------------------------------------
+
+EXTERNAL_URI = "mail://mailbox/AAMkADkyZ-1"
+EXTERNAL_PARENT = "mail://mailbox/thread-9"
+
+
+def _external_config(nb, schemes=("mail",)) -> dict:
+    """The notebook's configuration with an external_origins allowlist of these schemes (D74)."""
+    config = copy.deepcopy(nb.config)
+    config["external_origins"] = {"schemes": list(schemes)}
+    return config
+
+
+def _outside_every_crawl_root(nb, name: str, text: str = "material\n") -> Path:
+    """A file in a folder that is neither a crawl root nor under one (the downloads folder is admitted, so not that)."""
+    return _write(nb.downloads.parent / "mail-export" / name, text)
+
+
+def test_an_external_file_outside_every_crawl_root_is_added_with_its_origin(nb):
+    report = _outside_every_crawl_root(nb, "report.md", "quarterly figures\n")
+
+    result = add(
+        [str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True,
+        origin=EXTERNAL_URI, parent=EXTERNAL_PARENT, title="Q2 report", accessed_at="2026-12-05T10:00:00+00:00",
+    )
+
+    [row] = result["copies"]
+    assert row["outcome"] == "pending"
+    assert (nb.root / "resources" / "report.md").read_text(encoding="utf-8") == "quarterly figures\n"
+    record = json.loads(provenance_path(nb.root, row["label"]).read_text(encoding="utf-8"))
+    assert record["origin"] == {
+        "kind": "external",
+        "uri": EXTERNAL_URI,
+        "parent": EXTERNAL_PARENT,
+        "title": "Q2 report",
+        "accessed_at": "2026-12-05T10:00:00+00:00",
+    }
+    assert record["path"] == "resources/report.md"
+
+
+def test_accessed_at_defaults_to_the_time_of_the_add_and_parent_and_title_are_none(nb):
+    report = _outside_every_crawl_root(nb, "note.md")
+
+    result = add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin=EXTERNAL_URI)
+
+    record = json.loads(provenance_path(nb.root, result["copies"][0]["label"]).read_text(encoding="utf-8"))
+    assert record["origin"]["kind"] == "external"
+    assert record["origin"]["parent"] is None and record["origin"]["title"] is None
+    accessed = datetime.fromisoformat(record["origin"]["accessed_at"])
+    assert accessed.tzinfo is not None
+    assert accessed == datetime.fromisoformat(record["added_at"])
+
+
+def test_an_external_file_inside_a_crawl_root_is_accepted_too(nb):
+    # Origin and admission are separate questions (D73): a file under a crawl root may carry an origin.
+    inside = _write(nb.root.parent / "loose-note.md", "in the crawl root\n")
+
+    result = add([str(inside)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin=EXTERNAL_URI)
+
+    [row] = result["copies"]
+    assert row["outcome"] == "pending"
+    record = json.loads(provenance_path(nb.root, row["label"]).read_text(encoding="utf-8"))
+    assert record["origin"]["uri"] == EXTERNAL_URI
+
+
+def test_a_binary_external_file_is_copied_byte_for_byte_and_committed(nb):
+    blob = nb.downloads.parent / "mail-export" / "attachment.bin"
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    payload = b"\x00\xff\x10PK\x03\x04 binary \x00 attachment"
+    blob.write_bytes(payload)
+
+    result = add(
+        [str(blob)], nb.root, nb.registry, _external_config(nb), no_commit=False, origin=EXTERNAL_URI,
+    )
+
+    [row] = result["copies"]
+    assert (nb.root / "resources" / "attachment.bin").read_bytes() == payload
+    assert row["outcome"] in ("pending", "indexed")
+    assert len(nb.registry.upserts) == 1
+    assert nb.registry.upserts[0]["content_hash"] == hash_file(str(blob))[1]
+    record = json.loads(provenance_path(nb.root, row["label"]).read_text(encoding="utf-8"))
+    assert record["origin"]["kind"] == "external"
+
+
+def test_a_disallowed_scheme_is_refused_naming_the_scheme_and_the_allowed_list(nb):
+    report = _outside_every_crawl_root(nb, "report.md")
+
+    with pytest.raises(NotebookError) as info:
+        add([str(report)], nb.root, nb.registry, _external_config(nb, ("mail", "chat")), no_commit=True,
+            origin="sharepoint://site/doc-1")
+
+    assert str(info.value) == (
+        "refused: origin scheme 'sharepoint' is not in this registry's external_origins.schemes "
+        "(allowed: chat, mail)"
+    )
+    assert not (nb.root / "resources" / "report.md").exists()
+    assert read_index(nb.root)["items"] == []
+
+
+def test_an_empty_allowlist_names_none_as_allowed(nb):
+    report = _outside_every_crawl_root(nb, "report.md")
+
+    with pytest.raises(NotebookError) as info:
+        add([str(report)], nb.root, nb.registry, _external_config(nb, ()), no_commit=True, origin=EXTERNAL_URI)
+    assert str(info.value) == (
+        "refused: origin scheme 'mail' is not in this registry's external_origins.schemes (allowed: none)"
+    )
+
+    with pytest.raises(NotebookError, match="allowed: none"):
+        add([str(report)], nb.root, nb.registry, nb.config, no_commit=True, origin=EXTERNAL_URI)
+
+
+def test_https_gets_no_exemption_on_origin(nb):
+    report = _outside_every_crawl_root(nb, "page.md")
+
+    with pytest.raises(NotebookError) as info:
+        add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True,
+            origin="https://example.test/report")
+    assert str(info.value) == (
+        "refused: origin scheme 'https' is not in this registry's external_origins.schemes (allowed: mail)"
+    )
+
+    result = add([str(report)], nb.root, nb.registry, _external_config(nb, ("mail", "https")), no_commit=True,
+                 origin="https://example.test/report")
+    assert result["copies"][0]["outcome"] == "pending"
+
+
+def test_the_scheme_is_compared_lowercased_and_shown_as_typed_when_refused(nb):
+    report = _outside_every_crawl_root(nb, "report.md")
+
+    result = add([str(report)], nb.root, nb.registry, _external_config(nb, ("MAIL",)), no_commit=True,
+                 origin="Mail://mailbox/1")
+    assert result["copies"][0]["outcome"] == "pending"
+
+    with pytest.raises(NotebookError) as info:
+        add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin="Chat://room/1")
+    assert str(info.value).startswith("refused: origin scheme 'Chat' is not in")
+
+
+@pytest.mark.parametrize("origin", ["mail:/box/1", "mail://", "no-scheme-here", "mail://has space", "://nothing"])
+def test_a_malformed_origin_is_refused_as_not_a_uri(nb, origin):
+    report = _outside_every_crawl_root(nb, "report.md")
+
+    with pytest.raises(NotebookError) as info:
+        add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin=origin)
+
+    assert str(info.value) == f"refused: --origin '{origin}' is not a URI of the form <scheme>://..."
+
+
+def test_a_malformed_parent_is_refused_and_nothing_is_copied(nb):
+    report = _outside_every_crawl_root(nb, "report.md")
+
+    with pytest.raises(NotebookError) as info:
+        add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True,
+            origin=EXTERNAL_URI, parent="thread 9")
+
+    assert str(info.value) == "refused: --parent 'thread 9' is not a URI of the form <scheme>://..."
+    assert not (nb.root / "resources" / "report.md").exists()
+
+
+def test_origin_and_page_url_together_are_refused(nb):
+    report = _outside_every_crawl_root(nb, "report.md")
+
+    with pytest.raises(NotebookError, match="two routes for a file"):
+        add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True,
+            origin=EXTERNAL_URI, page_url="https://example.test/", fetched_at="2026-12-05T10:00:00+00:00")
+
+
+@pytest.mark.parametrize("extra", [
+    {"parent": EXTERNAL_PARENT},
+    {"title": "Q2 report"},
+    {"accessed_at": "2026-12-05T10:00:00+00:00"},
+])
+def test_parent_title_and_accessed_at_go_only_with_origin(nb, extra):
+    report = _outside_every_crawl_root(nb, "report.md")
+
+    with pytest.raises(NotebookError, match="go only with --origin"):
+        add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True, **extra)
+    assert read_index(nb.root)["items"] == []
+
+
+def test_an_external_add_takes_exactly_one_file(nb):
+    first = _outside_every_crawl_root(nb, "a.md")
+    second = _outside_every_crawl_root(nb, "b.md")
+    folder = first.parent
+
+    with pytest.raises(NotebookError, match="one file at a time"):
+        add([str(first), str(second)], nb.root, nb.registry, _external_config(nb), no_commit=True,
+            origin=EXTERNAL_URI)
+    with pytest.raises(NotebookError, match="is not a file"):
+        add([str(folder)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin=EXTERNAL_URI)
+    assert read_index(nb.root)["items"] == []
+
+
+def test_a_denied_path_is_still_refused_for_an_external_file(nb):
+    denied = nb.downloads.parent / "denied"
+    report = _write(denied / "report.md", "not admitted\n")
+    config = _external_config(nb)
+    for entry in config["sources"].values():
+        if entry["connector"] == "filesystem":
+            entry["deny_real_paths"] = [str(denied)]
+
+    result = add([str(report)], nb.root, nb.registry, config, no_commit=True, origin=EXTERNAL_URI)
+
+    [row] = result["copies"]
+    assert row["outcome"] == "refused"
+    assert "denied real path" in row["reason"]
+    assert not (nb.root / "resources" / "report.md").exists()
+    assert read_index(nb.root)["items"] == []

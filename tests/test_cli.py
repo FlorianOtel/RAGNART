@@ -1032,7 +1032,7 @@ def test_add_prints_each_copy_and_commit_row_and_exits_zero_when_indexed(noteboo
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     commit_result = _commit_result(files=[_row("Resource-1", "indexed", "resources/notes.md")])
 
-    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at, **external):
         return {"copies": [_row("Resource-1", "pending", "resources/notes.md")], "commit": commit_result}
 
     monkeypatch.setattr(notebook_module, "add", fake_add)
@@ -1049,7 +1049,7 @@ def test_add_with_a_refused_copy_exits_one_even_without_a_commit(notebook_here, 
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
     monkeypatch.setattr(cli, "build_registry_client", lambda config: pytest.fail("no registry client for --no-commit"))
 
-    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at, **external):
         assert registry is None and no_commit is True
         return {
             "copies": [_row("Resource-1", "refused", "resources/notes.md", "already holds different content")],
@@ -1069,7 +1069,7 @@ def test_add_passes_the_paths_relative_to_the_working_directory(notebook_here, c
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     seen = {}
 
-    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at):
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at, **external):
         seen["paths"] = paths
         seen["page"] = (page_url, fetched_at)
         return {"copies": [], "commit": _commit_result()}
@@ -1083,6 +1083,57 @@ def test_add_passes_the_paths_relative_to_the_working_directory(notebook_here, c
     assert rc == 0
     assert seen["paths"] == [str(notebook_here / "resources" / "notes.md")]
     assert seen["page"] == ("https://example.test/", "2026-11-21T09:59:00+00:00")
+
+
+def test_parser_reads_the_external_origin_flags_on_add():
+    parser = cli.build_parser()
+
+    args = parser.parse_args([
+        "add", "mail.eml", "--origin", "mail://mailbox/1", "--parent", "mail://mailbox/thread",
+        "--title", "Q2 report", "--accessed-at", "2026-12-05T10:00:00+00:00",
+    ])
+
+    assert args.handler is cli.cmd_add
+    assert (args.origin, args.parent, args.title, args.accessed_at) == (
+        "mail://mailbox/1", "mail://mailbox/thread", "Q2 report", "2026-12-05T10:00:00+00:00",
+    )
+    bare = parser.parse_args(["add", "mail.eml"])
+    assert (bare.origin, bare.parent, bare.title, bare.accessed_at) == (None, None, None, None)
+
+
+def test_add_forwards_the_external_origin_flags_to_the_notebook(notebook_here, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
+    seen = {}
+
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at, **external):
+        seen.update(external)
+        return {"copies": [], "commit": _commit_result()}
+
+    monkeypatch.setattr(notebook_module, "add", fake_add)
+
+    rc, _out, _ = _run(
+        capsys, "add", "mail.eml", "--origin", "mail://mailbox/1", "--parent", "mail://mailbox/thread",
+        "--title", "Q2 report", "--accessed-at", "2026-12-05T10:00:00+00:00",
+    )
+
+    assert rc == 0
+    assert seen == {
+        "origin": "mail://mailbox/1",
+        "parent": "mail://mailbox/thread",
+        "title": "Q2 report",
+        "accessed_at": "2026-12-05T10:00:00+00:00",
+    }
+
+
+def test_scope_text_shows_the_all_scope_alone_and_lists_the_rest_otherwise():
+    # The all scope covers every notebook, so its echo's notebook list is not printed beside it.
+    echo_all = {"all": True, "projects": [{"name": "ACME-Q2"}, {"name": "Other"}]}
+    assert cli._scope_text(echo_all) == "all"
+    assert cli._scope_text({"projects": [{"name": "ACME-Q2"}], "global": True}) == "global, project ACME-Q2"
+    assert cli._scope_text({}) == "none"
+    assert cli._scope_text("not a mapping") == "?"
+
 
 
 def test_add_outside_a_notebook_exits_one(outside_notebooks, capsys, monkeypatch):

@@ -314,7 +314,7 @@ def test_a_good_answer_prints_the_status_line_and_cited_hits(client_env, monkeyp
 
     assert code == cli.EXIT_OK
     lines = out.splitlines()
-    assert lines[0] == "[ragnart · home · scope all, project notebook-a · good_hits 1 · reranked yes]"
+    assert lines[0] == "[ragnart · home · scope all · good_hits 1 · reranked yes]"
     assert lines[1].startswith("  home/Resource-3  rerank 3.21  evidence")
     assert lines[2] == "      /nas/notebook/resources/file-1.md"
     # Newlines and runs of spaces in the content collapse to single spaces in the preview.
@@ -346,7 +346,7 @@ def test_zero_good_hits_prints_no_good_hits_and_no_hits(client_env, monkeypatch,
     code, out, err = _run(monkeypatch, fake, capsys, ["search", "@home", "what"])
 
     assert code == cli.EXIT_OK
-    assert out.splitlines()[:2] == ["[ragnart · home · scope all, project notebook-a · good_hits 0 · reranked yes]", "no good hits"]
+    assert out.splitlines()[:2] == ["[ragnart · home · scope all · good_hits 0 · reranked yes]", "no good hits"]
     assert "evidence" not in out
 
 
@@ -379,7 +379,7 @@ def test_an_unreachable_registry_does_not_stop_the_others(client_env, monkeypatc
 
     assert code == cli.EXIT_SOME_UNANSWERED
     assert out.splitlines()[0].startswith("[ragnart · home · unreachable (ConnectError: connection refused)]")
-    assert "[ragnart · aws · scope all, project notebook-a · good_hits 1 · reranked yes]" in out
+    assert "[ragnart · aws · scope all · good_hits 1 · reranked yes]" in out
     assert "aws/Resource-3" in out
 
 
