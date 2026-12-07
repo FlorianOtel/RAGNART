@@ -182,3 +182,22 @@ def write_stage_after(workflow: str, summary: str) -> None:
         )
     except Exception:  # noqa: BLE001 - the CLI's own output and exit code must not depend on this
         return
+
+
+def notebook_path_from_state() -> str | None:
+    """
+    The NOTEBOOK_PATH the session's state file records while its MODE is notebook, or None.
+
+    None when there is no usable session id, when the state file is missing, when MODE is not notebook, or when
+    NOTEBOOK_PATH is empty. Never raises and never prints.
+    """
+    try:
+        sid = session_id()
+        if sid is None:
+            return None
+        values = read_state(state_dir() / f"{sid}.env")
+        if values.get("MODE") != "notebook":
+            return None
+        return values.get("NOTEBOOK_PATH") or None
+    except Exception:  # noqa: BLE001 - a status check must never change the command's own output
+        return None

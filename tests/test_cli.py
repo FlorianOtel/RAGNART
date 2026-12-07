@@ -858,13 +858,13 @@ def _row(label, outcome, path, reason=None) -> dict:
 def test_parser_reads_the_notebook_commands_and_their_options():
     parser = cli.build_parser()
 
-    init_args = parser.parse_args(["init", "ACME-Q2"])
+    init_args = parser.parse_args(["init", "ACME-Q2", "--dir", "/nas/projects"])
     add_args = parser.parse_args(["add", "a.md", "folder", "--no-commit"])
     page_args = parser.parse_args(["add", "page.md", "--page-url", "https://example.test/", "--fetched-at", "T"])
     commit_args = parser.parse_args(["commit"])
     where_args = parser.parse_args(["where"])
 
-    assert init_args.name == "ACME-Q2" and init_args.handler is cli.cmd_init
+    assert init_args.name == "ACME-Q2" and init_args.dir == "/nas/projects" and init_args.handler is cli.cmd_init
     assert add_args.paths == ["a.md", "folder"] and add_args.no_commit is True and add_args.handler is cli.cmd_add
     assert page_args.page_url == "https://example.test/" and page_args.fetched_at == "T" and page_args.no_commit is False
     assert commit_args.handler is cli.cmd_commit
@@ -1017,18 +1017,20 @@ def test_init_prints_the_notebook_logic_message(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *args: {"config": True})
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def fake_init(name, cwd, registry, config):
-        calls.update(name=name, cwd=cwd, config=config)
+    def fake_init(name, directory, registry, config):
+        calls.update(name=name, directory=directory, config=config)
         return {
             "message": "notebook ACME-Q2 created at somewhere and published to the registry",
             "id": "11111111-2222-3333-4444-555555555555",
             "owner": "owner-a",
             "registry": "home",
+            "grounding": "strict",
+            "capture": True,
         }
 
     monkeypatch.setattr(notebook_module, "init", fake_init)
 
-    rc, out, _ = _run(capsys, "init", "ACME-Q2")
+    rc, out, _ = _run(capsys, "init", "ACME-Q2", "--dir", str(tmp_path))
 
     assert rc == 0
     assert out == (
@@ -1036,8 +1038,53 @@ def test_init_prints_the_notebook_logic_message(tmp_path, capsys, monkeypatch):
         "id: 11111111-2222-3333-4444-555555555555\n"
         "owner: owner-a\n"
         "index registry: home\n"
+        "grounding: strict\n"
+        "capture: on\n"
     )
-    assert calls == {"name": "ACME-Q2", "cwd": tmp_path, "config": {"config": True}}
+    assert calls == {"name": "ACME-Q2", "directory": tmp_path, "config": {"config": True}}
+
+
+def test_init_prints_capture_off_and_the_grounding_read_back(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path))
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
+    monkeypatch.setattr(notebook_module, "init", lambda name, directory, registry, config: {
+        "message": "m", "id": "i", "owner": "o", "registry": "home", "grounding": "open", "capture": False,
+    })
+
+    rc, out, _ = _run(capsys, "init", "ACME-Q2", "--dir", ".")
+
+    assert rc == 0
+    assert out.endswith("grounding: open\ncapture: off\n")
+
+
+def test_init_resolves_a_relative_dir_against_the_logical_working_directory(tmp_path, capsys, monkeypatch):
+    calls = {}
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path / "work"))
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
+
+    def fake_init(name, directory, registry, config):
+        calls["directory"] = directory
+        return {"message": "m", "id": "i", "owner": "o", "registry": "home", "grounding": "strict", "capture": True}
+
+    monkeypatch.setattr(notebook_module, "init", fake_init)
+
+    rc, _, _ = _run(capsys, "init", "ACME-Q2", "--dir", "../projects/")
+
+    assert rc == 0
+    assert calls["directory"] == tmp_path / "projects"
+
+
+def test_init_without_dir_is_a_usage_error(capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
+
+    with pytest.raises(SystemExit) as exited:
+        cli.build_parser().parse_args(["init", "ACME-Q2"])
+
+    assert exited.value.code == 2
+    assert "--dir" in capsys.readouterr().err
 
 
 def test_init_refused_by_the_notebook_logic_exits_one(tmp_path, capsys, monkeypatch):
@@ -1050,11 +1097,62 @@ def test_init_refused_by_the_notebook_logic_exits_one(tmp_path, capsys, monkeypa
 
     monkeypatch.setattr(notebook_module, "init", refuse)
 
-    rc, out, err = _run(capsys, "init", "ACME-Q2")
+    rc, out, err = _run(capsys, "init", "ACME-Q2", "--dir", str(tmp_path))
 
     assert rc == 1
     assert out == ""
     assert "ragnart: refused: the registry refused the notebook name 'ACME-Q2': taken" in err
+
+
+def test_init_with_a_missing_dir_is_refused_end_to_end_without_a_traceback(tmp_path, capsys, monkeypatch):
+    # The real notebook.init runs here: only the configuration and the registry client are replaced.
+    monkeypatch.setattr(cli, "load_config", lambda *args: {"registry": {"name": "home"}})
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
+    missing = tmp_path / "no-such-parent"
+
+    rc, out, err = _run(capsys, "init", "ACME-Q2", "--dir", str(missing))
+
+    assert rc == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert err == (
+        f"ragnart: refused: {missing} does not exist or is not a directory; init creates no parent folder\n"
+    )
+    assert not missing.exists()
+
+
+def test_init_with_a_file_as_dir_is_refused_end_to_end_without_a_traceback(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda *args: {"registry": {"name": "home"}})
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
+    a_file = tmp_path / "plain-file"
+    a_file.write_text("x", encoding="utf-8")
+
+    rc, out, err = _run(capsys, "init", "ACME-Q2", "--dir", str(a_file))
+
+    assert rc == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert "does not exist or is not a directory" in err
+    assert "Traceback" not in err
+
+
+def test_init_expands_a_tilde_in_dir_before_resolving(tmp_path, capsys, monkeypatch):
+    home = tmp_path / "home"
+    (home / "projects").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(tmp_path / "elsewhere"))
+    monkeypatch.setattr(cli, "load_config", lambda *args: {})
+    monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
+    calls = {}
+
+    def fake_init(name, directory, registry, config):
+        calls["directory"] = directory
+        return {"message": "m", "id": "i", "owner": "o", "registry": "home", "grounding": "strict", "capture": True}
+
+    monkeypatch.setattr(notebook_module, "init", fake_init)
+
+    rc, _, _ = _run(capsys, "init", "ACME-Q2", "--dir", "~/projects")
+
+    assert rc == 0
+    assert calls["directory"] == home / "projects"
 
 
 def test_add_prints_each_copy_and_commit_row_and_exits_zero_when_indexed(notebook_here, capsys, monkeypatch):

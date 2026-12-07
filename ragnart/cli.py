@@ -24,7 +24,7 @@ Commands, each named after the git command it mirrors:
   check-ignore  explain which .ragignore rule excludes each path   (git check-ignore)   read-only
   ls-files      list indexed, ignored, untracked or queued files   (git ls-files)       read-only
   status        queue counts and Qdrant point counts               (git status)         read-only
-  init <name>   create a notebook folder here and publish it       (git init)           writes
+  init <name>   create a notebook folder in --dir and publish it  (git init)           writes
   add <path>    copy files or folders into the notebook            (git add)            writes
   commit        submit the notebook's files to the registry       (git commit)         writes
   promote <drafts/file>  make a draft into collateral/ and commit it  (no git analogue)  writes
@@ -420,7 +420,8 @@ def _notebook_here() -> Path:
     root = notebook.find_project_root(Path(logical_cwd()))
     if root is None:
         raise notebook.NotebookError(
-            "not inside a ragnart project: run this in a notebook folder, or `ragnart init <name>` makes one"
+            "not inside a ragnart project: run this in a notebook folder, "
+            "or `ragnart init <name> --dir <dir>` makes one"
         )
     return root
 
@@ -654,6 +655,28 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _warn_if_session_notebook_unclear() -> None:
+    """
+    Print one stderr line when the session's state names a notebook other than the one this folder is in.
+
+    The folder is the logical working directory. Both sides are compared by their real paths, so two spellings of one
+    folder agree. Advisory only: the caller's output and exit code do not depend on it. Nothing is printed when the
+    session state names no notebook, or when this folder's notebook cannot be read (the command reports that itself).
+    """
+    stated = session_stage.notebook_path_from_state()
+    if stated is None:
+        return
+    try:
+        found = notebook.where(Path(logical_cwd()))
+    except notebook.NotebookError:
+        return
+    here = found["path"] if found is not None else None
+    if here is not None and os.path.realpath(stated) == os.path.realpath(here):
+        return
+    where_text = here if here is not None else "outside any notebook"
+    print(f"ragnart: notebook unclear: session state says {stated}, this folder is {where_text}", file=sys.stderr)
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     """
     Show queue and Qdrant counts, as git status does for the working tree.
@@ -661,6 +684,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     Inside a notebook, the plain command shows the notebook's files and their outcomes (the project view), with the
     notebook's name first. --user and --ignored ask about the queue, so they keep the queue view.
     """
+    _warn_if_session_notebook_unclear()
     if args.user is None and not args.ignored:
         notebook_root = _notebook_at_cwd()
         if notebook_root is not None:
@@ -684,14 +708,18 @@ def cmd_status(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_init(args: argparse.Namespace) -> int:
-    """Create the notebook folder <name> in the working directory and publish it (ragnart/notebook.py init)."""
+    """Create the notebook folder <name> in --dir and publish it (ragnart/notebook.py init)."""
     config = load_config(args.config)
     registry = build_registry_client(config)
-    result = notebook.init(args.name, Path(logical_cwd()), registry, config)
+    given = os.path.expanduser(args.dir)
+    directory = given if os.path.isabs(given) else os.path.join(logical_cwd(), given)
+    result = notebook.init(args.name, Path(os.path.normpath(directory)), registry, config)
     print(result["message"])
     print(f"id: {result['id']}")
     print(f"owner: {result['owner']}")
     print(f"index registry: {result['registry']}")
+    print(f"grounding: {result['grounding']}")
+    print(f"capture: {'on' if result['capture'] else 'off'}")
     return EXIT_OK
 
 
@@ -1206,15 +1234,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     init_cmd = sub.add_parser(
         "init",
-        help="create a notebook folder here and publish it to the registry",
+        help="create a notebook folder in --dir and publish it to the registry",
         description=(
-            "Create the notebook folder <name> in the working directory, with .ragnart/project.toml, resources/, "
-            "collateral/ and inbox/, and publish its record to the registry. The owner is the one the crawl root of ragnart.yaml "
+            "Create the notebook folder <name> in --dir, with .ragnart/project.toml, resources/, "
+            "collateral/ and inbox/, and publish its record to the registry. --dir is required; a relative one is "
+            "resolved against the working directory. The owner is the one the crawl root of ragnart.yaml "
             "that holds the folder maps to; when no crawl root holds it, the one user in ragnart.yaml owns it. "
             "Nothing is indexed: use `ragnart add` and then `ragnart commit`."
         ),
     )
     init_cmd.add_argument("name", metavar="<name>", help="the notebook's name: no '/' and no ':'")
+    init_cmd.add_argument(
+        "--dir", metavar="<dir>", required=True,
+        help="the directory the notebook folder is created in (a relative path: against the working directory)",
+    )
     init_cmd.set_defaults(handler=cmd_init)
 
     add_cmd = sub.add_parser(

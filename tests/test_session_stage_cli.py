@@ -249,3 +249,158 @@ def test_session_id_under_opencode_with_an_unusable_id_is_none(no_session_env):
     no_session_env.setenv("CLAUDE_CODE_SESSION_ID", "cc-live")
     no_session_env.setenv("OPENCODE_SESSION_ID", "../escape")
     assert session_stage.session_id() is None
+
+
+# ---------------------------------------------------------------------------
+# ragnart status: the session's notebook against the folder the command runs in (A3)
+#
+# The session state lives under tmp_path (XDG_STATE_HOME). The notebook folders are real (marker and index written by
+# hand), so notebook.where reads them. The project view and the queue view are stubbed: only the warning is under test.
+# ---------------------------------------------------------------------------
+
+UNCLEAR = "ragnart: notebook unclear: session state says {stated}, this folder is {here}\n"
+
+
+class _ClosableStub:
+    """Stands in for the read-only queue database that the queue view of status opens and closes."""
+
+    def close(self) -> None:
+        return None
+
+
+def _notebook_folder(root: Path, name: str, *, with_index: bool = True) -> Path:
+    """A minimal notebook folder at `root` (marker, managed folders, index unless `with_index` is False)."""
+    (root / ".ragnart" / "provenance").mkdir(parents=True)
+    for sub in ("resources", "collateral", "inbox"):
+        (root / sub).mkdir()
+    (root / ".ragnart" / "project.toml").write_text(
+        f'format = 1\nname = "{name}"\nid = "11111111-2222-3333-4444-555555555555"\ngrounding = "strict"\n',
+        encoding="utf-8",
+    )
+    if with_index:
+        (root / ".ragnart" / "index.json").write_text(
+            '{"format": 2, "registry": "home", "next": {"Resource": 1, "Collateral": 1}, "items": []}',
+            encoding="utf-8",
+        )
+    return root
+
+
+@pytest.fixture
+def status_session(no_session_env, tmp_path, monkeypatch):
+    """A session id of 'sess-status', a state home under tmp_path, and stubs for the views and the configuration."""
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-status")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(cli, "_print_project_view", lambda root, header: EXIT_OK)
+    monkeypatch.setattr(cli, "load_config", lambda _path: {"registry": {"name": "home"}, "rag": {"qdrant_url": "x"}})
+    monkeypatch.setattr(cli, "open_queue_read_only", lambda config, name: _ClosableStub())
+    monkeypatch.setattr(cli, "print_status", lambda *args, **kwargs: None)
+    return monkeypatch
+
+
+def _state_names(monkeypatch, mode: str, path: Path | None) -> None:
+    """Write the session's state: MODE, and NOTEBOOK_PATH when a path is given."""
+    values = [("MODE", mode)]
+    if path is not None:
+        values.append(("NOTEBOOK_PATH", str(path)))
+    session_stage.set_state("sess-status", values)
+
+
+def test_status_in_the_notebook_the_state_names_prints_nothing(status_session, tmp_path, capsys):
+    folder = _notebook_folder(tmp_path / "ACME-Q2", "ACME-Q2")
+    _state_names(status_session, "notebook", folder)
+    status_session.setattr(cli, "logical_cwd", lambda: str(folder / "resources"))
+
+    code = cli.main(["status"])
+
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    assert captured.err == ""
+
+
+def test_status_in_another_notebook_names_both_and_exits_as_before(status_session, tmp_path, capsys):
+    stated = _notebook_folder(tmp_path / "ACME-Q2", "ACME-Q2")
+    here = _notebook_folder(tmp_path / "BETA-1", "BETA-1")
+    _state_names(status_session, "notebook", stated)
+    status_session.setattr(cli, "logical_cwd", lambda: str(here))
+
+    code = cli.main(["status"])
+
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    assert captured.err == UNCLEAR.format(stated=stated, here=here)
+
+
+def test_status_outside_any_notebook_names_the_state_and_exits_as_before(status_session, tmp_path, capsys):
+    stated = _notebook_folder(tmp_path / "ACME-Q2", "ACME-Q2")
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    _state_names(status_session, "notebook", stated)
+    status_session.setattr(cli, "logical_cwd", lambda: str(plain))
+
+    code = cli.main(["status"])
+
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    assert captured.err == UNCLEAR.format(stated=stated, here="outside any notebook")
+
+
+def test_status_compares_the_notebook_by_its_real_path(status_session, tmp_path, capsys):
+    folder = _notebook_folder(tmp_path / "ACME-Q2", "ACME-Q2")
+    link = tmp_path / "linked"
+    link.symlink_to(folder, target_is_directory=True)
+    _state_names(status_session, "notebook", folder)
+    status_session.setattr(cli, "logical_cwd", lambda: str(link / "resources"))
+
+    code = cli.main(["status"])
+
+    assert code == EXIT_OK
+    assert capsys.readouterr().err == ""
+
+
+def test_status_with_no_session_id_prints_nothing_even_with_a_notebook_state_file(status_session, tmp_path, capsys):
+    stated = _notebook_folder(tmp_path / "ACME-Q2", "ACME-Q2")
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    _state_names(status_session, "notebook", stated)
+    status_session.delenv("CLAUDE_CODE_SESSION_ID")
+    status_session.setattr(cli, "logical_cwd", lambda: str(plain))
+
+    code = cli.main(["status"])
+
+    assert code == EXIT_OK
+    assert capsys.readouterr().err == ""
+
+
+def test_status_with_no_state_file_prints_nothing(status_session, tmp_path, capsys):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    status_session.setattr(cli, "logical_cwd", lambda: str(plain))
+
+    code = cli.main(["status"])
+
+    assert code == EXIT_OK
+    assert capsys.readouterr().err == ""
+
+
+def test_status_with_a_registry_mode_state_prints_nothing(status_session, tmp_path, capsys):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    _state_names(status_session, "registry", None)
+    status_session.setattr(cli, "logical_cwd", lambda: str(plain))
+
+    code = cli.main(["status"])
+
+    assert code == EXIT_OK
+    assert capsys.readouterr().err == ""
+
+
+def test_status_in_a_notebook_whose_index_is_unreadable_prints_nothing_extra(status_session, tmp_path, capsys):
+    stated = _notebook_folder(tmp_path / "ACME-Q2", "ACME-Q2")
+    broken = _notebook_folder(tmp_path / "BETA-1", "BETA-1", with_index=False)
+    _state_names(status_session, "notebook", stated)
+    status_session.setattr(cli, "logical_cwd", lambda: str(broken))
+
+    code = cli.main(["status"])
+
+    assert code == EXIT_OK
+    assert capsys.readouterr().err == ""

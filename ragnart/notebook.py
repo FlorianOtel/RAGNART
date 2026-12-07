@@ -142,41 +142,55 @@ def find_project_root(start: Path) -> Path | None:
 # init (C.2)
 # ---------------------------------------------------------------------------
 
-def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
+def init(name: str, directory: Path, registry_client, config: dict) -> dict:
     """
-    Create the notebook folder `<cwd>/<name>` and publish its record to the registry.
+    Create the notebook folder `<directory>/<name>` and publish its record to the registry.
 
-    The order is fixed. The name is checked first, then the folder is checked for existence and for an owner
-    (_notebook_owner), then the record is published with the planned path, and only after the registry accepts it is the
-    folder created. So a name the registry already holds (409) creates nothing. When the registry cannot be reached (a
-    transport error, or a 5xx answer) the folder is created anyway and the result says the record is not published.
-    The next commit publishes it (design §4.5).
+    The order is fixed. The name is checked first, then the folder is checked for existence, for an owner
+    (_notebook_owner) and for a denied real path (the filesystem source's deny_real_paths, as `add --origin` applies it).
+    Then the record is published with the planned path, and only after the registry accepts it is the folder created.
+    So a name the registry already holds (409) creates nothing. When the registry cannot be reached (a transport error,
+    or a 5xx answer) the folder is created anyway and the result says the record is not published. The next commit
+    publishes it (design §4.5).
 
     The folder layout is `.ragnart/` (with `provenance/` and `project.toml`, and `index.json`), `resources/`,
     `collateral/`, `inbox/` and `drafts/`. Nothing is indexed here (design §4.5: `init` is not a commit).
 
     Args:
         name: The notebook's name. It may not be empty and may not hold '/' or ':' (design §14 D45).
-        cwd: The directory the folder is created in. Only where the folder goes; the folder has no other relation to it.
+        directory: The directory the folder is created in. Only where the folder goes; the folder has no other relation
+            to it.
         registry_client: A RegistryClient, or a fake with publish_project(project_id, name, path=, owner=, tags=).
         config: The loaded ragnart.yaml. Its crawl roots and users decide who owns the notebook, and its registry name
             becomes the notebook's index registry.
 
     Returns:
-        A dict with name, id, path (absolute), owner, registry (the index registry's name), published (bool) and message
-        (a line for the operator).
+        A dict with name, id, path (absolute), owner, registry (the index registry's name), grounding and capture (both
+        read back from the written project.toml), published (bool) and message (a line for the operator).
 
     Raises:
-        NotebookError: the name is invalid, the folder exists, the owner cannot be decided (see _notebook_owner), or the
-            registry refused the name (409). Nothing is created in these cases.
+        NotebookError: the name is invalid, the directory does not exist or is not a directory, the folder exists, the
+            owner cannot be decided (see _notebook_owner), the folder lies under a denied real path, or the registry
+            refused the name (409). Nothing is created in these cases.
         RegistryError: the registry answered with a 4xx other than the 409 refusal, which is not an unreachable registry.
+        CatalogueError: the config has zero, or several, filesystem sources (the denied-path check reads the one source).
     """
     _check_name(name)
-    folder = Path(os.path.abspath(Path(cwd) / name))
+    if not os.path.isdir(directory):
+        raise NotebookError(f"{directory} does not exist or is not a directory; init creates no parent folder")
+    folder = Path(os.path.abspath(Path(directory) / name))
     if os.path.lexists(folder):
         raise NotebookError(f"{folder} already exists; init creates a new folder and never adopts an existing one")
     owner = _notebook_owner(folder, config)
     registry_name = _index_registry_name(config)
+    # A folder under another registry's denied real path is refused on its own (D59), as `add` refuses a file there.
+    # The crawl roots do not matter here: a notebook may be created outside them, as before.
+    refusal = filesystem_path_refusal(str(folder), config, under_crawl_root=False)
+    if refusal is not None:
+        raise NotebookError(
+            f"the filesystem source of registry {registry_name!r} does not admit {folder} ({refusal}); "
+            "the notebook cannot be created there"
+        )
 
     project_id = str(uuid.uuid4())
     published = _publish_before_create(registry_client, project_id, name, folder, owner)
@@ -188,6 +202,7 @@ def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
             _remove_record_best_effort(registry_client, project_id)
         raise
 
+    marker = parse_project_toml(str(_marker_path(folder)))
     if published:
         message = f"notebook {name} created at {folder} and published to the registry"
     else:
@@ -201,6 +216,8 @@ def init(name: str, cwd: Path, registry_client, config: dict) -> dict:
         "path": str(folder),
         "owner": owner,
         "registry": registry_name,
+        "grounding": marker["grounding"],
+        "capture": marker["capture"],
         "published": published,
         "message": message,
     }
@@ -1810,14 +1827,18 @@ def _status_row(label: str | None, rel: str, outcome: str, reason: str | None) -
 
 def _orphan_provenance(root: Path, index: dict) -> list[str]:
     """
-    The labels of the provenance files whose copy is gone: no index item has the label and the file it names is not on
-    disk (design §4.5, the provenance row: an entry whose file is gone is reported and ignored).
+    The labels of the provenance files that no longer describe a copy (design §4.5, the provenance row: an entry whose
+    file is gone is reported and ignored).
 
-    A provenance file of a copy not yet committed (an add with --no-commit) has its file on disk, so it is not reported.
+    A provenance entry is an orphan when no index item has its label, and either its file is not on disk, or an index
+    item with another label holds its path (the file was removed and added again under a new label, so the old entry
+    names a file the index now records under a different label). A file on disk with no index item at all, such as a
+    copy of an add with --no-commit awaiting its first commit, is not reported.
     Nothing is deleted or changed. A file that cannot be read, or is not of the current format, is skipped. Sorted by
     kind and then by number, so Resource-2 comes before Resource-10.
     """
     held = {item["label"] for item in index["items"]}
+    indexed_paths = {item["path"] for item in index["items"]}
     folder = Path(root) / RAGNART_DIRNAME / PROVENANCE_DIRNAME
     orphans: list[str] = []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
@@ -1832,7 +1853,9 @@ def _orphan_provenance(root: Path, index: dict) -> list[str]:
         if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
             continue
         rel = data.get("path")
-        if not isinstance(rel, str) or os.path.lexists(root / rel):
+        if not isinstance(rel, str):
+            continue
+        if os.path.lexists(root / rel) and rel not in indexed_paths:
             continue
         orphans.append(label)
     return sorted(orphans, key=lambda label: (label.rpartition("-")[0], _label_number(label)))

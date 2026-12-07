@@ -16,6 +16,8 @@ import pytest
 import ragnart.notebook as notebook_module
 from ragnart.notebook import NotebookError, init, project_status, read_index, where, write_index
 
+from conftest import copy_test_catalogue
+
 
 class FakeRegistry:
     """Accepts the publish that init makes, and nothing else is needed by the view."""
@@ -29,7 +31,7 @@ def config(tmp_path) -> dict:
     """A ragnart.yaml dict with one crawl root (and so one owner), which init uses to place the notebook."""
     crawl = tmp_path / "crawl"
     crawl.mkdir()
-    return {"registry": {"name": "home"}, "shared": {"owner": "owner-a", "nfs_roots": [str(crawl)]}}
+    return {"registry": {"name": "home"}, "shared": {"owner": "owner-a", "nfs_roots": [str(crawl)]}, "sources": copy_test_catalogue()}
 
 
 @pytest.fixture
@@ -235,6 +237,25 @@ def test_provenance_with_no_item_and_no_file_is_reported(root):
     notebook_module.write_provenance(root, "Resource-2", "resources/also-gone.md", _PATH_ORIGIN, _ADDED_AT)
 
     assert project_status(root)["orphan_provenance"] == ["Resource-1", "Resource-2"]
+
+
+def test_delete_then_add_under_a_new_label_reports_the_old_label(root):
+    # Resource-1 named resources/a.md; the file was deleted and added again, and the index now holds it as Resource-10.
+    # The file is on disk, so the old entry's file check alone would miss it: the entry is an orphan all the same.
+    notebook_module.write_provenance(root, "Resource-1", "resources/a.md", _PATH_ORIGIN, _ADDED_AT)
+    notebook_module.write_provenance(root, "Resource-10", "resources/a.md", _PATH_ORIGIN, _ADDED_AT)
+    write_index(root, {**read_index(root), "items": [_item("resources/a.md", "Resource-10", "indexed")]})
+    _write(root / "resources" / "a.md")
+
+    assert project_status(root)["orphan_provenance"] == ["Resource-1"]
+
+
+def test_a_file_on_disk_with_no_item_and_a_provenance_entry_is_not_reported(root):
+    # A copy awaiting its first commit: its provenance names the file, the file is on disk, no item holds the path.
+    notebook_module.write_provenance(root, "Resource-1", "resources/new.md", _PATH_ORIGIN, _ADDED_AT)
+    _write(root / "resources" / "new.md")
+
+    assert project_status(root)["orphan_provenance"] == []
 
 
 def test_orphan_provenance_is_sorted_by_kind_then_number(root):

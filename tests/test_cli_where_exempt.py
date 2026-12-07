@@ -57,7 +57,7 @@ def test_other_commands_refuse_with_neither_config_source(no_config, capsys, arg
         ["check-ignore", "--config", "x.yaml"],
         ["ls-files", "--config", "x.yaml"],
         ["status", "--config", "x.yaml"],
-        ["init", "name", "--config", "x.yaml"],
+        ["init", "name", "--dir", "somewhere", "--config", "x.yaml"],
         ["add", "file", "--config", "x.yaml"],
         ["commit", "--config", "x.yaml"],
     ],
