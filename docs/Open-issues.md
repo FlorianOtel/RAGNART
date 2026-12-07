@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri)
-updated_at: 2026-12-07--19-35
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8)
+updated_at: 2026-12-07--19-57
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -148,11 +148,11 @@ content", which covers same bytes under no or different URIs.
 
 **Discovered:** 2026-12-07, the external-systems design discussion
 
-**Trigger:** NB7 (A5); the first external item re-added after a change at its source
+**Trigger:** NB7 (CF8); the first external item re-added after a change at its source
 
 **Status:** open; to decide
 
-**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB7, A5); `docs/RAGNART-design.md` D72, D73.
+**Tracked:** this register; `docs/Implementation-plan.md` CF8 and the N batches (NB7); `docs/RAGNART-design.md` D72, D73.
 
 ### 2026-12-07 -- No path to add a meeting transcript (AYA) to a notebook
 
@@ -176,7 +176,7 @@ operator is named, the others are raw labels).
 **Trigger:** NB7 (inbox and capture), with the origin question of the item on `add` outside every crawl root; or an
 AYA export
 
-**Status:** origin decided (D72, D73): the meeting recorder's own form `aya://meetings/<meeting_id>`, recorded by `add --origin` once NB6a is built. Still open: the canonical route (an export, or `add` of a meeting by its id); the raw `transcript.jsonl` or a rendering; merging consecutive lines of one speaker; whether an inferred speaker name enters the resource. Interim: the session's rendering, hand-placed, with the meeting id in front matter.
+**Status:** origin decided (D72, D73): the meeting recorder's own form `aya://meetings/<meeting_id>`, recorded by `add --origin` once CF6 is built. Still open: the canonical route (an export, or `add` of a meeting by its id); the raw `transcript.jsonl` or a rendering; merging consecutive lines of one speaker; whether an inferred speaker name enters the resource. Interim: the session's rendering, hand-placed, with the meeting id in front matter.
 
 **Tracked:** this register; `docs/Implementation-plan.md` N batches (NB7); `docs/RAGNART-design.md` D72, D73.
 
@@ -241,9 +241,9 @@ email attachment and emails fetched through the mail MCP)
 
 **Trigger:** NB7 (inbox and capture), which brings outside material in; any session that adds what it fetched
 
-**Status:** decided (D72 to D74): `add --origin <uri>` admits a file from outside every crawl root, except a denied path or a path inside another registry's crawl roots, for the schemes the registry's allowlist names; the origin is recorded for any format, binary included. To be built in batch NB6a. Interim until then: the session asks the operator before an `add` of a file outside the crawl roots; no staging under the operator's folders; text the session writes itself may be hand-placed in `resources/` and committed.
+**Status:** decided (D72 to D74): `add --origin <uri>` admits a file from outside every crawl root, except a denied path or a path inside another registry's crawl roots, for the schemes the registry's allowlist names; the origin is recorded for any format, binary included. To be built in item CF6. Interim until then: the session asks the operator before an `add` of a file outside the crawl roots; no staging under the operator's folders; text the session writes itself may be hand-placed in `resources/` and committed.
 
-**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB6a); `docs/RAGNART-design.md` D72 to D74.
+**Tracked:** this register; `docs/Implementation-plan.md` CF6; `docs/RAGNART-design.md` D72 to D74.
 
 ### 2026-12-03 22:20 -- Work products that live outside the notebook: a draft or a collateral kept on SharePoint
 
