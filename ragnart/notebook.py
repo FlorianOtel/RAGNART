@@ -598,7 +598,7 @@ def write_provenance(
         project_root: The notebook folder.
         label: The copy's label, e.g. 'Resource-3'.
         rel_path: The copy's path relative to the notebook folder.
-        origin: One of page_origin, path_origin, item_origin_for_path's result, or draft_origin's result.
+        origin: One of page_origin, external_origin, path_origin, item_origin_for_path's result, or draft_origin's result.
         added_at: When the copy was added, as an ISO-8601 string.
         overwrite: True to replace an existing provenance file of this label (promote --replace only).
 
