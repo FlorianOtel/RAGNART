@@ -2,8 +2,8 @@
 title: "RAGNART — Implementation plan"
 created_at: 2026-11-13--08-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: §3 intake cadence; §6 v0.4a items 2, 3, 4 and 12 as built; the "Reduced in v0.4a" rows for commit locking and the marker removal; the risks and the definition-of-done wording a live result contradicted; §9 row done, 2 of 2); Claude Code (Claude Opus 5.5, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant: §3 baseline); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: v0.4 in three parts; new §6 v0.4b Hubs, sessions S1 to S6; v0.4b renamed v0.4c; §1, §2, §8, §9 updated); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: work items, migrations and rollback as built, the definition of done and risks, identifiers and files renamed, status row; alias points at documents_new, DoD alias bullet); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S2: source aws with roots ~/_AWS and ~/AWS-MBA in S2 item 3 and the symlink checks); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S5: image description added as a must-have work item, DoD bullet and kickoff decision); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S3: topics that need clarification at kickoff — registrar selection, scope incl. a source term, presentation; for /ragnart and /rag); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 as built (code) and rollout status; kickoff topics answered; S3 decided; accepted risk recorded; S3b addendum (doc-only); estimated sessions 7); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 done: §6 S3 status, rollout item and DoD met; §9 v0.4b row 3 of 6); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5, 2026-11-28 -- §7 note: v0.4b sessions are logged in a separate registries log file (now absorbed here)); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b S3b done: status line, bench deviation in the DoD, accepted risk closed, rollback cost, §9 row 4 of 7); Claude Code (Claude Haiku 5.5, 2026-11-29 -- N and F workstreams: v0.4b closed (S1–S3b), S4–S6 → F1–F3, v0.5/v0.6 → F4/F5, v0.4c → N; merge into main gated on registry parity (F1)); Claude Code (Claude Haiku 5.5, 2026-11-29 -- parity definition and merge gate P1–P5); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b close-out: merge gate P1, P2, P3, P5 met, P4 (F1) open; §9 v0.4b row); Claude Code (Claude Haiku 5.5, 2026-11-29 -- merge into main: F1 taken out of the merge gate, gate P1–P3 and P5 met; the merge on 2026-11-29); Claude Code (Claude Haiku 5.5, 2026-11-29 -- the merge into main: the feature branch's project name removed from the docs and the log history in one pass, by operator decision); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- F1 as built on f1-notebooks, the kickoff decisions recorded, §9 F1 row); Claude Code (Claude Haiku 5.5, 2026-11-30 -- F1 close-out: deployed on both registries, definition of done met, the as-built docs); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: instance values moved to the instance repository; placeholders and role-based wording); Claude Code (Claude Opus 5.5, 2026-12-03 -- §6 N: built during the N0 pilot; the N batches, reconciled with docs/Open-issues.md); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: the NB1 and NB4 batch rows; §7 intake cadence every minute); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- batch NB6a (config pointer, external origins); NB5, NB6, NB7 cross-references); Claude Code (Claude Opus 5.5, 2026-12-07 -- threads NB, CF, ES: headings renamed; CF6 to CF8 external origins; NB6a is A1 only; NB1 marked done); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- NB6a row and order note: NB6a done); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 done (b56adf7); N6 next); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: NB4, NB5, NB6 design done (D77 to D82); CF7, CF8 text; N7 to N9, N12, N13, N17 to N20 updated; Order)
-updated_at: 2026-12-07--22-10
+updated_by: Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.1 close: §6 v0.1 dated note, §7 changelog note, §9 status row, v0.2 entry criterion); Claude Code (Claude Opus 5.5, 2026-11-13 -- post-v0.1 ops: Qdrant local config, daily snapshot retention, data root RAGNART--databases); Claude Code (Claude Opus 5.5, 2026-11-13 -- as-is pass: current-state only); Claude Code (Claude Opus 5.5, 2026-11-13 -- v0.2 fix-first items); Claude Code (Claude Opus 5.5, 2026-11-14 -- aligned with docs/RAGNART-design.md; v0.3 rewritten as project mode); Claude Code (Claude Opus 5.5, 2026-11-14 -- v0.2 prerequisites: corpus hygiene item 0, unscheduled design items assigned); Claude Code (Claude Haiku 5.5, 2026-11-14 -- p1 version rule, ragnart-git parallel decision, items 0-4 delivered, v0.3 CLI verbs on the git mapping); Claude Code (Claude Haiku 5.5, 2026-11-14 -- deviations A–G reference, Ollama context length 2048, v0.2 fix-first item 5 and reconciliation findings, future-work subsection); Claude Code (Claude Haiku 5.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- §3 item 1 measured baseline, fix-first list order 0-6); Claude Code (Claude Fable 5.2, 2026-11-15 -- v0.3 aligned with the project workflow of docs/RAGNART-design.md §7.3 to §7.5); Claude Code (Claude Haiku 5.5, 2026-11-15 -- v0.2 fix-first item 5 delivered for every index writer; project.toml reserved keys per design §4.5; session attribution cites design §4.3); Claude Code (Claude Haiku 5.5, v0.2 session A -- fix-first item 6 delivered; search cap and OpenCode backup delivered; scope required on /v1/search; settled kickoff decisions; subagent and session attribution rules); Claude Code (Claude Haiku 5.5, v0.2 session B -- baseline data model and kickoff decisions, work items 1-4 delivered, items 5 and 8 rewritten, migration steps 3-5 and DoD status; the session-uuid collision rule (`docs/RAGNART-design.md` §4.2, §14 D11) and the measured DoD point-count outcome; DoD bench result, backfill runtime and restore pair size; decision labels removed from the plan, `docs/RAGNART-design.md` §14 is the only register; point-count arithmetic and access/attribution rows aligned with design §4.3, §4.6, §6); Claude Code (Claude Haiku 5.5, v0.2 session C -- scope required and §4 invariants, §6 v0.2 work items and Definition-of-done results, §9 v0.2 row done; §3 item 1 consistent empty rows, §1 and §2 v0.2 session count, §6 v0.2 project_id item delivered; §6 v0.2 estimated-sessions line keeps the estimate only; the Actual sentence removed); Claude Code (Claude Fable 5.2, 2026-11-16 -- multi-source design of docs/RAGNART-design.md §2.3, §4.7, §4.8: new v0.3 Sources, later versions renumbered (project mode v0.4, Kotaemon v0.5, tenancy v0.6); §2 decisions, §4 invariants, §7 terms, §8 parameters, §9 status); Claude (Claude Fable 5.2, claude.ai design-review session with the operator, 2026-11-16 -- design D27 to D31 and the amended D8, D10, D15, D19: §2 decisions, §4 invariants, v0.3 and v0.4 work items and definitions of done, §7 terms and future work, §8 open decisions); Claude Code (Claude Opus 5.5, 2026-11-17 -- design discussion with the operator, design D32 to D37 and the amended D2, D2b, D3, D9, D10, D12, D15, D19, D21, D27, D28, D29: §2 decisions, §5 access model, v0.3 registry item, v0.4 rewritten, v0.5 uploads, §7 terms, §8 open decisions; then D38 to D41, references as resources, the crawl and project folders, no implicit commit, D42: central renamed the hub; projects addressed by unique name); Claude Code (Claude Opus 5.5, 2026-11-18 -- housekeeping: v0.4 kickoff list, §8 items 9 and 12, v0.4 estimate 2–3; v0.3 aligned with the redesign: registry shaped for references and names, metadata example, optional one-turn-one-place; v0.4: persistent `cd` into the project folder after `init`; session relocation to verify; how the agent searches; the working reference, no session state; `session:current`; open, capture, collateral, resume; `web` as a scope); Claude Code (Claude Haiku 5.5, /brain pipeline -- v0.3 session A: §3 baseline re-measured (corpus, indexed fields, restore triple, registry), §4 invariants as built, §6 v0.3 session A items delivered and the kickoff decisions, one turn one place moved to v0.4, §7 snapshots, §8 items 16, 17 and 19 settled, §9 v0.3 row); Claude Code (Claude Haiku 5.5, v0.3 session A fix-up -- migration 4 reserved in _MIGRATIONS; migrate tool decides by table presence; migration 4 wording in the schema bullet and §4.8 status); Claude Code (Claude Opus 5.5, 2026-11-18 -- operator-approved §4 bench gate for payload-wide migrations: old-code probe and post-migration stability); Claude Code (Claude Haiku 5.5, 2026-11-19 -- v0.3 session B1: §6 v0.3 split into B1 and B2, B1 delivered items and DoD; §2 version-count row; §3 items 1, 7 and 8 (item 1 re-measured over all five sources); §7 operations; §8 item 16 id rule and endpoint ids; §9 row); Claude Code (Claude Opus 5.5, v0.3 session B2: NAS ingestion on the ingestion API); Claude Code (Claude Opus 5.5, 2026-11-20 -- project support is built for the NAS ingestion only; D21 checked first); Claude Code (Claude Opus 5.5, 2026-11-20 -- RAGNART names, User-Agent, one-line hub-unreachable log); Claude (Claude Fable 5.2, claude.ai checkpoint evaluation with the operator, 2026-11-20 -- v0.4 in two parts, v0.4a the notebook loop and v0.4b the rest, with a checkpoint between them; the interactive-submission item and the `session_id` index named; §1, §2, §8 items 8, 9 and 21, §9); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-20 -- v0.4a kickoff amendments: managed files belong to `commit`; the one-minute intake timer and no priority lane; the NAS-lock retry; the migration mechanism; rename detection moved to v0.4b; pages as `WebFetch` output; `min_relevance` set by hand, the labelled set moved to v0.4b; §15.2 P1, P3, P4 in part and P5 adopted, P2 deferred; the two v0.4a sessions; §2, §6 v0.4a, §6 v0.4b, §8 item 21); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 1: §9 status row in progress, 1 of 2; §6 v0.4a item 2 R15 bullet (re-attaches), item 12 the notebook reference index, the first `min_relevance` decided; reference-index labels); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-21 -- v0.4a session 2: §3 intake cadence; §6 v0.4a items 2, 3, 4 and 12 as built; the "Reduced in v0.4a" rows for commit locking and the marker removal; the risks and the definition-of-done wording a live result contradicted; §9 row done, 2 of 2); Claude Code (Claude Opus 5.5, 2026-11-21 -- /v1/projects item_count of notebooks from Qdrant: §3 baseline); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b Hubs: v0.4 in three parts; new §6 v0.4b Hubs, sessions S1 to S6; v0.4b renamed v0.4c; §1, §2, §8, §9 updated); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: work items, migrations and rollback as built, the definition of done and risks, identifiers and files renamed, status row; alias points at documents_new, DoD alias bullet); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S2: source aws with roots ~/_AWS and ~/AWS-MBA in S2 item 3 and the symlink checks); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S5: image description added as a must-have work item, DoD bullet and kickoff decision); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b S3: topics that need clarification at kickoff — registrar selection, scope incl. a source term, presentation; for /ragnart and /rag); Claude Code (Claude Haiku 5.5, 2026-11-28 -- v0.4b S3 as built (code) and rollout status; kickoff topics answered; S3 decided; accepted risk recorded; S3b addendum (doc-only); estimated sessions 7); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b S3 done: §6 S3 status, rollout item and DoD met; §9 v0.4b row 3 of 6); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5, 2026-11-28 -- §7 note: v0.4b sessions are logged in a separate registries log file (now absorbed here)); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b S3b done: status line, bench deviation in the DoD, accepted risk closed, rollback cost, §9 row 4 of 7); Claude Code (Claude Haiku 5.5, 2026-11-29 -- N and F workstreams: v0.4b closed (S1–S3b), S4–S6 → F1–F3, v0.5/v0.6 → F4/F5, v0.4c → N; merge into main gated on registry parity (F1)); Claude Code (Claude Haiku 5.5, 2026-11-29 -- parity definition and merge gate P1–P5); Claude Code (Claude Haiku 5.5, 2026-11-29 -- v0.4b close-out: merge gate P1, P2, P3, P5 met, P4 (F1) open; §9 v0.4b row); Claude Code (Claude Haiku 5.5, 2026-11-29 -- merge into main: F1 taken out of the merge gate, gate P1–P3 and P5 met; the merge on 2026-11-29); Claude Code (Claude Haiku 5.5, 2026-11-29 -- the merge into main: the feature branch's project name removed from the docs and the log history in one pass, by operator decision); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- F1 as built on f1-notebooks, the kickoff decisions recorded, §9 F1 row); Claude Code (Claude Haiku 5.5, 2026-11-30 -- F1 close-out: deployed on both registries, definition of done met, the as-built docs); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: instance values moved to the instance repository; placeholders and role-based wording); Claude Code (Claude Opus 5.5, 2026-12-03 -- §6 N: built during the N0 pilot; the N batches, reconciled with docs/Open-issues.md); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: the NB1 and NB4 batch rows; §7 intake cadence every minute); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- batch NB6a (config pointer, external origins); NB5, NB6, NB7 cross-references); Claude Code (Claude Opus 5.5, 2026-12-07 -- threads NB, CF, ES: headings renamed; CF6 to CF8 external origins; NB6a is A1 only; NB1 marked done); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- NB6a row and order note: NB6a done); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 done (b56adf7); N6 next); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: NB4, NB5, NB6 design done (D77 to D82); CF7, CF8 text; N7 to N9, N12, N13, N17 to N20 updated; Order); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes)
+updated_at: 2026-12-07--22-30
 context: >
   Versioned, staged implementation plan for RAGNART, a self-hosted RAG
   retrieval service, built out into a nested, three-tier (Archive / Runtime /
@@ -67,15 +67,15 @@ commit message and in the implementation log.
 | Tiers | Transient = ephemeral cache (not indexed); Archive; Runtime; one index and one pipeline per registry, two policies that do not overlap: curated in a ragnart project's managed folders, static everywhere else | design D3, D27 (§7) |
 | Retrieval | Scope × grounding: scope is where evidence may come from, including `web`; grounding is whether an answer may go beyond it; not fully orthogonal. Defaults `project+strict` / `all+strict`, changes only by the operator; retrieval-only | design D4, D4b (§8) |
 | Number of versions / sessions | Six versions; v0.2 takes five sessions (bridge, item 5, A, B, C), v0.3 takes three (A, B1, B2), v0.4 is in three parts (v0.4a two, v0.4b six, N open-ended), the others one each | operator |
-| Version scope | v0.1 spin-off · v0.2 nested tree and data model · v0.3 sources (connectors, the registry and the ingestion side, store, ingestion API) · v0.4 project mode (CLI, skill, session-start hook, capture, collateral), in three parts: v0.4a the notebook loop, v0.4b registries, N the rest · F1 to F3 functionality · F4 Kotaemon · F5 tenancy & authentication | operator |
+| Version scope | v0.1 spin-off · v0.2 nested tree and data model · v0.3 sources (connectors, the registry and the ingestion side, store, ingestion API) · v0.4 project mode (CLI, skill, session-start hook, capture, collateral), in three parts: v0.4a the notebook loop, v0.4b registries, N the rest · CF-1 to CF-3 functionality · CF-4 Kotaemon · CF-5 tenancy & authentication | operator |
 | Package name, dot-directory | `ragnart`, `.ragnart/` | operator |
 | Service host | The registry host, beside ingestion | operator |
 | Symbolic links | A filesystem construct, ingested by the filesystem connector's rules as any file is. A symbolic link never creates a reference | design D28 (§4.5, §13.4) |
 | Sessions in ragnart projects | Every session is a `global` item of its owner, keyed by its id, ingested as before. A ragnart project includes it by a reference to its id: the session-start hook references a session started in a project folder, and any session can be referenced explicitly. `launch_dir` is recorded verbatim and is metadata only | design D15, D34 (§4.3, §4.5) |
 | v0.2 migration mechanism | Payload-only `set_payload` backfill on the live collection; no new collection, no re-embedding | operator; §3 items 1 and 4 |
 | Baseline data model | Items outside ragnart projects (today: all items) follow the single-user RAG data model and retrieval semantics, now and later; the ragnart model applies only inside a ragnart project | operator, v0.2 session B; `docs/RAGNART-design.md` §4.6 |
-| `global` project_id | Every item carries `project_id`; items outside ragnart projects carry the reserved `global` (one value per registry, not per owner); a session enters a ragnart project's scope by reference and keeps `global`; a file of the same registry enters a notebook as a copy, a file of another registry only by reference (`item`, N5) | operator, v0.2 session B; `docs/RAGNART-design.md` §4.6 |
-| Two access rules | Grants govern items inside ragnart projects (F5); the owner rule (owner may read; anyone may read `la-familia` items) governs `global` items, permanently | operator, v0.2 session B; `docs/RAGNART-design.md` §4.6 |
+| `global` project_id | Every item carries `project_id`; items outside ragnart projects carry the reserved `global` (one value per registry, not per owner); a session enters a ragnart project's scope by reference and keeps `global`; a file of the same registry enters a notebook as a copy, a file of another registry only by reference (`item`, NB-5) | operator, v0.2 session B; `docs/RAGNART-design.md` §4.6 |
+| Two access rules | Grants govern items inside ragnart projects (CF-5); the owner rule (owner may read; anyone may read `la-familia` items) governs `global` items, permanently | operator, v0.2 session B; `docs/RAGNART-design.md` §4.6 |
 | No root or sessions projects | No root-level projects, no per-owner `sessions` project, no common-ancestor attachment; a crawl root is only a traversal starting point plus the owner mapping | operator, v0.2 session B; `docs/RAGNART-design.md` §4.6 |
 | Path selection outside ragnart projects | Not scheduled: a path term in a `<selection>` names ragnart projects only, resolved through `projects.path` | operator, v0.2 session B; `docs/RAGNART-design.md` §4.6, §8.1 |
 | Workflow journals | Excluded as orchestration logs, not conversation; subagent and workflow-agent transcripts are keyed `claude-session://<uuid>/agent-<id>` | operator, v0.2 session B; `docs/RAGNART-design.md` §4.2 |
@@ -91,7 +91,7 @@ commit message and in the implementation log.
 | The NAS as a source | One source; its crawl roots are traversal starting points inside it; `global` stays one value | operator; design D26 (§4.6, §4.7) |
 | Sequencing of sources | The multi-source data model (v0.3) is built before project mode (v0.4), so that project mode is not built on tables and scope terms that then change | operator |
 | `multi_query` / `rag_mmr_bench.py` | Not part of RAGNART | operator |
-| Add and references | References by stable id are the rule: a ragnart project references other ragnart projects and sessions; a reference widens scope, never access, and is not transitive between ragnart projects. Files are the exception: an add copies a file of the notebook's index registry into `resources/`; material of another registry enters only by reference (`item`: registry, source_id, key; built in N5); captured pages stay copies. Both are resources: a reference is a `.reference` file in `resources/`, and `add` is the one verb for both. "Reference" is the only term | operator; design D28, D34 (§4.5, §7.3) |
+| Add and references | References by stable id are the rule: a ragnart project references other ragnart projects and sessions; a reference widens scope, never access, and is not transitive between ragnart projects. Files are the exception: an add copies a file of the notebook's index registry into `resources/`; material of another registry enters only by reference (`item`: registry, source_id, key; built in NB-5); captured pages stay copies. Both are resources: a reference is a `.reference` file in `resources/`, and `add` is the one verb for both. "Reference" is the only term | operator; design D28, D34 (§4.5, §7.3) |
 | Crawl, commits and markers | The global crawl does not enter a project folder. A project's index changes only by `add`, `note`, `commit` and `drop`: there is no implicit commit, and uncommitted changes are shown. No marker changes what is indexed: a marker `init` did not make is refused in a folder with indexed content. A code repository is not a ragnart project | operator; design D39, D40, D41 (§1.2, §4.5, §7.3) |
 | Sessions and creation | A ragnart project is created from inside a session by the `/ragnart` skill: `ragnart init`, then the new project becomes the session's current project and the session is added to it. A session works in at most one ragnart project for its whole life; every `ragnart` command acts on the current project only | operator; design D38 (§4.5, §7.3) |
 | Marker guards | A registered ragnart project whose marker is malformed keeps its last good record; one whose marker is missing is tombstoned for 24 hours before removal; within one source the registered path keeps a duplicated id | operator; design D29 (§4.5) |
@@ -241,8 +241,8 @@ touch a project.
 | v0.2 | Projects, `project_tags`, `grants` (shaped for persons and groups, roles `read`/`admin`) and the seam. Items outside ragnart projects (`project_id` `global`) keep the owner rule; the result equals today's owner filter. |
 | v0.3 | No change to access: the owner rule and the seam are unchanged. A source's secret gates writes to the index; it is not a principal and gives no read access (`docs/RAGNART-design.md` §12). |
 | v0.4 | Project-mode actions (capture, add, commit, drop, note, rm, gc) go through the CLI and the skill, and take the ingestion lock on the ingestion side while they write the state database (`docs/RAGNART-design.md` §10.3, §10.6). A reference widens scope, never access. |
-| F4 | Kotaemon's login is mapped to a principal; still no authentication. |
-| F5 | Authentication (per-client tokens first, OAuth with group claims optional); `authorize()` enforces grants; grant management through CLI and API. |
+| CF-4 | Kotaemon's login is mapped to a principal; still no authentication. |
+| CF-5 | Authentication (per-client tokens first, OAuth with group claims optional); `authorize()` enforces grants; grant management through CLI and API. |
 
 ## 6. Versions
 
@@ -250,10 +250,10 @@ touch a project.
 
 After v0.4b, the remaining work runs in two workstreams that are independent of each other and of the version numbers. The version numbers v0.1 to v0.4b stay as history.
 
-- **N, notebook working experience (open-ended).** Sessions in a notebook, references, capture and the inbox, collateral, the marker guards, `mv` and `repair`, and the rest of project mode. This is the former v0.4c. It runs at its own pace, and its work items are N1 to N21 in the N section below.
-- **F, functionality (F1 to F5).** F1 notebooks across registries, F2 OCR and images with image description, F3 symlink hygiene report, F4 Kotaemon, F5 tenancy & authentication. F continues on `main` and covers both registries.
+- **NB, notebook working experience (open-ended).** Sessions in a notebook, references, capture and the inbox, collateral, the marker guards, `mv` and `repair`, and the rest of project mode. This is the former v0.4c. It runs at its own pace, and its work items are NB-1 to NB-21 in the N section below.
+- **CF, core functionality (CF-1 to CF-5, then CF-6 on).** CF-1 notebooks across registries, CF-2 OCR and images with image description, CF-3 symlink hygiene report, CF-4 Kotaemon, CF-5 tenancy & authentication. F continues on `main` and covers both registries.
 
-**Parity.** Parity means the `ragnart` tool works identically on both registries, `home` and `aws`: the same indexing capabilities, the same dynamics and the same tooling, from the same code base. Only configuration and instance details differ: secrets, file permissions, source configuration, paths and schedules. Parity is not functional completeness: a capability absent on both registries is not a gap (OCR, F2, is absent on both today). Rule: both registries run the same commit, deployed together, and every N and F item is built and verified on both.
+**Parity.** Parity means the `ragnart` tool works identically on both registries, `home` and `aws`: the same indexing capabilities, the same dynamics and the same tooling, from the same code base. Only configuration and instance details differ: secrets, file permissions, source configuration, paths and schedules. Parity is not functional completeness: a capability absent on both registries is not a gap (OCR, CF-2, is absent on both today). Rule: both registries run the same commit, deployed together, and every N and F item is built and verified on both.
 
 **Merge gate.** The merge of the registries feature branch into `main` is gated on parity. The gate items are:
 
@@ -262,7 +262,7 @@ After v0.4b, the remaining work runs in two workstreams that are independent of 
 - **P3.** The `/ragnart` skill installed on every client host that has a card. Met 2026-11-29.
 - **P5.** The aws registry's install root is renamed from its former name to RAGNART. Met 2026-11-29.
 
-F1, notebooks across registries, was first listed here as gate item P4. On 2026-11-29 the operator took it out of the gate: notebook functionality has not been exercised on either registry, so it is not a parity gap. F1 is an ordinary F item and continues on `main` like every other F item. Gate items P1, P2, P3 and P5 are all met, and the merge into `main` happens on 2026-11-29.
+CF-1, notebooks across registries, was first listed here as gate item P4. On 2026-11-29 the operator took it out of the gate: notebook functionality has not been exercised on either registry, so it is not a parity gap. CF-1 is an ordinary F item and continues on `main` like every other F item. Gate items P1, P2, P3 and P5 are all met, and the merge into `main` happens on 2026-11-29.
 
 **Merge definition of done.** After the merge nothing carrying the former name remains: the aws registry's install root (P5), the feature branch (deleted locally and on the remote after `main` is pushed), the temporary working clone, project memory, and the docs. After the merge, the temporary working clone is retired: archived as a .tar.gz, then deleted. The log history is rewritten once, at the merge, to drop the name; that is an operator decision, recorded in the merge entry.
 
@@ -783,7 +783,7 @@ removes them. The rollback of B2 is the restore triple and `git revert` of the B
 regression there affects the whole corpus, so the bench comparison and one full
 scheduled run gated it. Large files are uploaded over whatever link the endpoint
 has. The store and `rag_state.db` could disagree during the table move, so
-the move runs with the timer stopped. Until tenancy (F5), the secret per
+the move runs with the timer stopped. Until tenancy (CF-5), the secret per
 source is the only protection of the write path.
 
 **Decisions taken at kickoff.** The ids of the three existing sources are `nas`, `claude-linux-shared-nfs`
@@ -1204,7 +1204,7 @@ unauthenticated call (D58, §2.4.5).
    registry-level `authorize()` runs first, then `resolve_scope(..., caller)`, the
    seam of D46. Each store gets a `clients` table through the numbered
    migration in Data migration & rollback (D54, §4.8). Per-project grants stay in
-   F5 (§6.5).
+   CF-5 (§6.5).
 4. The registration card `~/.ragnart/client.yaml` lists each registry the client may
    query, with the secret for each. A registry that is not listed is never queried,
    and listing a registry is the client's consent to query it (D55, parallel to D22).
@@ -1343,7 +1343,7 @@ parameter a search needs.
   (`@aws @home`); `@all` means every registry on the card and is explicit only; there is no default registry, so
   a search with no `@` is refused and the card's registries are listed. An unreachable registry gets its own
   "unreachable" block after a short timeout, and the others still answer. `/rag` is retired, so the choice is made in
-  `/ragnart search @<name> …`. Inside a notebook, `/ragnart ask` keeps targeting its notebook (the index registry is F1).
+  `/ragnart search @<name> …`. Inside a notebook, `/ragnart ask` keeps targeting its notebook (the index registry is CF-1).
 - How the scope is defined: the terms today are `all`, `<source>:<path>` and `<source>:<path>/` (notebooks
   only, on a source with project support), `name:` and `tag:`. Nothing selects a whole source: on `aws`,
   `scope=claude-aws-mba:/` is refused ("has no project support yet"), and the only workaround is the
@@ -1375,41 +1375,42 @@ parameter a search needs.
 RAGNART's work runs in three threads. **NB** (notebook) and **CF** (core functionality) are planned here and built on
 `main`. **ES** (external systems) holds an instance's work on the external systems its sessions reach (D72): its
 catalogue, recipes, overlay skill and pilots. It is planned in that instance's side repository (D76). ES depends on CF
-items, which are generic and planned here; nothing here depends on ES. Item IDs keep their earlier prefixes (`N`,
-`NB`, `F`) until a renumbering at a single-threaded sync point.
+items, which are generic and planned here; nothing here depends on ES. Item IDs carry their thread's prefix: `NB-<n>` for notebook items, `NB-B<n>` for the notebook batches, `CF-<n>` for
+core functionality items; ES items are `ES-<n>` in the side repository. The earlier IDs (`N<n>`, `NB<n>`, `F<n>`, `CF<n>`)
+map one to one; the table is in `docs/v0--Implementation-log.md`, "Item IDs renumbered".
 
 ### CF — Core functionality thread
 
-New functionality that continues on `main` and covers both registries; the parity definition is at the head of §6. Every F item is built and verified on both registries, `home` and `aws`, under that definition. F1 comes first in the F order. It is not a merge-gate item (§6 merge gate). F4 and F5 keep their own sections after N.
+New functionality that continues on `main` and covers both registries; the parity definition is at the head of §6. Every F item is built and verified on both registries, `home` and `aws`, under that definition. CF-1 comes first in the F order. It is not a merge-gate item (§6 merge gate). CF-4 and CF-5 keep their own sections after N.
 
-**F1 — Notebooks across registries (aws v0.4a parity).** The aws registry reaches v0.4a parity here (§2.4.4, D59). Built in the commits `b3c4633`, `7e3aba4` and `475f354` (on `beb6e03`), and the docs commits of 2026-11-30. Deployed on both registries on 2026-11-30, at `475f354`. The definition of done is met, with one check not covered (below).
+**CF-1 — Notebooks across registries (aws v0.4a parity).** The aws registry reaches v0.4a parity here (§2.4.4, D59). Built in the commits `b3c4633`, `7e3aba4` and `475f354` (on `beb6e03`), and the docs commits of 2026-11-30. Deployed on both registries on 2026-11-30, at `475f354`. The definition of done is met, with one check not covered (below).
 1. Built (`b3c4633`): `.ragnart/index.json` is format 2. It carries `registry` on each row, copies included, and the notebook's index registry at the top of the file. The format version rises per D43. The index registry is recorded there and not in `project.toml`, which gains no key (§2.4.4, D59). `read_index` refuses any other format and names the migration for format 1. The notebooks of v0.4a are migrated by the data migration below.
-2. Built (`b3c4633`): `init` works at any path the client can write to. The `nas` crawl-root check is dropped. The owner is the crawl-root mapping when a crawl root holds the folder; otherwise it is the sole `users:` entry of `ragnart.yaml` (the `shared:` section is ignored). When there is not exactly one such user, `init` refuses and names the ambiguity. This owner rule is a stopgap until per-principal ownership (F5).
-3. Built (`b3c4633`): `init` and `commit` register the notebook on its index registry through the API. `commit` and `add` refuse a notebook whose index belongs to another registry than the `registry.name` of the host's `ragnart.yaml`, before anything is touched. `ragnart where` prints the notebook's name, its folder and its index registry. The crawl reads the markers of every registered project through its registered path, including one outside every crawl root (`utils/rag_sync_nfs.py` `_nas_registered_projects`). Removing a notebook outside every crawl root is the explicit `ragnart rm` of N12 (§2.4.4).
+2. Built (`b3c4633`): `init` works at any path the client can write to. The `nas` crawl-root check is dropped. The owner is the crawl-root mapping when a crawl root holds the folder; otherwise it is the sole `users:` entry of `ragnart.yaml` (the `shared:` section is ignored). When there is not exactly one such user, `init` refuses and names the ambiguity. This owner rule is a stopgap until per-principal ownership (CF-5).
+3. Built (`b3c4633`): `init` and `commit` register the notebook on its index registry through the API. `commit` and `add` refuse a notebook whose index belongs to another registry than the `registry.name` of the host's `ragnart.yaml`, before anything is touched. `ragnart where` prints the notebook's name, its folder and its index registry. The crawl reads the markers of every registered project through its registered path, including one outside every crawl root (`utils/rag_sync_nfs.py` `_nas_registered_projects`). Removing a notebook outside every crawl root is the explicit `ragnart rm` of NB-12 (§2.4.4).
 4. Built (`b3c4633`): the ingestion-host check of `commit` reads the secret of the filesystem source by its source id, not the literal `nas` key. On a host whose `ragnart.yaml` names the notebook's index registry, the notebook is submitted through that registry's client (D51); the mismatch guard of item 3 refuses any other host's notebook.
-5. Built (`b3c4633`): `add` copies a file only when its real path is one that the index registry's filesystem source admits under its admission policy (D28, §2.4.2). The crawl's admission is applied to that one path. Material that the admission refuses is refused, with the message that it can be added only by reference (N5); the other files of the same `add` go on. No cross-registry copy is made in either direction. The provenance part of D44 (the registry of origin on an `item` origin) belongs to N5 and is not built.
-6. **Not built (N).** `commit` submits to the index registry through the ingestion API, as item 3 describes. The `item` reference kind is built in N, with the other references (N4 and N5).
+5. Built (`b3c4633`): `add` copies a file only when its real path is one that the index registry's filesystem source admits under its admission policy (D28, §2.4.2). The crawl's admission is applied to that one path. Material that the admission refuses is refused, with the message that it can be added only by reference (NB-5); the other files of the same `add` go on. No cross-registry copy is made in either direction. The provenance part of D44 (the registry of origin on an `item` origin) belongs to NB-5 and is not built.
+6. **Not built (N).** `commit` submits to the index registry through the ingestion API, as item 3 describes. The `item` reference kind is built in N, with the other references (NB-4 and NB-5).
 7. Built (`7e3aba4`): `/ragnart ask` takes the notebook's registry from the third field of `ragnart where`, with no card lookup. `--ext` widens its one search to `@all`, over every registry of the client card.
 
-**F1 data migration and rollback.** No database migration. The notebooks of v0.4a on Server 2 gain the index registry and the `registry` of each row in `.ragnart/index.json`, by a one-time rewrite of that file made by `utils/rag_notebook_index_migrate.py` (`475f354`). The tool is a dry run by default, and `--apply` writes. It finds the notebooks through the store, read-only, and reads each index as raw JSON. A format 1 index is kept as `index.json.bak-pre-f1` (an existing backup that differs from the file is refused), and is then rewritten atomically in format 2 under the notebook's commit lock. A format 2 index is left alone. The tool runs as the notebook's owner, since the backup and the rewritten file keep the uid and mode of the user who runs it. `project.toml` is not changed, and no copy, collateral file or item is re-embedded. Run on `home` on 2026-11-30 as a dry run: the store held no registered notebook (only the reserved global row), so the count was 0 and `--apply` was not run. Rollback: `git revert` of the F1 commits, and the `index.json.bak-pre-f1` backups copied back over the migrated files.
+**CF-1 data migration and rollback.** No database migration. The notebooks of v0.4a on Server 2 gain the index registry and the `registry` of each row in `.ragnart/index.json`, by a one-time rewrite of that file made by `utils/rag_notebook_index_migrate.py` (`475f354`). The tool is a dry run by default, and `--apply` writes. It finds the notebooks through the store, read-only, and reads each index as raw JSON. A format 1 index is kept as `index.json.bak-pre-f1` (an existing backup that differs from the file is refused), and is then rewritten atomically in format 2 under the notebook's commit lock. A format 2 index is left alone. The tool runs as the notebook's owner, since the backup and the rewritten file keep the uid and mode of the user who runs it. `project.toml` is not changed, and no copy, collateral file or item is re-embedded. Run on `home` on 2026-11-30 as a dry run: the store held no registered notebook (only the reserved global row), so the count was 0 and `--apply` was not run. Rollback: `git revert` of the CF-1 commits, and the `index.json.bak-pre-f1` backups copied back over the migrated files.
 
-**F1 definition of done.** Met at deployment on 2026-11-30, on both registries.
+**CF-1 definition of done.** Met at deployment on 2026-11-30, on both registries.
 - Met: v0.4a's Definition of done is repeated on `aws`.
 - Met: a notebook outside every crawl root indexes on `aws` (a search hit).
 - Met: a cross-registry add is refused with the message that it can be added only by reference.
 - Met: every row of `.ragnart/index.json` carries `registry` (format 2 on both registries).
-- Also met: the v0.4a loop on `home` with the F1 code, and the registry-mismatch guard, which refused a `home` notebook committed from `aws` and left its index unchanged.
+- Also met: the v0.4a loop on `home` with the CF-1 code, and the registry-mismatch guard, which refused a `home` notebook committed from `aws` and left its index unchanged.
 - Not covered: the post-migration check of a v0.4a notebook on `home`, because none existed. The migration tool is covered by its unit tests.
 
-**F1 risks.** F1 is where `aws` reaches v0.4a parity. It is not a merge gate item.
+**CF-1 risks.** CF-1 is where `aws` reaches v0.4a parity. It is not a merge gate item.
 
-**F1 decisions (settled at kickoff, 2026-11-30).**
+**CF-1 decisions (settled at kickoff, 2026-11-30).**
 - The store's `projects` row for a notebook outside every crawl root has `home_source_id` set to the index registry's filesystem source, as for every other notebook of that registry (design §4.8, "Tables").
-- Operator decision 1: the owner of a notebook outside every crawl root is the sole `users:` entry of `ragnart.yaml`, a stopgap until F5. When there is not exactly one, `init` refuses and names the ambiguity.
+- Operator decision 1: the owner of a notebook outside every crawl root is the sole `users:` entry of `ragnart.yaml`, a stopgap until CF-5. When there is not exactly one, `init` refuses and names the ambiguity.
 - Operator decision 2: `commit` and `add` refuse a notebook whose index belongs to another registry than the host's `registry.name`, before anything is touched.
 - Operator decision 3: `add` refuses a file that the index registry's admission policy does not admit, with the message that it can be added only by reference, also for a notebook outside every crawl root.
 
-**F2 — OCR and images, one capability for every registry.**
+**CF-2 — OCR and images, one capability for every registry.**
 Live-tested on `aws` first (§2.4.5, §13.3, D50).
 1. The OCR engine that runs on Linux and on macOS, and the pipeline-version rule
    for a new file type, are decided at kickoff (see below).
@@ -1424,7 +1425,7 @@ Live-tested on `aws` first (§2.4.5, §13.3, D50).
 6. Image description (must-have, operator 2026-11-27). OCR alone indexes only the text in an image. A
    screenshot of a slide or a diagram also carries meaning that is not text: the shape of a curve, the
    direction of arrows, how boxes relate, what a chart shows. Each image is also described in words, and
-   the description is indexed with its OCR text, so a search on what the image shows finds it. F2
+   the description is indexed with its OCR text, so a search on what the image shows finds it. CF-2
    investigates and then builds it:
    - the options: docling's picture description (`do_picture_description`) with a local vision-language
      model, or a vision model served beside the embedder; model size and RAM on the 16 GB AWS-MBA and on
@@ -1436,73 +1437,73 @@ Live-tested on `aws` first (§2.4.5, §13.3, D50).
    - images inside PDF, DOCX and PPTX as well as standalone image files;
    - the pipeline-version rule (D30) and the §4 bench gate if existing points change.
 
-**F2 data migration and rollback.** No existing point is changed. If OCR or images make a new pipeline
+**CF-2 data migration and rollback.** No existing point is changed. If OCR or images make a new pipeline
   version, D30 applies, and the bench gate of §4 gates it.
 
-**F2 definition of done.**
+**CF-2 definition of done.**
 - An image's OCR text is found by search on `aws`, then on `home`.
 - The pipeline-version decision is recorded.
 - A search on what an image shows, not only on its text, finds that image on `aws`, then on `home`;
   the description model and its settings are the same on both.
 
-**F2 decisions to confirm at kickoff.**
+**CF-2 decisions to confirm at kickoff.**
 - the OCR engine that runs on Linux and on macOS (§2.4.5, §13.3).
 - the pipeline-version rule for a new file type (§13.3, D50).
 - the image-description model and where it runs, the same on every registry (work item 6).
 
-**F3 — Symlink hygiene report** (§2.4.2, D53).
+**CF-3 — Symlink hygiene report** (§2.4.2, D53).
 1. The symlink-aware hygiene check: a path is excluded under either its walked or
    its real path. It is a dry-run report only, run on `home`; it lists what would
    change and changes nothing (D53).
 - The as-built docs pass: `docs/RAGNART-workflows.md` and the strategy document
   describe what was built.
 
-**F3 data migration and rollback.** None. Rollback: `git revert`.
+**CF-3 data migration and rollback.** None. Rollback: `git revert`.
 
-**F3 definition of done.**
+**CF-3 definition of done.**
 - The hygiene dry-run report runs on `home` and changes nothing.
 - The docs as built (the workflow and the strategy) are updated.
 
 **Estimated sessions.** 3, each re-estimated at its own kickoff.
 
-**CF6 — External origins** (D72 to D74). `ragnart add <file> --origin <uri> [--parent <uri>] [--title <text>]
+**CF-6 — External origins** (D72 to D74). `ragnart add <file> --origin <uri> [--parent <uri>] [--title <text>]
 [--accessed-at <time>]`: a new origin kind `external` in the provenance record; a file outside every crawl root
 admitted when it carries an origin, except a denied path or another registry's crawl roots; the per-registry
 allowlist `external_origins.schemes` (an `https` origin needs `https` on the list; `--page-url` is unchanged); the
-`/ragnart` skill text for `--origin`. Built together with NB6a; registry steps on every registry (parity): each
+`/ragnart` skill text for `--origin`. Built together with NB-B6a; registry steps on every registry (parity): each
 registry's configuration sets its allowlist, empty by default. Done (2026-12-07, `b56adf7`). An `--origin` on a file
 already present records the origin on the file's existing label (`origin recorded`), keeps the label and the file, and
 prints `already present` for the same URI; a different recorded URI is refused (`docs/RAGNART-workflows.md` §2.6).
 
-**CF7 — External origins shown** (D72, D78). `ls-files --links` and citations show a resource's external origin: the
+**CF-7 — External origins shown** (D72, D78). `ls-files --links` and citations show a resource's external origin: the
 citation target is always the resource's local file (D78), with the origin URI, when there is one, written after the
 link as provenance, for every scheme alike, never only `https`. `commit` carries the origin (URI, title, accessed-at or
 fetched-at) in each chunk's metadata, not in the embedded text; the bench gate applies, expected neutral. Built together
-with NB5, which changes the same citation code. Not built.
+with NB-B5, which changes the same citation code. Not built.
 
-**CF8 — Updates and duplicates by uri, widened to updates and duplicates** (D82; Open issues, "Updates and duplicates
+**CF-8 — Updates and duplicates by uri, widened to updates and duplicates** (D82; Open issues, "Updates and duplicates
 by uri"). Matching widened at the N checkpoint to three kinds: same bytes (the existing content-hash check), same
 extracted text, and several origins recorded for one resource, accepted rather than refused (pilot evidence: four
-resources shared one mail-message URI origin). The CF6 fix (origin dropped on an `add --origin` of a same-bytes file)
-is CF8's first slice. Still open and to design: whether `add --origin` of a URI the notebook already holds replaces the
-resource in place or is refused. Placed with NB7. Not built.
+resources shared one mail-message URI origin). The CF-6 fix (origin dropped on an `add --origin` of a same-bytes file)
+is CF-8's first slice. Still open and to design: whether `add --origin` of a URI the notebook already holds replaces the
+resource in place or is refused. Placed with NB-B7. Not built.
 
 ### NB — Notebook thread (open-ended)
 
 **Entry criteria.** v0.4a's Definition of done met, and the checkpoint above held.
 
 **Work items.** Each is reviewed at the checkpoint before it is built.
-- N1. Marker guards (design §4.5, D29): a registered ragnart project whose marker is
+- NB-1. Marker guards (design §4.5, D29): a registered ragnart project whose marker is
   malformed keeps its last good record. One whose marker is missing is
   tombstoned (`missing_since`) for the grace period. The registered path keeps a
   duplicated id.
-- **N2. Rename detection** (design §4.5, "Moving a ragnart project"): a project
+- **NB-2. Rename detection** (design §4.5, "Moving a ragnart project"): a project
   folder renamed or moved on the same ingestion host is found by the next
   sync by its `id`; its `projects` row gets the new path and the locators of
   its managed files are rewritten, with no re-embedding.
-- N3. `ragnart repair <path>` re-registers a folder moved by hand to a place no
-  registration or walk covers (design §4.5). D81 (NB4 session, 2026-12-07): no separate `repair` verb — the first `commit` in a moved folder re-registers it (`mv` = move + that commit + N2's locator rewrite); N1's tombstone covers the gap.
-- N4. References (design §4.5): a `.reference` file in `resources/` per
+- NB-3. `ragnart repair <path>` re-registers a folder moved by hand to a place no
+  registration or walk covers (design §4.5). D81 (NB-B4 session, 2026-12-07): no separate `repair` verb — the first `commit` in a moved folder re-registers it (`mv` = move + that commit + NB-2's locator rewrite); NB-1's tombstone covers the gap.
+- NB-4. References (design §4.5): a `.reference` file in `resources/` per
   reference, written by `ragnart add` for a session or a ragnart project,
   removed as any resource is; read on each commit and published; `GET /v1/projects` returns each ragnart project's references; a term
   naming a ragnart project includes its referenced sessions, matched by
@@ -1513,22 +1514,22 @@ resource in place or is refused. Placed with NB7. Not built.
   it has none today (`_KEYWORD_INDEX_FIELDS` in `ragnart/collection.py`; the
   comment on `FIELD_SESSION_ID` in `ragnart/schema.py` says otherwise). Creating
   the index re-embeds nothing.
-- N5. The `item` reference kind (design §4.5, D59, P2): a `.reference` file naming
+- NB-5. The `item` reference kind (design §4.5, D59, P2): a `.reference` file naming
   (registry, `source_id`, key) of an item indexed on another registry, written by `ragnart
   add` for a file of another registry, which v0.4b refuses. The reference is resolved
   through that registry's API. Its scope and access are those of that registry, which
   decides by the caller's principal. `project_references` gains the registry column
   with the other references' columns (P2). The reference never copies the item.
-- N6. One turn, one place (design §4.2): the Claude Code connector indexes each turn once, by its message
+- NB-6. One turn, one place (design §4.2): the Claude Code connector indexes each turn once, by its message
   id, so a forked session's copied turns are not indexed again. It changes the chunks of forked sessions,
   so the bench gate (§4) applies to it as to any change of what is indexed. The OpenCode equivalent is
   not verified.
-- N7. The session's current project (design §4.5, §7.3): recorded by the
+- NB-7. The session's current project (design §4.5, §7.3): recorded by the
   session's reference in the project, marked `working = true`; found by the
   hook by location or by a local lookup of the working reference to the
   session's id among the host's registered project folders. Set once, never changed. No separate database of session state:
-  a change of scope or grounding lasts for the conversation only. NB6 drops the `.reference` file and `--working` flag of this design: membership follows from where the session's transcript is filed (the notebook's project folder after `/cd`), and the skill's notebook-entry step only sets the session's notebook mode.
-- N8. Creation from inside a session (design §7.3): the skill checks the gate (no
+  a change of scope or grounding lasts for the conversation only. NB-B6 drops the `.reference` file and `--working` flag of this design: membership follows from where the session's transcript is filed (the notebook's project folder after `/cd`), and the skill's notebook-entry step only sets the session's notebook mode.
+- NB-8. Creation from inside a session (design §7.3): the skill checks the gate (no
   current project), runs `ragnart init`, makes the new project current with
   scope `project` and the project's default grounding, and adds the session.
   After `init` the session's shell moves into the project folder with a
@@ -1546,32 +1547,32 @@ resource in place or is refused. Placed with NB7. Not built.
   Claude Code reads `CLAUDE_CODE_SESSION_ID`, OpenCode `OPENCODE_SESSION_ID`
   (design §4.5). The OpenCode variable is undocumented: check it at every
   OpenCode upgrade, and once from a live OpenCode session in this version's
-  test. NB6 (2026-12-07): the primary move-in route is `/cd <dir>` after `init`, followed by the skill's own notebook-entry step, since the SessionStart hook does not fire on `/cd`; the fork-and-resume sequence above is the fallback for a client without `/cd`. `init` takes `--dir <dir>`, required; the skill asks the operator for the directory and never picks one itself.
-- N9. Opening an existing ragnart project from inside a session (design §7.3):
+  test. NB-B6 (2026-12-07): the primary move-in route is `/cd <dir>` after `init`, followed by the skill's own notebook-entry step, since the SessionStart hook does not fire on `/cd`; the fork-and-resume sequence above is the fallback for a client without `/cd`. `init` takes `--dir <dir>`, required; the skill asks the operator for the directory and never picks one itself.
+- NB-9. Opening an existing ragnart project from inside a session (design §7.3):
   `/ragnart open <name>`, the creation sequence without `init`, behind the
   same gate; only a project on a source of the session's own host.
-- N10. `add` and `commit`, completed (design §7.3): `note` and `drop` commit. Adding
+- NB-10. `add` and `commit`, completed (design §7.3): `note` and `drop` commit. Adding
   a file from the project's own `inbox/` or `collateral/` moves it into
   `resources/`, with its provenance. Commits coalesce per ragnart project (a
   generation number). The hook and the status line count uncommitted changes.
-- N11. The remaining concurrency rules (design §10.6): R4, R5 in full, R8, R9, R10
+- NB-11. The remaining concurrency rules (design §10.6): R4, R5 in full, R8, R9, R10
   and R12.
-- N12. The rest of the `ragnart` CLI, built on the git mapping
+- NB-12. The rest of the `ragnart` CLI, built on the git mapping
   (`docs/RAGNART-design.md` §1.2): `init --from`, `rm`
   (appends a pattern to the nearest `.ragignore`; never deletes a file),
   `mv` (a file, or a ragnart project), `repair`, `diff`, `fsck`, `gc`, and
   `capture`, `drop`, `note`, `expect`, `calibrate`, `grant`,
   `revoke`, `transfer`, which have no git equivalent. Plus the metadata
   listing (`ls` with type and time filters, answered from the state
-  database). `ls-files` gains the inbox listing under `--others`. N12 split (D81, NB4 session, 2026-12-07): `init --from`, `mv`, `rm` and `fsck` stay in NB4; `capture`, `drop`, `note` and `gc` move to NB7; `expect` and `calibrate` move to NB9; `grant`, `revoke` and `transfer` move to F5. `repair` is dropped (no repair verb, D81): the first `commit` in a moved folder re-registers it, and `mv` is move + that commit + N2's locator rewrite, with N1's tombstone covering the gap.
-- N13. `ragnart mv` of a ragnart project to another source (design §4.5): copy,
+  database). `ls-files` gains the inbox listing under `--others`. NB-12 split (D81, NB-B4 session, 2026-12-07): `init --from`, `mv`, `rm` and `fsck` stay in NB-B4; `capture`, `drop`, `note` and `gc` move to NB-B7; `expect` and `calibrate` move to NB-B9; `grant`, `revoke` and `transfer` move to CF-5. `repair` is dropped (no repair verb, D81): the first `commit` in a moved folder re-registers it, and `mv` is move + that commit + NB-2's locator rewrite, with NB-1's tombstone covering the gap.
+- NB-13. `ragnart mv` of a ragnart project to another source (design §4.5): copy,
   verify, release the old home, claim the new one; the registry rewrites the
   `source_id` of the managed files' chunks, the fifth request of the
-  ingestion API (design §2.3), added to the v0.3 API in this version. Out of NB4 (D81, 2026-12-07): watched, not batched, until a second source holds notebooks.
-- N14. `inbox/` as the Transient cache (design §7.5): files only, not indexed,
+  ingestion API (design §2.3), added to the v0.3 API in this version. Out of NB-B4 (D81, 2026-12-07): watched, not batched, until a second source holds notebooks.
+- NB-14. `inbox/` as the Transient cache (design §7.5): files only, not indexed,
   30-day expiry (`inbox_expiry_days`), `drop` into `.ragnart/dropped/` with a
   grace period, deletion by `gc` in the ingestion run.
-- N15. Capture (design §7.3): `ragnart capture <url>` fetches the page itself and
+- NB-15. Capture (design §7.3): `ragnart capture <url>` fetches the page itself and
   writes Markdown with front matter to the inbox, with a provenance entry.
   It is run by a capture hook on the harness's fetch tool (Claude Code:
   `PostToolUse` on `WebFetch`; OpenCode: a plugin on `tool` /
@@ -1579,33 +1580,33 @@ resource in place or is refused. Placed with NB7. Not built.
   on. The skill instructs the model to do every web search and fetch with the
   harness's tools, never `curl` or a shell command, so the hook sees each
   page; other routes fall back to the skill's instruction, best-effort.
-- N16. Keep and note (design §7.3): a kept inbox item moves to `resources/` and is
+- NB-16. Keep and note (design §7.3): a kept inbox item moves to `resources/` and is
   committed; a note is saved as a Markdown file in `resources/` and committed.
-- N17. Collateral (design §7.3): Markdown written by the agent's own file tools
+- NB-17. Collateral (design §7.3): Markdown written by the agent's own file tools
   into `collateral/`, then committed; a presentation or chart sits beside its
   Markdown source. The model lists `sources:` in the front matter; the first
   commit records their content hashes in `.ragnart/provenance/`, and later
   commits and `status` report stale collateral. The inbox items it lists are
   kept. Working files stay out of `collateral/`. Superseded by D67/D79 (2026-12-02 and 2026-12-07): collateral staleness and coverage work from citation links and the `Coverage:` line, not from a `sources:` front-matter list, which is dropped.
-- N18. The `/ragnart` skill, completed, for Claude Code and OpenCode: the action
+- NB-18. The `/ragnart` skill, completed, for Claude Code and OpenCode: the action
   vocabulary and the capture policy (design §7.3), scope (including `web`,
   resolved by the skill through the harness's tools) and grounding knobs with
   defaults at three levels (design §8.2), the status line and the "no good hits
   in this scope" stop on every answer that used retrieval, verbose translation
   of natural-language requests. A `ragnart search` verb only if the template
-  proves unreliable. `/rag` becomes an alias (design §8.9). NB6 (2026-12-07, D77): `/ragnart scope` is dropped (no purpose beyond the explicit `/ragnart search @<registry>` and the open-grounding side chat); the `/rag` alias line is dropped (§8.9 retired `/rag`); `/ragnart source` is item N20, deferred.
-- N19. Session-start hook and harness status line (design §7.4): the session's
+  proves unreliable. `/rag` becomes an alias (design §8.9). NB-B6 (2026-12-07, D77): `/ragnart scope` is dropped (no purpose beyond the explicit `/ragnart search @<registry>` and the open-grounding side chat); the `/rag` alias line is dropped (§8.9 retired `/rag`); `/ragnart source` is item NB-20, deferred.
+- NB-19. Session-start hook and harness status line (design §7.4): the session's
   current project from its working reference, or, for a session started in a project
   folder, that project made current and the session added to it; and the
   project name, scope, grounding and a capped listing in every session. On a
   resume or a compaction the hook restores the context: the current project,
   the project folder (the skill moves the shell back into it after a resume),
   the project's default scope and grounding, and a short block of the
-  librarian rules (design §7.4). NB6 (D77): after a resume, the hook finds the notebook by location (the cwd) only, with no registry lookup; a session whose notebook cannot be decided from its location fails loudly, named on the status line and by `/ragnart status`, rather than guessed.
-- N20. The client's default source (design §8.2): a setting of the `/ragnart`
+  librarian rules (design §7.4). NB-B6 (D77): after a resume, the hook finds the notebook by location (the cwd) only, with no registry lookup; a session whose notebook cannot be decided from its location fails loudly, named on the status line and by `/ragnart status`, rather than guessed.
+- NB-20. The client's default source (design §8.2): a setting of the `/ragnart`
   skill, shown by `/ragnart status` and changed by `/ragnart source`. The
-  skill completes a bare path term with it and shows the completed term. Deferred by the N checkpoint (NB6, 2026-12-07, D77).
-- N21. Retrieval calibration (design §9.2, §9.3): `type_weights` (including
+  skill completes a bare path term with it and shows the completed term. Deferred by the N checkpoint (NB-B6, 2026-12-07, D77).
+- NB-21. Retrieval calibration (design §9.2, §9.3): `type_weights` (including
   `collateral` and the session types; they change order only) and the fetch
   sizes as knobs at three levels; the labelled set — a plain file of queries
   with the sources they should return and of questions that should end in
@@ -1614,13 +1615,13 @@ resource in place or is refused. Placed with NB7. Not built.
 
 **Built during the N0 pilot.** Parts of three items were built during the first pilot run
 (`docs/v0--Implementation-log.md`, "N0 -- first pilot run"). What is left of each is in the batches below.
-- N17: the collateral format and its check, drafts, `ragnart promote` (a one-off copy) and collateral freshness
+- NB-17: the collateral format and its check, drafts, `ragnart promote` (a one-off copy) and collateral freshness
   (D67, D69, amended by D79). Dropped, not deferred: `sources:` in the front matter (D79). Tentative, to be tested: a
   deck or chart as collateral with a primary copy (D80). Not built: the rest of the citation-target change (D78).
-- N18: implicit RAGNART mode, `/ragnart grounding` and `/ragnart exit` (D64, D68), and the skill under OpenCode
-  (D71). Dropped, not deferred: `/ragnart scope` and the `/rag` alias line (D77). Deferred: `/ragnart source` (N20).
+- NB-18: implicit RAGNART mode, `/ragnart grounding` and `/ragnart exit` (D64, D68), and the skill under OpenCode
+  (D71). Dropped, not deferred: `/ragnart scope` and the `/rag` alias line (D77). Deferred: `/ragnart source` (NB-20).
   Not built: the persistence of the registry search workflow.
-- N19: the SessionStart hook, the status line, the notebook-local permissions and the octmux badge (D68, D70, D71).
+- NB-19: the SessionStart hook, the status line, the notebook-local permissions and the octmux badge (D68, D70, D71).
   Decided (D77): after a resume, the current project is found by location only, with no registry lookup, and a session
   whose notebook cannot be decided from its location fails loudly rather than being guessed. Not built: the restore
   after a resume.
@@ -1630,16 +1631,16 @@ session, or a short run of sessions, with one review and one merge. The batches 
 design discussion with the operator. The other batches have a clear fix and need no discussion. An Open-issues item is
 cited by its title.
 
-| Batch | Scope | N items | `docs/Open-issues.md` items | When |
+| Batch | Scope | NB items | `docs/Open-issues.md` items | When |
 |---|---|---|---|---|
-| NB1 Notebook integrity, docs and output | One session in three parts: (a) the guards that keep a notebook's registry record and files right; (b) the docs and skill text, with the §2 tests closed from the pilot's evidence; (c) the CLI's output, which is the same code as (a) | — | Still open after NB1: the two §2 items ("`ragnart collateral confirm` is denied by Claude Code's auto-mode permission check"; "An invoked skill may not pick up a changed `SKILL.md` within a running session"), and "`init` does not print the notebook's grounding and capture" (N8) | done (2026-12-03, `b86a84c`) |
-| NB6a Config pointer | The configuration lookup order and `ragnart --version`; built together with CF6 (external origins) | A1 (`--config`, `RAGNART_CONFIG`, then the `~/.ragnart/` pointer; `--version`); registry step on every registry (parity, D63): the instance's installer writes the pointer | "No default `RAGNART_CONFIG` on a notebook's host" (decided: D75; closed) | done (2026-12-07, `b7ec2bc`) |
-| NB4 Folder lifecycle | Copy (fork), move and rename of a notebook folder; no separate `repair` verb | N1 (its first part, needing no design), N2, N12 (split: `init --from`, `mv`, `rm`, `fsck` stay in NB4) | — | after NB1; design done (D81, 2026-12-07) |
-| NB5 Citations and collateral | What an answer and a collateral file can cite, how coverage is counted, and the citation target (D78) | N17 (the rest), CF7 (external origins shown, D72, D78) | "No supported way to ask a notebook which page URLs it holds" (the rest); "Detecting (re)ingestion of partial duplicates" (tentative, D80) | after NB1; design done (D78 to D80, 2026-12-07) |
-| NB6 Session and notebook | How a session finds, creates and opens its notebook (D77), and the skill's knobs | N7, N8, N9, N18 (the rest), N19 (the rest), N20 | "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built" (persistence; the resume-mode part closed by D77) | design done (D77, 2026-12-07); next code batch after N6 |
-| NB7 Inbox and capture | The Transient tier: inbox, capture, keep, note, drop | N10, N14, N15, N16, CF8 (updates and duplicates by uri) | "A recurring collateral refresh needs a live Claude Code session" (RAGNART's side only); "Updates and duplicates by uri" (with "No way to ask whether a file is already a notebook's resource, by content"); "No path to add a meeting transcript (AYA) to a notebook" (the rest) | after NB6 |
-| NB8 References | Sessions and other notebooks or registries as references | N4, N5, N6 | — | after NB6 |
-| NB9 Calibration and concurrency | Retrieval knobs and the remaining concurrency rules | N11, N21 | — | last; N21 needs real use for its labelled set |
+| NB-B1 Notebook integrity, docs and output | One session in three parts: (a) the guards that keep a notebook's registry record and files right; (b) the docs and skill text, with the §2 tests closed from the pilot's evidence; (c) the CLI's output, which is the same code as (a) | — | Still open after NB-B1: the two §2 items ("`ragnart collateral confirm` is denied by Claude Code's auto-mode permission check"; "An invoked skill may not pick up a changed `SKILL.md` within a running session"), and "`init` does not print the notebook's grounding and capture" (NB-8) | done (2026-12-03, `b86a84c`) |
+| NB-B6a Config pointer | The configuration lookup order and `ragnart --version`; built together with CF-6 (external origins) | A1 (`--config`, `RAGNART_CONFIG`, then the `~/.ragnart/` pointer; `--version`); registry step on every registry (parity, D63): the instance's installer writes the pointer | "No default `RAGNART_CONFIG` on a notebook's host" (decided: D75; closed) | done (2026-12-07, `b7ec2bc`) |
+| NB-B4 Folder lifecycle | Copy (fork), move and rename of a notebook folder; no separate `repair` verb | NB-1 (its first part, needing no design), NB-2, NB-12 (split: `init --from`, `mv`, `rm`, `fsck` stay in NB-B4) | — | after NB-B1; design done (D81, 2026-12-07) |
+| NB-B5 Citations and collateral | What an answer and a collateral file can cite, how coverage is counted, and the citation target (D78) | NB-17 (the rest), CF-7 (external origins shown, D72, D78) | "No supported way to ask a notebook which page URLs it holds" (the rest); "Detecting (re)ingestion of partial duplicates" (tentative, D80) | after NB-B1; design done (D78 to D80, 2026-12-07) |
+| NB-B6 Session and notebook | How a session finds, creates and opens its notebook (D77), and the skill's knobs | NB-7, NB-8, NB-9, NB-18 (the rest), NB-19 (the rest), NB-20 | "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built" (persistence; the resume-mode part closed by D77) | design done (D77, 2026-12-07); next code batch after NB-6 |
+| NB-B7 Inbox and capture | The Transient tier: inbox, capture, keep, note, drop | NB-10, NB-14, NB-15, NB-16, CF-8 (updates and duplicates by uri) | "A recurring collateral refresh needs a live Claude Code session" (RAGNART's side only); "Updates and duplicates by uri" (with "No way to ask whether a file is already a notebook's resource, by content"); "No path to add a meeting transcript (AYA) to a notebook" (the rest) | after NB-B6 |
+| NB-B8 References | Sessions and other notebooks or registries as references | NB-4, NB-5, NB-6 | — | after NB-B6 |
+| NB-B9 Calibration and concurrency | Retrieval knobs and the remaining concurrency rules | NB-11, NB-21 | — | last; NB-21 needs real use for its labelled set |
 
 **Watched, not batched.** These items are taken up only when their trigger fires:
 - the four D71 items (the badge on one host, the OpenCode server restart, the session record's `permissions`, a stray
@@ -1648,9 +1649,9 @@ cited by its title.
 - "Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not asked" (the user-level block);
 - "Scheduled notebook refresh: a durable scheduled task is denied by auto mode", which is decided in the Claude
   Desktop Assistant project, not here.
-- N13 (`ragnart mv` of a ragnart project to another source), watched until a second source holds notebooks (D81).
+- NB-13 (`ragnart mv` of a ragnart project to another source), watched until a second source holds notebooks (D81).
 
-**Order.** NB1, NB6a and CF6 are done. N6 (pulled forward from NB8) is the next code batch, in the tandem session. The N checkpoint (2026-12-07) decided NB4, NB5 and NB6 by design (D77 to D82); their code order is NB6 next, after N6; then NB5 with CF7; then NB4. NB7 (with CF8) and NB8 follow.
+**Order.** NB-B1, NB-B6a and CF-6 are done. NB-6 (pulled forward from NB-B8) is the next code batch, in the tandem session. The N checkpoint (2026-12-07) decided NB-B4, NB-B5 and NB-B6 by design (D77 to D82); their code order is NB-B6 next, after NB-6; then NB-B5 with CF-7; then NB-B4. NB-B7 (with CF-8) and NB-B8 follow.
 
 **Data migration & rollback.** None planned: v0.4a made the migration. The
 inbox is plain files.
@@ -1703,7 +1704,7 @@ whether an OpenCode fork keeps each turn's message id (design §13.3). Whether
 saves the harness's fetch tool's own output, as v0.4a's `add` does for a page
 (§6 v0.4a, item 6). Verified at kickoff: §8 items 8 and 9.
 
-### F4 — Kotaemon
+### CF-4 — Kotaemon
 
 **Goal.** Give RAGNART a browser UI that reads it through its own index
 plugin, for asking across a project's sources with citations, without
@@ -1725,8 +1726,8 @@ done any time. The plugin needs v0.2's `scope` parameter and
   Kotaemon's bundled GraphRAG index (`libs/ktem/ktem/index/file/graph`).
 - Uploads become resources of the selected project: an operator add, which
   copies into `resources/` and commits (design §7.3, §7.4).
-- Map the Kotaemon login to a principal and pass it on every call (§5, F4
-  row). RAGNART still trusts the passed value until F5.
+- Map the Kotaemon login to a principal and pass it on every call (§5, CF-4
+  row). RAGNART still trusts the passed value until CF-5.
 - Pin the Kotaemon version used; deploy as one container on a host beside the vector store, port
   7860 (the filesystem source mounted read-only if citation previews need source files).
 
@@ -1753,14 +1754,14 @@ be deferred.
 
 **Estimated sessions.** 1.
 
-### F5 — Tenancy & authentication
+### CF-5 — Tenancy & authentication
 
 **Goal.** Make the principal non-spoofable, enforce grants, add grant
 management, and validate the two desktop clients end to end.
 
 **Entry criteria.** The `grants` table (in the store since v0.3)
 and the `authorize()` seam exist;
-v0.4/F4 give something worth protecting.
+v0.4/CF-4 give something worth protecting.
 
 **Work items.**
 - Per-client API tokens first; OIDC retained as an option, not required for
@@ -1921,7 +1922,7 @@ item: `source_path` is the item's key within its source.
 - **Secrets over plain HTTP.** An endpoint runner sends its secret to a fixed registry address
   on whatever network its host is on; on a foreign network with a host at that address the endpoint host's
   secrets could be exposed. After such exposure, rotate them
-  (`utils/rag_source_register.py --rotate-secret`). TLS with a pinned registry certificate is the fix (F5).
+  (`utils/rag_source_register.py --rotate-secret`). TLS with a pinned registry certificate is the fix (CF-5).
 
 Pipeline and tooling items with no version assigned. Version rule (§2): a
 results-changing change of parsing, admission or chunking, or a different
@@ -1985,9 +1986,9 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
 | 2 | Grace period before purging missing Archive sources | 24 hours | settled |
 | 3 | Missing-sources threshold that aborts a sync | 10% | settled |
 | 4 | RAGNART service port on the registry host | 8100 | settled |
-| 5 | Token vs OIDC detail (format, issuer, storage) | per-client tokens first, OIDC optional later | F5 kickoff |
-| 6 | Invalid/missing-token behaviour | not pre-decided — rejected (401) vs anonymous-no-grants | F5 kickoff |
-| 7 | Docker on the Kotaemon host (for Kotaemon's container) | unverified — check before F4 kickoff | F4 kickoff |
+| 5 | Token vs OIDC detail (format, issuer, storage) | per-client tokens first, OIDC optional later | CF-5 kickoff |
+| 6 | Invalid/missing-token behaviour | not pre-decided — rejected (401) vs anonymous-no-grants | CF-5 kickoff |
+| 7 | Docker on the Kotaemon host (for Kotaemon's container) | unverified — check before CF-4 kickoff | CF-4 kickoff |
 | 8 | OpenCode skill loading from `~/.claude/skills` | unverified per OpenCode docs — test early | N kickoff |
 | 9 | Claude Desktop Code session transcript location | unverified — needed for relocating a session in the desktop app (design §13.3) and before the Runtime-tier check can be written | N kickoff |
 | 10 | Backfill batch size / pilot scope (one owner first?) | checkpoint every 100 items; pilot on one subtree first | settled |
@@ -1998,12 +1999,12 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
 | 15 | Scheduled sync scope | all configured roots in one run | settled |
 | 16 | Source ids: the three registry sources (filesystem files, Claude Code sessions, OpenCode sessions) and the endpoint sources of session B1 | one id per registry source and per endpoint source, chosen by the instance (its instance repository lists them). A source id names one place that RAGNART reads. Pattern `[A-Za-z0-9][A-Za-z0-9-]*`: letters, digits and hyphens, no `_` and no `:`. Case is kept for storage and display; every comparison ignores case, so `CCC` and `ccc` are one source. Reserved, never source ids (compared without regard to case): `tag`, `name`, `all`, `project`, `web`, `none`, `global` | settled |
 | 17 | Store: file name and place | `sqlite/registry.db` (now `sqlite/store.db`) in the data root, with its own schema version | settled |
-| 18 | Whether access is scoped by source | open; part of the tenancy design | F5 kickoff |
+| 18 | Whether access is scoped by source | open; part of the tenancy design | CF-5 kickoff |
 | 19 | The ragnart project tables when they move to the store: rename `project_links` for references to ragnart projects and sessions, drop `source_links` and the `parent` and `mode` columns of `projects` | settled: `project_links` becomes `project_references` (`project_id`, `kind` `session` or `project`, `target_id`, `working`); `source_links` dropped; `parent`, `mode` and `inherit_access` dropped; `home_source_id` added to `projects`; `project_tags` and `grants` unchanged; the name-uniqueness index deferred to v0.4 | settled |
 | 20 | Mechanism of an embedding model change: a second vector or a second collection, and the switch between them | open; needed only when a second embedding model is chosen | when needed |
 | 21 | The provisions of `docs/RAGNART-design.md` §15.2: P1 (a format version in the files of a project folder), P3 (the origin of a copy recorded as an identity) and P5 (a principal on every search request, applied as a rule: no new path builds a filter or resolves a scope without it) are adopted. P4 is adopted in part: `id` reserved among the source ids and no `/` or `:` in a name, with the `id:` scope term itself not built until needed. P2 (the source in a session reference) is deferred to N, the first part that writes a session reference. P6 and P7 are already the design | adopted provisions recorded in `docs/RAGNART-design.md` §14 D43 to D46 | settled |
-| 22 | OCR engine, to run on Linux and macOS | open | F2 kickoff |
-| 23 | Pipeline-version rule for a new file type (design §13.3, §4.1, D8) | open | F2 kickoff |
+| 22 | OCR engine, to run on Linux and macOS | open | CF-2 kickoff |
+| 23 | Pipeline-version rule for a new file type (design §13.3, §4.1, D8) | open | CF-2 kickoff |
 
 ## 9. Version status table
 
@@ -2013,13 +2014,13 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
 | v0.2 Nested | done | 5 | `c41c08c` (items 0-4), `b88d4a4` (item 5), `c4e5616` (session A), `8a0f6b3` (session B), `64472db` (session C phase 1), `c7c4999` (session C phase 2), `49e03de` (session C phase 3) |
 | v0.3 Sources | done | 3 of 3 (A, B1, B2) | `969d741`, `ebfa3de` (session A); `d68634d` (session B1); `4e2d9df` (session B2) |
 | v0.4a Project mode: the notebook loop | done | 2 of 2 (session 1: items 1, 9; session 2: items 2–8, 10–12) | `27f4184` (session 1); `7520fee` (session 2) |
-| v0.4b Registries | done, closed 2026-11-29; both registries (home and aws) in production; merged into `main` on 2026-11-29: gate P1–P3 and P5 met; F1 is not a gate item | 4 (S1, S2, S3, S3b) | S1 `c06c243`; S1b `1dea36c`; S2 `7d4a5e8`, `bb179b5`, `df485f9`; S3 `efadc2f`, `0596dd9`, `cf27aad`, `211c5c3`, `e2af109`, `6f01b4b`; S3b `a4b0c83`, `08a2312`, `8214d48` |
+| v0.4b Registries | done, closed 2026-11-29; both registries (home and aws) in production; merged into `main` on 2026-11-29: gate P1–P3 and P5 met; CF-1 is not a gate item | 4 (S1, S2, S3, S3b) | S1 `c06c243`; S1b `1dea36c`; S2 `7d4a5e8`, `bb179b5`, `df485f9`; S3 `efadc2f`, `0596dd9`, `cf27aad`, `211c5c3`, `e2af109`, `6f01b4b`; S3b `a4b0c83`, `08a2312`, `8214d48` |
 | N Notebook working experience (open-ended) | open-ended; starts after the checkpoint of §6 v0.4, which sits between v0.4a and N | — | — |
-| F1 Notebooks across registries | done: deployed on both registries on 2026-11-30; definition of done met, one check not covered (see the F1 block); ordinary F item on `main`; not a merge-gate item | 1 (build) | `b3c4633`, `7e3aba4`, `475f354` (on `beb6e03`), and the docs commits of 2026-11-30 |
-| F2 OCR and images, with image description | planned | — | — |
-| F3 Symlink hygiene report | planned | — | — |
-| F4 Kotaemon | planned | — | — |
-| F5 Tenancy & authentication | planned | — | — |
+| CF-1 Notebooks across registries | done: deployed on both registries on 2026-11-30; definition of done met, one check not covered (see the CF-1 block); ordinary F item on `main`; not a merge-gate item | 1 (build) | `b3c4633`, `7e3aba4`, `475f354` (on `beb6e03`), and the docs commits of 2026-11-30 |
+| CF-2 OCR and images, with image description | planned | — | — |
+| CF-3 Symlink hygiene report | planned | — | — |
+| CF-4 Kotaemon | planned | — | — |
+| CF-5 Tenancy & authentication | planned | — | — |
 
 Each version's session updates its own row (`planned` → `in progress` →
 `done`) and fills in the session count and commit hash(es) when it finishes.
