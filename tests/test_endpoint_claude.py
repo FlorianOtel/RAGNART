@@ -409,8 +409,8 @@ def test_unchanged_session_is_not_rendered_or_submitted_again(ws, registry_confi
     assert run(ws, now=NOW) == 0
 
     rendered = []
-    real_parse = endpoint._parse_claude_chat
-    monkeypatch.setattr(endpoint, "_parse_claude_chat", lambda path: rendered.append(path) or real_parse(path))
+    real_parse = endpoint.parse_claude_chat_turns
+    monkeypatch.setattr(endpoint, "parse_claude_chat_turns", lambda path: rendered.append(path) or real_parse(path))
 
     assert run(ws, now=NOW) == 0
 
@@ -579,3 +579,190 @@ def test_rebuild_restores_a_session_not_on_disk_so_its_grace_period_runs(ws, reg
 
     assert state_rows(ws)[gone_key]["missing_since"] == NOW.isoformat(timespec="seconds")
 
+
+
+# ---------------------------------------------------------------------------
+# One turn, one place (design §4.2, D11): forks share message ids with their parent
+# ---------------------------------------------------------------------------
+
+PARENT_UUID = "11111111-aaaa-4bbb-8ccc-0000000000a1"
+FORK_UUID = "22222222-aaaa-4bbb-8ccc-0000000000a2"
+
+
+def write_turns(path: Path, session_id: str, turns: list[tuple]) -> Path:
+    """
+    Write a transcript from (uuid, role, text, timestamp[, origin]) turns. A None uuid writes a line with no uuid.
+
+    role is "user" or "assistant". The lines keep the uuid and timestamp of each turn, as Claude Code writes them.
+    origin is the session_id the line carries: the writer of the turn. It defaults to session_id, as a session's own
+    turns name the session. A copied turn (a fork's copy of its parent's) names the parent, and an origin of "" writes
+    a line with no session_id.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for turn in turns:
+        uuid, role, text, timestamp = turn[:4]
+        origin = turn[4] if len(turn) == 5 else session_id
+        if role == "user":
+            message = {"role": "user", "content": text}
+        else:
+            message = {"role": "assistant", "model": "test-model", "content": [{"type": "text", "text": text}]}
+        entry = {"type": role, "sessionId": session_id, "cwd": "/Users/owner-a/work/projects/demo",
+                 "timestamp": timestamp, "message": message}
+        if origin:
+            entry["session_id"] = origin
+        if uuid is not None:
+            entry["uuid"] = uuid
+        entries.append(entry)
+    path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n", encoding="utf-8")
+    return path
+
+
+def _parent_turns() -> list[tuple[str | None, str, str, str]]:
+    return [
+        ("p-u1", "user", "shared question", "2026-11-18T09:00:00Z"),
+        ("p-a1", "assistant", "shared answer", "2026-11-18T09:00:05Z"),
+        ("p-u2", "user", "parent only question", "2026-11-18T09:30:00Z"),
+    ]
+
+
+def _fork_turns(parent_uuid: str = PARENT_UUID) -> list[tuple]:
+    """A fork: its copies of the parent's turns keep the parent's uuid, timestamp and session_id, as Claude Code writes them."""
+    return [
+        ("p-u1", "user", "shared question", "2026-11-18T09:00:00Z", parent_uuid),
+        ("p-a1", "assistant", "shared answer", "2026-11-18T09:00:05Z", parent_uuid),
+        ("f-u1", "user", "fork only question", "2026-11-18T10:00:00Z"),
+    ]
+
+
+def _last_text(registry_config: dict, key: str) -> str:
+    return upserts_for(registry_config, key)[-1]["text"]
+
+
+def test_fork_drops_the_turns_its_parent_owns_and_the_parent_keeps_them(ws, registry_config):
+    """The fork's copies name the parent as their writer, so the parent owns the shared turns (design §4.2, D11)."""
+    write_turns(ws.root / "proj" / f"{PARENT_UUID}.jsonl", PARENT_UUID, _parent_turns())
+    write_turns(ws.root / "proj" / f"{FORK_UUID}.jsonl", FORK_UUID, _fork_turns())
+
+    assert run(ws, now=NOW) == 0
+
+    assert "shared question" in _last_text(registry_config, key_of(PARENT_UUID))
+    fork_text = _last_text(registry_config, key_of(FORK_UUID))
+    assert "shared question" not in fork_text
+    assert "shared answer" not in fork_text
+    assert "fork only question" in fork_text
+    # The stored hash is the hash of the text the fork sent, so an unchanged run submits nothing more.
+    assert state_rows(ws)[key_of(FORK_UUID)]["content_hash"] == _md5(fork_text)
+
+
+def test_parent_appearing_after_the_fork_forces_the_fork_to_resend_without_the_shared_turns(ws, registry_config):
+    """The fork is seen first and sends every turn; when its parent appears, the fork is sent again without them."""
+    write_turns(ws.root / "proj" / f"{FORK_UUID}.jsonl", FORK_UUID, _fork_turns())
+    assert run(ws, now=NOW) == 0
+    assert "shared question" in _last_text(registry_config, key_of(FORK_UUID))
+
+    write_turns(ws.root / "proj" / f"{PARENT_UUID}.jsonl", PARENT_UUID, _parent_turns())
+    assert run(ws, now=NOW) == 0
+
+    assert len(upserts_for(registry_config, key_of(FORK_UUID))) == 2
+    assert "shared question" not in _last_text(registry_config, key_of(FORK_UUID))
+    assert "fork only question" in _last_text(registry_config, key_of(FORK_UUID))
+
+
+def test_removing_the_owner_gives_the_fork_its_turns_back_on_the_next_run(ws, registry_config):
+    parent_path = write_turns(ws.root / "proj" / f"{PARENT_UUID}.jsonl", PARENT_UUID, _parent_turns())
+    write_turns(ws.root / "proj" / f"{FORK_UUID}.jsonl", FORK_UUID, _fork_turns())
+    assert run(ws, now=NOW) == 0
+    assert "shared question" not in _last_text(registry_config, key_of(FORK_UUID))
+
+    parent_path.unlink()
+    assert run(ws, now=NOW) == 0
+    assert run(ws, now=NOW + timedelta(hours=25)) == 0
+    deletes = [row["key"] for row in intake_rows(registry_config) if row["kind"] == "delete"]
+    assert deletes == [key_of(PARENT_UUID)]
+
+    # The fork's hash was cleared by the removal, so the run after it re-renders the fork with the shared turns.
+    assert run(ws, now=NOW + timedelta(hours=25)) == 0
+    assert "shared question" in _last_text(registry_config, key_of(FORK_UUID))
+    assert "fork only question" in _last_text(registry_config, key_of(FORK_UUID))
+
+
+def test_turns_without_a_uuid_are_never_shared(ws, registry_config):
+    """Transcripts without a uuid are never shared: both sessions keep such a turn."""
+    shared_without_id = [(None, "user", "old shared question", "2026-11-18T09:00:00Z")]
+    write_turns(ws.root / "proj" / f"{PARENT_UUID}.jsonl", PARENT_UUID, shared_without_id + _parent_turns()[2:])
+    write_turns(ws.root / "proj" / f"{FORK_UUID}.jsonl", FORK_UUID, shared_without_id + _fork_turns()[2:])
+
+    assert run(ws, now=NOW) == 0
+
+    assert "old shared question" in _last_text(registry_config, key_of(PARENT_UUID))
+    assert "old shared question" in _last_text(registry_config, key_of(FORK_UUID))
+
+
+def test_a_subagent_with_an_earlier_turn_does_not_take_a_shared_turn_from_the_parent_that_wrote_it(ws, registry_config):
+    """
+    The parent's own turns name the parent, so the parent owns the shared turn, whatever the subagent's first turn is
+    (design §4.2, D11). The subagent's copy of the shared turn names nothing and keeps its own earlier turn.
+    """
+    write_turns(ws.root / "proj" / f"{PARENT_UUID}.jsonl", PARENT_UUID, _parent_turns())
+    write_turns(ws.root / "proj" / PARENT_UUID / "subagents" / "agent-a1bbf3e4e190989ea.jsonl", PARENT_UUID, [
+        ("p-u1", "user", "shared question", "2026-11-18T09:00:00Z", ""),
+        ("s-u1", "user", "agent only question", "2026-11-18T08:59:00Z"),
+    ])
+
+    assert run(ws, now=NOW) == 0
+
+    assert "shared question" in _last_text(registry_config, key_of(PARENT_UUID))
+    agent_text = _last_text(registry_config, key_of(PARENT_UUID, "agent-a1bbf3e4e190989ea"))
+    assert "shared question" not in agent_text
+    assert "agent only question" in agent_text
+
+
+def test_existing_fork_and_parent_that_were_never_recorded_are_recorded_by_one_scan(ws, registry_config):
+    """
+    The state after the migration: parent and fork are indexed (completed), their files never change, and no
+    session is in the message table. One scan records both. The fork, which shares turns with the parent, is sent
+    again without them, and the parent is not sent. A second scan sends nothing.
+    """
+    parent_path = write_turns(ws.root / "proj" / f"{PARENT_UUID}.jsonl", PARENT_UUID, _parent_turns())
+    fork_path = write_turns(ws.root / "proj" / f"{FORK_UUID}.jsonl", FORK_UUID, _fork_turns())
+    # The rows as the pre-N6 endpoint left them: each hash is that of the unfiltered text. chunk_count 0 keeps the
+    # plan from resubmitting completed rows the registry does not list, so only the ownership change is in play.
+    state = EndpointState(str(ws.state_db))
+    for uuid, path in ((PARENT_UUID, parent_path), (FORK_UUID, fork_path)):
+        stat = path.stat()
+        state.put(CLAUDE_SOURCE, key_of(uuid), size=stat.st_size, mtime=stat.st_mtime,
+                  content_hash=hash_text(_parse_claude_chat(path)[0]), status="completed", chunk_count=0)
+    state.close()
+
+    assert run(ws, now=NOW) == 0
+
+    assert upserts_for(registry_config, key_of(PARENT_UUID)) == []
+    fork_sent = upserts_for(registry_config, key_of(FORK_UUID))
+    assert len(fork_sent) == 1
+    assert "shared question" not in fork_sent[0]["text"]
+    assert "fork only question" in fork_sent[0]["text"]
+
+    assert run(ws, now=NOW) == 0
+    assert len(upserts_for(registry_config, key_of(FORK_UUID))) == 1
+    assert upserts_for(registry_config, key_of(PARENT_UUID)) == []
+
+
+LATE_PARENT_UUID = "ffffffff-aaaa-4bbb-8ccc-0000000000ff"
+EARLY_FORK_UUID = "00000000-aaaa-4bbb-8ccc-0000000000a0"
+
+
+def test_a_fork_whose_uuid_sorts_first_still_yields_to_its_parent(ws, registry_config):
+    """
+    The fork's key sorts before its parent's, and the first turns are identical. The copies name the parent, so the
+    parent owns the shared turns whichever key is smaller (design §4.2, D11).
+    """
+    write_turns(ws.root / "proj" / f"{LATE_PARENT_UUID}.jsonl", LATE_PARENT_UUID, _parent_turns())
+    write_turns(ws.root / "proj" / f"{EARLY_FORK_UUID}.jsonl", EARLY_FORK_UUID, _fork_turns(LATE_PARENT_UUID))
+
+    assert run(ws, now=NOW) == 0
+
+    assert "shared question" in _last_text(registry_config, key_of(LATE_PARENT_UUID))
+    fork_text = _last_text(registry_config, key_of(EARLY_FORK_UUID))
+    assert "shared question" not in fork_text
+    assert "fork only question" in fork_text

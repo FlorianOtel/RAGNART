@@ -65,10 +65,10 @@ def db(db_path) -> StateDB:
     state.close()
 
 
-def test_fresh_database_reaches_version_7_with_request_id(db, db_path):
+def test_fresh_database_reaches_version_8_with_request_id(db, db_path):
     # A brand-new database runs every migration, so migration 5 adds the column, migration 6 the meta table,
-    # and migration 7 renames its key to registry_name.
-    assert _user_version(db_path) == 7
+    # migration 7 renames its key to registry_name, and migration 8 adds the message-id tables.
+    assert _user_version(db_path) == 8
     assert "request_id" in _columns(db_path)
 
 
@@ -88,7 +88,7 @@ def test_upgrade_from_version_4_keeps_rows_and_adds_request_id(db_path, tmp_path
 
     upgraded = StateDB(db_path)
     try:
-        assert _user_version(db_path) == 7
+        assert _user_version(db_path) == 8
         assert "request_id" in _columns(db_path)
         counts = upgraded.get_counts()
         assert counts["completed"] == 1

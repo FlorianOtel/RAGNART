@@ -750,7 +750,7 @@ def test_invalid_config_is_refused(tmp_path, patch, message):
 # Session B2 (A.18): a 422 is a request error, nothing is deleted, the row is left for the next run
 # ---------------------------------------------------------------------------
 
-def _refuse_as_bad_request(action, source, client):
+def _refuse_as_bad_request(action, source, client, state):
     """Stands in for the upload: the registry answers 422, as it does for a malformed request."""
     raise RegistryError(422, "bad request (test)")
 
@@ -925,7 +925,7 @@ def test_the_command_line_refuses_a_rebuild_over_a_non_empty_state(ws, registry_
 # An unreachable registry is one log line; any other failure keeps its traceback
 # ---------------------------------------------------------------------------
 
-def _raise_connect_error(action, source, client):
+def _raise_connect_error(action, source, client, state):
     """Stands in for the upload: the registry cannot be reached."""
     raise httpx.ConnectError("All connection attempts failed")
 
@@ -951,7 +951,7 @@ def test_another_failure_still_logs_a_traceback(ws, registry_config, monkeypatch
     """Anything that is not a transport error keeps logger.exception, so the traceback is in the log."""
     (ws.root / "notes.md").write_bytes(b"hello")
 
-    def boom(action, source, client):
+    def boom(action, source, client, state):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(endpoint, "_send_upsert", boom)

@@ -188,7 +188,7 @@ def test_verification_mismatch_refuses_the_drop(migrate, legacy, store):
     assert report["dropped"] is False
     assert _table_exists(legacy, "projects")
     assert _table_exists(legacy, "project_tags")
-    assert _user_version(legacy) == 7  # StateDB set 7 on open; a refused drop leaves it as is
+    assert _user_version(legacy) == 8  # StateDB set 8 on open; a refused drop leaves it as is
     assert migrate.exit_code(report) == 1
 
 
@@ -200,7 +200,7 @@ def test_simulated_verification_failure_also_refuses_the_drop(migrate, legacy, s
 
     assert report["dropped"] is False
     assert _table_exists(legacy, "projects")
-    assert _user_version(legacy) == 7  # StateDB set 7 on open; a refused drop leaves it as is
+    assert _user_version(legacy) == 8  # StateDB set 8 on open; a refused drop leaves it as is
 
 
 def test_drop_removes_the_legacy_tables_and_sets_user_version_4(migrate, legacy, store):
@@ -225,7 +225,7 @@ def test_drop_works_on_a_db_statedb_already_advanced_to_version_4(migrate, legac
     # migration 6 adds the meta table, migration 7 renames its key) and the legacy tables are present. The drop must decide by
     # table presence, so it still copies, verifies and drops.
     _seed_legacy(legacy)
-    assert _user_version(legacy) == 7
+    assert _user_version(legacy) == 8
     assert _table_exists(legacy, "projects")
 
     report = migrate.run_apply(legacy, store, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
@@ -252,7 +252,7 @@ def test_db_at_version_3_auto_advanced_by_statedb_still_drops(migrate, tmp_path)
     state = StateDB(path)
     store = StoreDB(str(tmp_path / "sqlite" / "store.db"))
     try:
-        assert _user_version(state) == 7
+        assert _user_version(state) == 8
         assert _table_exists(state, "projects")
 
         report = migrate.run_apply(state, store, drop_legacy=True, filesystem_id=SOURCE_ID_NAS)
@@ -288,7 +288,7 @@ def test_after_the_drop_a_fresh_statedb_open_still_works(migrate, legacy, store,
 
     reopened = StateDB(str(tmp_path / "sqlite" / "rag_state.db"))
     try:
-        assert _user_version(reopened) == 7
+        assert _user_version(reopened) == 8
         assert not _table_exists(reopened, "projects")
         assert reopened.item_counts_by_project() == {}
     finally:
