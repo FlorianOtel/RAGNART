@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook)
-updated_at: 2026-12-03--22-20
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri)
+updated_at: 2026-12-07--19-35
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -62,6 +62,26 @@ can be fixed at any time
 
 **Tracked:** this register; `docs/Implementation-plan.md` N8 and the N batches (NB1).
 
+### 2026-12-07 -- The `all` scope's echo lists every notebook, so it reads as a restriction
+
+**What it is:** with the default scope `all`, the registry's echo lists every project it holds (`ragnart/scope.py`
+`resolve_scope`, the `all` branch), and the status line of `ragnart search` prints them
+(`ragnart/cli.py` `_scope_text`): `scope all, global, project <name>`. A session searching outside every notebook read
+`project <name>` as the search being narrowed to that one notebook. Fix: for `all`, print `all` alone (or with a
+count of the notebooks it covers); list projects only when the scope names them. `--json` keeps the full echo.
+
+**Area:** CLI (`search`), status line
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-07, a second notebook on aws (a search run from outside every notebook)
+
+**Trigger:** independent; can be fixed at any time
+
+**Status:** open; fix clear
+
+**Tracked:** this register.
+
 ## 2. To test
 
 ### 2026-12-02 08:53 -- `ragnart collateral confirm` is denied by Claude Code's auto-mode permission check
@@ -111,6 +131,119 @@ the answer.
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-07 -- Updates and duplicates by uri
+
+**What it is:** once an external item's identity is a URI (D72) recorded by `add --origin` (D73), two questions
+follow. Re-adding: when `add --origin <uri>` names a URI a resource of the notebook already carries, whether the
+resource is replaced in place (same label, new content) or refused. Duplicates: when the same item arrives under
+two URIs, which RAGNART cannot tell apart, since it never resolves a URI. RAGNART matches by the URI string only;
+keeping a URI stable under a rename, a move or a re-fetch through another access path is the job of the side
+repository that reaches the system. Linked to "No way to ask whether a file is already a notebook's resource, by
+content", which covers same bytes under no or different URIs.
+
+**Area:** notebook, CLI (`add`), origin
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-07, the external-systems design discussion
+
+**Trigger:** NB7 (A5); the first external item re-added after a change at its source
+
+**Status:** open; to decide
+
+**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB7, A5); `docs/RAGNART-design.md` D72, D73.
+
+### 2026-12-07 -- No path to add a meeting transcript (AYA) to a notebook
+
+**What it is:** asked to "add the AYA meeting as a resource", a session found no route. The AYA MCP has no export and
+does not give the meeting's folder, so the session located `~/.local/share/aya/meetings/<meeting_id>/` with `find`,
+rendered its `transcript.jsonl` (one line per ASR fragment of about three seconds) to Markdown with its own script,
+recorded the meeting id, the session name, the start and end and the engine in front matter, and hand-placed the file
+in `resources/`. It also dropped AYA's reader note, which is addressed to an AI reader and, once indexed, would be
+served back as evidence. To decide: the canonical route (an AYA export, or `add` of a meeting by its id, recorded as
+`aya://meetings/<meeting_id>`, the form CDA already uses); whether the resource is the raw `transcript.jsonl` or a
+rendering; whether consecutive lines of one speaker are merged into one chunk-friendly paragraph (the fragments split
+sentences across retrieval chunks); and whether a speaker's inferred name ever enters the resource (today only the
+operator is named, the others are raw labels).
+
+**Area:** notebook, skill, origin (with AYA)
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-07, a second notebook on aws (its meeting was recorded by AYA)
+
+**Trigger:** NB7 (inbox and capture), with the origin question of the item on `add` outside every crawl root; or an
+AYA export
+
+**Status:** origin decided (D72, D73): the meeting recorder's own form `aya://meetings/<meeting_id>`, recorded by `add --origin` once NB6a is built. Still open: the canonical route (an export, or `add` of a meeting by its id); the raw `transcript.jsonl` or a rendering; merging consecutive lines of one speaker; whether an inferred speaker name enters the resource. Interim: the session's rendering, hand-placed, with the meeting id in front matter.
+
+**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB7); `docs/RAGNART-design.md` D72, D73.
+
+### 2026-12-07 -- No way to ask whether a file is already a notebook's resource, by content
+
+**What it is:** asked to add a file from the operator's downloads folder, a session found by its own `shasum` that the
+file was byte-identical to an existing resource, and did not add it. RAGNART keeps each managed item's
+`content_hash` (`ragnart/notebook.py`), but no command answers "is this file already here?", and `add` does not warn on
+a file whose content an existing resource already has. To decide: whether `add` reports such a file (as
+`duplicate of Resource-<n>`, adding nothing, or adding with a warning), or a read-only query does it, so a session does
+not hash files itself. The same material also arrives by routes that give no content before a download: an attachment shared again in
+a chat (same name and size, not fetched); a check by name and size, before the download, would serve there.
+
+**Area:** notebook, CLI (`add`, `ls-files`)
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-07, a second notebook on aws
+
+**Trigger:** NB7 (inbox and capture), where the same material arrives by more than one route
+
+**Status:** open; to decide
+
+**Tracked:** this register.
+
+### 2026-12-07 -- `add` refuses a file outside every crawl root, so material fetched to a temporary folder cannot be added
+
+**What it is:** `ragnart add` admits a file only when the notebook's index registry admits its real path; the one
+exception is a saved page (`--page-url`, `--fetched-at`), admitted from anywhere but a denied real path
+(`ragnart/notebook.py` `filesystem_path_refusal(..., under_crawl_root=page_url is None)`). Material that a session
+fetches itself lands in a temporary folder first: an email attachment, an email converted to Markdown, a file
+downloaded from a document library. `add` refuses it ("lies outside every crawl root of the filesystem source"), and the
+only way in is to stage it under a crawl root, which puts scratch files in the operator's own folders. Making the
+temporary folder a crawl root would index scratch. Decided (D72 to D74): `add --origin <uri>` admits such a file (outside
+every crawl root of every registry, not under a denied path) as it admits a saved page, since the copy in `resources/`
+lies under the notebook's root anyway, and records its origin (an email's message id, a document library's URL, "given
+by the operator") for any format, binary included, because the temporary file it came from is gone once the folder is
+cleaned. A file of another registry still enters only by reference (N5).
+The skill has the same gap: its one recipe for outside material is a web page (`pages`: web-fetch, then
+`add --page-url`), which cannot reach a source behind the operator's sign-in (a mail web view) and would record a
+false origin. In that notebook the session improvised: it fetched the attachment through the mail MCP (into the MCP's
+own downloads folder, outside every crawl root), and, asked for "each email as an individual reference", transcribed an
+HTML thread into one Markdown file per message, so their provenance is the agent's transcription, not the raw message.
+To decide with the above: a skill recipe for mail material (attachment as is; a message as Markdown or as the raw
+`.eml`) and what origin it records. Operator direction (2026-12-07): the origin to record is the mail thread itself
+(its message ids or its web link), not the temporary file and not the transcription; the attachment and each
+message are resources of that one source thread. As an interim, the session put the thread's link and ids in each Markdown
+resource's front matter (`source:`). A binary resource (the `.docx` attachment) has no front matter, so nothing
+records its origin, and its origin in the store is the staging path it was added from, which no longer exists. So the
+origin belongs to `add` (a flag such as `--origin <ref>`, recorded as a page's URL is, for any format), not to the
+file; a sidecar file per resource is the alternative. A route that works today for text the session writes itself (mail
+messages, chat messages): write the Markdown file straight into `resources/`, with its origin in front matter, and run
+`ragnart commit`, which labels a hand-placed file; it keeps no `add` provenance, which for a temporary original would
+name a deleted file anyway. It does not cover a binary attachment.
+
+**Area:** notebook, CLI (`add`)
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-07, a second notebook on aws, created from a meeting-tracking session (its inputs were an
+email attachment and emails fetched through the mail MCP)
+
+**Trigger:** NB7 (inbox and capture), which brings outside material in; any session that adds what it fetched
+
+**Status:** decided (D72 to D74): `add --origin <uri>` admits a file from outside every crawl root, except a denied path or a path inside another registry's crawl roots, for the schemes the registry's allowlist names; the origin is recorded for any format, binary included. To be built in batch NB6a. Interim until then: the session asks the operator before an `add` of a file outside the crawl roots; no staging under the operator's folders; text the session writes itself may be hand-placed in `resources/` and committed.
+
+**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB6a); `docs/RAGNART-design.md` D72 to D74.
 
 ### 2026-12-03 22:20 -- Work products that live outside the notebook: a draft or a collateral kept on SharePoint
 
@@ -708,9 +841,11 @@ the configuration is `<install root>/config/ragnart.yaml`, and nothing sets the 
 so the commands that write (`init`, `add`, `commit`, `promote`, `collateral confirm`) each need it set by hand. The
 read-only commands inside a notebook (`status`, `ls-files`, `collateral show`) run without it. In the N0 pilot the
 driver session exported it inline before every writing command, as its handover told it to; a skill session that is
-not told so fails on its first write. To decide: a per-host default (for example a pointer
-in `~/.ragnart/`, written by the setup tool), the variable set by the shell profile at setup, or the skill passing
-`--config`. The choice must behave the same on Linux and macOS registries.
+not told so fails on its first write. A second notebook on aws (2026-12-07) did: its session, with no handover,
+failed `init` with "no configuration given", then searched the home folder for a `ragnart.yaml` and found none, since
+the file lies under the install root; the skill says nothing about the configuration. Decided (D75): the CLI reads
+`--config`, then `RAGNART_CONFIG`, then a per-host pointer under `~/.ragnart/` written by the instance's installer, the
+same on every registry (D63); to be built in batch NB6a.
 
 **Area:** CLI, configuration
 
@@ -718,16 +853,15 @@ in `~/.ragnart/`, written by the setup tool), the variable set by the shell prof
 
 **Discovered:** 2026-12-01, N0 first-notebook trial (creating its notebook on aws)
 
-**Trigger:** NB6; and every new notebook until then (its `.claude/settings.local.json` needs the interim `env` entry)
+**Trigger:** NB6a; and every new notebook until then (its `.claude/settings.local.json` needs the interim `env` entry)
 
-**Status:** open; in scope for batch NB6 (to decide and build). Interim workaround, by hand per notebook: the
+**Status:** decided (D75): `--config`, then `RAGNART_CONFIG`, then a per-host pointer in `~/.ragnart/` written by the instance's installer; to be built in batch NB6a. Interim workaround until then, by hand per notebook: the
 notebook's own `.claude/settings.local.json` carries `"env": {"RAGNART_CONFIG": "<install root>/config/ragnart.yaml"}`,
 which Claude Code applies to every session started in that folder (set on the N0 trial notebook, 2026-12-03); without
 it, a session has to be told to export the variable. A candidate for the fix: the SessionStart hook's notebook
-template (D70) carries the `env` entry, filled from a per-host pointer to the configuration; to be weighed in NB6
-against a default path and the shell profile.
+template (D70) carries the `env` entry, filled from a per-host pointer to the configuration.
 
-**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB6).
+**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB6a); `docs/RAGNART-design.md` D75.
 
 ### 2026-11-30 -- What decides a notebook's registry at init
 
