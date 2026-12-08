@@ -41,6 +41,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -171,6 +172,45 @@ def _read_holder_pid(lock_path: str) -> int | None:
     return int(match.group(1))
 
 
+def _try_acquire(lock_path: str) -> int | None:
+    """
+    One non-blocking attempt at the lock file. Returns its file descriptor, or None when another process holds it.
+
+    The holder line is not written here (see _claim). On contention the descriptor is closed: this process does not
+    hold the lock, and closing a descriptor releases only the POSIX locks this process holds on the file.
+    """
+    # O_RDWR | O_CREAT without O_TRUNC: a contender must not wipe the holder's
+    # line. Truncation happens only after the lock is actually ours.
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(fd)
+        # A held lock shows up as EAGAIN (BlockingIOError), and sometimes as
+        # EACCES on NFS. Any other error is a real failure and is re-raised.
+        if exc.errno not in (errno.EAGAIN, errno.EACCES):
+            raise
+        return None
+    return fd
+
+
+def _claim(fd: int) -> None:
+    """Replace the old holder line with this process's, and flush it, once the lock is ours."""
+    os.ftruncate(fd, 0)
+    os.write(fd, (_holder_line() + "\n").encode("utf-8"))
+    os.fsync(fd)
+
+
+def exit_lock_held(lock_path: str) -> None:
+    """Print the current holder of the lock to stderr and exit the process with EXIT_LOCK_HELD (75)."""
+    holder = _read_holder_line(lock_path) or "(holder unknown)"
+    print(
+        f"ragnart: another writer holds the ingestion lock ({lock_path}): {holder}",
+        file=sys.stderr,
+    )
+    sys.exit(EXIT_LOCK_HELD)
+
+
 def acquire_or_exit(lock_path: str) -> int | None:
     """
     Take the ingestion lock, or exit the process with EXIT_LOCK_HELD on contention.
@@ -190,34 +230,38 @@ def acquire_or_exit(lock_path: str) -> int | None:
     if held_by_ancestor(lock_path):
         return None
 
-    # O_RDWR | O_CREAT without O_TRUNC: a contender must not wipe the holder's
-    # line. Truncation happens only after the lock is actually ours.
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as exc:
-        # A held lock shows up as EAGAIN (BlockingIOError), and sometimes as
-        # EACCES on NFS. Any other error is a real failure and is re-raised.
-        if exc.errno not in (errno.EAGAIN, errno.EACCES):
-            raise
-        holder = _read_holder_line(lock_path) or "(holder unknown)"
-        print(
-            f"ragnart: another writer holds the ingestion lock ({lock_path}): {holder}",
-            file=sys.stderr,
-        )
-        # The fd is not closed here. This process holds no lock through this fd,
-        # but closing any fd on a file releases every POSIX lock this process
-        # holds on that file. The process is about to exit anyway.
-        sys.exit(EXIT_LOCK_HELD)
-
-    # We hold the lock now. Replace the old holder line with ours and flush it
-    # to disk so that another process can read it right away.
-    os.ftruncate(fd, 0)
-    os.write(fd, (_holder_line() + "\n").encode("utf-8"))
-    os.fsync(fd)
-
+    fd = _try_acquire(lock_path)
+    if fd is None:
+        exit_lock_held(lock_path)
+    _claim(fd)
     _held_fd = fd
     return fd
+
+
+def acquire_or_wait(lock_path: str, timeout_s: float, poll_s: float = 0.5) -> int | None:
+    """
+    Take the ingestion lock, waiting up to `timeout_s` seconds for its holder to release it, and polling every `poll_s`.
+
+    Returns:
+        The lock file descriptor on success, with the holder line written as acquire_or_exit writes it.
+        None when an ancestor process holds the lock (as acquire_or_exit; no lock is taken), or when the timeout passed
+        without the lock. The caller tells the two apart with held_by_ancestor. Unlike acquire_or_exit this never exits.
+    """
+    global _held_fd
+
+    if held_by_ancestor(lock_path):
+        return None
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    while True:
+        fd = _try_acquire(lock_path)
+        if fd is not None:
+            _claim(fd)
+            _held_fd = fd
+            return fd
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(poll_s, remaining))
 
 
 def _pid_alive(pid: int) -> bool:

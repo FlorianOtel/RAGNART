@@ -985,3 +985,43 @@ def test_under_opencode_the_status_line_reads_the_opencode_session_not_an_inheri
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.splitlines() == plain_lines(box, cwd=box.home, sid="oc-live")
     assert proc.stdout.splitlines() != plain_lines(box, cwd=box.home, sid="stray-claude")
+
+
+# ---------------------------------------------------------------------------
+# The inbox row (NB-B7): Inbox-<n> counts the files directly in inbox/, and shows only when there are some
+# ---------------------------------------------------------------------------
+
+def test_no_inbox_folder_shows_no_inbox_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    assert not any(line.startswith("Inbox-") for line in plain_lines(box, cwd=root))
+
+
+def test_an_empty_inbox_folder_shows_no_inbox_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    (root / "inbox").mkdir()
+    assert not any(line.startswith("Inbox-") for line in plain_lines(box, cwd=root))
+
+
+def test_inbox_files_count_on_an_inbox_row_after_the_drafts_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    (root / "inbox").mkdir()
+    (root / "inbox" / "page.md").write_text("a", encoding="utf-8")
+    (root / "inbox" / "paper.pdf").write_text("b", encoding="utf-8")
+
+    lines = plain_lines(box, cwd=root)
+
+    assert lines[4] == "Drafts: 0"
+    assert lines[5] == "Inbox-2"
+
+
+def test_inbox_subfolders_are_not_counted(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    (root / "inbox" / "sub").mkdir(parents=True)
+    (root / "inbox" / "sub" / "nested.md").write_text("n", encoding="utf-8")
+    (root / "inbox" / "one.md").write_text("o", encoding="utf-8")
+
+    assert plain_lines(box, cwd=root)[5] == "Inbox-1"

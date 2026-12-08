@@ -685,29 +685,31 @@ def test_an_origin_on_a_path_origin_resource_already_present_records_it_and_keep
     )
 
     assert result["copies"] == [
-        {"path": "resources/notes.md", "label": "Resource-1", "outcome": "origin recorded", "reason": None}
+        {"path": "resources/notes.md", "label": "Resource-1", "outcome": "origin added", "reason": None}
     ]
     record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    external = {
+        "kind": "external",
+        "uri": EXTERNAL_URI,
+        "parent": EXTERNAL_PARENT,
+        "title": "Q2 notes",
+        "accessed_at": "2026-12-05T10:00:00+00:00",
+    }
     assert record == {
         "format": 1,
         "label": "Resource-1",
         "path": "resources/notes.md",
-        "origin": {
-            "kind": "external",
-            "uri": EXTERNAL_URI,
-            "parent": EXTERNAL_PARENT,
-            "title": "Q2 notes",
-            "accessed_at": "2026-12-05T10:00:00+00:00",
-        },
+        "origins": [external, before["origin"]],
+        "origin": external,
         "added_at": before["added_at"],
     }
     assert (nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == PRESENT_TEXT
     assert len(read_index(nb.root)["items"]) == 1
     cli._print_add_result(result)
-    assert capsys.readouterr().out == "Resource-1  origin recorded  resources/notes.md\n"
+    assert capsys.readouterr().out == "Resource-1  origin added  resources/notes.md\n"
 
 
-def test_an_origin_on_a_page_origin_resource_replaces_the_page_origin(nb):
+def test_an_origin_on_a_page_origin_resource_is_added_after_the_page_origin(nb):
     source = _write(nb.downloads / "page.html", "<p>page</p>\n")
     add(
         [str(source)], nb.root, nb.registry, nb.config, no_commit=True,
@@ -717,10 +719,11 @@ def test_an_origin_on_a_page_origin_resource_replaces_the_page_origin(nb):
 
     result = add([str(again)], nb.root, nb.registry, _external_config(nb), no_commit=True, origin=EXTERNAL_URI)
 
-    assert result["copies"][0]["outcome"] == "origin recorded"
+    assert result["copies"][0]["outcome"] == "origin added"
     record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
-    assert record["origin"]["kind"] == "external"
-    assert record["origin"]["uri"] == EXTERNAL_URI
+    assert record["origin"]["kind"] == "page"
+    assert [o["kind"] for o in record["origins"]] == ["page", "external"]
+    assert record["origins"][1]["uri"] == EXTERNAL_URI
 
 
 def test_an_origin_on_a_resource_with_no_provenance_file_writes_one(nb, capsys):
@@ -729,44 +732,48 @@ def test_an_origin_on_a_resource_with_no_provenance_file_writes_one(nb, capsys):
 
     result = _again_external(nb, no_commit=True)
 
-    assert result["copies"][0]["outcome"] == "origin recorded"
+    assert result["copies"][0]["outcome"] == "origin added"
     assert result["copies"][0]["label"] == "Resource-1"
     record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
     assert record["origin"]["kind"] == "external"
     assert record["origin"]["uri"] == EXTERNAL_URI
     assert record["origin"]["accessed_at"] == record["added_at"]
+    assert record["origins"] == [record["origin"]]
     assert record["path"] == "resources/notes.md"
     cli._print_add_result(result)
-    assert capsys.readouterr().out == "Resource-1  origin recorded  resources/notes.md\n"
+    assert capsys.readouterr().out == "Resource-1  origin added  resources/notes.md\n"
 
 
-def test_a_different_external_origin_already_recorded_is_refused_and_nothing_changes(nb):
+def test_a_different_external_origin_is_added_after_the_one_already_recorded(nb):
     _again_external(nb, no_commit=True)
     provenance = provenance_path(nb.root, "Resource-1")
-    before = provenance.read_bytes()
+    first = json.loads(provenance.read_text(encoding="utf-8"))["origin"]
 
-    with pytest.raises(NotebookError) as refused:
-        _again_external(nb, uri="mail://mailbox/other-message", no_commit=True)
+    result = _again_external(nb, uri="mail://mailbox/other-message", no_commit=True)
 
-    assert str(refused.value) == f"already present with origin {EXTERNAL_URI}; not changed"
-    assert provenance.read_bytes() == before
+    assert result["copies"][0]["outcome"] == "origin added"
+    assert result["copies"][0]["reason"] is None
+    record = json.loads(provenance.read_text(encoding="utf-8"))
+    assert record["origin"] == first
+    assert [o.get("uri") for o in record["origins"]] == [EXTERNAL_URI, "mail://mailbox/other-message"]
     assert _temp_files(nb.root) == []
     assert read_index(nb.root)["next"]["Resource"] == 2
 
 
-def test_an_item_origin_already_recorded_is_refused_and_not_replaced(nb):
+def test_an_item_origin_is_kept_and_an_external_origin_is_added_after_it(nb):
     first = _first_copy(nb)
     provenance = provenance_path(nb.root, first["label"])
     record = json.loads(provenance.read_text(encoding="utf-8"))
     record["origin"] = {"kind": "item", "source_id": "nas", "key": "ragnart://nas/report-7"}
+    record["origins"] = [record["origin"]]
     provenance.write_text(json.dumps(record), encoding="utf-8")
-    before = provenance.read_bytes()
 
-    with pytest.raises(NotebookError) as refused:
-        _again_external(nb, no_commit=True)
+    result = _again_external(nb, no_commit=True)
 
-    assert str(refused.value) == "already present with origin item nas:ragnart://nas/report-7; not changed"
-    assert provenance.read_bytes() == before
+    assert result["copies"][0]["outcome"] == "origin added"
+    record = json.loads(provenance.read_text(encoding="utf-8"))
+    assert record["origin"] == {"kind": "item", "source_id": "nas", "key": "ragnart://nas/report-7"}
+    assert [o["kind"] for o in record["origins"]] == ["item", "external"]
 
 
 def test_the_same_external_origin_again_is_idempotent_and_prints_already_present(nb, capsys):
@@ -804,11 +811,11 @@ def test_an_origin_on_a_committed_file_already_present_is_not_submitted_again(nb
 
     result = _again_external(nb, no_commit=False)
 
-    assert result["copies"][0]["outcome"] == "origin recorded"
+    assert result["copies"][0]["outcome"] == "origin added"
     assert result["commit"] is not None
     assert len(nb.registry.upserts) == 1
     record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
-    assert record["origin"]["kind"] == "external"
+    assert [o["kind"] for o in record["origins"]] == ["external", "path"]
 
 
 def test_an_origin_on_a_pending_file_already_present_is_submitted_by_the_add_commit(nb):
@@ -817,7 +824,7 @@ def test_an_origin_on_a_pending_file_already_present_is_submitted_by_the_add_com
 
     result = _again_external(nb, no_commit=False)
 
-    assert result["copies"][0]["outcome"] == "origin recorded"
+    assert result["copies"][0]["outcome"] == "origin added"
     [submitted] = nb.registry.upserts
     assert submitted["content_hash"] == hash_file(str(nb.root / "resources" / "notes.md"))[1]
     assert submitted["metadata"]["label"] == "Resource-1"

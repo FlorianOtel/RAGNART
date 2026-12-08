@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- the OPEN clause in the project-name colour); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C2: /cd fires no hook on Claude Code 2.1.337, so the skill runs the entry step; the status line follows workspace.project_dir; the notebook unclear line)
-updated_at: 2026-12-08--10-25
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- the OPEN clause in the project-name colour); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C2: /cd fires no hook on Claude Code 2.1.337, so the skill runs the entry step; the status line follows workspace.project_dir; the notebook unclear line); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B7 capture hook, PostToolUse WebFetch)
+updated_at: 2026-12-08--19-03
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -146,6 +146,43 @@ How the hook treats the file:
 To change the rules, edit the file. To remove them, delete the file: the hook writes the template again at the next
 session start in that notebook. To keep a notebook without rules, keep the file with no rules, for example `{}`. The
 hook never rewrites a file that exists.
+
+## 3. The capture hook: `~/.claude/settings.json`
+
+`hooks.PostToolUse` is an array of entries, each `{"matcher": "...", "hooks": [{"type": "command", "command": "..."}]}`.
+The capture hook is one entry, with the matcher `WebFetch`, so Claude Code runs it only after a WebFetch call. Add it at
+the end of that array (create the array when the file has none), after a comma that follows the last entry's closing
+brace:
+
+```json
+      {
+        "matcher": "WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"<ragnart repo>/skills/ragnart/hooks/capture-hook.sh\""
+          }
+        ]
+      }
+```
+
+The quotes in the `command` value are JSON escapes, as in section 2, so a path with a space still works. The hook reads
+its JSON from standard input (`tool_name`, `tool_input.url`, `cwd`). When the call was a WebFetch and `cwd` is in a
+notebook, and that notebook's `.ragnart/project.toml` does not set `capture = false`, it starts `ragnart capture <url>`
+detached: stdin from `/dev/null`, output appended to `<notebook>/.ragnart/capture.log`. The URL is one argument, never
+run through a shell. The hook prints nothing and always exits 0; the capture runs after it has returned.
+
+What the operator needs:
+
+- `ragnart` on the `PATH` of the Claude Code session, and `jq` (the status line needs it too). Without either, the hook
+  does nothing.
+- A captured page is untrusted data. It waits in `inbox/` (not indexed, no label, no commit) until
+  `ragnart add inbox/<name>` keeps it, and `inbox/` items expire after 30 days (`ragnart gc` removes them).
+- `capture = false` at the top of a notebook's `project.toml` turns the hook off for that notebook; `ragnart capture <url>`
+  still works by hand.
+- A capture that fails leaves its message in `<notebook>/.ragnart/capture.log`.
+
+To remove it, delete the `PostToolUse` entry from `~/.claude/settings.json`. Nothing else changes.
 
 ## OpenCode
 

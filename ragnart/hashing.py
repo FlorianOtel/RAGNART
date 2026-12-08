@@ -32,6 +32,15 @@ def hash_file(path: str) -> tuple[int, str]:
     return size_bytes, digest.hexdigest()
 
 
+def hash_bytes(data: bytes) -> str:
+    """
+    Return the MD5 hex digest of `data`, the same digest hash_file gives for a file with these bytes.
+
+    Used where the bytes are already in memory (a normalised text, CF-8 matching).
+    """
+    return hashlib.md5(data).hexdigest()
+
+
 def hash_text(text: str) -> str:
     """
     Return the MD5 hex digest of `text` encoded as UTF-8.

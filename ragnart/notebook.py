@@ -36,6 +36,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import time
 import tomllib
 import uuid
 from dataclasses import dataclass
@@ -45,10 +46,16 @@ from typing import TYPE_CHECKING, Callable, Literal
 
 import httpx
 
+from .capture import CaptureError, fetch_and_convert, markdown_front_matter, markdown_title, slug_for_url, slug_of
 from .config import external_origin_schemes, state_db_path
 from .endpoint_client import RegistryError
-from .hashing import hash_file
-from .lock import acquire_or_exit
+from .hashing import hash_bytes, hash_file
+from .inbox import (
+    DEFAULT_INBOX_EXPIRY_DAYS, DROPPED_DIRNAME, DROPPED_GRACE_DAYS, INBOX_DIRNAME, SIDECAR_SUFFIX, dropped_dir,
+    dropped_sidecar_path, expired, expiry_date, inbox_dir, inbox_item_names, inbox_sidecar_dir, inbox_sidecar_path,
+    keep_kind, new_dropped_sidecar, new_inbox_sidecar, read_sidecar, sidecar_origins, stamp_or_mtime, write_sidecar,
+)
+from .lock import acquire_or_exit, acquire_or_wait, held_by_ancestor, exit_lock_held
 from .moves import detect_moves
 from .ragignore import RAGIGNORE_FILENAME, RagIgnoreMatcher, append_pattern
 from .projects import parse_project_toml
@@ -89,7 +96,7 @@ _KIND_OF_FOLDER = {"resources": "Resource", "collateral": "Collateral"}
 TEMP_PREFIX = ".ragnart-tmp-"
 
 # The kinds of origin a provenance entry can record (design §15.2 P3, D44; "draft" is D69, `ragnart promote`).
-ORIGIN_KINDS = ("item", "page", "path", "draft", "external")
+ORIGIN_KINDS = ("item", "page", "path", "draft", "external", "note")
 
 # A well-formed URI for `add --origin` and `--parent` (D72): a scheme, '://', then a non-empty rest with no white space.
 # It is checked for shape only; the URI is never resolved.
@@ -640,6 +647,15 @@ def read_index(project_root: Path) -> dict:
     return data
 
 
+def generation_of(index: dict) -> int:
+    """
+    The commit generation of an index (R4, design §10.6): bumped by each commit under the commit lock.
+
+    `generation` is additive: an index written before it has none, which reads as 0.
+    """
+    return int(index.get("generation", 0))
+
+
 def write_index(project_root: Path, data: dict) -> None:
     """Write `data` to `.ragnart/index.json` atomically (see _write_json_atomic)."""
     _write_json_atomic(index_path(project_root), data)
@@ -809,18 +825,75 @@ def file_origin(original: Path, state_db_path: Path, catalogue: dict) -> dict:
     return path_origin(original)
 
 
+def _read_origins(data: dict) -> list:
+    """
+    The origins of a provenance file's data, primary first (CF-8, D82).
+
+    `origins` is the list a file written by this version holds. A file written before it has only `origin`, one dict,
+    which is then the one and only origin. A file with neither gives [].
+    """
+    origins = data.get("origins")
+    if isinstance(origins, list) and origins:
+        return origins
+    single = data.get("origin")
+    if isinstance(single, dict):
+        return [single]
+    return []
+
+
+def _origin_identity(origin: dict):
+    """
+    What makes two origins the same one: the URI of an external origin or the URL of a page, else the whole origin.
+
+    Two origins with the same URI are one origin, whatever else differs (their titles, their fetch times).
+    """
+    uri = _origin_uri(origin)
+    if uri is not None:
+        return ("uri", uri)
+    return ("whole", json.dumps(origin, sort_keys=True))
+
+
+def _uri_takes_over(origins: list, origin: dict) -> bool:
+    """
+    True when `origin` becomes the primary origin without --primary (CF-8).
+
+    That happens when the copy's primary origin is a path, draft or note origin (no uri or url) and `origin` has a URI:
+    a copy whose only origin is a local file gains the web or external source it is matched with as its primary. A
+    page, external or item primary is kept unless --primary says otherwise.
+    """
+    if not origins or _origin_uri(origin) is None:
+        return False
+    return origins[0].get("kind") in ("path", "draft", "note")
+
+
 def write_provenance(
-    project_root: Path, label: str, rel_path: str, origin: dict, added_at: str, *, overwrite: bool = False,
+    project_root: Path,
+    label: str,
+    rel_path: str,
+    origin: dict,
+    added_at: str,
+    *,
+    overwrite: bool = False,
+    further: bool = False,
+    primary: bool = False,
 ) -> Path:
     """
     Write the provenance file of one copy and return its path.
 
-    The file is {"format": 1, "label", "path", "origin", "added_at"}. `rel_path` is the copy's path relative to the
-    notebook folder, with '/' separators (for example "resources/notes.md"). The file is written atomically. By default
-    it is never overwritten: a label is never reused, so an existing file means a bug, and it is refused. The two
-    exceptions are a promote with --replace (D69), which rewrites the provenance of the replaced collateral label, and
-    an add with --origin for a file already present (CF6 fix), which records its external origin; both pass
-    overwrite=True.
+    The file is {"format": 1, "label", "path", "origins": [...], "origin": origins[0], "added_at"} (CF-8, D82): the
+    origins list holds every origin the copy has, the first being the primary one, which is what citations and the
+    CF-7 metadata use; `origin` mirrors it, so readers that know only `origin` still see the primary. `rel_path` is the
+    copy's path relative to the notebook folder, with '/' separators (for example "resources/notes.md"). The file is
+    written atomically.
+
+    By default a provenance file is never overwritten: a label is never reused, so an existing file means a bug, and it
+    is refused. Three calls write to an existing file:
+      - overwrite=True replaces it with a single origin (a promote with --replace, D69).
+      - further=True adds `origin` as a further origin of the copy (CF-8, `origin added`): appended, or with
+        primary=True inserted first. An origin already there (the same URI or URL, _origin_identity) is not added twice:
+        without primary nothing changes; with primary it moves to the front. The path and added_at are kept.
+      - further=True on a copy with no provenance file writes one with `origin` alone.
+    `primary` means nothing without `further` or on a new file: a new file's first origin is its primary.
 
     Args:
         project_root: The notebook folder.
@@ -828,26 +901,47 @@ def write_provenance(
         rel_path: The copy's path relative to the notebook folder.
         origin: One of page_origin, external_origin, path_origin, item_origin_for_path's result, or draft_origin's result.
         added_at: When the copy was added, as an ISO-8601 string.
-        overwrite: True to replace an existing provenance file of this label (promote --replace, or an --origin on a file
-            already present).
+        overwrite: True to replace an existing provenance file of this label.
+        further: True to add `origin` to the copy's origins, see above.
+        primary: With further, True to make `origin` the primary origin.
 
     Raises:
         ValueError: origin's kind is not one of ORIGIN_KINDS.
-        NotebookError: a provenance file for this label already exists and overwrite is False.
+        NotebookError: a provenance file for this label already exists and neither overwrite nor further is True, or the
+            existing file cannot be read as provenance of this format (nothing is written).
     """
     if origin.get("kind") not in ORIGIN_KINDS:
         raise ValueError(f"unknown origin kind {origin.get('kind')!r}: use one of {', '.join(ORIGIN_KINDS)}")
     path = provenance_path(project_root, label)
-    if path.exists() and not overwrite:
+    if overwrite or not path.exists():
+        origins, kept_path, kept_added_at = [origin], rel_path, added_at
+    elif not further:
         raise NotebookError(f"a provenance file for {label} already exists at {path}; labels are never reused")
+    else:
+        recorded = _read_provenance_or_none(project_root, label)
+        origins = list(_read_origins(recorded))
+        kept_path, kept_added_at = recorded.get("path", rel_path), recorded.get("added_at", added_at)
+        identity = _origin_identity(origin)
+        primary = primary or _uri_takes_over(origins, origin)
+        position = next((i for i, held in enumerate(origins) if _origin_identity(held) == identity), None)
+        if position is None:
+            if primary:
+                origins.insert(0, origin)
+            else:
+                origins.append(origin)
+        elif primary and position != 0:
+            origins.insert(0, origins.pop(position))
+        else:
+            return path
     _write_json_atomic(
         path,
         {
             "format": PROJECT_FORMAT_VERSION,
             "label": label,
-            "path": rel_path,
-            "origin": origin,
-            "added_at": added_at,
+            "path": kept_path,
+            "origins": origins,
+            "origin": origins[0],
+            "added_at": kept_added_at,
         },
     )
     return path
@@ -953,13 +1047,21 @@ def _commit_locked(
     writes the snapshot, so a refused record leaves nothing behind).
     """
     project_id = marker["id"]
+    # gc runs first, best-effort (NB-B7): a failure is reported as a warning and never aborts the commit.
+    gc_warnings = _gc_at_commit(root, marker)
     index = read_index(root)
     _refuse_registry_mismatch(index, config)
+    # R4: the commit takes its generation now, under the lock and before the walk. An add that placed its files earlier
+    # holds an older generation, so this commit covers it (_commit_or_wait). The rest of the commit uses this index.
+    index["generation"] = generation_of(index) + 1
+    write_index(root, index)
     if publish:
         _publish_record_for_commit(registry_client, marker, root, owner)
     registry_hashes = _registry_hashes(registry_client, project_id)
     files, walk_errors = _list_content_files(root)
     result = _new_result(marker, root)
+    if gc_warnings:
+        result["warnings"] = gc_warnings
     # A rename keeps its label (D81). Only a whole-folder commit with a complete listing decides renames: a file the
     # listing missed would look vanished.
     renamed: frozenset[str] = frozenset()
@@ -992,6 +1094,18 @@ def _commit_locked(
         enabled=(only is None),
     )
     return _with_counts(result)
+
+
+def _gc_at_commit(root: Path, marker: dict) -> list[str]:
+    """
+    Run gc's removals for a commit that already holds the commit lock (NB-B7). Returns the warnings: one line naming the
+    error when gc fails, so the commit goes on and the operator sees why the inbox was not cleaned; nothing else.
+    """
+    try:
+        _gc_locked(root, marker)
+    except Exception as exc:  # gc is housekeeping: whatever it hits, the commit still runs
+        return [f"gc did not run: {exc}"]
+    return []
 
 
 def _refuse_off_host(config: dict) -> None:
@@ -1765,6 +1879,7 @@ def _check_add_arguments(
     title: str | None = None,
     accessed_at: str | None = None,
     allowed_schemes: frozenset[str] = frozenset(),
+    primary: bool = False,
 ) -> None:
     """
     Refuse an add whose arguments do not make sense, before anything is copied.
@@ -1782,6 +1897,8 @@ def _check_add_arguments(
         raise NotebookError("--origin and --page-url are two routes for a file: give one of them, not both")
     if origin is None and any(value is not None for value in (parent, title, accessed_at)):
         raise NotebookError("--parent, --title and --accessed-at go only with --origin")
+    if primary and origin is None:
+        raise NotebookError("--primary goes only with --origin")
     if (page_url is None) != (fetched_at is None):
         raise NotebookError("--page-url and --fetched-at go together: give both for a web page, or neither")
     if origin is not None:
@@ -1803,7 +1920,8 @@ def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
 
     A file goes to resources/<its name>. A folder's files go to resources/<folder name>/, and the layout below the
     folder is kept: resources/notes/sub/a.md for notes/sub/a.md. Originals are absolute, as typed, with no symlink
-    resolved.
+    resolved. An inbox item (inbox/<name>) or a dropped item (.ragnart/dropped/<name>) is the one exception to the
+    refusal below: it is kept (moved) into resources/<name> by add (see add).
 
     Raises NotebookError when a path does not exist, is neither a file nor a folder, or overlaps the notebook: a path
     inside the notebook is not copied into it (moving files between its folders is v0.4b), and a folder that holds the
@@ -1814,6 +1932,14 @@ def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
         original = Path(os.path.abspath(given))
         if not os.path.lexists(original):
             raise NotebookError(f"{given} does not exist")
+        kind = keep_kind(root, original)
+        if kind is not None:
+            # An inbox item or a dropped item is kept (moved) into resources/: only a file, never a folder. A symbolic
+            # link is passed on to add, which refuses it as a row (_keep_one).
+            if not original.is_file() and not original.is_symlink():
+                raise NotebookError(f"{given} is not a file; an inbox item is kept one file at a time")
+            planned.append((original, f"{ADD_FOLDER}/{original.name}"))
+            continue
         if original == root or root in original.parents or original in root.parents:
             raise NotebookError(f"{given} overlaps the notebook folder {root}; add takes files from outside the notebook")
         if original.is_file():
@@ -1836,6 +1962,8 @@ def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
 # they are copied byte for byte, so their hash is the hash of the original file.
 FRONT_MATTER_LABEL_KEY = "ragnart_label"
 MARKDOWN_SUFFIXES = (".md", ".markdown")
+# The files whose normalised text takes part in add's matching (CF-8). A binary matches by its bytes only.
+TEXT_IDENTITY_SUFFIXES = (".md", ".markdown", ".txt")
 _LABEL_LINE_RE = re.compile(rf"^{FRONT_MATTER_LABEL_KEY}\s*:")
 
 
@@ -1879,7 +2007,7 @@ def with_front_matter_label(text: str, label: str) -> str:
     return bom + "---" + newline + entry + newline + "---" + newline + body
 
 
-def _place_copy(original: Path, final: Path, rel: str) -> tuple[str, str | None, str]:
+def _place_copy(original: Path, final: Path, rel: str, label: str | None = None) -> tuple[str, str | None, str]:
     """
     Place a copy of `original` at `final` without ever replacing a file (design §10.6 R3).
 
@@ -1905,7 +2033,8 @@ def _place_copy(original: Path, final: Path, rel: str) -> tuple[str, str | None,
                 return "refused", f"{rel} is a folder; nothing was added", digest
             if hash_file(str(final))[1] == digest:
                 return "already present", None, digest
-            return "refused", f"{rel} already holds different content; nothing was replaced", digest
+            held = f" ({label})" if label is not None else ""
+            return "refused", f"{rel}{held} already holds different content; nothing was replaced", digest
         return "pending", None, digest
     finally:
         # The temporary name is gone on every path, so a later commit never sees it (commit skips TEMP_PREFIX).
@@ -1938,53 +2067,239 @@ def _read_provenance_or_none(project_root: Path, label: str) -> dict | None:
             data = json.load(handle)
     except (OSError, ValueError):
         data = None
-    if (
-        not isinstance(data, dict)
-        or data.get("format") != PROJECT_FORMAT_VERSION
-        or not isinstance(data.get("origin"), dict)
-    ):
+    if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION or not _read_origins(data):
         raise NotebookError(f"the provenance of {label} at {path} cannot be read; nothing was changed")
     return data
 
 
-def _record_origin_on_present_copy(
-    root: Path, item: dict | None, rel: str, external: dict, added_at: str,
+def _origin_uri(origin: dict | None) -> str | None:
+    """The URI an origin is known by: an external origin's uri, a page's url; None for any other origin or no origin."""
+    if origin is None:
+        return None
+    if origin.get("kind") == "external":
+        value = origin.get("uri")
+    elif origin.get("kind") == "page":
+        value = origin.get("url")
+    else:
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def _item_for_label(index: dict, label: str) -> dict | None:
+    """The index item with this label, or None when the index has none."""
+    return next((item for item in index["items"] if item["label"] == label), None)
+
+
+def normalised_text_bytes(data: bytes) -> bytes | None:
+    """
+    The text of `data` as CF-8 compares text: UTF-8, universal newlines, trailing whitespace of each line removed,
+    trailing blank lines removed, and one final newline. None when the bytes are not UTF-8 text.
+
+    Two files whose only difference is their line endings or trailing spaces have the same normalised text.
+    """
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    while lines and lines[-1] == "":
+        lines.pop()
+    return ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
+
+
+def _is_text_identity_file(rel: str) -> bool:
+    """True for a file whose normalised text takes part in matching (CF-8): .md, .markdown or .txt by extension."""
+    return rel.lower().endswith(TEXT_IDENTITY_SUFFIXES)
+
+
+def _build_identity_maps(root: Path, index: dict) -> tuple[dict, dict, dict]:
+    """
+    The three lookups add matches a file against (CF-8), built once per add:
+
+      uri_to_label: every URI or URL (any origin) of a provenance file whose copy is under resources/, to its label.
+      hash_to_label: the content hash of each index item under resources/, to its label.
+      text_to_label: the hash of the normalised text of each text resource (normalised_text_bytes), to its label.
+
+    The first label found wins for a key held by two copies. A provenance file that cannot be read is skipped.
+    """
+    uri_to_label: dict[str, str] = {}
+    folder = Path(root) / RAGNART_DIRNAME / PROVENANCE_DIRNAME
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+            continue
+        rel = data.get("path")
+        if not isinstance(rel, str) or not rel.startswith(ADD_FOLDER + "/"):
+            continue
+        label = data.get("label") or path.stem
+        for origin in _read_origins(data):
+            uri = _origin_uri(origin)
+            if uri is not None:
+                uri_to_label.setdefault(uri, label)
+    hash_to_label: dict[str, str] = {}
+    text_to_label: dict[str, str] = {}
+    for item in index["items"]:
+        if not _in_folder(item, ADD_FOLDER):
+            continue
+        if item.get("content_hash"):
+            hash_to_label.setdefault(item["content_hash"], item["label"])
+        if _is_text_identity_file(item["path"]):
+            try:
+                normalised = normalised_text_bytes((Path(root) / item["path"]).read_bytes())
+            except OSError:
+                continue
+            if normalised is not None:
+                text_to_label.setdefault(hash_bytes(normalised), item["label"])
+    return uri_to_label, hash_to_label, text_to_label
+
+
+def _replace_in_place(final: Path, original: Path) -> str:
+    """
+    Replace the bytes of the resource file `final` with those of `original`, atomically, and return their hash.
+
+    The copy is made in final's own folder under the TEMP_PREFIX name (commit skips those) and moved over final with
+    os.replace, so a reader sees the old file or the new one. The file keeps its mode; its label and path do not change.
+    The temporary copy is removed when the replace fails.
+    """
+    mode = os.stat(final).st_mode & 0o7777
+    fd, temp_name = tempfile.mkstemp(dir=final.parent, prefix=TEMP_PREFIX, suffix=".tmp")
+    os.close(fd)
+    try:
+        shutil.copyfile(original, temp_name)
+        os.chmod(temp_name, mode)
+        _size, digest = hash_file(temp_name)
+        os.replace(temp_name, final)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temp_name)
+        raise
+    return digest
+
+
+def _named_reason(label: str, path: str, rel: str, lead: str) -> str | None:
+    """
+    The reason of a row whose file matched a resource: it names the resource when the resource is not the file the
+    operator gave (its path differs from `rel`), and is None when they are the same file.
+    """
+    return None if path == rel else f"{lead} {label} ({path})"
+
+
+def _origin_outcome(
+    root: Path, item: dict, rel: str, origin: dict, added_at: str, primary: bool, lead: str,
 ) -> dict:
     """
-    Record an external --origin for a file already in resources/ with the same bytes (CF6 fix, operator decision).
+    Record `origin` as a further origin of the matched resource `item` (CF-8) and return its row.
 
-    Only the copy's provenance can change; its label is kept and the file is not touched. The cases are:
-      - no provenance file, or one whose origin is a path or a page: the external origin is written and the row is
-        'origin recorded'. The earlier origin is replaced; the copy's link target is its file either way (D78), so
-        collateral that cites the copy is not affected.
-      - the same external uri is already recorded: nothing changes, and the row is 'already present' (idempotent).
-      - a different external uri, or an item origin (a file taken from the queue), is already recorded: NotebookError;
-        the provenance is unchanged.
-    Provenance is local: commit submits content only (its change test is the content hash), so the add's own commit
-    (unless --no-commit) runs as for any add and this copy is not submitted again.
+    The row is 'origin added' when the origin is new to the copy. When the copy already has this origin (the same URI),
+    nothing is added: the row is 'already present'. With primary the origin is made the primary one (moved to the front,
+    or inserted there), and the row then says so in its reason. The copy's label and file are not touched; citations
+    and CF-7 metadata use the primary origin, so an added origin shows there only once it is made primary.
 
     Raises:
-        NotebookError: the file is not indexed (it has no label to record against), its provenance cannot be read, or
-            a different external origin is already recorded.
+        NotebookError: the copy's provenance cannot be read (write_provenance); nothing is written.
+    """
+    label, path = item["label"], item["path"]
+    recorded = _read_provenance_or_none(root, label)
+    held = _read_origins(recorded) if recorded is not None else []
+    identity = _origin_identity(origin)
+    present = any(_origin_identity(known) == identity for known in held)
+    primary = primary or _uri_takes_over(held, origin)
+    promotes = primary and (not held or _origin_identity(held[0]) != identity)
+    if present and not promotes:
+        reason = _named_reason(label, path, rel, lead)
+        return {"path": rel, "label": label, "outcome": "already present", "reason": reason}
+    write_provenance(root, label, path, origin, added_at, further=True, primary=primary)
+    if present:
+        reason = f"now the primary origin of {label}"
+        return {"path": rel, "label": label, "outcome": "already present", "reason": reason}
+    reason = _named_reason(label, path, rel, lead)
+    return {"path": rel, "label": label, "outcome": "origin added", "reason": reason}
+
+
+def _same_uri_outcome(
+    root: Path, index: dict, item: dict, rel: str, original: Path, digest: str, origin: dict, added_at: str,
+    primary: bool,
+) -> dict:
+    """
+    The row of a file whose URI (origin) is already held by the resource `item` (CF-8, first rule of add).
+
+    Same bytes: 'already present', with the primary change of _origin_outcome when primary is given. Different bytes:
+    'updated': the resource's file is replaced in place (_replace_in_place) and its index item is pending, so the
+    commit re-uploads it; _touch_resources_changed makes citing collateral stale (D79). The label and path are kept.
+    """
+    label, path = item["label"], item["path"]
+    final = root / path
+    if not final.is_file():
+        reason = f"{path} ({label}) is not a file; nothing was changed"
+        return {"path": rel, "label": label, "outcome": "refused", "reason": reason}
+    if hash_file(str(final))[1] == digest:
+        return _origin_outcome(root, item, rel, origin, added_at, primary, "same URI and bytes as")
+    _touch_resources_changed(index, item, digest)
+    replaced = _replace_in_place(final, original)
+    _set_fields(item, content_hash=replaced, outcome="pending", reason=None)
+    write_index(root, index)
+    if primary:
+        write_provenance(root, label, path, origin, added_at, further=True, primary=True)
+    reason = _named_reason(label, path, rel, "same URI as")
+    return {"path": rel, "label": label, "outcome": "updated", "reason": reason}
+
+
+def _resolve_identity(
+    root: Path, index: dict, maps: tuple[dict, dict, dict], original: Path, rel: str, origin: dict | None,
+    added_at: str, primary: bool,
+) -> dict | None:
+    """
+    Match a file the operator is adding against the notebook's resources (CF-8), and return its row, or None.
+
+    In order:
+      1. Its URI (origin: a page URL or an external URI) is held by a resource: same bytes give 'already present';
+         different bytes give 'updated' (_same_uri_outcome).
+      2. Its bytes are a resource's content hash: with a URI, the URI becomes a further origin of that resource
+         ('origin added'); without one, 'already present', naming the resource (it adds nothing).
+      3. It is a text file (.md, .markdown, .txt) whose normalised text is a text resource's: as 2, with
+         'same normalised text as' in the reason.
+      4. None: the file is not known, and add copies it as a new resource (_add_one).
+    """
+    uri_to_label, hash_to_label, text_to_label = maps
+    digest = hash_file(str(original))[1]
+    uri = _origin_uri(origin)
+    if uri is not None and uri in uri_to_label:
+        item = _item_for_label(index, uri_to_label[uri])
+        if item is not None and _in_folder(item, ADD_FOLDER):
+            return _same_uri_outcome(root, index, item, rel, original, digest, origin, added_at, primary)
+    lead = "same bytes as"
+    label = hash_to_label.get(digest)
+    if label is None and _is_text_identity_file(original.name):
+        normalised = normalised_text_bytes(original.read_bytes())
+        if normalised is not None:
+            label = text_to_label.get(hash_bytes(normalised))
+            lead = "same normalised text as"
+    item = _item_for_label(index, label) if label is not None else None
+    if item is None:
+        return None
+    if origin is None:
+        reason = _named_reason(item["label"], item["path"], rel, lead)
+        return {"path": rel, "label": item["label"], "outcome": "already present", "reason": reason}
+    return _origin_outcome(root, item, rel, origin, added_at, primary, lead)
+
+
+def _record_origin_on_present_copy(
+    root: Path, item: dict | None, rel: str, external: dict, added_at: str, primary: bool,
+) -> dict:
+    """
+    Record an external --origin for a file already in resources/ with the same bytes, which the identity lookup did not
+    match (the copy is not indexed under this hash, or not indexed at all). CF-8: the origin is added (_origin_outcome).
+
+    Raises:
+        NotebookError: the file is not indexed (it has no label to record against), or its provenance cannot be read.
     """
     if item is None:
         raise NotebookError(f"{rel} is already present but is not indexed; no origin was recorded")
-    label = item["label"]
-    recorded = _read_provenance_or_none(project_root=root, label=label)
-    kept_added_at = added_at
-    if recorded is not None:
-        old = recorded["origin"]
-        if old.get("kind") == "external":
-            if old.get("uri") == external["uri"]:
-                return {"path": rel, "label": label, "outcome": "already present", "reason": None}
-            raise NotebookError(f"already present with origin {old.get('uri')}; not changed")
-        if old.get("kind") == "item":
-            raise NotebookError(
-                f"already present with origin item {old.get('source_id')}:{old.get('key')}; not changed",
-            )
-        kept_added_at = recorded.get("added_at") or added_at
-    write_provenance(root, label, rel, external, kept_added_at, overwrite=True)
-    return {"path": rel, "label": label, "outcome": "origin recorded", "reason": None}
+    return _origin_outcome(root, item, rel, external, added_at, primary, "same bytes as")
 
 
 def _add_one(
@@ -1998,9 +2313,16 @@ def _add_one(
     fetched_at: str | None,
     added_at: str,
     external: dict | None = None,
+    primary: bool = False,
+    origins: list[dict] | None = None,
 ) -> dict:
     """
     Copy one file into the notebook and record it. Returns its row: path, label, outcome and reason.
+
+    It runs when _resolve_identity matched nothing: the file is not a known URI, bytes or normalised text.
+
+    `origins` (a kept inbox or dropped item) gives the copy's origins from its sidecar, primary first; it replaces
+    the origin the other arguments would give. An empty or missing list means the usual origin.
 
     For a new copy the order is fixed. The copy is linked into place first. Then its index item is written as
     `pending` with a label, and only then its provenance file. A crash between steps leaves a file the index does not
@@ -2012,14 +2334,14 @@ def _add_one(
     is an external --origin given for a file already present (_record_origin_on_present_copy).
     """
     final = root / rel
-    outcome, reason, digest = _place_copy(original, final, rel)
     item = _item_for_path(index, rel)
+    outcome, reason, digest = _place_copy(original, final, rel, item["label"] if item else None)
     if outcome == "refused":
         return {"path": rel, "label": item["label"] if item else None, "outcome": "refused", "reason": reason}
     if outcome == "already present":
         if external is None:
             return {"path": rel, "label": item["label"] if item else None, "outcome": "already present", "reason": None}
-        return _record_origin_on_present_copy(root, item, rel, external, added_at)
+        return _record_origin_on_present_copy(root, item, rel, external, added_at, primary)
 
     if item is None:
         item = _new_item(index, rel)
@@ -2033,8 +2355,14 @@ def _add_one(
         origin = page_origin(page_url, fetched_at)
     else:
         origin = file_origin(original, _state_db_path(config), config["sources"])
+    if origins:
+        origin, further = origins[0], origins[1:]
+    else:
+        further = []
     if not provenance_path(root, item["label"]).exists():
         write_provenance(root, item["label"], rel, origin, added_at)
+        for extra in further:
+            write_provenance(root, item["label"], rel, extra, added_at, further=True)
     return {"path": rel, "label": item["label"], "outcome": "pending", "reason": None}
 
 
@@ -2059,6 +2387,80 @@ def _refused_by_admission(index: dict, original: Path, rel: str, refusal: str, c
     }
 
 
+def _register_pending(maps: tuple[dict, dict, dict], root: Path, item: dict | None, origin: dict | None) -> None:
+    """
+    Add a copy this add just made to the identity maps, so a later file of the same add matches it (CF-8).
+
+    The copy's hash, its origin's URI and, for a text file, its normalised text are registered; setdefault keeps the
+    first label for a key already held.
+    """
+    if item is None:
+        return
+    uri_to_label, hash_to_label, text_to_label = maps
+    if item.get("content_hash"):
+        hash_to_label.setdefault(item["content_hash"], item["label"])
+    uri = _origin_uri(origin)
+    if uri is not None:
+        uri_to_label.setdefault(uri, item["label"])
+    if _is_text_identity_file(item["path"]):
+        normalised = normalised_text_bytes((root / item["path"]).read_bytes())
+        if normalised is not None:
+            text_to_label.setdefault(hash_bytes(normalised), item["label"])
+
+
+def _consume_source(original: Path, sidecar: Path) -> None:
+    """
+    Remove a kept item and its sidecar, after the item is in resources/ (or matched a resource) (R8, design §10.6).
+
+    The caller holds the commit lock, so gc (which takes it too) cannot delete the item between the two steps.
+    """
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(original)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(sidecar)
+
+
+def _keep_one(
+    root: Path, index: dict, maps: tuple[dict, dict, dict], project_id: str, config: dict, original: Path, rel: str,
+    kind: str, added_at: str,
+) -> dict:
+    """
+    Keep one inbox item (kind "inbox") or restore one dropped item (kind "dropped") into resources/ (design §7.3).
+
+    The item's sidecar gives its origins, primary first. CF-8 applies first, as for any file: a resource with the same
+    URI or bytes takes the outcome (already present, updated, origin added), and the item is then consumed. Otherwise
+    the item is copied in as a new resource with a fresh label, and its origins become its provenance. Either way, after
+    a copy that is not refused, the item and its sidecar are removed (under the commit lock, so gc cannot race this).
+
+    An item that is gone when the lock is taken (gc or a drop removed it) is refused, and nothing is added. A symbolic
+    link is refused and never followed or consumed: its target is not the operator's item to move.
+    """
+    where = INBOX_DIRNAME if kind == "inbox" else f"{RAGNART_DIRNAME}/{DROPPED_DIRNAME}"
+    if original.is_symlink():
+        return {
+            "path": rel, "label": None, "outcome": "refused",
+            "reason": f"{where}/{original.name} is a symbolic link; it cannot be kept",
+        }
+    if not original.is_file():
+        return {
+            "path": rel, "label": None, "outcome": "refused",
+            "reason": f"{original.name} is no longer in {where}/ (it expired or was dropped); nothing was added",
+        }
+    sidecar = inbox_sidecar_path(root, original.name) if kind == "inbox" else dropped_sidecar_path(root, original.name)
+    origins = sidecar_origins(read_sidecar(sidecar))
+    keep_origin = origins[0] if origins else None
+    row = _resolve_identity(root, index, maps, original, rel, keep_origin, added_at, False)
+    if row is None:
+        row = _add_one(
+            root, index, project_id, config, original, rel, None, None, added_at, origins=origins or None,
+        )
+        if row["outcome"] == "pending":
+            _register_pending(maps, root, _item_for_label(index, row["label"]), keep_origin)
+    if row["outcome"] != "refused":
+        _consume_source(original, sidecar)
+    return row
+
+
 def add(
     paths: list[str],
     project_root: Path,
@@ -2071,9 +2473,16 @@ def add(
     parent: str | None = None,
     title: str | None = None,
     accessed_at: str | None = None,
+    primary: bool = False,
 ) -> dict:
     """
     Copy files or folders into the notebook's resources/ folder, and by default commit them (design §7.3, §10.6 R3).
+
+    Each file is first matched against the notebook's resources (CF-8, _resolve_identity), in this order: its URI (the
+    --origin or --page-url) held by a resource gives 'already present' (same bytes) or 'updated' (different bytes: the
+    resource's file is replaced in place under its label); its bytes, or for a text file its normalised text, held by a
+    resource gives 'origin added' (the URI, if any, becomes a further origin of that resource) or 'already present'.
+    A file that matches nothing is copied as a new resource (_add_one), with 'pending' as its outcome.
 
     Each file is copied with a non-replacing hard link (see _place_copy), so an existing file is never overwritten:
     the same bytes are reported as 'already present', and different bytes are 'refused' with the conflict named. A new
@@ -2096,23 +2505,28 @@ def add(
         title: The file's title in the external system. Given with origin, and only then.
         accessed_at: When the file was read from the external system, as an ISO-8601 string. Given with origin, and only
             then; the default is the time of this add.
+        primary: With origin, True to make it the primary origin of the copy it matches (an origin added to a resource
+            is appended unless this is given; an origin already held is moved to the front). Given with origin only.
 
     Returns:
-        A dict: copies (one row per file: path, label, outcome, reason, where the outcome is 'pending', 'already
-        present', 'origin recorded' or 'refused'), and commit (the commit result, or None when no_commit). When commit
-        ran, its rows give the final outcome of each pending copy. 'origin recorded' is an --origin given for a file
-        already present whose provenance held no external origin (_record_origin_on_present_copy).
+        A dict: copies (one row per file: path, label, outcome, reason), and commit (the commit result, or None when
+        no_commit). The outcome is one of: 'pending' (a new copy, indexed at once; when commit runs, its row gives the
+        final outcome, 'indexed' or 'refused'), 'already present' (same bytes, or the same URI and bytes, or the same
+        origin again), 'origin added' (a further origin of a resource with the same bytes or normalised text), 'updated'
+        (the URI's resource got new bytes, replaced in place under its label), or 'refused'. The reason names the
+        resource (its label and path) when the resource is not the file the operator gave.
 
     Raises:
         NotebookError: the arguments are inconsistent, a path does not exist or overlaps the notebook, this is not the
-            ingestion host, the folder has no readable marker, or an --origin is given for a file already present
-            whose recorded external origin has another uri (nothing is changed).
+            ingestion host, the folder has no readable marker, or a provenance file cannot be read (nothing is changed
+            for that file).
         SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
     """
     root = Path(os.path.abspath(project_root))
     _check_add_arguments(
         paths, page_url, fetched_at, origin, parent, title, accessed_at,
         external_origin_schemes(config) if origin is not None else frozenset(),
+        primary=primary,
     )
     _refuse_off_host(config)
     marker = _read_marker_or_none(root)
@@ -2125,11 +2539,26 @@ def add(
         external = external_origin(origin, parent, title, accessed_at if accessed_at is not None else added_at)
 
     rows: list[dict] = []
+    if (page_url is not None or origin is not None) and any(keep_kind(root, original) for original, _rel in planned):
+        raise NotebookError(
+            "an inbox or dropped item keeps the origin it was captured or dropped with; add it without --origin "
+            "or --page-url"
+        )
     lock_fd = acquire_commit_lock(root)
     try:
         index = read_index(root)
         _refuse_registry_mismatch(index, config)
+        maps = _build_identity_maps(root, index)
+        identity_origin = external
+        if identity_origin is None and page_url is not None:
+            identity_origin = page_origin(page_url, fetched_at)
         for original, rel in planned:
+            kind = keep_kind(root, original)
+            if kind is not None and original.is_symlink():
+                # A symbolic link in inbox/ or .ragnart/dropped/ is refused by _keep_one before the admission check, so
+                # its row names the link and not the location of its target.
+                rows.append(_keep_one(root, index, maps, marker["id"], config, original, rel, kind, added_at))
+                continue
             # A saved web page and an external file belong to no crawl root (D28, D73): each is admitted from anywhere
             # but a denied real path. Files under another registry's crawl roots are refused by listing them in the
             # sources' deny_real_paths (D59).
@@ -2139,11 +2568,21 @@ def add(
             if refusal is not None:
                 rows.append(_refused_by_admission(index, original, rel, refusal, config))
                 continue
-            rows.append(
-                _add_one(
-                    root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at, external=external,
+            if kind is not None:
+                rows.append(_keep_one(root, index, maps, marker["id"], config, original, rel, kind, added_at))
+                continue
+            row = _resolve_identity(root, index, maps, original, rel, identity_origin, added_at, primary)
+            if row is None:
+                row = _add_one(
+                    root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at,
+                    external=external, primary=primary,
                 )
-            )
+                if row["outcome"] == "pending":
+                    _register_pending(maps, root, _item_for_label(index, row["label"]), identity_origin)
+            rows.append(row)
+        # R4: the generation the files were placed under. A commit that bumps it later started after they were placed.
+        since_generation = generation_of(index)
+        placed = [row["label"] for row in rows if row.get("outcome") in ("pending", "updated") and row.get("label")]
     finally:
         # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
         if lock_fd is not None:
@@ -2151,8 +2590,355 @@ def add(
 
     result = {"copies": rows, "commit": None}
     if not no_commit:
+        result["commit"] = _commit_or_wait(root, registry_client, config, marker, since_generation, placed)
+    return result
+
+
+# R4 and R5 (design §10.6): an add does not exit 75 when a commit is running. It waits for the next commit, which covers
+# its files, for at most COALESCE_TIMEOUT_S; `ragnart commit` itself still exits 75 at once.
+COALESCE_TIMEOUT_S = 60.0
+COALESCE_POLL_S = 0.5
+
+
+def _newer_generation(root: Path, since_generation: int) -> bool:
+    """True when the notebook's index has a commit generation above `since_generation` (R4)."""
+    return generation_of(read_index(root)) > since_generation
+
+
+def _release_lock(fd: int | None) -> None:
+    """Close the commit lock's descriptor, which releases the lock. None (a lock held by an ancestor) closes nothing."""
+    if fd is not None:
+        os.close(fd)
+
+
+def _await_commit_lock(lock_path: str, deadline: float) -> int | None:
+    """
+    Wait for the commit lock until the monotonic `deadline`, then return its descriptor (None under an ancestor).
+
+    Exits with EXIT_LOCK_HELD, naming the holder, when the deadline passes with the lock still held.
+    """
+    while True:
+        remaining = max(0.0, min(COALESCE_POLL_S, deadline - time.monotonic()))
+        fd = acquire_or_wait(lock_path, timeout_s=remaining, poll_s=COALESCE_POLL_S)
+        if fd is not None or held_by_ancestor(lock_path):
+            return fd
+        if time.monotonic() >= deadline:
+            exit_lock_held(lock_path)
+
+
+def _covered_result(root: Path, marker: dict, placed: list[str]) -> dict:
+    """
+    The commit result of an add whose files a newer commit covered (R4): the final index rows of its placed labels.
+
+    The result has the shape of commit's: files holds one row per placed label still in the index, with the outcome the
+    covering commit gave it, and the counts. No second commit runs, so the deletion phase (run by that commit)
+    is not reported here.
+    """
+    index = read_index(root)
+    rows = []
+    for label in placed:
+        item = _item_for_label(index, label)
+        if item is None:
+            continue
+        rows.append({
+            "path": item["path"], "label": label, "outcome": item.get("outcome", "pending"),
+            "reason": item.get("reason"),
+        })
+    result = _new_result(marker, root)
+    result["files"] = sorted(rows, key=_result_row_sort_key)
+    return _with_counts(result)
+
+
+def _commit_or_wait(
+    root: Path, registry_client, config: dict, marker: dict, since_generation: int, placed: list[str],
+    timeout_s: float | None = None,
+) -> dict:
+    """
+    The commit that follows an add (design §10.6 R4, R5): run it, or report from the commit that covers the add's files.
+
+    `since_generation` is the index generation the add held while it placed `placed` (labels) under the commit lock. A
+    commit that bumps the generation past it started after the files were placed, so its walk covers them:
+      - while the add waits, a generation above `since_generation` means such a commit is running or has run: the add
+        waits for the lock to be free (at most `timeout_s` more), then returns _covered_result, with no second commit;
+      - when the lock is taken and no such generation exists, the add runs the commit body (_commit_locked), which
+        bumps the generation (R4), and returns its result.
+    With no newer generation, the lock still held after `timeout_s` (COALESCE_TIMEOUT_S by default) exits 75 naming the
+    holder, as acquire_or_exit does. A lock held by an ancestor process is taken as held by this process.
+
+    Returns:
+        The commit result (as commit returns it), or the covered result.
+
+    Raises:
+        SystemExit: with code EXIT_LOCK_HELD (75) when the lock stays held past the timeout.
+    """
+    if timeout_s is None:
+        timeout_s = COALESCE_TIMEOUT_S
+    lock_path = commit_lock_path(root)
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if _newer_generation(root, since_generation):
+            fd = _await_commit_lock(lock_path, time.monotonic() + timeout_s)
+            try:
+                return _covered_result(root, marker, placed)
+            finally:
+                _release_lock(fd)
+        remaining = max(0.0, min(COALESCE_POLL_S, deadline - time.monotonic()))
+        fd = acquire_or_wait(lock_path, timeout_s=remaining, poll_s=COALESCE_POLL_S)
+        if fd is None and not held_by_ancestor(lock_path):
+            if time.monotonic() >= deadline:
+                exit_lock_held(lock_path)
+            continue
+        try:
+            if _newer_generation(root, since_generation):
+                return _covered_result(root, marker, placed)
+            owner = _notebook_owner(root, config)
+            return _commit_locked(registry_client, config, root, marker, owner, only=None)
+        finally:
+            _release_lock(fd)
+
+
+# ---------------------------------------------------------------------------
+# The inbox (NB-B7): drop, gc and the inbox listing (design §7.3)
+# ---------------------------------------------------------------------------
+
+def _inbox_expiry_days(marker: dict) -> int:
+    """The inbox expiry of the notebook in days: project.toml's inbox_expiry_days, else DEFAULT_INBOX_EXPIRY_DAYS."""
+    value = marker.get("inbox_expiry_days")
+    if value is None:
+        return DEFAULT_INBOX_EXPIRY_DAYS
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise NotebookError("project.toml inbox_expiry_days must be a whole number of days, at least 1")
+    return value
+
+
+def _move_into_dropped(
+    root: Path, source: Path, name: str, rel: str, origins: list[dict], label: str | None, dropped_at: str,
+    captured_at: str | None,
+) -> None:
+    """
+    Move `source` into .ragnart/dropped/<name> and write its sidecar (R8, R9).
+
+    The item is linked there without replacing anything: a dropped item of the same name is refused, and nothing moves.
+    The sidecar is written after the link and before the source is removed, so a crash leaves a sidecar without an
+    item (gc removes it) or an item without a sidecar (gc reads its mtime), never a lost item.
+    """
+    folder = dropped_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / name
+    refusal = (
+        f"a dropped item named {name} is already in {RAGNART_DIRNAME}/{DROPPED_DIRNAME}/; nothing was dropped. "
+        "Restore it (ragnart add) or wait for gc to remove it, then drop this one"
+    )
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise NotebookError(refusal) from None
+    write_sidecar(
+        dropped_sidecar_path(root, name),
+        new_dropped_sidecar(rel, origins, label, dropped_at, captured_at=captured_at),
+    )
+    os.unlink(source)
+
+
+def drop(project_root: Path, rel: str, registry_client, config: dict) -> dict:
+    """
+    Drop an inbox item or a resource: move it into .ragnart/dropped/ with its sidecar (design §7.3, §10.6 R8, R9).
+
+    `rel` is the path relative to the notebook folder: inbox/<item>, or resources/<path> (an indexed file).
+    The move takes the commit lock, and the file is linked into .ragnart/dropped/ without replacing anything.
+      - An inbox item has no index item and no label: no commit runs.
+      - A resource loses its index item and its provenance file (its label is retired, never reused, as a deleted
+        file's is, and the collateral that cites it is marked stale, D67); then a commit runs, and its chunks leave the
+        index with the registry's delete.
+    A dropped item is restorable with `ragnart add .ragnart/dropped/<name>` until gc removes it (DROPPED_GRACE_DAYS).
+    A name ending in .json is refused: the .json files of .ragnart/dropped/ are the sidecars.
+
+    Returns:
+        A dict: kind ('inbox' or 'resource'), path (rel), dropped (the name in .ragnart/dropped/), label (None for an
+        inbox item), and commit (the commit result for a resource, else None).
+
+    Raises:
+        NotebookError: the path is not an inbox item or an indexed resource, the file is gone, the name ends in
+            .json, or a dropped item of that name exists (nothing moved).
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    if _read_marker_or_none(root) is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; drop needs a notebook")
+    rel = posixpath.normpath(rel.replace(os.sep, "/"))
+    parts = rel.split("/")
+    if len(parts) == 2 and parts[0] == INBOX_DIRNAME:
+        kind = "inbox"
+    elif len(parts) >= 2 and parts[0] == ADD_FOLDER:
+        kind = "resource"
+    else:
+        raise NotebookError(f"{rel} is not an inbox item or a resource: drop takes inbox/<item> or resources/<file>")
+    name = parts[-1]
+    if name.endswith(SIDECAR_SUFFIX):
+        raise NotebookError(
+            f"{name} ends in {SIDECAR_SUFFIX}, the suffix of the sidecars of dropped items; rename it first"
+        )
+    source = root / rel
+    lock_fd = acquire_commit_lock(root)
+    try:
+        if not source.is_file():
+            raise NotebookError(f"{rel} is not a file in the notebook (gone, or a folder); nothing was dropped")
+        dropped_at = _utc_now()
+        if kind == "inbox":
+            sidecar = read_sidecar(inbox_sidecar_path(root, name))
+            _move_into_dropped(
+                root, source, name, rel, sidecar_origins(sidecar), None, dropped_at,
+                sidecar.get("captured_at") if sidecar else None,
+            )
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(inbox_sidecar_path(root, name))
+            result = {"kind": "inbox", "path": rel, "dropped": name, "label": None, "commit": None}
+        else:
+            index = read_index(root)
+            item = _item_for_path(index, rel)
+            if item is None:
+                raise NotebookError(f"{rel} is not indexed yet; run `ragnart commit` first, then drop it")
+            label = item["label"]
+            recorded = _read_provenance_or_none(root, label)
+            origins = _read_origins(recorded) if recorded is not None else []
+            _move_into_dropped(root, source, name, rel, origins, label, dropped_at, None)
+            stamp = _utc_now()
+            index["resources_changed_at"] = stamp
+            index.setdefault("resources_removed", []).append({"label": label, "removed_at": stamp})
+            index["items"] = [entry for entry in index["items"] if entry is not item]
+            write_index(root, index)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(provenance_path(root, label))
+            result = {"kind": "resource", "path": rel, "dropped": name, "label": label, "commit": None}
+    finally:
+        # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
+        if lock_fd is not None:
+            os.close(lock_fd)
+    if kind == "resource":
         result["commit"] = commit(root, registry_client, config)
     return result
+
+
+def _gc_locked(root: Path, marker: dict, now: datetime | None = None) -> dict:
+    """
+    Delete the expired inbox items and dropped items, with their sidecars, for a caller that holds the commit lock.
+
+    An inbox item expires inbox_expiry_days after its captured_at (its file's mtime when it has no sidecar time); a
+    dropped item DROPPED_GRACE_DAYS after its dropped_at. The boundary is not expired: an item exactly that old stays.
+    Sidecars whose item is gone are removed too. Returns {"inbox": n, "dropped": m}, the numbers of items removed.
+    """
+    now = now if now is not None else datetime.now(timezone.utc)
+    days = _inbox_expiry_days(marker)
+    removed_inbox = 0
+    for name in inbox_item_names(root):
+        item = inbox_dir(root) / name
+        sidecar_path = inbox_sidecar_path(root, name)
+        since = stamp_or_mtime(read_sidecar(sidecar_path), "captured_at", item)
+        if expired(since, now, days):
+            _consume_source(item, sidecar_path)
+            removed_inbox += 1
+    _remove_orphan_sidecars(inbox_sidecar_dir(root), inbox_dir(root))
+    removed_dropped = 0
+    folder = dropped_dir(root)
+    if folder.is_dir():
+        for entry in sorted(os.scandir(folder), key=lambda e: e.name):
+            if not entry.is_file(follow_symlinks=False) or entry.name.endswith(SIDECAR_SUFFIX):
+                continue
+            item = folder / entry.name
+            sidecar_path = dropped_sidecar_path(root, entry.name)
+            since = stamp_or_mtime(read_sidecar(sidecar_path), "dropped_at", item)
+            if expired(since, now, DROPPED_GRACE_DAYS):
+                _consume_source(item, sidecar_path)
+                removed_dropped += 1
+        _remove_orphan_sidecars(folder, folder)
+    _trim_capture_log(root)
+    return {"inbox": removed_inbox, "dropped": removed_dropped}
+
+
+CAPTURE_LOG_MAX_BYTES = 1024 * 1024
+CAPTURE_LOG_KEEP_BYTES = 256 * 1024
+
+
+def _trim_capture_log(root: Path) -> bool:
+    """
+    Trim <root>/.ragnart/capture.log (the capture hook's output) when it exceeds CAPTURE_LOG_MAX_BYTES.
+
+    The file is rewritten to its last CAPTURE_LOG_KEEP_BYTES, starting after the first newline in that tail so no
+    line is cut in half. The rewrite is atomic (a temporary file moved over the log). Returns True when it trimmed.
+    A missing log is not an error. Lines the hook appends during the rewrite may be lost; the log is diagnostic only.
+    """
+    log = root / ".ragnart" / "capture.log"
+    try:
+        size = log.stat().st_size
+    except FileNotFoundError:
+        return False
+    if size <= CAPTURE_LOG_MAX_BYTES:
+        return False
+    with open(log, "rb") as handle:
+        handle.seek(size - CAPTURE_LOG_KEEP_BYTES)
+        tail = handle.read()
+    newline = tail.find(b"\n")
+    if newline != -1:
+        tail = tail[newline + 1:]
+    _write_bytes_atomic(log, tail)
+    return True
+
+
+def _remove_orphan_sidecars(sidecar_folder: Path, item_folder: Path) -> None:
+    """Remove each `<name>.json` in sidecar_folder whose item `name` is not in item_folder (a sidecar with no item)."""
+    if not sidecar_folder.is_dir():
+        return
+    for entry in os.scandir(sidecar_folder):
+        if not entry.name.endswith(SIDECAR_SUFFIX) or not entry.is_file(follow_symlinks=False):
+            continue
+        item_name = entry.name[: -len(SIDECAR_SUFFIX)]
+        if not (item_folder / item_name).is_file():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(entry.path)
+
+
+def gc(project_root: Path, now: datetime | None = None) -> dict:
+    """
+    Remove the expired inbox items and dropped items of a notebook, under the commit lock (NB-B7, design §7.3, R8).
+
+    gc also runs at the start of every commit, best-effort (see _commit_locked). Returns {"inbox": n, "dropped": m}.
+
+    Raises:
+        NotebookError: no readable marker, or a bad inbox_expiry_days.
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; gc needs a notebook")
+    lock_fd = acquire_commit_lock(root)
+    try:
+        return _gc_locked(root, marker, now)
+    finally:
+        # Closing the descriptor releases the lock. A run under a `run` wrapper holds no descriptor (None).
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
+def inbox_rows(project_root: Path) -> list[dict]:
+    """
+    The inbox items of a notebook for `ls-files --others`: name, origin (the URI or URL of the item's primary origin,
+    '' when it has none) and expires (the date gc removes it, YYYY-MM-DD). Sorted by name. Only reads.
+    """
+    root = Path(os.path.abspath(project_root))
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; the inbox needs a notebook")
+    days = _inbox_expiry_days(marker)
+    rows = []
+    for name in inbox_item_names(root):
+        item = inbox_dir(root) / name
+        sidecar = read_sidecar(inbox_sidecar_path(root, name))
+        origins = sidecar_origins(sidecar)
+        uri = _origin_uri(origins[0]) if origins else None
+        since = stamp_or_mtime(sidecar, "captured_at", item)
+        rows.append({"name": name, "origin": uri or "", "expires": expiry_date(since, days)})
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -2273,8 +3059,8 @@ def project_status(project_root: Path) -> dict:
 
     Returns:
         A dict with name, path, files (the rows), errors (a managed folder that is missing or unreadable, so its files
-        may be missing from the rows) and orphan_provenance (the labels of provenance files with no index item and no
-        file, see _orphan_provenance; they are reported, never deleted).
+        may be missing from the rows), orphan_provenance (the labels of provenance files with no index item and no
+        file, see _orphan_provenance; they are reported, never deleted) and inbox (the number of inbox items).
 
     Raises:
         NotebookError: no readable marker, or an index of another format.
@@ -2304,6 +3090,7 @@ def project_status(project_root: Path) -> dict:
     rows.sort(key=lambda row: row["path"])
     return {
         "name": marker["name"], "path": str(root), "files": rows, "errors": errors, "orphan_provenance": orphans,
+        "inbox": len(inbox_item_names(root)),
     }
 
 
@@ -2391,9 +3178,10 @@ def _item_origin(project_root: Path, label: str) -> dict | None:
         return None
     if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
         return None
-    origin = data.get("origin")
-    if not isinstance(origin, dict):
+    origins = _read_origins(data)
+    if not origins:
         return None
+    origin = origins[0]
     if origin.get("kind") == "page":
         uri, title, at = origin.get("url"), None, origin.get("fetched_at")
     elif origin.get("kind") == "external":
@@ -3028,8 +3816,8 @@ def _draft_provenances(project_root: Path) -> list[tuple[str, dict]]:
             continue
         if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
             continue
-        origin = data.get("origin")
-        if not isinstance(origin, dict) or origin.get("kind") != "draft":
+        origins = _read_origins(data)
+        if not origins or origins[0].get("kind") != "draft":
             continue
         found.append((path.stem, data))
     return found
@@ -3708,3 +4496,194 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
         "findings": findings,
         "registry_answered": status in _FSCK_ANSWERED,
     }
+
+
+# ---------------------------------------------------------------------------
+# Capture and note (NB-B7, design §7.3): what lands in the inbox from the web, and what the operator says as a note
+# ---------------------------------------------------------------------------
+
+# The largest note `ragnart note` takes, in bytes (design §7.3).
+NOTE_MAX_BYTES = 1024 * 1024
+# The suffix a captured file gets: Markdown for a converted page or text, the PDF as fetched.
+CAPTURE_SUFFIXES = {"markdown": ".md", "pdf": ".pdf"}
+
+
+def _prior_capture(root: Path, url: str) -> str | None:
+    """
+    The inbox name of an earlier capture of `url`, found by scanning the inbox sidecars for a page origin with that
+    URL, or None when there is none.
+    """
+    folder = inbox_sidecar_dir(root)
+    for path in sorted(folder.glob(f"*{SIDECAR_SUFFIX}")) if folder.is_dir() else []:
+        origins = sidecar_origins(read_sidecar(path))
+        if any(origin.get("kind") == "page" and origin.get("url") == url for origin in origins):
+            return path.name[: -len(SIDECAR_SUFFIX)]
+    return None
+
+
+def _inbox_name_taken(root: Path, name: str) -> bool:
+    """True when `name` is in use in the inbox: an item, a sidecar, or a dropped item of that name."""
+    return (
+        (inbox_dir(root) / name).exists()
+        or inbox_sidecar_path(root, name).exists()
+        or (dropped_dir(root) / name).exists()
+    )
+
+
+def _free_name(stem: str, suffix: str, taken: Callable[[str], bool]) -> str:
+    """`stem` + `suffix` when `taken` says it is free, else `stem-2` + suffix, `stem-3` + suffix, and so on."""
+    name = f"{stem}{suffix}"
+    number = 2
+    while taken(name):
+        name = f"{stem}-{number}{suffix}"
+        number += 1
+    return name
+
+
+def capture(project_root: Path, url: str, config: dict, *, transport=None) -> dict:
+    """
+    Fetch `url` and put it in the notebook's inbox/ (design §7.3, NB-B7). No label is reserved, no index item is made,
+    and nothing is committed: the file waits in the inbox until `ragnart add inbox/<name>` keeps it.
+
+    A prior capture of the same URL (found by its inbox sidecar) is replaced: the file and its sidecar are written
+    again, and captured_at restarts the expiry. A new capture is named from the URL (ragnart/capture.py
+    slug_for_url), with -2,
+    -3 ... when the name is taken. Markdown gets front matter (title, url, fetched_at). The sidecar is
+    .ragnart/inbox/<name>.json: origin is the page origin of the URL as given, final_url is recorded when redirects
+    changed it.
+
+    The fetch runs before the commit lock is taken; the lock is held only while the file and sidecar are written. When
+    the URL is already a resource (its URI is held by a provenance file), the capture still goes to the inbox, and the
+    result gives the label of that resource (already_resource).
+
+    Returns:
+        A dict: name, path ('inbox/<name>'), kind ('markdown' or 'pdf'), size (bytes written), url, title, replaced
+        (True when a prior capture was replaced) and already_resource (the label, or None).
+
+    Raises:
+        NotebookError: the folder is not a notebook, or the fetch or conversion was refused or failed (the CaptureError
+            message); nothing is written.
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    if _read_marker_or_none(root) is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; capture needs a notebook")
+    try:
+        fetched = fetch_and_convert(url, transport=transport)
+    except CaptureError as exc:
+        raise NotebookError(str(exc)) from exc
+    kind = fetched["kind"]
+    fetched_at = _utc_now()
+    content = fetched["content"]
+    if kind == "markdown":
+        content = markdown_front_matter(fetched["title"], url, fetched_at).encode("utf-8") + content
+    suffix = CAPTURE_SUFFIXES[kind]
+    lock_fd = acquire_commit_lock(root)
+    try:
+        index = read_index(root)
+        uri_to_label = _build_identity_maps(root, index)[0]
+        prior = _prior_capture(root, url)
+        if prior is not None and prior == prior[: prior.rfind(".")] + suffix:
+            name = prior
+        else:
+            stem = prior[: prior.rfind(".")] if prior is not None else slug_for_url(url)
+            name = _free_name(stem, suffix, lambda taken: _inbox_name_taken(root, taken))
+        _write_bytes_atomic(inbox_dir(root) / name, content, mode=_default_file_mode())
+        origin = page_origin(url, fetched_at)
+        sidecar = new_inbox_sidecar(f"{INBOX_DIRNAME}/{name}", origin, fetched["title"], fetched_at)
+        if fetched["final_url"] != url:
+            sidecar["final_url"] = fetched["final_url"]
+        write_sidecar(inbox_sidecar_path(root, name), sidecar)
+        if prior is not None and prior != name:
+            for stale in (inbox_dir(root) / prior, inbox_sidecar_path(root, prior)):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(stale)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+    return {
+        "name": name,
+        "path": f"{INBOX_DIRNAME}/{name}",
+        "kind": kind,
+        "size": len(content),
+        "url": url,
+        "title": fetched["title"],
+        "replaced": prior is not None,
+        "already_resource": uri_to_label.get(url),
+    }
+
+
+def _note_name(text: str, created: datetime, taken: Callable[[str], bool]) -> str:
+    """
+    The file name of a note (design §7.3): the slug of its first Markdown heading with .md, else
+    note-<UTC timestamp>.md.
+    A name in use gets -2, -3 ... (_free_name).
+    """
+    heading = markdown_title(text)
+    stem = slug_of(heading) if heading else ""
+    if not stem:
+        stem = f"note-{created.strftime('%Y%m%dT%H%M%SZ')}"
+    return _free_name(stem, ".md", taken)
+
+
+def note(project_root: Path, text: str, registry_client, config: dict) -> dict:
+    """
+    Save the operator's note as a Markdown file in resources/ and commit it (design §7.3, NB-B7). Its provenance is the
+    origin kind "note", with created_at.
+
+    The note is matched first against the resources (CF-8, _resolve_identity): the same bytes, or the same normalised
+    text, already held by a resource give 'already present', and nothing is written or committed. Otherwise the note is
+    placed under its name (_note_name) with a fresh label, and the commit follows as add's does (_commit_or_wait).
+
+    Returns:
+        A dict shaped like add's: copies (one row) and commit (the commit result, or None when nothing was placed).
+
+    Raises:
+        NotebookError: the note is empty or over NOTE_MAX_BYTES, the folder is not a notebook, or the registry check
+            refuses.
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    if not text.strip():
+        raise NotebookError("the note is empty; nothing was added")
+    data = text.encode("utf-8")
+    if len(data) > NOTE_MAX_BYTES:
+        raise NotebookError(f"the note is {len(data)} bytes, over the {NOTE_MAX_BYTES}-byte limit; nothing was added")
+    _refuse_off_host(config)
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; note needs a notebook")
+    created = datetime.now(timezone.utc)
+    added_at = created.isoformat()
+    placed: list[str] = []
+    since_generation = 0
+    with tempfile.TemporaryDirectory(prefix="ragnart-note-") as scratch:
+        original = Path(scratch) / "note.md"
+        original.write_bytes(data)
+        lock_fd = acquire_commit_lock(root)
+        try:
+            index = read_index(root)
+            _refuse_registry_mismatch(index, config)
+            maps = _build_identity_maps(root, index)
+            name = _note_name(text, created, lambda taken: _resource_name_taken(root, index, taken))
+            rel = f"{ADD_FOLDER}/{name}"
+            row = _resolve_identity(root, index, maps, original, rel, None, added_at, False)
+            if row is None:
+                origin = {"kind": "note", "created_at": added_at}
+                row = _add_one(root, index, marker["id"], config, original, rel, None, None, added_at, origins=[origin])
+            if row["outcome"] == "pending":
+                placed = [row["label"]]
+            since_generation = generation_of(index)
+        finally:
+            if lock_fd is not None:
+                os.close(lock_fd)
+    result = {"copies": [row], "commit": None}
+    if placed:
+        result["commit"] = _commit_or_wait(root, registry_client, config, marker, since_generation, placed)
+    return result
+
+
+def _resource_name_taken(root: Path, index: dict, name: str) -> bool:
+    """True when resources/<name> exists on disk or the index holds an item at that path."""
+    rel = f"{ADD_FOLDER}/{name}"
+    return (root / rel).exists() or _item_for_path(index, rel) is not None

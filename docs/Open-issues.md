@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added); Claude Code (Claude Opus 5.5, 2026-12-08 -- new item: ask for a notebook from a session outside it); Claude Code (Claude Opus 5.5, 2026-12-08 -- ask-from-outside item tracked as NB-22, NB-B10); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask-from-outside item closed; CF-7 backfill and D80 deferral items added; collateral format item as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- Drafts item, rename label clause as-is (D81 built); badge line without a References line (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 and D83 entry)
-updated_at: 2026-12-08--17-30
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added); Claude Code (Claude Opus 5.5, 2026-12-08 -- new item: ask for a notebook from a session outside it); Claude Code (Claude Opus 5.5, 2026-12-08 -- ask-from-outside item tracked as NB-22, NB-B10); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask-from-outside item closed; CF-7 backfill and D80 deferral items added; collateral format item as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- Drafts item, rename label clause as-is (D81 built); badge line without a References line (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 and D83 entry); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- four items closed, the NB-21 item added, CF-8 text as built)
+updated_at: 2026-12-08--19-45
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -92,6 +92,31 @@ the answer.
 
 ## 3. Future / to decide
 
+### 2026-12-08 -- Retrieval calibration (NB-21) waits for a labelled set from real use
+
+**What it is:** NB-21 is the retrieval calibration batch (design §9.2, §9.3). It adds `type_weights` (including
+`collateral` and the session types; they change order only), the fetch sizes as knobs at three levels, a labelled set
+(a plain file of queries with the sources they should return, and of questions that should end in "no good hits")
+grown with `/ragnart expect`, and `ragnart calibrate`, which finds `min_relevance` and sweeps nothing else. Today
+`min_relevance` is 1.0, set by hand. There is no `type_weights`, `expect` or `calibrate`.
+
+**Why deferred:** the labelled set must come from real use. The search service logs the query text but not which hits
+were right, so a set written in advance would test what its author expected. And `type_weights` has no place in the
+§9.1 shaping order yet; that is a design decision, not a tuning value.
+
+**Area:** retrieval (§9), the `/ragnart` skill (`expect`), CLI (`calibrate`)
+
+**Concern:** Notebook workflow (NB thread, NB-B9)
+
+**Discovered:** 2026-12-08, NB-B7 planning
+
+**Trigger:** a labelled set of about 20 or more queries with their expected sources, and some no-answer questions,
+written by the operator from real use
+
+**Status:** deferred by the operator (2026-12-08)
+
+**Tracked:** this register; `docs/Implementation-plan.md` NB-21, NB-B9; `docs/RAGNART-design.md` §9.1 to §9.3.
+
 ### 2026-12-08 -- A renamed resource is absent from the index until its re-upload succeeds
 
 **What it is:** a rename keeps the resource's label but re-uploads it under the new key, and the commit deletes the old
@@ -104,31 +129,39 @@ which retries it automatically. No data is lost: the file and its label are unto
 
 **Discovered:** 2026-12-08, NB-B4 review
 
-**Trigger:** a rename whose upload fails in practice, or NB-B7's update handling
+**Trigger:** a rename whose upload fails in practice
 
 **Status:** open; accepted for now. Possible fix: delete the old key only after the new key is indexed.
 
 **Tracked:** this register; `docs/Implementation-plan.md` NB-B4; `docs/RAGNART-design.md` D81.
 
-### 2026-12-08 -- Notebook chunks committed before CF-7 carry no origin
+### 2026-12-08 -- A resource's chunks carry the origin of its last upload
 
-**What it is:** a resource committed before CF-7 has no origin in the registry's payload: `origin_uri`, `origin_title` and
-`origin_at` are written only when the resource is committed, so they come with its next commit that submits it. There is
-no backfill and no forced re-commit. Until then the origin is shown by `ragnart ls-files --links` (read from the
-provenance file), and the search results of its old chunks carry an empty origin.
+**What it is:** the registry's chunks carry the origin fields of the copy's last upload (`origin_uri`, `origin_title`,
+`origin_at`). They are written only when the resource is uploaded, so a change of origin that leaves the bytes unchanged
+is not sent. Two cases leave the registry behind the notebook: (1) a resource committed before CF-7 has no origin in its
+chunks, and there is no backfill and no forced re-commit; (2) a primary change without a byte change (`add --primary` on
+a recorded URI, or a URI taking over a path, draft or note primary) is not re-uploaded, so the chunks keep the old
+primary's origin until the file is next uploaded. Until then the origin is shown by `ragnart ls-files --links` (read from
+the provenance file), and the search results of those chunks carry the origin of the last upload, or none.
+
+Possible fix: an origin-only metadata refresh at commit. The ingestion API's change-metadata request does not take the
+origin fields today: `CHANGEABLE_METADATA` in `ragnart/ingest_api.py` is `owner` and `project_id` only, so they would
+have to be added for `ragnart://` keys, under the same allowed-field check as an upsert. The other option is a forced
+re-upload of the file's bytes.
 
 **Area:** registry (payload, search results), notebook commit
 
-**Concern:** CF-7 (origin in chunk metadata)
+**Concern:** CF-7 (origin in chunk metadata), CF-8 (primary origin)
 
-**Discovered:** 2026-12-08, the CF-7 build (NB-B5 batch)
+**Discovered:** 2026-12-08, the CF-7 build (NB-B5 batch); case 2 in the NB-B7 review
 
 **Trigger:** a decision to backfill the origin of existing chunks, or a need for the origin in search results of a
-resource that has not been committed since CF-7
+resource that has not been committed since CF-7 or since its primary origin changed
 
 **Status:** parked by the operator (2026-12-08): no backfill, no forced re-commit
 
-**Tracked:** this register; `docs/Implementation-plan.md` CF-7; `docs/RAGNART-design.md` D78.
+**Tracked:** this register; `docs/Implementation-plan.md` CF-7; `docs/RAGNART-design.md` D78, D84.
 
 ### 2026-12-08 -- Deck collateral with a primary copy (D80) waits for better handling of non-text resources
 
@@ -198,7 +231,8 @@ is, the desktop app's route is the fork-and-resume fallback (D38), whose desktop
 case met: a deck made from a draft and promoted as collateral was uploaded to a document library, co-edited there,
 and could then be fetched and added as a resource, so that the notebook's own synthesis returns as evidence (under
 `strict`, answers would cite it as a source). After co-editing, neither the bytes nor the extracted text match, so
-the duplicate checks planned in CF-8 (same bytes, same text, several origins per resource) cannot catch it. The same
+the duplicate checks built in CF-8 (D84: same bytes, same normalised text for text files, several origins per resource)
+cannot catch it. The same
 holds for a resource re-exported in another format, an edited version of a mail attachment, or a slide deck and the
 document it was made from. Deciding at ingestion time that two different files carry the same material is not
 practically possible.
@@ -222,82 +256,13 @@ Similarity detection is not planned: it is an opinion, and at most a later repor
 
 **Discovered:** 2026-12-07, the N checkpoint (the first notebook's talk deck, co-edited in a document library)
 
-**Trigger:** CF-8; and the deck item "Deck collateral with a primary copy (D80) waits for better handling of
+**Trigger:** the deck item "Deck collateral with a primary copy (D80) waits for better handling of
 non-text resources" (deferred), when it is built and tested on a notebook whose collateral is a deck with a primary copy
 
 **Status:** open; tentative solution agreed, to be tested in practice; its deck part is deferred (see "Deck collateral
 with a primary copy (D80) waits for better handling of non-text resources", 2026-12-08)
 
 **Tracked:** this register; `docs/Implementation-plan.md` NB-B5, CF-8, CF-2; `docs/RAGNART-design.md` D80.
-
-### 2026-12-07 -- Updates and duplicates by uri
-
-**What it is:** once an external item's identity is a URI (D72) recorded by `add --origin` (D73), two questions
-follow. Re-adding: when `add --origin <uri>` names a URI a resource of the notebook already carries, whether the
-resource is replaced in place (same label, new content) or refused. Duplicates: when the same item arrives under
-two URIs, which RAGNART cannot tell apart, since it never resolves a URI. RAGNART matches by the URI string only;
-keeping a URI stable under a rename, a move or a re-fetch through another access path is the job of the side
-repository that reaches the system. Linked to "No way to ask whether a file is already a notebook's resource, by
-content", which covers same bytes under no or different URIs. Widened at the N checkpoint (D82, 2026-12-07) to three kinds of match: same bytes, same extracted text, and several origins recorded for one resource, accepted rather than refused (pilot evidence: four resources shared one mail-message URI origin). The re-adding question above (replace in place, or refuse) stays open.
-
-**Area:** notebook, CLI (`add`), origin
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-07, the external-systems design discussion
-
-**Trigger:** NB-B7 (CF-8); the first external item re-added after a change at its source
-
-**Status:** widened (D82); the re-adding question stays open; to decide
-
-**Tracked:** this register; `docs/Implementation-plan.md` CF-8 and the N batches (NB-B7); `docs/RAGNART-design.md` D72, D73, D82.
-
-### 2026-12-07 -- No path to add a meeting transcript (AYA) to a notebook
-
-**What it is:** asked to "add the AYA meeting as a resource", a session found no route. The AYA MCP has no export and
-does not give the meeting's folder, so the session located `~/.local/share/aya/meetings/<meeting_id>/` with `find`,
-rendered its `transcript.jsonl` (one line per ASR fragment of about three seconds) to Markdown with its own script,
-recorded the meeting id, the session name, the start and end and the engine in front matter, and hand-placed the file
-in `resources/`. It also dropped AYA's reader note, which is addressed to an AI reader and, once indexed, would be
-served back as evidence. To decide: the canonical route (an AYA export, or `add` of a meeting by its id, recorded as
-`aya://meetings/<meeting_id>`, the form CDA already uses); whether the resource is the raw `transcript.jsonl` or a
-rendering; whether consecutive lines of one speaker are merged into one chunk-friendly paragraph (the fragments split
-sentences across retrieval chunks); and whether a speaker's inferred name ever enters the resource (today only the
-operator is named, the others are raw labels).
-
-**Area:** notebook, skill, origin (with AYA)
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-07, a second notebook on aws (its meeting was recorded by AYA)
-
-**Trigger:** NB-B7 (inbox and capture); or an AYA export
-
-**Status:** origin built (CF-6, D72, D73): the meeting recorder's own form `aya://meetings/<meeting_id>` is recorded by `add --origin`. Still open: the canonical route (an export, or `add` of a meeting by its id); the raw `transcript.jsonl` or a rendering; merging consecutive lines of one speaker; whether an inferred speaker name enters the resource. Interim: the session's rendering, hand-placed, with the meeting id in front matter.
-
-**Tracked:** this register; `docs/Implementation-plan.md` N batches (NB-B7); `docs/RAGNART-design.md` D72, D73.
-
-### 2026-12-07 -- No way to ask whether a file is already a notebook's resource, by content
-
-**What it is:** asked to add a file from the operator's downloads folder, a session found by its own `shasum` that the
-file was byte-identical to an existing resource, and did not add it. RAGNART keeps each managed item's
-`content_hash` (`ragnart/notebook.py`), but no command answers "is this file already here?", and `add` does not warn on
-a file whose content an existing resource already has. To decide: whether `add` reports such a file (as
-`duplicate of Resource-<n>`, adding nothing, or adding with a warning), or a read-only query does it, so a session does
-not hash files itself. The same material also arrives by routes that give no content before a download: an attachment shared again in
-a chat (same name and size, not fetched); a check by name and size, before the download, would serve there. Linked to "Updates and duplicates by uri": CF-8 is widened (D82, 2026-12-07) to match by same bytes, same extracted text or several recorded origins, which is the matching mechanism this item's content check would use; the concrete `add` behaviour (report, warn or add silently) stays open.
-
-**Area:** notebook, CLI (`add`, `ls-files`)
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-07, a second notebook on aws
-
-**Trigger:** NB-B7 (inbox and capture), where the same material arrives by more than one route
-
-**Status:** open; to decide (CF-8's match criteria widened, D82)
-
-**Tracked:** this register; `docs/RAGNART-design.md` D82.
 
 ### 2026-12-03 22:20 -- Work products that live outside the notebook: a draft or a collateral kept on SharePoint
 
@@ -460,7 +425,7 @@ ingest, curate and draft loops"). No hot fix and no workaround in RAGNART.
 **Status:** open; to discuss elsewhere
 
 **Tracked:** this register; the Claude Desktop Assistant's register (CDA-14); "Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not
-asked"; "A recurring collateral refresh needs a live Claude Code session".
+asked".
 
 ### 2026-12-02 16:57 -- Notebook sessions in Claude Code's auto mode: deliberate actions are blocked, not asked
 
@@ -509,7 +474,7 @@ documented (`docs/RAGNART-workflows.md` §2.4.4) as a display-only limit.
 
 **Status:** built (D69); the open parts are listed under "Still open"
 
-**Tracked:** this register; `docs/Implementation-plan.md` NB-14, NB-17; `docs/RAGNART-design.md` §7.3, D69; `docs/RAGNART-workflows.md` §2.4.4, §2.6.
+**Tracked:** this register; `docs/Implementation-plan.md` NB-14 (built in NB-B7), NB-17; `docs/RAGNART-design.md` §7.3, D69; `docs/RAGNART-workflows.md` §2.4.4, §2.6.
 
 ### 2026-12-02 00:38 -- No defined collateral format; citations are not links
 
@@ -535,28 +500,6 @@ should require any of them is to decide, after the first real collateral has bee
 **Status:** built (D69, D78); the open parts are listed under "Still open"
 
 **Tracked:** this register; `docs/Implementation-plan.md` NB-17, NB-18; `docs/RAGNART-design.md` D69; `docs/RAGNART-workflows.md` §2.4.4, §2.6.
-
-### 2026-12-01 18:45 -- A recurring collateral refresh needs a live Claude Code session
-
-**What it is:** Pulling pages into a notebook and committing them can run unattended (cron), but regenerating its
-collateral needs the model. The N0 trial runs the whole cycle (pull, commit, regenerate the collateral when new
-resources arrived, commit, check `fresh`) as a scheduled task of the driver's Claude Code session, twice a day. A
-tick fires only while that session is open and idle. Without it, the pull still runs, and answers still cover the new
-resources from the search hits, but the collateral itself goes stale when a resource it cites changes. To decide: whether a
-notebook's recurring refresh is a supported workflow, and if so its form: a headless `claude -p` run per tick, a
-skill action, or a documented operator routine. Related: capture (NB-15), collateral and stale collateral (NB-17).
-
-**Area:** notebook, skill, Claude Code integration
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial, the scheduled feed pull (Dec 1 to 5)
-
-**Trigger:** the N design discussion; NB-15 or NB-17, whichever comes first
-
-**Status:** open; to decide
-
-**Tracked:** this register; `docs/Implementation-plan.md` NB-15, NB-17.
 
 ### 2026-12-01 18:19 -- RAGNART mode in the Claude Code status line, as orchestra mode is shown
 
@@ -586,8 +529,8 @@ the grounding, nor what the skill is doing. The operator wanted a RAGNART mode t
 
 **Still open:**
 
--  `/ragnart source`, and the Inbox line of the badge (`Inbox-<n>`): v0.4c (no References line: references are dropped,
-  D83).
+-  `/ragnart source` (NB-20). The Inbox count of the badge (`Inbox-<n>`) is built (NB-B7, 2026-12-08). There is no
+  References line: references are dropped, D83.
   `/ragnart scope` is dropped, not deferred (D77, NB-B6).
 **octmux badge (built, D71):** octmux, the terminal client for OpenCode, runs the shared renderer locally
 (`ragnart-statusline.sh --format json`) every 5 seconds and on a session change, with its working directory and the
@@ -616,7 +559,7 @@ feeds, twice a day) has to skip pages already added. The only record of a page's
 reads it depends on an internal format. `add --page-url` of a URL already present copies the page again under a new
 name and label. To decide: a read-only query (`ragnart ls-files --urls`, or the provenance origin in `ls-files`
 output), and/or `add --page-url` reporting a URL already present, as it reports the same bytes as `already present`.
-Related: no notebook-level feed or subscription source; capture (NB-15) is the designed route for pages. A recurring pull must deduplicate by URL, not by publish time: a feed can publish an item with an earlier publish time than the last pull (seen in the N0 trial).
+Related: no notebook-level feed or subscription source; capture is built (NB-B7, 2026-12-08) and is the route for pages. A recurring pull must deduplicate by URL, not by publish time: a feed can publish an item with an earlier publish time than the last pull (seen in the N0 trial).
 
 **Area:** notebook, CLI
 
@@ -624,7 +567,8 @@ Related: no notebook-level feed or subscription source; capture (NB-15) is the d
 
 **Discovered:** 2026-12-01, N0 first-notebook trial, step 3 (the reusable feed pull)
 
-**Trigger:** NB-12 (the rest of the CLI) or NB-15 (capture), whichever comes first
+**Trigger:** NB-12 (the rest of the CLI, built in NB-B4) or NB-15 (capture, built in NB-B7), whichever comes first; both
+have fired, and the open part is the `add --page-url` report below
 
 **Status:** partly closed (D69): `ragnart ls-files --links` is built and answers the query (each resource's label, path and
 origin, a page URL or an external URI, empty when it has none); whether `add --page-url` reports a URL already present is still to decide

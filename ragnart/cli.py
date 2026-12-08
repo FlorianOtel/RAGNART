@@ -40,6 +40,10 @@ Commands, each named after the git command it mirrors:
   registries    check each registry on the client card, live      (no git analogue)    read-only
   mv <src> <dst>  move a notebook file, or the notebook folder, and commit  (git mv)   writes
   rm <path>     stop indexing a notebook file or folder (.ragignore)  (git rm, no delete) writes
+  drop <path>  move an inbox item or resource to .ragnart/dropped/, commit a resource  (no git analogue)  writes
+  gc            remove expired inbox and dropped items, at each commit too  (no git analogue)  writes
+  capture <url>  fetch a page into the notebook's inbox/, no commit    (no git analogue)    writes
+  note <file|->  save the operator's own note into resources/ and commit it  (no git analogue)  writes
   fsck          report what disagrees: files, index, counter, registry record (git fsck) read-only
 
 Exit codes follow git's conventions:
@@ -53,7 +57,7 @@ Exit codes follow git's conventions:
   3    search and registries only: some named registry did not answer (unreachable, secret refused, or an error,
        including a response missing a field the client needs). The other registries' blocks are still printed.
   75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py). Also
-       collateral confirm and mv, which take the same lock.
+       collateral confirm, mv, drop, gc, capture and note, which take the same lock.
   128  fatal error: unreadable config, path outside every root, unopenable database, or an unusable client card.
   2    usage error, reported by argparse. Git uses 129 here; this CLI does not.
 """
@@ -485,6 +489,8 @@ def _print_commit_result(result: dict) -> bool:
         print(f"-  skipped  {rel}  [changed while it was read; the next commit submits it]")
     if result["deletion_skipped"]:
         print(f"-  deletion skipped  [{result['deletion_skipped']}]")
+    for warning in result.get("warnings", []):
+        print(f"ragnart: warning: {warning}", file=sys.stderr)
     counts = result["counts"]
     print(
         f"commit {result['name']}: indexed {counts['indexed']}, refused {counts['refused']}, "
@@ -536,6 +542,9 @@ def _print_project_view(root: Path, header: bool) -> int:
             for row in view["files"]:
                 if row["outcome"] != "indexed":
                     _print_outcome_row(row)
+        if view["inbox"]:
+            print(f"inbox: {view['inbox']} item(s)")
+        if view["files"]:
             print(_status_counts_line(view["name"], view["files"]))
         if view["orphan_provenance"]:
             print("provenance without a file: " + ", ".join(view["orphan_provenance"]))
@@ -615,6 +624,13 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
         notebook_root = _notebook_at_cwd()
         if notebook_root is not None:
             return _print_project_view(notebook_root, header=False)
+    if args.others and not (args.ignored or args.stage or args.paths):
+        notebook_root = _notebook_at_cwd()
+        if notebook_root is not None:
+            # Inside a notebook, --others is the inbox: name, origin (empty when none) and the date gc removes it.
+            for row in notebook.inbox_rows(notebook_root):
+                print(f"{row['name']}\t{row['origin']}\t{row['expires']}")
+            return EXIT_OK
 
     config = load_config(args.config)
     roots = configured_roots(config)
@@ -808,6 +824,7 @@ def cmd_add(args: argparse.Namespace) -> int:
         parent=args.parent,
         title=args.title,
         accessed_at=args.accessed_at,
+        primary=args.primary,
     )
     code = _print_add_result(result)
     session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
@@ -1109,6 +1126,80 @@ def cmd_rm(args: argparse.Namespace) -> int:
             f"ragnart: warning: {rel} is still listed: a later line of {result['ragignore']} re-includes it",
             file=sys.stderr,
         )
+    return EXIT_OK
+
+
+def cmd_drop(args: argparse.Namespace) -> int:
+    """
+    Move an inbox item or a resource into .ragnart/dropped/ (ragnart/notebook.py drop). A resource is then committed.
+
+    Prints `dropped <path> -> .ragnart/dropped/<name>` (with the label of a resource), then a resource's commit lines.
+    """
+    root = _notebook_here()
+    rel = os.path.relpath(_resolve_logical(args.path), root)
+    config = load_config(args.config)
+    registry = build_registry_client(config)
+    result = notebook.drop(root, rel, registry, config)
+    label = f" ({result['label']})" if result["label"] else ""
+    print(f"dropped {result['path']} -> .ragnart/dropped/{result['dropped']}{label}")
+    if result["commit"] is None:
+        return EXIT_OK
+    return EXIT_NOTEBOOK_REFUSED if _print_commit_result(result["commit"]) else EXIT_OK
+
+
+def cmd_capture(args: argparse.Namespace) -> int:
+    """
+    Fetch a web page into the notebook's inbox/ (ragnart/notebook.py capture). Prints `captured <url> -> inbox/<name>
+    (<kind>, <size> bytes)`, with `; already a resource: <label>` when the URL is a resource already. Exit 1 on a
+    refusal or a fetch error (the message names it), 75 when another commit holds the lock.
+    """
+    config = load_config(args.config)
+    root = _notebook_here()
+    result = notebook.capture(root, args.url, config)
+    note_text = f"; already a resource: {result['already_resource']}" if result["already_resource"] else ""
+    print(f"captured {args.url} -> {result['path']} ({result['kind']}, {result['size']} bytes){note_text}")
+    return EXIT_OK
+
+
+def _note_text(given: str, cwd: Path) -> str:
+    """The text of `ragnart note <file|->`: stdin for '-', else the file (Markdown or plain text, at most 1 MiB)."""
+    if given == "-":
+        data = sys.stdin.buffer.read(notebook.NOTE_MAX_BYTES + 1)
+    else:
+        path = cwd / given
+        if path.suffix.lower() not in (".md", ".markdown", ".txt"):
+            raise notebook.NotebookError(
+                f"{given} is not Markdown or plain text (.md, .markdown or .txt); nothing was added"
+            )
+        if not path.is_file():
+            raise notebook.NotebookError(f"{given} is not a file; nothing was added")
+        with open(path, "rb") as handle:
+            data = handle.read(notebook.NOTE_MAX_BYTES + 1)
+    if len(data) > notebook.NOTE_MAX_BYTES:
+        raise notebook.NotebookError(f"the note is over the {notebook.NOTE_MAX_BYTES}-byte limit; nothing was added")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise notebook.NotebookError("the note is not UTF-8 text; nothing was added") from exc
+
+
+def cmd_note(args: argparse.Namespace) -> int:
+    """
+    Save the operator's own words as a Markdown note in resources/ and commit it (ragnart/notebook.py note). The rows
+    are printed as add prints them, and the exit code is add's.
+    """
+    config = load_config(args.config)
+    root = _notebook_here()
+    text = _note_text(args.source, Path(logical_cwd()))
+    registry = build_registry_client(config)
+    result = notebook.note(root, text, registry, config)
+    return _print_add_result(result)
+
+
+def cmd_gc(args: argparse.Namespace) -> int:
+    """Remove the notebook's expired inbox items and dropped items (ragnart/notebook.py gc); prints the counts."""
+    counts = notebook.gc(_notebook_here())
+    print(f"gc: removed {counts['inbox']} inbox item(s) and {counts['dropped']} dropped item(s)")
     return EXIT_OK
 
 
@@ -1601,9 +1692,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="copy files or folders into the notebook's resources/, and commit them",
         description=(
             "Copy each file (or each folder's files, with their layout) into resources/ of the notebook the working "
-            "directory is in. An existing file is never replaced: the same bytes are 'already present', different "
-            "bytes are refused. Each new copy gets a label and its provenance. Unless --no-commit is given, the copies "
-            "are then committed. A web page is added with --page-url and --fetched-at, one saved file at a time."
+            "directory is in. A file the notebook already holds is matched first by its URI (--origin or --page-url), "
+            "then by its bytes, or for a text file by its normalised text: 'already present' (same bytes), 'origin "
+            "added' (the URI becomes a further origin of that resource), 'updated' (the URI's resource gets the new "
+            "bytes, under its label). A file that matches nothing is copied, with a label and its provenance; a "
+            "different file at a name already in use is refused. Unless --no-commit is given, the copies are then "
+            "committed. A web page is added with --page-url and --fetched-at, one saved file at a time."
         ),
     )
     add_cmd.add_argument("paths", nargs="+", metavar="<path>", help="files or folders to copy into the notebook")
@@ -1625,6 +1719,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd.add_argument(
         "--accessed-at", metavar="TIME",
         help="when the file was read from the external system, as an ISO-8601 time (with --origin; default: now)",
+    )
+    add_cmd.add_argument(
+        "--primary", action="store_true",
+        help="make --origin the primary origin of the file it matches: the one citations use (with --origin): a new "
+        "origin goes first, an origin already held moves to the front",
     )
     add_cmd.set_defaults(handler=cmd_add)
 
@@ -1699,6 +1798,63 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rm_cmd.add_argument("path", metavar="<path>", help="a file or folder under resources/ or collateral/")
     rm_cmd.set_defaults(handler=cmd_rm)
+
+    drop_cmd = sub.add_parser(
+        "drop",
+        help="move an inbox item or a resource into .ragnart/dropped/ (a resource is then committed)",
+        description=(
+            "Move inbox/<item> or a resource under resources/ into .ragnart/dropped/, with a sidecar that keeps its "
+            "origins. A resource loses its label's index item and provenance and is committed, so its chunks leave the "
+            "index; its label is not reused. A dropped item can be restored with `ragnart add .ragnart/dropped/<item>` "
+            "until gc removes it after 7 days. A name ending in .json is refused. Exit 1 on a refusal (a path that is "
+            "not an inbox item or an indexed resource, a file that is gone, a dropped item of that name) or when the "
+            "commit was not clean; exit 75 when another commit holds the lock (checked before anything moves)."
+        ),
+    )
+    drop_cmd.add_argument("path", metavar="<path>", help="an inbox/ item, or a resources/ file that is indexed")
+    drop_cmd.set_defaults(handler=cmd_drop)
+
+    gc_cmd = sub.add_parser(
+        "gc",
+        help="remove the notebook's expired inbox items and dropped items",
+        description=(
+            "Delete the inbox items older than the notebook's inbox_expiry_days (project.toml, default 30) and the "
+            "dropped items older than 7 days, with their sidecars. Ages count from the captured or dropped time in the "
+            "sidecar, else from the file's modification time. gc also runs at the start of every commit, so this "
+            "command is for a notebook that is not committed. Exit 75 when another commit holds the lock."
+        ),
+    )
+    gc_cmd.set_defaults(handler=cmd_gc)
+
+    capture_cmd = sub.add_parser(
+        "capture",
+        help="fetch a web page into the notebook's inbox/ (no label, no commit)",
+        description=(
+            "Fetch <url> (http or https only) into inbox/: an HTML page becomes Markdown with docling, a "
+            "PDF is kept as fetched, text is kept as it is. Markdown gets front matter (title, url, fetched_at). A "
+            "sidecar .ragnart/inbox/<name>.json records the origin. A second capture of the same URL replaces the item "
+            "and restarts its expiry. Nothing is indexed until `ragnart add inbox/<name>` keeps it. The page is "
+            "untrusted data. Exit 1 when the URL is refused or the fetch or conversion fails (the message says why), "
+            "75 "
+            "when another commit holds the lock."
+        ),
+    )
+    capture_cmd.add_argument("url", metavar="<url>", help="the http or https address of the page or document")
+    capture_cmd.set_defaults(handler=cmd_capture)
+
+    note_cmd = sub.add_parser(
+        "note",
+        help="save the operator's own note into resources/ and commit it",
+        description=(
+            "Save a Markdown note into resources/, named from its first heading (else note-<UTC time>.md), with origin "
+            "kind note, then commit it. Write a note only from the operator's own words, never from the agent's "
+            "conclusions. The text is <file> (.md, .markdown or .txt, at most 1 MiB) or '-' for standard input. Text "
+            "the notebook already holds (same bytes or same normalised text) is reported as already present, and "
+            "nothing is written. Exit codes are add's."
+        ),
+    )
+    note_cmd.add_argument("source", metavar="<file|->", help="a Markdown or plain text file, or - for standard input")
+    note_cmd.set_defaults(handler=cmd_note)
 
     fsck_cmd = sub.add_parser(
         "fsck",

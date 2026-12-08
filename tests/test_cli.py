@@ -1300,6 +1300,7 @@ def test_add_forwards_the_external_origin_flags_to_the_notebook(notebook_here, c
         "parent": "mail://mailbox/thread",
         "title": "Q2 report",
         "accessed_at": "2026-12-05T10:00:00+00:00",
+        "primary": False,
     }
 
 

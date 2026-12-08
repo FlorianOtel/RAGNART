@@ -44,6 +44,7 @@ def test_a_draft_provenance_file_has_the_format_one_envelope_with_the_draft_orig
         "format": 1,
         "label": "Collateral-3",
         "path": "collateral/launch-notes.md",
+        "origins": [origin],
         "origin": origin,
         "added_at": ADDED_AT,
     }

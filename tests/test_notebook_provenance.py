@@ -73,6 +73,11 @@ def test_a_page_origin_is_written_with_its_url_and_fetch_time(notebook_root):
         "format": 1,
         "label": "Resource-1",
         "path": "resources/report.md",
+        "origins": [{
+            "kind": "page",
+            "url": "https://example.test/report",
+            "fetched_at": "2026-11-21T09:59:00+00:00",
+        }],
         "origin": {
             "kind": "page",
             "url": "https://example.test/report",
@@ -80,6 +85,104 @@ def test_a_page_origin_is_written_with_its_url_and_fetch_time(notebook_root):
         },
         "added_at": ADDED_AT,
     }
+
+
+def _ext(uri: str) -> dict:
+    return {"kind": "external", "uri": uri, "parent": None, "title": None, "accessed_at": ADDED_AT}
+
+
+def test_a_file_written_before_origins_reads_as_one_origin(notebook_root):
+    # The format-1 file of earlier versions has only "origin": it is the one and only origin (CF-8, D82).
+    from ragnart.notebook import _read_origins
+
+    old = {
+        "format": 1, "label": "Resource-1", "path": "resources/a.md", "origin": _ext("mail://m/1"),
+        "added_at": ADDED_AT,
+    }
+
+    assert _read_origins(old) == [_ext("mail://m/1")]
+    assert _read_origins({"format": 1, "origin": None}) == []
+    assert _read_origins({"format": 1, "origins": [], "origin": _ext("mail://m/2")}) == [_ext("mail://m/2")]
+
+
+def test_a_further_origin_is_appended_and_the_primary_stays_first(notebook_root):
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/1"), ADDED_AT)
+
+    path = write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/2"), ADDED_AT, further=True)
+
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert [o["uri"] for o in record["origins"]] == ["mail://m/1", "mail://m/2"]
+    assert record["origin"]["uri"] == "mail://m/1"
+    assert record["added_at"] == ADDED_AT
+
+
+def test_primary_inserts_a_new_origin_at_the_front(notebook_root):
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/1"), ADDED_AT)
+
+    write_provenance(
+        notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/2"), ADDED_AT, further=True, primary=True,
+    )
+
+    record = json.loads(provenance_path(notebook_root, "Resource-1").read_text(encoding="utf-8"))
+    assert [o["uri"] for o in record["origins"]] == ["mail://m/2", "mail://m/1"]
+    assert record["origin"]["uri"] == "mail://m/2"
+
+
+def test_primary_moves_an_origin_already_held_to_the_front(notebook_root):
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/1"), ADDED_AT)
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/2"), ADDED_AT, further=True)
+
+    write_provenance(
+        notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/2"), ADDED_AT, further=True, primary=True,
+    )
+
+    record = json.loads(provenance_path(notebook_root, "Resource-1").read_text(encoding="utf-8"))
+    assert [o["uri"] for o in record["origins"]] == ["mail://m/2", "mail://m/1"]
+
+
+def test_an_origin_already_held_without_primary_changes_nothing(notebook_root):
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/1"), ADDED_AT)
+    path = provenance_path(notebook_root, "Resource-1")
+    before = path.read_bytes()
+
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/1"), ADDED_AT, further=True)
+
+    assert path.read_bytes() == before
+
+
+def test_a_uri_origin_added_to_a_path_primary_becomes_the_primary(notebook_root, tmp_path):
+    # A path, draft or note primary has no URI: an added origin with a URI takes the front without --primary.
+    write_provenance(notebook_root, "Resource-2", "resources/a.md", path_origin(tmp_path / "a.md"), ADDED_AT)
+
+    path = write_provenance(notebook_root, "Resource-2", "resources/a.md", _ext("mail://m/1"), ADDED_AT, further=True)
+
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert [o["kind"] for o in record["origins"]] == ["external", "path"]
+    assert record["origin"]["uri"] == "mail://m/1"
+
+
+def test_a_page_or_external_primary_stays_primary_without_primary(notebook_root):
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/1"), ADDED_AT)
+
+    path = write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/2"), ADDED_AT, further=True)
+
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["origin"]["uri"] == "mail://m/1"
+    assert [o["uri"] for o in record["origins"]] == ["mail://m/1", "mail://m/2"]
+
+
+def test_a_further_origin_on_an_old_format_file_keeps_the_old_origin_as_primary(notebook_root):
+    provenance_path(notebook_root, "Resource-1").write_text(
+        json.dumps({"format": 1, "label": "Resource-1", "path": "resources/a.md", "origin": _ext("mail://m/1"),
+                    "added_at": ADDED_AT}),
+        encoding="utf-8",
+    )
+
+    write_provenance(notebook_root, "Resource-1", "resources/a.md", _ext("mail://m/2"), ADDED_AT, further=True)
+
+    record = json.loads(provenance_path(notebook_root, "Resource-1").read_text(encoding="utf-8"))
+    assert [o["uri"] for o in record["origins"]] == ["mail://m/1", "mail://m/2"]
+    assert record["origin"]["uri"] == "mail://m/1"
 
 
 def test_a_path_origin_records_the_original_path(notebook_root, tmp_path):

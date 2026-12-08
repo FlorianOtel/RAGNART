@@ -44,6 +44,7 @@ KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 #                                              list (an index written before D79) counts every resource.
 #   D|fresh-or-stale|HH:MMZ|name               one per draft, newest first, then by name (a draft is stale when the
 #                                              notebook's resources changed after its mtime; no resources change: fresh)
+# Inbox-<n> is not from this program: find counts the files directly in <root>/inbox, and the row shows when n > 0.
 # A timestamp is compared as a fixed-width key (seconds, then microseconds), the same order as the CLI's datetime
 # comparison. The writers always write UTC, so anything else is an error and the block is not printed. Draft mtimes and
 # the resources change time are compared as whole epoch seconds.
@@ -387,7 +388,7 @@ build_unclear() {
 # Builds the notebook block of the notebook at $1 into OUT. Returns 1 when the notebook cannot be shown.
 build_notebook() {
   local root="$1" name reg="" gproject="" disp line kind a b c d e f g rest fw hm dn
-  local data committed word fresh ok trailer wf lines=() coll=() drafts=()
+  local data committed word fresh ok trailer wf inbox lines=() coll=() drafts=()
   local count=0 indexed=0 pending=0 refused=0 failed=0 total=0 uncommitted=0 removed=0 nindex="" committed=0
   local project="$root/.ragnart/project.toml" index="$root/.ragnart/index.json"
   [ -f "$project" ] && [ -f "$index" ] || return 1
@@ -485,6 +486,12 @@ build_notebook() {
     join_items "${drafts[@]}"
     lines[${#lines[@]}]="Drafts: ${#drafts[@]} -- $JOINED"
   fi
+
+  # The inbox (NB-B7): the files directly in inbox/, counted without any Python; the row shows only when there are some.
+  # The NUL-terminated names are counted, so a name holding a newline counts once.
+  inbox=$(find "$root/inbox" -maxdepth 1 -type f -print0 2>/dev/null | tr -dc '\000' | wc -c | tr -d ' ')
+  case "$inbox" in ''|*[!0-9]*) inbox=0 ;; esac
+  [ "$inbox" -gt 0 ] && lines[${#lines[@]}]="Inbox-$inbox"
   OUT=("${lines[@]}")
 }
 
