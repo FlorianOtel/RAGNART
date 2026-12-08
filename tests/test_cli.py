@@ -1021,6 +1021,7 @@ def test_where_names_the_notebook_and_its_folder(notebook_here, host_registry_co
         f"folder: {notebook_here}\n"
         "index registry: home\n"
         "host registry: aws\n"
+        "grounding: strict\n"
     )
 
 
@@ -1030,8 +1031,9 @@ def test_where_host_registry_is_none_without_a_configuration(notebook_here, host
     rc, out, _ = _run(capsys, "where")
 
     assert rc == 0
-    assert out.splitlines()[-1] == "host registry: none (no configuration)"
+    assert "host registry: none (no configuration)" in out.splitlines()
     assert "index registry: home" in out.splitlines()
+    assert out.splitlines()[-1] == "grounding: strict"
 
 
 def test_where_host_registry_is_none_when_the_configuration_is_unreadable(notebook_here, monkeypatch, capsys):
@@ -1045,7 +1047,8 @@ def test_where_host_registry_is_none_when_the_configuration_is_unreadable(notebo
     rc, out, _ = _run(capsys, "where")
 
     assert rc == 0
-    assert out.splitlines()[-1] == "host registry: none (configuration unreadable)"
+    assert "host registry: none (configuration unreadable)" in out.splitlines()
+    assert out.splitlines()[-1] == "grounding: strict"
 
 
 def test_where_outside_a_notebook_exits_one(outside_notebooks, capsys):

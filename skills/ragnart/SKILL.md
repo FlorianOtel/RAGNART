@@ -1,6 +1,6 @@
 ---
 name: ragnart
-description: Ask questions of the current RAGNART notebook, search the registries named with @ (from this host's client card), list those registries, show notebook status, and create or open a notebook — /ragnart ask <question>, /ragnart search @<registry> … <free text>, /ragnart registry list, /ragnart status, /ragnart open <path> — and bring material into the notebook (a web page, or an item of an external system such as a mail, a chat message, a document or a meeting record, with this host's add-ons). Use when the working directory is inside a ragnart project folder, when the operator names a registry with @, or when the operator asks to create or open a notebook.
+description: Ask questions of the current RAGNART notebook, search the registries named with @ (from this host's client card), list those registries, show notebook status, and create or open a notebook — /ragnart ask <question>, /ragnart ask --notebook <name> <question> (a notebook by name, from outside it), /ragnart search @<registry> … <free text>, /ragnart registry list, /ragnart status, /ragnart open <path> — and bring material into the notebook (a web page, or an item of an external system such as a mail, a chat message, a document or a meeting record, with this host's add-ons). Use when the working directory is inside a ragnart project folder, when the operator names a registry with @, or when the operator asks to create or open a notebook.
 ---
 
 # /ragnart — the notebook's librarian and the client of the registries
@@ -168,6 +168,47 @@ drafts in `drafts/` are not read here unless the operator names one.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
       plainly what they do not cover.
     - If the sources do not answer the question, say so plainly. Do not guess.
+
+## ask --notebook <name> <question>
+
+The one-off ask of a notebook called `<name>`, from a session that is not in it (in it, or outside every notebook). It
+answers from that notebook's registry, its grounding and its collateral, and it changes nothing in the session: no stage
+call, no `done`, no grounding change, no mode change. Its status line names the notebook.
+
+1. Run `ragnart where <name>`. It prints the labelled lines of the named notebook: `notebook:`, `folder:`, `index
+   registry:`, `host registry:`, `grounding:`. Its `folder:` line is either the notebook folder (the notebook is on this
+   host) or `folder: not on this host (registered at <path> on source <id>)`. When it fails (exit 1: the notebook is not
+   found, its name is ambiguous, or no registry is named; exit 3: the registry did not answer), show its line as the CLI
+   prints it, and stop. Do not search.
+2. The registry is the `index registry:` line, used directly. It is the registry the status line names.
+3. The grounding. When the folder is on this host, the `grounding:` line is the grounding for this answer. When it is not
+   on this host, the grounding is `strict`, and there is no collateral to read: the answer is search only.
+4. The query is the question as typed. Make ONE strict search, scoped to the notebook's name, with the registry from
+   step 2:
+
+   ```bash
+   ragnart search @<registry> --scope name:<name> --json "<query>"
+   ```
+
+   Read `registries[0]` as ask step 5 does: a status that is not `ok` is shown as the CLI prints it, and the answer stops.
+   The good hits are the results whose `evidence` is true.
+5. Collateral, when the folder is on this host and either holds: the search gave 0 good hits; or the request asks for an
+   overview or an enumeration (ask step 6). Then run `ragnart collateral show --notebook <name>` (from the working
+   directory, with no `cd`). Read its sections as ask step 6 does, and copy the collateral part of the status line from its
+   status lines word for word. Exit 1 means the notebook has no collateral; the answer is then search only.
+6. Status line, the first line of the answer:
+   `[ragnart · <registry> · notebook <name> (outside) · scope name:<name> · good_hits K · reranked yes|no · grounding strict|open]`,
+   with `reranked no` when the registry says so. When collateral was read, add the collateral clause of ask step 7 after
+   `good_hits K`, in the same form.
+7. The rest is ask steps 8 to 10, with the notebook named by `<name>`: the stale-collateral note, the no-hit rule, and the
+   answer with its citations. Under `strict` with 0 good hits and no collateral, reply with the status line and exactly
+   this text, then stop:
+
+   `No good hits in this scope.`
+
+   The citations of the notebook's own sources use the `folder:` line of `ragnart where <name>` as `<folder>`. When the
+   notebook is not on this host, only search hits are cited, by their `source_path`.
+8. Never write session state for this one-off: no `ragnart-stage` call of any kind, not `enter-registry`, not `done`.
 
 ## search @<registry> … <free text>
 

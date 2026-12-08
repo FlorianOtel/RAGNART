@@ -71,14 +71,21 @@ import httpx
 
 from . import notebook, search_client, session_stage
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
-from .client_card import load_client_card
+from .client_card import ClientCardError, load_client_card
 from .collection import alias_name
 from .config import ConfigError, load_config, resolve_config_path, store_db_path, state_db_path
 from .endpoint_client import RegistryClient, RegistryError
 from .identity import RegistryIdentityError
+from .projects import parse_project_toml
 from .ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
 from .store import StoreDB
-from .scanner import include_extensions_from_config, is_includable, nfs_roots_from_config
+from .scanner import (
+    PROJECT_MARKER_FILENAME,
+    RAGNART_DIRNAME,
+    include_extensions_from_config,
+    is_includable,
+    nfs_roots_from_config,
+)
 from .state import StateDB
 from .status import print_status
 
@@ -830,6 +837,23 @@ def _print_promote_result(result: dict) -> int:
     return EXIT_NOTEBOOK_REFUSED if (unclean or not result["kept"]) else EXIT_OK
 
 
+def _load_host_config() -> tuple[dict | None, str | None]:
+    """
+    This host's configuration as (config, None), or (None, reason) when none resolves or the one that does is unreadable.
+
+    Read for the host registry line of `where`, and by the name lookups (`where <name>`, `collateral show --notebook`)
+    for the host registry and the filesystem source. `collateral show` without --notebook never reads it.
+    """
+    try:
+        path = resolve_config_path(None)
+    except ConfigError:
+        return None, "no configuration"
+    try:
+        return load_config(str(path)), None
+    except ConfigError:
+        return None, "configuration unreadable"
+
+
 def _host_registry() -> str:
     """
     This host's registry name (D75): the registry.name of the configuration that resolves, or 'none' with the reason.
@@ -837,22 +861,98 @@ def _host_registry() -> str:
     `where` does not require a configuration, so an absent or unreadable one is shown on the host line instead of
     failing the command.
     """
-    try:
-        path = resolve_config_path(None)
-    except ConfigError:
-        return "none (no configuration)"
-    try:
-        config = load_config(str(path))
-    except ConfigError:
-        return "none (configuration unreadable)"
+    config, reason = _load_host_config()
+    if config is None:
+        return f"none ({reason})"
     return config["registry"]["name"]
 
 
-def cmd_where(args: argparse.Namespace) -> int:
+def _host_registry_name() -> str | None:
+    """This host's registry name, or None when no configuration resolves. Never raises."""
+    config, _ = _load_host_config()
+    if config is None:
+        return None
+    name = (config.get("registry") or {}).get("name")
+    return name if isinstance(name, str) and name else None
+
+
+def _host_filesystem_source_id() -> str | None:
+    """The id of this host's one filesystem source, or None when no configuration resolves or it names none, or several."""
+    config, _ = _load_host_config()
+    if config is None or not isinstance(config.get("sources"), dict):
+        return None
+    try:
+        return single_source_id(config["sources"], CONNECTOR_FILESYSTEM)
+    except CatalogueError:
+        return None
+
+
+def _grounding_of(folder: str) -> str:
+    """The grounding of the notebook at `folder`, from its project.toml; 'strict' when the marker does not set one."""
+    marker = parse_project_toml(str(Path(folder) / RAGNART_DIRNAME / PROJECT_MARKER_FILENAME))
+    value = marker.get("grounding") if marker else None
+    return str(value) if value else "strict"
+
+
+def _local_notebook_of(project: dict) -> dict | None:
     """
-    Print the notebook the working directory is in, as labelled lines: its name, its folder, its index registry, and
-    this host's registry (the `host registry:` line, from the configuration when one resolves).
+    The notebook a registry row names, when its folder is on this host: the row's source is this host's filesystem
+    source and notebook.where finds that very folder. Returns notebook.where's dict, or None when it is not here.
     """
+    host_source = _host_filesystem_source_id()
+    if host_source is None or project["source_id"] != host_source:
+        return None
+    try:
+        found = notebook.where(Path(project["path"]))
+    except notebook.NotebookError:
+        return None
+    if found is None or Path(found["path"]) != Path(os.path.abspath(project["path"])):
+        return None
+    return found
+
+
+def _locate_notebook(name: str, at_registry: str | None) -> dict:
+    """
+    Find the notebook called `name` on one registry: the @ word's registry, else this host's registry. The client card
+    is read, and the registry's /v1/projects is asked (only that registry's secret).
+
+    Returns a dict: status ('ok', 'not_found', 'ambiguous', 'no_host_registry', 'no_client_card', 'unknown_registry', or
+    the status of a registry that did not answer), reason, project (the registry's row when ok), registry_name, url,
+    and local (notebook.where's dict when the folder is on this host, else None).
+    """
+    registry_name = at_registry if at_registry is not None else _host_registry_name()
+    if registry_name is None:
+        return {"status": "no_host_registry", "reason": "this host's configuration names no registry: give @<registry>",
+                "project": None, "registry_name": None, "url": None, "local": None}
+    try:
+        card = load_client_card()
+    except ClientCardError as exc:
+        return {"status": "no_client_card", "reason": str(exc), "project": None,
+                "registry_name": registry_name, "url": None, "local": None}
+    if registry_name not in card:
+        return {"status": "unknown_registry",
+                "reason": f"'{registry_name}' is not a registry on this host's client card; "
+                          f"the card names: {search_client.card_listing(card)}",
+                "project": None, "registry_name": registry_name, "url": None, "local": None}
+    lookup = search_client.run_project_lookup(name, registry_name, card)
+    local = _local_notebook_of(lookup.project) if lookup.status == "ok" else None
+    return {"status": lookup.status, "reason": lookup.reason, "project": lookup.project,
+            "registry_name": registry_name, "url": card[registry_name]["url"], "local": local}
+
+
+# The statuses of _locate_notebook that are not a registry answering: the refusals that exit 1.
+_LOOKUP_REFUSALS = frozenset({"not_found", "ambiguous", "no_host_registry", "no_client_card", "unknown_registry"})
+
+
+def _lookup_refusal(located: dict) -> str:
+    """The sentence that says why a located notebook is not usable: the registry's failure, or the lookup's reason."""
+    if located["status"] in _LOOKUP_REFUSALS:
+        return located["reason"]
+    return f"registry {located['registry_name']} at {located['url']}: {located['status']} ({located['reason'] or 'no reason'})"
+
+
+def _where_here() -> int:
+    """`where` with no name: the notebook the working directory is in. Config-free and card-free."""
     found = notebook.where(Path(logical_cwd()))
     if found is None:
         print("ragnart: not inside a ragnart project", file=sys.stderr)
@@ -861,7 +961,63 @@ def cmd_where(args: argparse.Namespace) -> int:
     print(f"folder: {found['path']}")
     print(f"index registry: {found['registry']}")
     print(f"host registry: {_host_registry()}")
+    print(f"grounding: {_grounding_of(found['path'])}")
     return EXIT_OK
+
+
+def _where_named(name: str, at_registry: str | None) -> int:
+    """`where <name> [@<registry>]`: the named notebook, with its folder when it is on this host."""
+    located = _locate_notebook(name, at_registry)
+    if located["status"] != "ok":
+        print(f"ragnart: refused: {_lookup_refusal(located)}", file=sys.stderr)
+        return EXIT_SOME_UNANSWERED if located["status"] not in _LOOKUP_REFUSALS else EXIT_NOTEBOOK_REFUSED
+    project = located["project"]
+    found = located["local"]
+    if found is not None:
+        print(f"notebook: {found['name']}")
+        print(f"folder: {found['path']}")
+        print(f"index registry: {found['registry']}")
+        print(f"host registry: {_host_registry()}")
+        print(f"grounding: {_grounding_of(found['path'])}")
+        return EXIT_OK
+    print(f"notebook: {project['name']}")
+    print(f"folder: not on this host (registered at {project['path']} on source {project['source_id']})")
+    print(f"index registry: {located['registry_name']}")
+    print(f"host registry: {_host_registry()}")
+    print("grounding: strict (not on this host)")
+    return EXIT_OK
+
+
+def cmd_where(args: argparse.Namespace) -> int:
+    """
+    Print a notebook as labelled lines: its name, its folder, its index registry, this host's registry (the `host
+    registry:` line), and its grounding.
+
+    With no word, the notebook the working directory is in (config-free and card-free). With `<name> [@<registry>]`,
+    the notebook of that name on the registry (default this host's); its folder is shown when it is on this host, and
+    otherwise the folder line says so and the grounding is strict.
+    """
+    words = list(args.words or [])
+    at_words = [word for word in words if word.startswith("@")]
+    plain = [word for word in words if not word.startswith("@")]
+    usage = "where [<name>] [@<registry>]"
+    if len(at_words) > 1 or len(plain) > 1:
+        print(f"ragnart: refused: where takes one notebook name and at most one @<registry>: {usage}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    if not plain:
+        if at_words:
+            print("ragnart: refused: where needs a notebook name before @<registry>: where <name> [@<registry>]",
+                  file=sys.stderr)
+            return EXIT_NOTEBOOK_REFUSED
+        return _where_here()
+    if plain[0] == "":
+        print("ragnart: refused: the notebook name is empty", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    at_registry = at_words[0][1:] if at_words else None
+    if at_registry == "":
+        print("ragnart: refused: an '@' word names no registry: write @<registry>", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    return _where_named(plain[0], at_registry)
 
 
 def _format_utc_minute(iso: str) -> str:
@@ -903,7 +1059,9 @@ def _coverage_clause(uncited: list) -> str:
 
 def cmd_collateral_show(args: argparse.Namespace) -> int:
     """
-    Print the collateral of the notebook the working directory is in, for `/ragnart ask` to answer overviews from.
+    Print the collateral of the notebook the working directory is in, or of the notebook named by --notebook when it is
+    on this host, for `/ragnart ask` to answer overviews from. --notebook resolves the name as `where <name>` does, on
+    this host's registry, and refuses (exit 1) when the notebook is not found or its folder is not on this host.
 
     With no argument every collateral item is printed, in label order; with a label or path, that one. Each item's
     section starts with its status line, so the skill copies the item's state into its own status line instead of
@@ -913,7 +1071,19 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
     follow in one block, each with its own text). Config-free like `where`: only the notebook folder is read. Exit 1
     outside a notebook, with no collateral, and for an unknown label.
     """
-    root = _notebook_here()
+    if args.notebook is not None:
+        located = _locate_notebook(args.notebook, None)
+        if located["status"] != "ok":
+            print(f"ragnart: refused: {_lookup_refusal(located)}", file=sys.stderr)
+            return EXIT_NOTEBOOK_REFUSED
+        if located["local"] is None:
+            project = located["project"]
+            print(f"ragnart: refused: notebook {project['name']} is not on this host "
+                  f"(registered at {project['path']} on source {project['source_id']})", file=sys.stderr)
+            return EXIT_NOTEBOOK_REFUSED
+        root = Path(located["local"]["path"])
+    else:
+        root = _notebook_here()
     view = notebook.collateral_show(root, args.choice)
     uncited = view["uncited"]
     coverage = _coverage_clause(uncited)
@@ -1347,11 +1517,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     where_cmd = sub.add_parser(
         "where",
-        help="name the notebook the working directory is in",
+        help="name the notebook the working directory is in, or the notebook called <name> on a registry",
         description=(
-            "Print the notebook's name, a tab, its folder, and a tab and its index registry. "
-            "Exit 1 when the directory is not in a notebook."
+            "Print labelled lines: notebook: <name>, folder: <path>, index registry: <registry>, host registry: "
+            "<this host's registry>, grounding: <strict|open>. With no argument, the notebook the working directory is "
+            "in. With <name> [@<registry>], the notebook of that name on the registry (default: this host's registry); "
+            "when its folder is on this host the same five lines are printed, otherwise the folder line reads "
+            "'folder: not on this host (registered at <path> on source <id>)' and the grounding is strict. Exit 1 when "
+            "the directory is not in a notebook, or the name is not found or the registry is not on the card; exit 3 "
+            "when the registry does not answer."
         ),
+    )
+    where_cmd.add_argument(
+        "words", nargs="*", metavar="<name> [@<registry>]",
+        help="a notebook name, and optionally one @<registry> (default this host's registry); none for the working directory",
     )
     where_cmd.set_defaults(handler=cmd_where)
 
@@ -1373,12 +1552,18 @@ def build_parser() -> argparse.ArgumentParser:
             "resources covered], then the item's full text; the status line is the only boundary between items. Then, "
             "when any resource is uncovered, each resource that none of the items printed cites, with that resource's "
             "text. With no argument every collateral item is shown, in label order; with a label or path, that item "
-            "alone. Needs no configuration."
+            "alone. Needs no configuration, except with --notebook NAME: that reads this host's configuration and client "
+            "card, and shows the named notebook of this host's registry when its folder is on this host (refused otherwise)."
         ),
     )
     collateral_show_cmd.add_argument(
         "choice", nargs="?", default=None, metavar="<label-or-path>",
         help="a collateral label (Collateral-1) or a path relative to the notebook (collateral/summary.md)",
+    )
+    collateral_show_cmd.add_argument(
+        "--notebook", default=None, metavar="NAME",
+        help="show the collateral of the notebook called NAME on this host's registry, not the working directory's; "
+             "refused when it is not found or its folder is not on this host",
     )
     collateral_show_cmd.set_defaults(handler=cmd_collateral_show)
     collateral_check_cmd = collateral_sub.add_parser(

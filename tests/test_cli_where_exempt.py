@@ -69,7 +69,6 @@ def test_every_command_but_where_accepts_config(no_config, argv):
     assert args.config == "x.yaml"
 
 
-
 def test_where_inside_a_notebook_with_no_configuration_names_the_host_as_none(no_config, monkeypatch, capsys):
     # Inside a notebook `where` still works with neither source: the host line says so, and the exit code is 0.
     from ragnart import config as config_module
@@ -96,4 +95,5 @@ def test_where_inside_a_notebook_with_no_configuration_names_the_host_as_none(no
         f"folder: {root}",
         "index registry: home",
         "host registry: none (no configuration)",
+        "grounding: strict",
     ]

@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed)
-updated_at: 2026-12-08--11-01
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook)
+updated_at: 2026-12-08--12-56
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -973,7 +973,7 @@ What a rename, move or copy of a notebook folder carries, and what it needs by h
 ### 2.6 Command reference: notebooks
 
 The commands that create, read and index a notebook. They need the instance's configuration
-(`RAGNART_CONFIG` or `--config`), except `ragnart where`, `ragnart collateral show`, `ragnart collateral check`, `ragnart collateral confirm` and `ragnart ls-files --links`, which read the notebook folder only. `ragnart promote` needs the configuration, as `commit` does. They run on the notebook's index registry host.
+(`RAGNART_CONFIG` or `--config`), except `ragnart where` and `ragnart collateral show` without a name, `ragnart collateral check`, `ragnart collateral confirm` and `ragnart ls-files --links`, which read the notebook folder only. `ragnart where <name>` and `ragnart collateral show --notebook <name>` read the client card and this host's configuration (§1.1, §2.6). `ragnart promote` needs the configuration, as `commit` does. They run on the notebook's index registry host.
 
 `ragnart` (the CLI):
 
@@ -983,7 +983,7 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart add <path>…` | Copies files or folders into `resources/`, then commits | Yes |
 | `ragnart commit` | Indexes the notebook's current files; refuses a collateral file that fails the format check, on its own row | Yes |
 | `ragnart promote drafts/<file> [--as <name>] [--replace]` | Makes a draft into collateral: a snapshot in `collateral/`, with its provenance, committed as that one file | Yes |
-| `ragnart where` | Names the notebook the working directory is in, its folder and its index registry | No |
+| `ragnart where [<name>] [@<registry>]` | Names the notebook the working directory is in, or the notebook called `<name>` on a registry: its folder (on this host), its index registry, this host's registry and its grounding | No |
 | `ragnart collateral show [<label-or-path>]` | Prints the collateral items (all, or the one named): each item's committed state and its fresh or stale state, and the count of resources none of them cites | No |
 | `ragnart collateral check [<label-or-path>]` | Checks the links of the collateral: every file, or the one named; prints each finding (exit 1) | No |
 | `ragnart collateral confirm <label-or-path>` | Resets one committed collateral item to fresh after its resources changed, and names those resources | Yes (`index.json`) |
@@ -1244,15 +1244,38 @@ notebook: ACME-Q2
 folder: <notebook folder>/ACME-Q2
 index registry: <registry>
 host registry: <registry>
+grounding: strict
 ```
 
-It prints labelled lines, one field per line: the notebook's name, its folder, its index registry, and this host's
-registry (`registry.name` of the configuration that resolves, D75). `where` needs no configuration: with none, the last
-line reads `host registry: none (no configuration)`; with one that cannot be read, `host registry: none (configuration
-unreadable)`. The skill's open workflow goes on only when the index registry and the host registry are the same. Exit 1
-outside a notebook, with no output on stdout.
+With no argument it prints labelled lines, one field per line: the notebook's name, its folder, its index registry, this
+host's registry (`registry.name` of the configuration that resolves, D75), and the notebook's grounding (`strict` or
+`open`, from its `project.toml`; `strict` when the marker sets none). `where` with no argument needs no configuration:
+with none, the host registry line reads `host registry: none (no configuration)`; with one that cannot be read,
+`host registry: none (configuration unreadable)`. The skill's open workflow goes on only when the index registry and the
+host registry are the same. Exit 1 outside a notebook, with no output on stdout.
 
-#### `ragnart collateral show [<label-or-path>]`
+With a name, `ragnart where <name> [@<registry>]` finds the notebook of that name from any folder: it asks the registry's
+`/v1/projects` through the client card, as `ragnart search` does, and matches the name without regard to case (the
+registry's global row is never a notebook). The registry is the `@` word, else this host's registry. When the
+notebook's folder is on this host (its row's source is this host's filesystem source and the folder is a notebook here),
+the output is the five labelled lines above. When it is not:
+
+```
+$ ragnart where ACME-Q2
+notebook: ACME-Q2
+folder: not on this host (registered at <notebook folder>/ACME-Q2 on source <source id>)
+index registry: <registry>
+host registry: <registry>
+grounding: strict (not on this host)
+```
+
+Exit 0 in both cases. Exit 1 with `ragnart: refused: …` when the name is not found, when two notebooks on the registry have
+it (none is chosen), when no registry is named (no `@` word and this host's configuration names none), or when the `@`
+registry is not on the card. Exit 3 with `ragnart: refused: registry <registry> at <url>: <status> (<reason>)` when the
+registry does not answer: unreachable, secret refused (401), or an error. One `@` word and one name at most; a bare
+`where` takes none. `where <name>` takes no `--config`.
+
+#### `ragnart collateral show [<label-or-path>] [--notebook <name>]`
 
 Fresh, one item and one uncovered resource (the status line names each item by its file name, and its label in
 parentheses where a reference is needed):
@@ -1328,6 +1351,12 @@ ragnart: refused: this notebook has no committed collateral: promote a draft (`r
 
 Exit 1 outside a notebook, with no collateral, and for a label or path that is not a collateral
 item. `collateral show` exits 0 otherwise.
+
+`ragnart collateral show --notebook <name>` prints the collateral of the notebook called `<name>` on this host's registry,
+from any folder, in the same form. The name is resolved as `ragnart where <name>` resolves it (this host's registry; there
+is no `@` form here). It refuses with exit 1 and `ragnart: refused: …` when the notebook is not found, when the registry
+cannot be asked, or when the notebook's folder is not on this host (`notebook <name> is not on this host`). It needs the
+client card and this host's configuration, and takes no `--config`. The skill's `ask --notebook <name>` reads it.
 
 #### `ragnart collateral confirm <label-or-path>`
 

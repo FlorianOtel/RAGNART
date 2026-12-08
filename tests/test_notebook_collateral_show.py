@@ -18,10 +18,12 @@ from pathlib import Path
 import pytest
 
 from conftest import copy_test_catalogue
+from client_fixtures import FakeRegistries, install, make_card, standard_table
 from notebook_fakes import link_citations
 from ragnart import cli, notebook
 from ragnart.hashing import hash_file
 from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
+from ragnart.schema import SOURCE_ID_NAS
 from ragnart.notebook import (
     NotebookError,
     add,
@@ -728,6 +730,70 @@ def test_collateral_show_takes_no_config_flag():
         cli.build_parser().parse_args(["collateral", "show", "--config", "x.yaml"])
 
     assert exc.value.code == 2
+
+
+def _notebook_row(root: Path, source_id: str = SOURCE_ID_NAS) -> dict:
+    """The /v1/projects row of the notebook at `root`, as the registry names it."""
+    return {"id": "p2", "path": str(root), "name": PROJECT_NAME, "owner": "owner", "source_id": source_id,
+            "tags": {}, "item_count": 1}
+
+
+@pytest.fixture
+def named(nb, at, monkeypatch, tmp_path):
+    """
+    Run `collateral show --notebook` against a fake registry: the host's configuration is the notebook's own (its
+    registry is REGISTRY, its catalogue the test catalogue), the card names the fake registries, and the working
+    directory is a plain folder outside the notebook. Returns a setter for the projects the registry lists.
+    """
+    monkeypatch.setenv("RAGNART_CLIENT_CARD", make_card(tmp_path / "card"))
+    monkeypatch.setattr(cli, "_load_host_config", lambda: (nb.config, None))
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    at(outside)
+
+    def list_projects(rows: list[dict]) -> None:
+        projects = {"projects": [{"id": "global", "path": None, "name": "global", "owner": "shared",
+                                  "source_id": None, "tags": {}, "item_count": 0}, *rows]}
+        install(monkeypatch, FakeRegistries(standard_table(home={"projects": projects})))
+
+    return list_projects
+
+
+def test_cli_collateral_show_notebook_prints_a_local_notebook_from_anywhere(nb, named, capsys):
+    _two_resources_and_a_summary(nb, "Alpha [Resource-1]. Beta [Resource-2].\n")
+    named([_notebook_row(nb.root)])
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "show", "--notebook", PROJECT_NAME])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    assert captured.out.startswith(f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from ")
+    assert "Alpha " in captured.out and "Beta " in captured.out
+
+
+def test_cli_collateral_show_notebook_refuses_a_notebook_not_on_this_host(nb, named, capsys):
+    _two_resources_and_a_summary(nb, "Alpha [Resource-1]. Beta [Resource-2].\n")
+    named([_notebook_row(nb.root, source_id="other-host-source")])
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "show", "--notebook", PROJECT_NAME])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert captured.out == ""
+    assert f"ragnart: refused: notebook {PROJECT_NAME} is not on this host" in captured.err
+
+
+def test_cli_collateral_show_notebook_refuses_an_unknown_name(nb, named, capsys):
+    named([])
+
+    code = cli.main(["collateral", "show", "--notebook", "Nobody"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert captured.out == ""
+    assert "no notebook named 'Nobody'" in captured.err
 
 
 def _holder_child_cli(project_root: str, ready) -> None:

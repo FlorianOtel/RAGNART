@@ -49,7 +49,7 @@ SCOPE_FIELDS: dict[str, type] = {"all": bool, "global": bool, "projects": list, 
 HIT_FIELDS = ("id", "label", "source_path", "score", "content")
 INFO_FIELDS = ("registry", "pipeline_version", "embedding_model", "reranker_model", "sources")
 INFO_SOURCE_FIELDS = ("id", "connector", "projects")
-PROJECT_FIELDS = ("id", "name", "path")
+PROJECT_FIELDS = ("id", "name", "path", "source_id")
 
 # The reserved id of the global row in /v1/projects. It is not a notebook, so `registries` does not list it.
 GLOBAL_PROJECT_ID = "global"
@@ -379,6 +379,48 @@ def run_search(
     replies = asyncio.run(fan_out(entries, "/v1/search", params,
                                   connect_timeout=connect_timeout, read_timeout=read_timeout))
     return search_answers(replies)
+
+
+@dataclass
+class ProjectLookup:
+    """
+    The answer to one notebook-name lookup on one registry. status is `ok` (project is the notebook's row), `not_found`,
+    `ambiguous` (more than one notebook has that name, ignoring case), or the status of a failed Reply.
+    """
+
+    status: str
+    reason: str | None = None
+    project: dict[str, Any] | None = None
+
+
+def resolve_project_by_name(name: str, reply: Reply) -> ProjectLookup:
+    """
+    Find the notebook called `name` in one registry's /v1/projects answer (the client-side match; the registry has no
+    name filter). The global row is not a notebook and is never matched. The match ignores case. A reply that is not
+    ok, or whose rows lack a field the client needs (D57), is reported with its own status.
+    """
+    if reply.status != STATUS_OK or reply.body is None:
+        return ProjectLookup(reply.status, reply.reason)
+    rows = reply.body.get("projects")
+    if not isinstance(rows, list):
+        return ProjectLookup(STATUS_ERROR, "the response is missing field(s): projects (not a list)")
+    if any(not isinstance(row, dict) or _missing(row, PROJECT_FIELDS) for row in rows):
+        return ProjectLookup(STATUS_ERROR, "the response is missing field(s): projects[] entry fields")
+    wanted = name.casefold()
+    matches = [row for row in rows if row["id"] != GLOBAL_PROJECT_ID and str(row["name"]).casefold() == wanted]
+    if not matches:
+        return ProjectLookup("not_found", f"no notebook named {name!r} on registry {reply.name!r}")
+    if len(matches) > 1:
+        return ProjectLookup(
+            "ambiguous", f"{len(matches)} notebooks are named {name!r} on registry {reply.name!r}; none is chosen",
+        )
+    return ProjectLookup(STATUS_OK, None, matches[0])
+
+
+def run_project_lookup(name: str, registry_name: str, card: dict[str, dict[str, str]]) -> ProjectLookup:
+    """Ask the one named registry's /v1/projects (only that registry's secret is read) and match the notebook name."""
+    replies = asyncio.run(fan_out([(registry_name, card[registry_name])], "/v1/projects"))
+    return resolve_project_by_name(name, replies[0])
 
 
 def run_registries(names: Sequence[str], card: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
