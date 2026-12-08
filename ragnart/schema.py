@@ -35,6 +35,9 @@ SPARSE_VECTOR_NAME = "sparse_text"   # named sparse vector space in the Qdrant c
 FIELD_SOURCE_ID = "source_id"               # the source the point came from; its id is named by the catalogue (ragnart/catalogue.py)
 FIELD_PIPELINE_VERSION = "pipeline_version" # version of the ingestion pipeline that produced the point
 FIELD_LABEL = "label"                       # a managed file's reference label, e.g. "Resource-3" (design §14 D47)
+FIELD_ORIGIN_URI = "origin_uri"             # a copy's page URL or external-system URI (design D72, D78, CF-7)
+FIELD_ORIGIN_TITLE = "origin_title"         # external origin: its title, when the external system gives one (CF-7)
+FIELD_ORIGIN_AT = "origin_at"               # page fetched_at or external accessed_at, unified (CF-7)
 
 # Reserved project id for items that do not belong to a user-defined project.
 # Every item carries it until ragnart projects are introduced.

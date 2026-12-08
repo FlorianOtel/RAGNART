@@ -38,9 +38,12 @@ KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 #   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
 #   I|registry                                 the index's registry
 #   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order (the status
-#                                              line shows the path's basename, not the label)
-#   D|fresh-or-stale|HH:MMZ|name               one per draft, sorted by name (a draft is stale when the notebook's
-#                                              resources changed after its mtime; no resources change: fresh)
+#                                              line shows the path's basename, not the label). An item is stale when
+#                                              a resource it cites (its `cited` labels, recorded at commit, D79)
+#                                              changed or was removed after its validated_at; an item with no `cited`
+#                                              list (an index written before D79) counts every resource.
+#   D|fresh-or-stale|HH:MMZ|name               one per draft, newest first, then by name (a draft is stale when the
+#                                              notebook's resources changed after its mtime; no resources change: fresh)
 # A timestamp is compared as a fixed-width key (seconds, then microseconds), the same order as the CLI's datetime
 # comparison. The writers always write UTC, so anything else is an error and the block is not printed. Draft mtimes and
 # the resources change time are compared as whole epoch seconds.
@@ -56,6 +59,7 @@ def tk:
 def lnum: (split("-") | last) as $n | (try ($n | tonumber) catch 0);
 def tmpname: split("/") | last | startswith(".ragnart-tmp-");
 def keep: split("\u0000") | map(select(length > 0 and (tmpname | not)));
+def cites($cited; $label): $cited == null or any($cited[]; . == $label);
 . as $ix
 | ($ix.items // []) as $items
 | ($items | map(select(.path | startswith("resources/")))) as $res
@@ -73,18 +77,19 @@ def keep: split("\u0000") | map(select(length > 0 and (tmpname | not)));
 | ($drafts | split("\u0000") | map(select(contains("\t")) | split("\t") as $p
     | {e: (($p[0] | split(".") | .[0] | tonumber?) // 0), n: ($p[1:] | join("\t") | (if startswith("./") then .[2:] else . end) | clean)}
     | select((.n | split("/") | last | startswith(".ragnart-tmp-")) | not))
-  | sort_by(.n)) as $dr
+  | sort_by(-.e, .n)) as $dr
 | ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)"),
   ("U|\($unc)|\($rem)"),
   ("I|\(($ix.registry // "") | clean)"),
   ( $coll | sort_by(.label | lnum) | .[] as $c
     | (($c.validated_at // "") | if . == "" then ($c.updated_at // "") else . end) as $v
     | ($v | tk) as $vk
-    | (if $vk == null then true elif $rca == null then false else ($rca > $vk) end) as $stale
-    | (if $stale and $vk != null then
-         ([ $res[] | (.updated_at | tk) as $u | select($u != null and $u > $vk) ] | length)
-         + ([ $gone[] | (.removed_at | tk) as $r | select($r != null and $r > $vk) ] | length)
-       else 0 end) as $chg
+    | ($c.cited) as $cited
+    | (if $vk == null then 0 else
+         ([ $res[] | (.updated_at | tk) as $u | select($u != null and $u > $vk and cites($cited; .label)) ] | length)
+         + ([ $gone[] | (.removed_at | tk) as $r | select($r != null and $r > $vk and cites($cited; .label)) ] | length)
+       end) as $chg
+    | (($vk == null) or ($chg > 0)) as $stale
     | "C|\($c.label | clean)|\(($c.outcome // "") | clean)|\(($c.content_hash // "") | clean)|\(if $stale then 1 else 0 end)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path | clean)" ),
   ( $dr[] | "D|\(if $re != null and $re > .e then "stale" else "fresh" end)|\(.e | todate | .[11:16])Z|\(.n)" )
 JQ

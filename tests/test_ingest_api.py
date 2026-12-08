@@ -1339,6 +1339,35 @@ def test_label_is_refused_on_a_plain_path_key(api, config):
     assert _spool_files(config) == []
 
 
+ORIGIN_METADATA = {
+    "label": "Resource-1",
+    "origin_uri": "https://example.invalid/page",
+    "origin_title": "A page",
+    "origin_at": "2026-12-01T10:00:00Z",
+}
+
+
+def test_origin_fields_are_accepted_on_a_managed_key(api, config):
+    """The origin fields (CF-7) are allowed on a ragnart:// key next to the label, and stored on the row."""
+    response = _post_nas_bytes(api, MANAGED_KEY, project_id=PROJECT_ID, metadata=ORIGIN_METADATA)
+
+    assert response.status_code == 202
+    store = _store(config)
+    try:
+        row = store.intake_by_id(response.json()["request_id"])
+    finally:
+        store.close()
+    assert row["metadata"] == ORIGIN_METADATA
+
+
+def test_origin_fields_are_refused_on_a_plain_path_key(api, config):
+    """A plain NAS path may not carry origin fields: only a managed file has an origin."""
+    response = _post_nas_bytes(api, "/srv/nas/owner-a/a.md", metadata={"origin_uri": "https://example.invalid/page"})
+
+    assert response.status_code == 422
+    assert _spool_files(config) == []
+
+
 def test_items_with_a_project_id_adds_the_project_condition_to_the_filter(api, qdrant):
     """GET /v1/items?project_id=... keeps the source condition and adds the project condition, on every page."""
     qdrant.scroll.return_value = ([], None)

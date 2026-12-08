@@ -159,8 +159,10 @@ def test_confirming_a_fresh_item_names_nothing_and_keeps_it_fresh(nb):
 
 def test_confirming_a_stale_item_resets_it_and_returns_what_had_changed(nb):
     nb.add_resource("a.md", "alpha launch\n")
-    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
     nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1]. Beta [Resource-2].\n")
+    _write(nb.root / "resources" / "b.md", "beta launch, revised\n")
+    commit(nb.root, nb.registry, nb.config)
     before = _shown(nb.root)
     assert before["stale"] is True
 
@@ -200,16 +202,18 @@ def test_confirming_by_path_is_the_same_as_by_label(nb):
 
 def test_confirming_one_item_leaves_another_item_stale(nb):
     nb.add_resource("a.md", "alpha launch\n")
-    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
     nb.add_resource("b.md", "beta launch\n")
+    nb.write_collateral("summary.md", "Alpha [Resource-1].\n")
     nb.write_collateral("briefing.md", "Beta [Resource-2].\n")
-    nb.add_resource("c.md", "gamma launch\n")
+    _write(nb.root / "resources" / "a.md", "alpha launch, revised\n")
+    _write(nb.root / "resources" / "b.md", "beta launch, revised\n")
+    commit(nb.root, nb.registry, nb.config)
 
     collateral_confirm(nb.root, "Collateral-1")
 
     assert _shown(nb.root, "Collateral-1")["stale"] is False
     assert _shown(nb.root, "Collateral-2")["stale"] is True
-    assert _shown(nb.root, "Collateral-2")["changed"] == [{"label": "Resource-3", "removed": False}]
+    assert _shown(nb.root, "Collateral-2")["changed"] == [{"label": "Resource-2", "removed": False}]
 
 
 # ---------------------------------------------------------------------------

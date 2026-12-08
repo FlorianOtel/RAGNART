@@ -175,8 +175,10 @@ class RegistryClient:
         owner, tag and project_id are optional and sent only when given: owner only to a source with
         no fixed owner (the API refuses it otherwise), project_id must name a store project or 'global'.
         metadata, when given, is sent as the 'metadata' form field, JSON-encoded, as upsert_text sends it
-        in its JSON body. For a ragnart:// key the API accepts the 'label' field only (a notebook item's
-        reference label); any other field is refused with 422.
+        in its JSON body. For a ragnart:// key the API accepts the 'label' field (a notebook item's reference
+        label) and the origin fields 'origin_uri' (the copy's page URL or external URI), 'origin_title' (an
+        external origin's title) and 'origin_at' (the page's fetched_at or the external accessed_at); any other
+        field is refused with 422.
         """
         data = {"key": key, "file_type": file_type}
         if modified_at is not None:

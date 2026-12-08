@@ -31,6 +31,9 @@ from .schema import (
     FIELD_FILE_TYPE,
     FIELD_LABEL,
     FIELD_OWNER,
+    FIELD_ORIGIN_AT,
+    FIELD_ORIGIN_TITLE,
+    FIELD_ORIGIN_URI,
     FIELD_PARENT_TEXT,
     FIELD_SESSION_TITLE,
     FIELD_SOURCE_ID,
@@ -212,6 +215,12 @@ async def search_rag(
           label           — the reference label of a managed notebook file (e.g. 'Resource-3',
                             'Collateral-1'); '' when the point carries none (every file that is
                             not a notebook item)
+          origin_uri      — the copy's page URL (a page origin) or external-system URI (an
+                            external origin); '' when the point carries none
+          origin_title    — the external origin's title, when the external system gives one;
+                            '' otherwise (a page origin, or no title)
+          origin_at       — the page's fetched_at or the external accessed_at, as stored;
+                            '' when the point carries none
           content_hash    — MD5 of the source content, or None when the point has none
           locations       — every source_path this hit stands for: [source_path] alone for
                             a unique hit; the kept hit's own path followed by the paths of
@@ -354,6 +363,9 @@ async def search_rag(
             "file_type":     (hit.payload or {}).get(FIELD_FILE_TYPE, ""),
             "session_title": (hit.payload or {}).get(FIELD_SESSION_TITLE, ""),
             "label":         (hit.payload or {}).get(FIELD_LABEL, ""),
+            "origin_uri":    (hit.payload or {}).get(FIELD_ORIGIN_URI, ""),
+            "origin_title":  (hit.payload or {}).get(FIELD_ORIGIN_TITLE, ""),
+            "origin_at":     (hit.payload or {}).get(FIELD_ORIGIN_AT, ""),
             "content_hash":  (hit.payload or {}).get(FIELD_CONTENT_HASH),
             FIELD_TEXT:      (hit.payload or {}).get(FIELD_TEXT, ""),
         }

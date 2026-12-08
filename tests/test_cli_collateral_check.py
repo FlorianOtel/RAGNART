@@ -1,7 +1,7 @@
 """
 Tests for the D69 command-line surface: `ragnart collateral check` (clean prints nothing and exits 0; findings print one
 row per file with indented findings and exit 1; an unknown argument is refused), the commit refusal rows and the
-`format refused` summary, and `ragnart ls-files --links` (label, path and URL, tab separated; notebook-only and
+`format refused` summary, and `ragnart ls-files --links` (label, path and origin, tab separated; notebook-only and
 config-free).
 
 The notebook is ACME-Q2 on a FakeRegistry (notebook_fakes); RAGNART_CONFIG is unset, and load_config is replaced where a
@@ -14,7 +14,7 @@ import pytest
 
 from notebook_fakes import Notebook, make_notebook, write_text
 from ragnart import cli
-from ragnart.notebook import NotebookError
+from ragnart.notebook import NotebookError, add
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def _no_config(monkeypatch) -> None:
 
 def test_collateral_check_of_clean_collateral_prints_nothing_and_exits_zero(nb, monkeypatch, capsys):
     nb.add_resource("a.md", "alpha\n", page_url="https://example.org/zorblax/zorblax-tide-tables")
-    nb.write_collateral("summary.md", "[Resource-1](https://example.org/zorblax/zorblax-tide-tables)\n")
+    nb.write_collateral("summary.md", "[Resource-1](../resources/a.md)\n")
     _in(monkeypatch, nb.root)
     _no_config(monkeypatch)
 
@@ -66,9 +66,9 @@ def test_collateral_check_with_findings_prints_a_row_and_indented_findings_and_e
     assert code == cli.EXIT_NOTEBOOK_REFUSED
     assert capsys.readouterr().out == (
         "Collateral-1  format refused  collateral/briefing.md\n"
-        "  line 2: Resource-1 → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "  line 2: Resource-1 → [Resource-1](../resources/a.md) "
         "(bare label: every label is a link)\n"
-        "  line 2: [Resource-1](https://wrong) → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "  line 2: [Resource-1](https://wrong) → [Resource-1](../resources/a.md) "
         "(target does not match provenance)\n"
     )
 
@@ -141,7 +141,7 @@ def test_commit_refuses_a_broken_collateral_file_on_its_own_row_and_exits_one(nb
     assert out == (
         "Resource-2  indexed  resources/b.md\n"
         "-  format refused  collateral/summary.md\n"
-        "  line 1: Resource-1 → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "  line 1: Resource-1 → [Resource-1](../resources/a.md) "
         "(bare label: every label is a link)\n"
         "commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 1, deleted 0, format refused 1\n"
     )
@@ -149,7 +149,7 @@ def test_commit_refuses_a_broken_collateral_file_on_its_own_row_and_exits_one(nb
 
 def test_commit_with_a_clean_collateral_file_exits_zero_with_the_summary_count(nb, monkeypatch, capsys):
     nb.add_resource("a.md", "alpha\n", page_url="https://example.org/zorblax/zorblax-tide-tables")
-    write_text(nb.root / "collateral" / "summary.md", "[Resource-1](https://example.org/zorblax/zorblax-tide-tables)\n")
+    write_text(nb.root / "collateral" / "summary.md", "[Resource-1](../resources/a.md)\n")
 
     code, out = _run_commit(nb, monkeypatch, capsys)
 
@@ -164,7 +164,7 @@ def test_commit_with_a_clean_collateral_file_exits_zero_with_the_summary_count(n
 # ls-files --links
 # ---------------------------------------------------------------------------
 
-def test_ls_files_links_prints_each_resource_with_its_url_or_an_empty_column(nb, monkeypatch, capsys):
+def test_ls_files_links_prints_label_path_and_origin_with_an_empty_column_when_none(nb, monkeypatch, capsys):
     nb.add_resource("a.md", "alpha\n", page_url="https://example.org/zorblax/zorblax-tide-tables")
     nb.add_resource("b.md", "beta\n")
     _in(monkeypatch, nb.root)
@@ -178,6 +178,20 @@ def test_ls_files_links_prints_each_resource_with_its_url_or_an_empty_column(nb,
         "Resource-1\tresources/a.md\thttps://example.org/zorblax/zorblax-tide-tables\n"
         "Resource-2\tresources/b.md\t\n"
     )
+
+
+def test_ls_files_links_prints_an_external_uri_as_the_origin(nb, monkeypatch, capsys):
+    source = write_text(nb.downloads / "ext.md", "external text\n")
+    nb.config["external_origins"] = {"schemes": ["https"]}
+    add([str(source)], nb.root, nb.registry, nb.config, origin="https://ext.example.invalid/doc/7",
+        title="Doc 7", accessed_at="2026-12-02T09:00:00+00:00")
+    _in(monkeypatch, nb.root)
+    _no_config(monkeypatch)
+
+    code = cli.main(["ls-files", "--links"])
+
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == "Resource-1\tresources/ext.md\thttps://ext.example.invalid/doc/7\n"
 
 
 def test_ls_files_links_outside_a_notebook_is_refused_with_exit_one(tmp_path, monkeypatch, capsys):

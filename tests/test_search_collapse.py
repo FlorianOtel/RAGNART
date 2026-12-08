@@ -26,6 +26,9 @@ from ragnart.moves import EMPTY_FILE_MD5
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
     FIELD_LABEL,
+    FIELD_ORIGIN_AT,
+    FIELD_ORIGIN_TITLE,
+    FIELD_ORIGIN_URI,
     FIELD_OWNER,
     FIELD_PARENT_TEXT,
     FIELD_PROJECT_ID,
@@ -230,6 +233,36 @@ def test_search_hit_without_a_label_returns_an_empty_string(stub_search):
     results, _ = _run_search([_hit("A", "h1")], user_id=None, limit=10)
 
     assert results[0]["label"] == ""
+
+
+def test_search_hit_returns_the_origin_fields_it_carries_unchanged(stub_search):
+    # A notebook copy's point carries its origin (CF-7); the hit returns the three fields as stored.
+    with_origin = SimpleNamespace(
+        payload={
+            FIELD_SOURCE_PATH: "/srv/nas/owner-a/RAGNART-notebooks/ACME-Q2/resources/q2.md",
+            FIELD_PARENT_TEXT: "q2 text",
+            FIELD_CONTENT_HASH: "h1",
+            FIELD_ORIGIN_URI: "https://example.invalid/q2",
+            FIELD_ORIGIN_TITLE: "Q2 report",
+            FIELD_ORIGIN_AT: "2026-12-01T10:00:00Z",
+        },
+        score=1.0,
+    )
+
+    results, _ = _run_search([with_origin], user_id=None, limit=10)
+
+    assert results[0]["origin_uri"] == "https://example.invalid/q2"
+    assert results[0]["origin_title"] == "Q2 report"
+    assert results[0]["origin_at"] == "2026-12-01T10:00:00Z"
+
+
+def test_search_hit_without_origin_fields_returns_empty_strings(stub_search):
+    # A point with no origin in its payload (a plain file, or a page or external copy without one) reads as "".
+    results, _ = _run_search([_hit("A", "h1")], user_id=None, limit=10)
+
+    assert results[0]["origin_uri"] == ""
+    assert results[0]["origin_title"] == ""
+    assert results[0]["origin_at"] == ""
 
 
 # ---------------------------------------------------------------------------

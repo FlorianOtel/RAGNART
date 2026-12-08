@@ -105,6 +105,11 @@ class Home:
                 }
                 if kind == "collateral":
                     item["validated_at"] = entry["validated_at"]
+                    # The labels the item cites, as commit records them (D79): given, or the link-form citations.
+                    item["cited"] = entry.get(
+                        "cited",
+                        sorted(set(re.findall(r"\[(Resource-\d+|Collateral-\d+)\]\(", entry["text"]))),
+                    )
                 items.append(item)
         index = {
             "format": 2,
@@ -186,7 +191,7 @@ def two_resources_and_a_summary() -> tuple[list[dict], list[dict]]:
         {
             "file": "summary.md",
             "label": "Collateral-1",
-            "text": "Alpha [Resource-1] and beta [Resource-2].\n",
+            "text": "Alpha [Resource-1](../resources/a.md) and beta [Resource-2](../resources/b.md).\n",
             "updated_at": ts(11),
             "validated_at": ts(11),
         }
@@ -390,7 +395,9 @@ def test_idle_ask_shows_its_summary(box):
         "WORKFLOW": "ask", "STAGES": "query,search,collateral,answer", "STAGE": "done",
         "LAST_WORKFLOW": "ask", "LAST_SUMMARY": "good_hits 2 · via Collateral-1", "LAST_AT": "2026-12-01T10:00:00Z",
     })
-    assert plain_lines(box, cwd=box.notebook)[1] == "Workflow: init ✓ · add ✓ · commit ✓ · ask ✓ · good_hits 2 · via Collateral-1"
+    assert plain_lines(box, cwd=box.notebook)[1] == (
+        "Workflow: init ✓ · add ✓ · commit ✓ · ask ✓ · good_hits 2 · via Collateral-1"
+    )
 
 
 def test_idle_search_inside_a_notebook_is_shown_as_last(box):
@@ -400,7 +407,9 @@ def test_idle_search_inside_a_notebook_is_shown_as_last(box):
         "MODE": "notebook", "NOTEBOOK_PATH": str(box.notebook), "REGISTRY": HOME_NAME, "GROUNDING": "strict",
         "STAGE": "done", "LAST_WORKFLOW": "search", "LAST_SUMMARY": "@home · good_hits 2",
     })
-    assert plain_lines(box, cwd=box.notebook)[1] == "Workflow: init ✓ · add ✓ · commit ✓ · last: search @home · good_hits 2"
+    assert plain_lines(box, cwd=box.notebook)[1] == (
+        "Workflow: init ✓ · add ✓ · commit ✓ · last: search @home · good_hits 2"
+    )
 
 
 def test_the_cli_idle_summary_of_add_and_commit_is_shown(box):
@@ -414,23 +423,84 @@ def test_the_cli_idle_summary_of_add_and_commit_is_shown(box):
 
 
 def test_stale_collateral_names_the_count_and_the_minute(box):
+    # Resource-2 is cited and changed at 12:00; Resource-3 is added at 12:30 and is not cited, so it does not count.
     resources, collateral = two_resources_and_a_summary()
     resources[1]["updated_at"] = ts(12)
     resources.append({"file": "c.md", "label": "Resource-3", "text": "gamma\n", "updated_at": ts(12, 30)})
     box.make_notebook(resources, collateral, changed_at=ts(12, 30))
-    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- summary.md: committed · stale, advisory (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=box.notebook)[3] == (
+        "Collateral: 1 -- summary.md: committed · stale, advisory (1 changed since 11:00Z)"
+    )
 
 
-def test_removals_count_toward_the_stale_collateral(box):
+def test_removals_of_a_cited_resource_count_toward_the_stale_collateral(box):
     resources, collateral = two_resources_and_a_summary()
-    resources[1]["updated_at"] = ts(12)
+    resources = [resources[1]]
+    resources[0]["updated_at"] = ts(10)
     box.make_notebook(
         resources,
         collateral,
-        changed_at=ts(12),
-        removed=[{"label": "Resource-9", "removed_at": ts(11, 30)}],
+        changed_at=ts(11, 30),
+        removed=[{"label": "Resource-1", "removed_at": ts(11, 30)}],
     )
-    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- summary.md: committed · stale, advisory (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=box.notebook)[3] == (
+        "Collateral: 1 -- summary.md: committed · stale, advisory (1 changed since 11:00Z)"
+    )
+
+
+def test_a_collateral_citing_only_resource_1_stays_fresh_when_resource_2_changes_or_is_added(box):
+    resources, collateral = two_resources_and_a_summary()
+    collateral[0]["text"] = "Alpha [Resource-1](../resources/a.md).\n"
+    resources[1]["updated_at"] = ts(12)
+    resources.append({"file": "c.md", "label": "Resource-3", "text": "gamma\n", "updated_at": ts(12, 30)})
+    box.make_notebook(resources, collateral, changed_at=ts(12, 30))
+    assert plain_lines(box, cwd=box.notebook)[3].endswith("summary.md: committed · fresh")
+
+
+def test_a_collateral_citing_only_resource_1_is_stale_when_resource_1_changes(box):
+    resources, collateral = two_resources_and_a_summary()
+    collateral[0]["text"] = "Alpha [Resource-1](../resources/a.md).\n"
+    resources[0]["updated_at"] = ts(12)
+    box.make_notebook(resources, collateral, changed_at=ts(12))
+    assert plain_lines(box, cwd=box.notebook)[3] == (
+        "Collateral: 1 -- summary.md: committed · stale, advisory (1 changed since 11:00Z)"
+    )
+
+
+def test_a_bare_label_does_not_make_the_collateral_cite_a_changed_resource(box):
+    resources, collateral = two_resources_and_a_summary()
+    collateral[0]["text"] = "Alpha Resource-2 only, bare.\n"
+    collateral[0]["cited"] = []
+    resources[1]["updated_at"] = ts(12)
+    box.make_notebook(resources, collateral, changed_at=ts(12))
+    assert plain_lines(box, cwd=box.notebook)[3].endswith("summary.md: committed · fresh")
+
+
+def test_a_coverage_range_counts_as_cited_for_staleness(box):
+    resources, collateral = two_resources_and_a_summary()
+    collateral[0]["text"] = "Coverage: Resource-1–Resource-2\n"
+    collateral[0]["cited"] = ["Resource-1", "Resource-2"]
+    resources[1]["updated_at"] = ts(12)
+    box.make_notebook(resources, collateral, changed_at=ts(12))
+    assert plain_lines(box, cwd=box.notebook)[3] == (
+        "Collateral: 1 -- summary.md: committed · stale, advisory (1 changed since 11:00Z)"
+    )
+
+
+def test_an_index_without_the_cited_list_counts_every_resource(box):
+    # An index written before D79 has no cited list on its items: every resource counts, as before.
+    resources, collateral = two_resources_and_a_summary()
+    collateral[0]["text"] = "Alpha [Resource-1](../resources/a.md).\n"
+    resources[1]["updated_at"] = ts(12)
+    root = box.make_notebook(resources, collateral, changed_at=ts(12))
+    index_file = root / ".ragnart" / "index.json"
+    index = json.loads(index_file.read_text(encoding="utf-8"))
+    for item in index["items"]:
+        item.pop("cited", None)
+    index_file.write_text(json.dumps(index), encoding="utf-8")
+    assert plain_lines(box, cwd=root)[3] == (
+        "Collateral: 1 -- summary.md: committed · stale, advisory (1 changed since 11:00Z)"
+    )
 
 
 def test_a_collateral_committed_after_its_resources_is_fresh(box):
@@ -552,7 +622,7 @@ def test_one_stale_draft_older_than_the_resources_change(box):
     assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- launch-notes.md: stale · updated 09:15Z"
 
 
-def test_two_drafts_one_fresh_one_stale_sorted_by_name_on_one_row(box):
+def test_two_drafts_one_fresh_one_stale_newest_first_on_one_row(box):
     resources, collateral = two_resources_and_a_summary()
     root = box.make_notebook(resources, collateral, changed_at=ts(10))
     write_draft(root, "pricing.md", utc_epoch(9, 15))
@@ -564,12 +634,22 @@ def test_two_drafts_one_fresh_one_stale_sorted_by_name_on_one_row(box):
     )
 
 
+def test_drafts_are_listed_newest_first_even_where_the_name_order_disagrees(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "alpha.md", utc_epoch(9, 15))
+    write_draft(root, "omega.md", utc_epoch(11, 40))
+    assert plain_lines(box, cwd=root)[4] == (
+        "Drafts: 2 -- omega.md: fresh · updated 11:40Z ‖ alpha.md: stale · updated 09:15Z"
+    )
+
+
 def test_without_a_recorded_change_time_the_newest_resource_is_the_reference(box):
     resources, collateral = two_resources_and_a_summary()  # resources updated at 09:00 and 10:00
     root = box.make_notebook(resources, collateral, changed_at=None)
     write_draft(root, "a.md", utc_epoch(9, 30))
     write_draft(root, "b.md", utc_epoch(10, 30))
-    assert plain_lines(box, cwd=root)[4] == "Drafts: 2 -- a.md: stale · updated 09:30Z ‖ b.md: fresh · updated 10:30Z"
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 2 -- b.md: fresh · updated 10:30Z ‖ a.md: stale · updated 09:30Z"
 
 
 def test_with_no_resources_every_draft_is_fresh(box):
@@ -584,7 +664,7 @@ def test_drafts_are_compared_in_whole_epoch_seconds(box):
     write_draft(root, "same-second.md", utc_epoch(10) + 0.9)  # the change second, sub-second later: fresh
     write_draft(root, "one-second-earlier.md", utc_epoch(10) - 1)  # a second before the change: stale
     assert plain_lines(box, cwd=root)[4] == (
-        "Drafts: 2 -- one-second-earlier.md: stale · updated 09:59Z ‖ same-second.md: fresh · updated 10:00Z"
+        "Drafts: 2 -- same-second.md: fresh · updated 10:00Z ‖ one-second-earlier.md: stale · updated 09:59Z"
     )
 
 
@@ -613,9 +693,11 @@ def test_stale_collateral_is_advisory_in_the_dim_colour_not_the_warning_colour(b
     ansi_rows = render(box, cwd=root, fmt="ansi").stdout.splitlines()
     row = ansi_rows[3]
     assert row.startswith("Collateral:")
-    assert f"{ESC}{DIM}mstale, advisory (2 changed since 11:00Z){ESC}0m" in row
+    assert f"{ESC}{DIM}mstale, advisory (1 changed since 11:00Z){ESC}0m" in row
     assert WARN not in row
-    assert plain_lines(box, cwd=root)[3] == "Collateral: 1 -- summary.md: committed · stale, advisory (2 changed since 11:00Z)"
+    assert plain_lines(box, cwd=root)[3] == (
+        "Collateral: 1 -- summary.md: committed · stale, advisory (1 changed since 11:00Z)"
+    )
 
 
 def test_a_fresh_collateral_is_not_painted_as_advisory(box):

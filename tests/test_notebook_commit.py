@@ -22,7 +22,19 @@ from conftest import copy_test_catalogue
 from ragnart.endpoint_client import RegistryError
 from ragnart.hashing import hash_file
 from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
-from ragnart.notebook import NotebookError, acquire_commit_lock, commit, commit_lock_path, init, read_index
+from ragnart.notebook import (
+    NotebookError,
+    acquire_commit_lock,
+    collateral_show,
+    commit,
+    commit_lock_path,
+    external_origin,
+    init,
+    page_origin,
+    path_origin,
+    read_index,
+    write_provenance,
+)
 from ragnart.projects import parse_project_toml
 
 PROJECT_NAME = "ACME-Q2"
@@ -206,6 +218,65 @@ def test_a_collateral_file_gets_a_collateral_label(nb):
 
     assert nb.registry.upserts[0]["metadata"] == {"label": "Collateral-1"}
     assert items_by_path(nb.root)["collateral/brief.md"]["label"] == "Collateral-1"
+
+
+PAGE_URL = "https://example.org/zorblax/zorblax-tide-tables"
+EXTERNAL_URI = "https://ext.example.invalid/doc/7"
+FETCHED_AT = "2026-12-01T10:00:00+00:00"
+ACCESSED_AT = "2026-12-02T09:00:00+00:00"
+
+
+def test_origin_fields_reach_the_metadata_of_a_page_and_an_external_copy_and_are_absent_otherwise(nb):
+    # CF-7: a page copy sends its URL and fetched_at, an external copy its URI, title and accessed_at (as origin_at),
+    # and a copy with a path origin sends the label alone. Each copy is recommitted under its own label after its
+    # provenance is written, so the second submission carries the origin.
+    paths = ["resources/page.md", "resources/ext.md", "resources/plain.md"]
+    for rel in paths:
+        write(nb.root / rel, "first " + rel)
+    commit(nb.root, nb.registry, nb.config)
+    labels = {rel: items_by_path(nb.root)[rel]["label"] for rel in paths}
+    write_provenance(nb.root, labels["resources/page.md"], "resources/page.md",
+                     page_origin(PAGE_URL, FETCHED_AT), "2026-12-01T10:00:00+00:00", overwrite=True)
+    write_provenance(nb.root, labels["resources/ext.md"], "resources/ext.md",
+                     external_origin(EXTERNAL_URI, None, "Doc 7", ACCESSED_AT), "2026-12-02T09:00:00+00:00",
+                     overwrite=True)
+    write_provenance(nb.root, labels["resources/plain.md"], "resources/plain.md",
+                     path_origin("/srv/nas/owner-a/plain.md"), "2026-12-03T09:00:00+00:00", overwrite=True)
+    for rel in paths:
+        write(nb.root / rel, "second " + rel)
+    nb.registry.upserts.clear()
+
+    commit(nb.root, nb.registry, nb.config)
+
+    by_key = {upsert["key"]: upsert["metadata"] for upsert in nb.registry.upserts}
+    assert by_key[key_of(nb.root, "resources/page.md")] == {
+        "label": labels["resources/page.md"],
+        "origin_uri": PAGE_URL,
+        "origin_at": FETCHED_AT,
+    }
+    assert by_key[key_of(nb.root, "resources/ext.md")] == {
+        "label": labels["resources/ext.md"],
+        "origin_uri": EXTERNAL_URI,
+        "origin_title": "Doc 7",
+        "origin_at": ACCESSED_AT,
+    }
+    assert by_key[key_of(nb.root, "resources/plain.md")] == {"label": labels["resources/plain.md"]}
+
+
+def test_an_external_copy_without_a_title_sends_no_origin_title(nb):
+    write(nb.root / "resources" / "ext.md", "first")
+    commit(nb.root, nb.registry, nb.config)
+    label = items_by_path(nb.root)["resources/ext.md"]["label"]
+    write_provenance(nb.root, label, "resources/ext.md",
+                     external_origin(EXTERNAL_URI, None, None, ACCESSED_AT), ACCESSED_AT, overwrite=True)
+    write(nb.root / "resources" / "ext.md", "second")
+    nb.registry.upserts.clear()
+
+    commit(nb.root, nb.registry, nb.config)
+
+    assert nb.registry.upserts[0]["metadata"] == {
+        "label": label, "origin_uri": EXTERNAL_URI, "origin_at": ACCESSED_AT,
+    }
 
 
 def test_an_unchanged_file_is_not_submitted_again(nb):
@@ -696,6 +767,46 @@ def test_an_unchanged_collateral_commit_does_not_change_validated_at(nb):
 
     assert result["counts"]["unchanged"] == 1
     assert items_by_path(nb.root)["collateral/summary.md"]["validated_at"] == before
+
+
+def test_a_collateral_citing_a_resource_that_failed_in_its_commit_is_stale_and_names_it(nb):
+    # Resource-1 is indexed, and Collateral-1 cites it. In one commit Resource-1 changes and its request fails, and the
+    # collateral changes and is indexed. The collateral keeps its own settle time, so the failed change is newer than it.
+    write(nb.root / "resources" / "a.md", "alpha\n")
+    commit(nb.root, nb.registry, nb.config)
+    write(nb.root / "collateral" / "summary.md", "Alpha [Resource-1](../resources/a.md).\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    write(nb.root / "resources" / "a.md", "alpha, revised\n")
+    write(nb.root / "collateral" / "summary.md", "Alpha [Resource-1](../resources/a.md). Revised.\n")
+    nb.registry.verdicts[key_of(nb.root, "resources/a.md")] = "failed"
+    commit(nb.root, nb.registry, nb.config)
+
+    assert items_by_path(nb.root)["resources/a.md"]["outcome"] == "failed"
+    assert items_by_path(nb.root)["collateral/summary.md"]["outcome"] == "indexed"
+    [item] = collateral_show(nb.root)["items"]
+    assert item["committed"] is True
+    assert item["stale"] is True
+    assert [change["label"] for change in item["changed"]] == ["Resource-1"]
+
+
+def test_a_failed_resource_the_collateral_does_not_cite_leaves_the_collateral_fresh(nb):
+    write(nb.root / "resources" / "a.md", "alpha\n")
+    write(nb.root / "resources" / "b.md", "beta\n")
+    commit(nb.root, nb.registry, nb.config)
+    write(nb.root / "collateral" / "summary.md", "Alpha [Resource-1](../resources/a.md).\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    write(nb.root / "resources" / "b.md", "beta, revised\n")
+    write(nb.root / "collateral" / "summary.md", "Alpha [Resource-1](../resources/a.md). Revised.\n")
+    nb.registry.verdicts[key_of(nb.root, "resources/b.md")] = "failed"
+    commit(nb.root, nb.registry, nb.config)
+
+    assert items_by_path(nb.root)["resources/b.md"]["outcome"] == "failed"
+    [item] = collateral_show(nb.root)["items"]
+    assert item["committed"] is True
+    assert item["stale"] is False
+    assert item["changed"] == []
 
 
 def test_resources_removed_entries_older_than_every_collateral_validation_are_pruned(nb):

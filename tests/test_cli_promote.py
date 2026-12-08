@@ -20,7 +20,9 @@ from ragnart.lock import ENV_HOLDERS, EXIT_LOCK_HELD
 from ragnart.notebook import acquire_commit_lock
 
 URL = "https://example.org/zorblax/zorblax-tide-tables"
-DRAFT = f"# Launch notes\n\nTides per [Resource-1]({URL}).\n"
+# The link target a copy takes: its local file, from collateral/ (D78). The page URL is only provenance.
+LOCAL = "../resources/a.md"
+DRAFT = f"# Launch notes\n\nTides per [Resource-1]({LOCAL}).\n"
 
 
 def _holder_child(project_root: str, ready) -> None:
@@ -115,7 +117,7 @@ def test_promote_again_without_replace_is_refused_with_exit_one(nb, capsys):
 
 def test_existing_collateral_is_refused_without_replace(nb, capsys):
     write_text(nb.root / "collateral" / "pricing.md", "Hand summary.\n")
-    _draft(nb, text=f"Pricing per [Resource-1]({URL}).\n", name="pricing.md")
+    _draft(nb, text=f"Pricing per [Resource-1]({LOCAL}).\n", name="pricing.md")
 
     code = cli.main(["promote", "drafts/pricing.md"])
 
@@ -130,7 +132,7 @@ def test_existing_collateral_is_refused_without_replace(nb, capsys):
 
 def test_replace_overwrites_the_existing_collateral_and_exits_zero(nb, capsys):
     write_text(nb.root / "collateral" / "pricing.md", "Hand summary.\n")
-    _draft(nb, text=f"Pricing per [Resource-1]({URL}).\n", name="pricing.md")
+    _draft(nb, text=f"Pricing per [Resource-1]({LOCAL}).\n", name="pricing.md")
 
     code = cli.main(["promote", "drafts/pricing.md", "--replace"])
 
@@ -166,7 +168,7 @@ def test_a_format_refusal_prints_the_findings_and_exits_one_and_keeps_nothing(nb
         "not promoted drafts/launch-notes.md → collateral/launch-notes.md "
         "(the format check refused the snapshot; nothing was kept)\n"
         "-  format refused  collateral/launch-notes.md\n"
-        "  line 6: Resource-1 → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "  line 6: Resource-1 → [Resource-1](../resources/a.md) "
         "(bare label: every label is a link)\n"
         "commit ACME-Q2: indexed 0, refused 0, failed 0, pending 0, unchanged 0, deleted 0, format refused 1\n"
     )

@@ -35,7 +35,7 @@ def test_a_new_collateral_file_with_a_bare_label_is_refused_on_its_own_row(nb):
     assert refusal["path"] == "collateral/summary.md"
     assert refusal["label"] is None
     assert [(f["line"], f["kind"], f["text"]) for f in refusal["findings"]] == [(1, "bare", "Resource-1")]
-    assert refusal["findings"][0]["fix"] == "[Resource-1](https://example.org/zorblax/zorblax-tide-tables)"
+    assert refusal["findings"][0]["fix"] == "[Resource-1](../resources/a.md)"
     # No index item and no upload for the refused file; the registry holds only the resource.
     assert "collateral/summary.md" not in _labels(nb.root)
     assert all("collateral" not in key for key in nb.registry.upserts)
@@ -77,7 +77,7 @@ def test_a_refused_file_is_indexed_once_it_is_fixed(nb):
     commit(nb.root, nb.registry, nb.config)
     nb.add_resource("a.md", "alpha\n", page_url="https://example.org/zorblax/zorblax-tide-tables")
     write_text(nb.root / "collateral" / "summary.md",
-               "[Resource-1](https://example.org/zorblax/zorblax-tide-tables)\n")
+               "[Resource-1](../resources/a.md)\n")
 
     result = commit(nb.root, nb.registry, nb.config)
 

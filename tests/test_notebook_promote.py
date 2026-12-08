@@ -42,7 +42,9 @@ from ragnart.notebook import (
 )
 
 URL = "https://example.org/zorblax/zorblax-tide-tables"
-DRAFT = f"# Launch notes\n\nTides per [Resource-1]({URL}).\n"
+# The link target a copy takes: its local file, from collateral/ (D78). The page URL is only provenance.
+LOCAL = "../resources/a.md"
+DRAFT = f"# Launch notes\n\nTides per [Resource-1]({LOCAL}).\n"
 BARE_DRAFT = "# Launch notes\n\nTides per Resource-1.\n"
 DRAFT_PATH = "drafts/launch-notes.md"
 COLLATERAL_PATH = "collateral/launch-notes.md"
@@ -158,12 +160,12 @@ def test_a_draft_without_front_matter_gets_a_new_front_matter_block(nb):
 
 
 def test_a_draft_with_front_matter_keeps_it_and_gets_the_label_line(nb):
-    _draft(nb, text="---\ntitle: Launch\n---\nBody [Resource-1](" + URL + ").\n")
+    _draft(nb, text="---\ntitle: Launch\n---\nBody [Resource-1](" + LOCAL + ").\n")
 
     _promote(nb)
 
     assert (nb.root / COLLATERAL_PATH).read_text(encoding="utf-8") == (
-        "---\ntitle: Launch\nragnart_label: Collateral-1\n---\nBody [Resource-1](" + URL + ").\n"
+        "---\ntitle: Launch\nragnart_label: Collateral-1\n---\nBody [Resource-1](" + LOCAL + ").\n"
     )
 
 
@@ -597,7 +599,7 @@ def test_a_plain_commit_refuses_an_orphan_whose_label_another_item_already_uses(
     _draft(nb)
     _write_orphan_state(nb)
     # Another hand-written collateral file is committed first and takes Collateral-1, so the orphan's label is in use.
-    write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({URL}).\n")
+    write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({LOCAL}).\n")
     commit(nb.root, nb.registry, nb.config, only={"collateral/other.md"})
     assert _item(nb, "collateral/other.md")["label"] == "Collateral-1"
 
@@ -614,7 +616,7 @@ def test_a_plain_commit_refuses_an_orphan_whose_label_another_item_already_uses(
 def test_the_commit_result_rows_are_in_label_order_with_the_orphan_refusals_last(nb):
     _draft(nb)
     _write_orphan_state(nb)
-    write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({URL}).\n")
+    write_text(nb.root / "collateral" / "other.md", f"Tides per [Resource-1]({LOCAL}).\n")
     commit(nb.root, nb.registry, nb.config, only={"collateral/other.md"})
     write_text(nb.root / "resources" / "b.md", "beta\n")
 

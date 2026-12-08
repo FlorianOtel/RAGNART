@@ -755,7 +755,7 @@ def _commit_locked(
     plan_files = files if only is None else {rel: path for rel, path in files.items() if rel in only}
     candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
     # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
-    # below sees it (and its provenance page URL). Then the collateral, format-checked against that index.
+    # below sees it (and its provenance origin). Then the collateral, format-checked against that index.
     resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
     collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
     submissions = _submit_candidates(registry_client, root, index, resource_candidates, project_id, owner)
@@ -1138,6 +1138,9 @@ def _submit_candidates(
 
     `labels` maps a new file's path to the label it keeps from an interrupted promote (_adopt_orphans); other new files
     take a fresh label.
+
+    The metadata carries the label, and the origin of a copy with one (CF-7): origin_uri always when the origin has a
+    URI, origin_title and origin_at only when they are not None. A draft, a path or an item has no origin.
     """
     submissions: list[tuple[dict, str | None]] = []
     labels = labels or {}
@@ -1146,7 +1149,18 @@ def _submit_candidates(
         item = cand.item if cand.item is not None else _new_item(index, cand.rel, labels.get(cand.rel))
         _touch_resources_changed(index, item, cand.content_hash)
         _set_fields(item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None)
+        if _in_folder(item, "collateral"):
+            # The labels this version cites (D79), recorded so the status line decides staleness from the index alone.
+            item["cited"] = sorted(_cited_labels(cand.path.read_text(encoding="utf-8", errors="replace")))
         write_index(root, index)
+        metadata = {"label": item["label"]}
+        origin = _item_origin(root, item["label"])
+        if origin is not None:
+            metadata["origin_uri"] = origin["uri"]
+            if origin["title"] is not None:
+                metadata["origin_title"] = origin["title"]
+            if origin["at"] is not None:
+                metadata["origin_at"] = origin["at"]
         try:
             answer = registry_client.upsert_bytes(
                 str(cand.path),
@@ -1155,7 +1169,7 @@ def _submit_candidates(
                 modified_at=cand.modified_at,
                 owner=owner,
                 project_id=project_id,
-                metadata={"label": item["label"]},
+                metadata=metadata,
             )
         except RegistryError as exc:
             _set_fields(item, outcome="failed", reason=str(exc))
@@ -1211,6 +1225,19 @@ def _settle_submissions(registry_client, root: Path, index: dict, submissions: l
             _set_fields(item, outcome="pending", reason=str(exc))
             continue
         _record_status(item, status)
+    # A collateral indexed by this commit is validated after the last wait, so no resource of the same commit (settled
+    # in submission order, after a collateral when its path sorts first) can be newer than its validated_at (D79). That
+    # holds only when every resource it cites that this commit submitted ended indexed: one that ended otherwise changed
+    # without a new copy in the registry, so the collateral keeps its own settle time and reads stale against it.
+    validated = _utc_now()
+    unindexed = {
+        item["label"] for item, _request_id in submissions
+        if not _in_folder(item, "collateral") and item.get("outcome") != "indexed"
+    }
+    for item, request_id in submissions:
+        if request_id is not None and item.get("outcome") == "indexed" and _in_folder(item, "collateral"):
+            if unindexed.isdisjoint(item.get("cited", [])):
+                _set_fields(item, at=validated, validated_at=validated)
     write_index(root, index)
 
 
@@ -1592,8 +1619,8 @@ def _record_origin_on_present_copy(
 
     Only the copy's provenance can change; its label is kept and the file is not touched. The cases are:
       - no provenance file, or one whose origin is a path or a page: the external origin is written and the row is
-        'origin recorded'. The earlier origin is replaced, so a page URL it held stops being the link target of
-        collateral that cites the copy.
+        'origin recorded'. The earlier origin is replaced; the copy's link target is its file either way (D78), so
+        collateral that cites the copy is not affected.
       - the same external uri is already recorded: nothing changes, and the row is 'already present' (idempotent).
       - a different external uri, or an item origin (a file taken from the queue), is already recorded: NotebookError;
         the provenance is unchanged.
@@ -1932,41 +1959,59 @@ def _result_row_sort_key(row: dict) -> tuple:
     return (0, kind_rank, _label_number(label), row["path"])
 
 
-def _label_cited(label: str, text: str) -> bool:
+def _coverage_labels(content: str) -> set[str]:
     """
-    True when `label` appears in `text` as a whole word.
+    The labels named by the text after 'Coverage:' (D69(c)): each item a label, or a range of two labels of one kind.
 
-    A plain substring test would count Resource-2 as cited by a collateral that cites only Resource-23, and hide a
-    resource the collateral never covered. The label must not be preceded or followed by a letter or a digit.
+    An item that is not a label or a range, or a range that is not of one kind with the lower label first, names
+    nothing here; the format check reports it.
     """
-    return re.search(rf"(?<![A-Za-z0-9_]){re.escape(label)}(?![A-Za-z0-9_])", text) is not None
+    labels: set[str] = set()
+    for part in content.split(","):
+        match = _COVERAGE_ITEM_RE.match(part.strip())
+        if match is None:
+            continue
+        first, last = match.group("first"), match.group("last")
+        if last is None:
+            labels.add(first)
+            continue
+        kind = first.split("-")[0]
+        if last.split("-")[0] != kind or _label_number(first) > _label_number(last):
+            continue
+        labels.update(f"{kind}-{number}" for number in range(_label_number(first), _label_number(last) + 1))
+    return labels
 
 
-def _read_text_or_none(path: Path) -> str | None:
+def _cited_labels(text: str) -> frozenset[str]:
     """
-    The file's text, or None when it cannot be read or is binary (a PDF resource, for example).
+    The resource and collateral labels a collateral text cites (D79).
 
-    A file is binary when its first 8 KB hold a NUL byte, the admission rule for text. A binary file is not dumped into
-    the answer's sources: the caller prints a note in its place, and that resource is reached through the search hits
-    instead. Other bytes that are not UTF-8 are replaced, as for the collateral's own text, so one stray byte does not
-    hide a resource.
+    A label is cited when it is a link, [Resource-N](<target>), outside the YAML front matter, or when the file's one
+    Coverage line names it, alone or in a range (Resource-1–Resource-12). A bare label is not cited: the format check
+    makes it a finding, so the collateral does not reach a commit with it.
     """
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if b"\x00" in data[:8192]:
-        return None
-    return data.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    cited: set[str] = set()
+    coverage_seen = False
+    for line in lines[_front_matter_end(lines):]:
+        for token in _LABEL_TOKEN_RE.finditer(line):
+            if token.group("bracket") is not None and token.group("target") is not None:
+                cited.add(token.group("bracket"))
+        coverage = _COVERAGE_RE.match(line)
+        if coverage is not None and not coverage_seen:
+            coverage_seen = True
+            cited.update(_coverage_labels(coverage.group(1)))
+    return frozenset(cited)
 
 
-def _page_url(project_root: Path, label: str) -> str | None:
+def _item_origin(project_root: Path, label: str) -> dict | None:
     """
-    The URL of the web page a copy came from, from its provenance file, or None.
+    The origin of a copy, from its provenance file: {"uri", "title", "at"}, or None.
 
-    None when the file is missing or unreadable, is not of the provenance format this RAGNART writes
-    (PROJECT_FORMAT_VERSION), or records another kind of origin. A missing URL leaves the line without one; it never
-    stops the view.
+    A page origin gives its URL as uri, title None, and its fetched_at as at. An external origin gives its URI, its
+    title (None when the system gives none), and its accessed_at as at. None for a draft, a path, an item, a file
+    that is missing or unreadable, a file not of the provenance format this RAGNART writes (PROJECT_FORMAT_VERSION),
+    or an origin of another kind. A missing origin leaves the line without one; it never stops the view.
     """
     try:
         with open(provenance_path(project_root, label), encoding="utf-8") as handle:
@@ -1976,10 +2021,21 @@ def _page_url(project_root: Path, label: str) -> str | None:
     if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
         return None
     origin = data.get("origin")
-    if not isinstance(origin, dict) or origin.get("kind") != "page":
+    if not isinstance(origin, dict):
         return None
-    url = origin.get("url")
-    return url if isinstance(url, str) and url else None
+    if origin.get("kind") == "page":
+        uri, title, at = origin.get("url"), None, origin.get("fetched_at")
+    elif origin.get("kind") == "external":
+        uri, title, at = origin.get("uri"), origin.get("title"), origin.get("accessed_at")
+    else:
+        return None
+    if not isinstance(uri, str) or not uri:
+        return None
+    return {
+        "uri": uri,
+        "title": title if isinstance(title, str) and title else None,
+        "at": at if isinstance(at, str) and at else None,
+    }
 
 
 def _in_folder(item: dict, folder: str) -> bool:
@@ -2031,59 +2087,48 @@ def _collateral_view(root: Path, item: dict) -> dict:
     return {"label": item["label"], "path": item["path"], "committed": committed, "text": text}
 
 
-def _changed_resources(index: dict, resources: list[dict], validated_at: str) -> list[dict]:
+def _changed_resources(index: dict, resources: list[dict], validated_at: str, cited: frozenset[str]) -> list[dict]:
     """
-    The resources that changed after `validated_at`, as [{'label', 'removed'}] sorted by label number.
+    The resources cited in `cited` that changed after `validated_at`, as [{'label', 'removed'}] by label number.
 
     A resource is listed when its updated_at is later (an add or a content change), and a removal when its
-    resources_removed entry is later. A removed resource has no index item, so it is listed with removed True.
+    resources_removed entry is later. A removed resource has no index item, so it is listed with removed True. A
+    resource the collateral does not cite is never listed (D79): adding or changing it does not make the item stale.
     """
     cutoff = _parse_time(validated_at)
     changed = [
         {"label": res["label"], "removed": False}
         for res in resources
-        if res.get("updated_at") and _parse_time(res["updated_at"]) > cutoff
+        if res["label"] in cited and res.get("updated_at") and _parse_time(res["updated_at"]) > cutoff
     ]
     changed += [
         {"label": entry["label"], "removed": True}
         for entry in index.get("resources_removed", [])
-        if _parse_time(entry["removed_at"]) > cutoff
+        if entry["label"] in cited and _parse_time(entry["removed_at"]) > cutoff
     ]
     return sorted(changed, key=lambda change: _label_number(change["label"]))
 
 
-def _resources_changed_at(index: dict, resources: list[dict]) -> str | None:
+def _item_freshness(index: dict, resources: list[dict], item: dict, cited: frozenset[str]) -> dict:
     """
-    The notebook's resources_changed_at: the index's own, or for an index written before D67 the newest updated_at
-    among the resources/ items. None when neither exists (no resources yet). Computed here, never written back.
-    """
-    if index.get("resources_changed_at"):
-        return index["resources_changed_at"]
-    stamps = [res["updated_at"] for res in resources if res.get("updated_at")]
-    return max(stamps, key=_parse_time) if stamps else None
+    The freshness of one collateral item (D67, narrowed by D79): {'stale', 'validated_at', 'changed'}.
 
-
-def _item_freshness(index: dict, resources: list[dict], item: dict) -> dict:
-    """
-    The freshness of one collateral item (D67): {'stale', 'validated_at', 'changed'}.
-
-    The item is stale when the notebook's resources_changed_at is later than the item's own validated_at. With no
-    validated_at at all, the item is stale and has no changed list (defensive; a format-2 index always has updated_at).
-    The changed list names what changed since the item was validated, and is filled only when the item is stale.
+    The item is stale when a resource it cites (`cited`, its _cited_labels) changed or was removed after the item's own
+    validated_at. Resources it does not cite never make it stale. With no validated_at at all, the item is stale and
+    has no changed list (defensive; a format-2 index always has updated_at). The changed list names the cited resources
+    that changed, and is filled only when the item is stale.
     """
     validated_at = _item_validated_at(item)
     if validated_at is None:
         return {"stale": True, "validated_at": None, "changed": []}
-    changed_at = _resources_changed_at(index, resources)
-    stale = changed_at is not None and _parse_time(changed_at) > _parse_time(validated_at)
-    changed = _changed_resources(index, resources, validated_at) if stale else []
-    return {"stale": stale, "validated_at": validated_at, "changed": changed}
+    changed = _changed_resources(index, resources, validated_at, cited)
+    return {"stale": bool(changed), "validated_at": validated_at, "changed": changed}
 
 
 def collateral_show(project_root: Path, choice: str | None = None) -> dict:
     """
-    Describe the collateral for `ragnart collateral show`: each item's text and whether it is committed, and the
-    resources none of the items shown cites. Only reads; needs no configuration and no registry.
+    Describe the collateral for `ragnart collateral show`: each item's text and whether it is committed, and its
+    staleness. Only reads; needs no configuration and no registry.
 
     The strict search answers specific questions, but an overview question ("give me a summary") scores below
     min_relevance even on the right passages. The collateral is the notebook's consolidated summary, so `/ragnart ask`
@@ -2092,13 +2137,9 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
 
     - committed (per item): the file's current hash (hash_file, as commit uses) equals the index item's content_hash
       and the item's outcome is 'indexed'. Otherwise uncommitted.
-    - stale (per item, D67): the notebook's resources_changed_at is later than this item's own validated_at, so a
-      resource was added, changed or removed since the item was last validated. The changed resources are named on
-      the item. Staleness is not a citation test: citing every resource does not make an item fresh.
-    - uncited (the coverage signal, unchanged in logic): each resource that no item shown cites as a whole word, with
-      its own text (and its page URL when its provenance records one), so the answer covers it from the resource itself.
-      The uncited list is shared by all the items shown: with no choice that is every collateral item, with a choice
-      that one item alone.
+    - stale (per item, D67, narrowed by D79): a resource the item cites (_cited_labels) was changed or removed since the
+      item was last validated. The changed cited resources are named on the item. A resource the item does not cite
+      never makes it stale, and no coverage of the notebook's resources is computed.
 
     Collateral items are the index items under collateral/ (format 2). A file placed there and never committed has no
     item and is not shown.
@@ -2110,9 +2151,7 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
 
     Returns:
         A dict with registry, name, items: a list of {'label', 'path', 'committed' (bool), 'text', 'stale' (bool),
-        'stale_since' (the item's validated_at, or None), 'changed' ([{'label', 'removed'}])} in label order, and
-        uncited: a list of {'label', 'path', 'url', 'text'} in label order, where text is None for a file that is
-        missing or not UTF-8 text.
+        'stale_since' (the item's validated_at, or None), 'changed' ([{'label', 'removed'}])} in label order.
 
     Raises:
         NotebookError: no readable marker or index, no collateral, an unknown choice, or a collateral file is gone.
@@ -2132,23 +2171,13 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
     views = []
     for item in _choose_collateral(collateral, choice):
         view = _collateral_view(root, item)
-        freshness = _item_freshness(index, resources, item)
+        freshness = _item_freshness(index, resources, item, _cited_labels(view["text"]))
         view["stale"] = freshness["stale"]
         view["stale_since"] = freshness["validated_at"]
         view["changed"] = freshness["changed"]
         views.append(view)
 
-    uncited = [
-        {
-            "label": res["label"],
-            "path": res["path"],
-            "url": _page_url(root, res["label"]),
-            "text": _read_text_or_none(root / res["path"]),
-        }
-        for res in resources
-        if not any(_label_cited(res["label"], view["text"]) for view in views)
-    ]
-    return {"registry": index.get("registry"), "name": marker["name"], "items": views, "uncited": uncited}
+    return {"registry": index.get("registry"), "name": marker["name"], "items": views}
 
 
 def collateral_confirm(project_root: Path, choice: str) -> dict:
@@ -2165,8 +2194,9 @@ def collateral_confirm(project_root: Path, choice: str) -> dict:
         choice: A collateral label ('Collateral-1') or a path relative to the notebook ('collateral/x.md').
 
     Returns:
-        A dict with label, path, changed (what changed since the item was validated, as _changed_resources gives it, or
-        [] when it was never validated) and old_validated_at (the validated_at before this call, or None).
+        A dict with label, path, changed (the cited resources that changed since the item was validated, as
+        _changed_resources gives it, or [] when it was never validated) and old_validated_at (the validated_at before
+        this call, or None).
 
     Raises:
         NotebookError: no readable marker or index, no collateral, an unknown choice, the file cannot be read, or the
@@ -2191,6 +2221,7 @@ def collateral_confirm(project_root: Path, choice: str) -> dict:
 
         try:
             _size, digest = hash_file(str(root / item["path"]))
+            text = (root / item["path"]).read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             raise NotebookError(
                 f"{item['label']} ({item['path']}) cannot be read ({exc}); `ragnart status` shows the notebook's files"
@@ -2199,7 +2230,10 @@ def collateral_confirm(project_root: Path, choice: str) -> dict:
             raise NotebookError(f"{item['label']} ({item['path']}) is not committed with this content; commit it instead")
 
         old_validated_at = _item_validated_at(item)
-        changed = _changed_resources(index, resources, old_validated_at) if old_validated_at is not None else []
+        changed = (
+            _changed_resources(index, resources, old_validated_at, _cited_labels(text))
+            if old_validated_at is not None else []
+        )
         item["validated_at"] = _utc_now()
         _prune_resources_removed(index)
         write_index(root, index)
@@ -2215,14 +2249,14 @@ def collateral_confirm(project_root: Path, choice: str) -> dict:
 # ---------------------------------------------------------------------------
 #
 # A collateral file may name a resource or another collateral item only as a Markdown link, [Resource-N](<target>),
-# whose target is the resource's page URL (from its provenance) or else the file (`../resources/<file>`), and for a
-# collateral item the file beside it. The exemptions are the YAML front matter and one `Coverage:` line per file, which
+# whose target is the resource's file (`../resources/<file>`), whatever its origin (D78), and for a collateral item the
+# file beside it. The exemptions are the YAML front matter and one `Coverage:` line per file, which
 # lists the labels the file covers as comma-separated labels or ranges (Resource-1–Resource-12). Everything else,
 # fenced code included, is checked. The checker is pure: it gets the text and the targets, and reads no file.
 
 _LABEL = r"(?:Resource|Collateral)-\d+"
 
-# A label cited in a line: a whole word (as _label_cited), either bracketed, optionally with a registry prefix in the
+# A label in a line: a whole word, either bracketed, optionally with a registry prefix in the
 # link text ([home/Resource-3]) and optionally followed by a target in parentheses, or bare.
 _LABEL_TOKEN_RE = re.compile(
     rf"\[(?:[A-Za-z0-9_.\-]+/)?(?P<bracket>{_LABEL})\](?:\((?P<target>[^)]*)\))?"
@@ -2407,14 +2441,15 @@ def _format_references(index: dict, root: Path) -> tuple[dict[str, str], frozens
     """
     The targets the format check holds each label to, and the removed resource labels (D69).
 
-    A resource's target is its page URL from its provenance, else '../' + its path (a file beside collateral/ holds a
-    link to resources/ by that relative path). A collateral item's target is its file relative to collateral/. A label
-    in the removed set has no target and is named as removed.
+    A resource's target is always its local file, '../' + its path (a file beside collateral/ holds a link to
+    resources/ by that relative path), whatever its origin (D78): the page URL or external URI is written after the
+    link, not used as the target. A collateral item's target is its file relative to collateral/. A label in the
+    removed set has no target and is named as removed.
     """
     targets: dict[str, str] = {}
     for item in index.get("items", []):
         if _in_folder(item, "resources"):
-            targets[item["label"]] = _page_url(root, item["label"]) or f"../{item['path']}"
+            targets[item["label"]] = f"../{item['path']}"
         elif _in_folder(item, "collateral"):
             targets[item["label"]] = posixpath.relpath(item["path"], "collateral")
     removed = frozenset(entry["label"] for entry in index.get("resources_removed", [])) - frozenset(targets)
@@ -2529,10 +2564,10 @@ def collateral_check(project_root: Path, choice: str | None = None) -> dict:
 
 def ls_links(project_root: Path) -> list[dict]:
     """
-    The resources of the notebook with their page URLs, for `ragnart ls-files --links` (D69). Read-only, config-free.
+    The resources of the notebook with their origins, for `ragnart ls-files --links` (D69, D78). Read-only, config-free.
 
-    One {"label", "path", "url"} per resource item of the index, in label order; url is the page URL from the resource's
-    provenance, or "" when it has none (a file added by path, or by hand).
+    One {"label", "path", "origin"} per resource item of the index, in label order; origin is the page URL or external
+    URI from the resource's provenance, or "" when it has none (a file added by path, a draft, or by hand).
 
     Raises:
         NotebookError: no readable marker or index.
@@ -2549,7 +2584,14 @@ def ls_links(project_root: Path) -> list[dict]:
         (i for i in index.get("items", []) if _in_folder(i, "resources")),
         key=lambda i: _label_number(i["label"]),
     )
-    return [{"label": res["label"], "path": res["path"], "url": _page_url(root, res["label"]) or ""} for res in resources]
+    return [
+        {
+            "label": res["label"],
+            "path": res["path"],
+            "origin": (_item_origin(root, res["label"]) or {}).get("uri") or "",
+        }
+        for res in resources
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,9 @@ from ragnart.schema import (
     FIELD_FILE_NAME,
     FIELD_FILE_TYPE,
     FIELD_LABEL,
+    FIELD_ORIGIN_AT,
+    FIELD_ORIGIN_TITLE,
+    FIELD_ORIGIN_URI,
     FIELD_PIPELINE_VERSION,
     FIELD_PROJECT_ID,
     FIELD_SOURCE_ID,
@@ -488,3 +491,21 @@ class TestManagedFileSourceTypeAndLabel:
         assert points
         for point in points:
             assert point.payload[FIELD_LABEL] == "Resource-3"
+
+    def test_origin_passed_as_chat_meta_lands_unchanged_on_every_point(self, tmp_path):
+        """The origin fields (CF-7) reach the payload through chat_fields, like the label, on every point."""
+        spool = _spool(tmp_path, b"# Notes\n\nA resource with an origin. " * 20)
+        origin = {
+            "origin_uri": "https://example.invalid/report",
+            "origin_title": "The report",
+            "origin_at": "2026-12-01T10:00:00Z",
+        }
+
+        _, client = _ingest(source_id="nas", key="ragnart://proj-1/resources/Resource-3.md", owner="owner-a",
+                            spool_path=spool, file_type="md", project_id="proj-1",
+                            chat_meta={"label": "Resource-3", **origin})
+
+        points = _points(client)
+        assert points
+        for point in points:
+            assert {k: point.payload[k] for k in origin} == origin

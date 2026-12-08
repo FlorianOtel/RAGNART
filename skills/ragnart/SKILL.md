@@ -107,32 +107,30 @@ drafts in `drafts/` are not read here unless the operator names one.
    It prints one section per collateral item, in label order. Each section starts with its status line, and the
    status line is the only section boundary (a `---` line belongs to the text): `[ragnart · <registry> · <name> ·
    summary from <file name> (<label>) · committed|uncommitted · fresh|stale (N resources changed since <time>:
-   <labels>) · all resources covered|N uncovered]`, then gives that item's full text. The file name is the item's
-   file on disk, and the label is its stable reference. Read every section. Each item's staleness is its own, from its
-   own line. The coverage clause is shared: N is the number of resources cited by none of the sections, and it is the
-   same on every status line. After the last section, when N is not 0, comes one block headed
-   `## Not yet in the collateral (N resources)` with each of those resources' label, path (relative to the notebook),
-   page URL (when it has one) and text. Exit 1 means the notebook has no collateral; the answer is then search-only.
+   <labels>)]`, then gives that item's full text. The file name is the item's file on disk, and the label is its stable
+   reference. Read every section. Each item's staleness is its own, from its own line: an item is stale when a resource
+   it cites (a link `[Resource-N](...)` in its text, or a label on its `Coverage:` line) changed or was removed since the
+   item was validated. A resource the item does not cite never makes it stale. Exit 1 means the notebook has no
+   collateral; the answer is then search-only.
 7. Status line, the first line of every answer, naming the route:
    - search only: `[ragnart · <registry> · scope name:<name> · good_hits K · reranked yes]` (with `reranked no` when
      the registry says so, and the operator's scope term when one was passed);
    - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <file name> (<label>) ·
-     committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) · all resources covered|N uncovered]`,
+     committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>)]`,
      naming every collateral item read, in the order printed. When the items all share one committed state and one
      staleness, name them together: `+ zorblax-launch-summary.md (Collateral-1), pricing.md (Collateral-2) · committed ·
-     fresh · all resources covered`. When they differ, name each item with its own state, and keep the coverage clause
-     once, for the group: `+ zorblax-launch-summary.md (Collateral-1) · committed · fresh, pricing.md (Collateral-2) ·
-     committed · stale (2 resources changed since <time>: Resource-24, Resource-25) · 3 uncovered`. The `committed`
-     state and the staleness are each item's own, never a union over the group. Copy the collateral part (file names,
-     labels, committed states, freshness, coverage) from the `collateral show` status lines, word for word. Never decide
+     fresh`. When they differ, name each item with its own state: `+ zorblax-launch-summary.md (Collateral-1) · committed ·
+     fresh, pricing.md (Collateral-2) · committed · stale (2 resources changed since <time>: Resource-24, Resource-25)`.
+     The `committed` state and the staleness are each item's own, never a union over the group. Copy the collateral part
+     (file names, labels, committed states, freshness) from the `collateral show` status lines, word for word. Never decide
      it yourself. The staleness is advisory: it says the collateral is not guaranteed to be fresh, and the answer still
      comes from what the collateral says.
 
    When the query was rewritten in step 3, the next line is `query: "<rewritten>"`.
 8. When a collateral item is stale, say so before the answer, and name its changed resources as its status line does.
    Stale means the collateral is not guaranteed to be fresh, not that it is wrong: the answer still comes from what the
-   collateral says. The resources cited by no collateral item are the uncovered ones, and they are covered from their
-   own text (the "Not yet in the collateral" block, which is unchanged and is the source of the N uncovered count).
+   collateral says. A resource that no collateral item cites is not part of any item's staleness; it is reached through
+   the search hits, as any resource is.
 9. Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
    text, then stop:
 
@@ -147,22 +145,31 @@ drafts in `drafts/` are not read here unless the operator names one.
       - a collateral item (the section it came from, its file name from the status line's `summary from` clause): its
         absolute path, `<folder>/collateral/<file name>`, where `<folder>` is the notebook folder, the `folder:` line of
         `ragnart where`;
-      - a resource of the notebook (a labelled entry of the "Not yet in the collateral" block, or one a collateral
-        entry names): its page URL, when `ragnart ls-files --links` gives one for that label, else its absolute path,
-        `<folder>/<path>`, with the path from that same listing. Its file name is the last part of its path;
+      - a resource of the notebook (one a collateral entry names, or a search hit whose label is a resource of this
+        notebook): its absolute path, `<folder>/resources/<file>`, the target is always the local file (D78), with the
+        path from `ragnart ls-files --links` for that label. Its file name is the last part of its path;
       - a search hit: its absolute `source_path`, as the CLI prints it on the hit's second line. Its file name is the last
         part of that path.
-      For example `[aws/zorblax-tide-tables.md](https://example.org/zorblax/zorblax-tide-tables)` for a resource with a
-      page URL, and `[aws/launch-summary.md](<folder>/collateral/launch-summary.md)` for a collateral item.
+      The origin written after a citation link as ` — <uri>`, outside the link text, is chosen like this. Only the uri is
+      written.
+      - A resource of the notebook, when the notebook folder is local: the origin `ragnart ls-files --links` gives for
+        its label (the third column).
+      - Otherwise (`ask --notebook` on a notebook not on this host, or a search hit that is not one of the current
+        notebook's labelled resources): the hit's own `origin_uri` from the `--json` output, when it is not empty.
+      A collateral item has no origin and is cited without one. For example
+      `[aws/zorblax-tide-tables.md](<folder>/resources/zorblax-tide-tables.md) — https://example.org/zorblax/zorblax-tide-tables`
+      for a resource with an origin, and `[aws/launch-summary.md](<folder>/collateral/launch-summary.md)` for a collateral
+      item.
     - A statement from a collateral entry that names its resource labels itself is cited as the collateral link, then
       the resource link: `[<registry>/<collateral file name>](<its absolute path>) → [<registry>/<resource file name>](<target>)`,
       or with several resources `→ [..](..), [..](..)`. Use only the labels written in that same entry. Never infer or
       guess a label, or carry one over from another entry. When the entry names no label, cite the collateral link
       alone. Every label an entry names applies to each statement drawn from that entry: the entry, not the sentence, is
       the unit of attribution.
-    - A resource's URL is the one `ragnart ls-files --links` gives, and nothing else. Never build or guess a URL.
-    - End with a sources list, one line per cited source, each source once: its link as above. For a resource whose
-      target is a page URL, add ` — <absolute path>` after the link, so the file is still found.
+    - An origin is the one `ragnart ls-files --links` gives for a resource's label, or a hit's `origin_uri` where the
+      rule above says so, and nothing else. Never build or guess a URL.
+    - End with a sources list, one line per cited source, each source once: its link as above, with the origin after
+      it as ` — <uri>` when there is one.
     - Use no outside knowledge. Under `strict`, a statement without a citation is a fault. Under `open` (the `grounding`
       section), the model's own knowledge follows the cited answer, marked uncited.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
@@ -207,7 +214,8 @@ call, no `done`, no grounding change, no mode change. Its status line names the 
    `No good hits in this scope.`
 
    The citations of the notebook's own sources use the `folder:` line of `ragnart where <name>` as `<folder>`. When the
-   notebook is not on this host, only search hits are cited, by their `source_path`.
+   notebook is not on this host, only search hits are cited, by their `source_path`, and each one's origin is its
+   `origin_uri` from the `--json` output (ask step 10's origin rule; `ls-files --links` is not run for it).
 8. Never write session state for this one-off: no `ragnart-stage` call of any kind, not `enter-registry`, not `done`.
 
 ## search @<registry> … <free text>
@@ -434,8 +442,9 @@ collateral, and the operator decides when.
 
 1. A draft is `drafts/<file>.md`: Markdown, with YAML front matter that has a `title`.
 2. Citations use the collateral format, so that `promote` accepts the draft. Every resource is cited as a link,
-   `[Resource-N](<target>)`. The target is the resource's page URL from `ragnart ls-files --links` when that is not
-   empty, else `../` followed by the resource's path in that listing (`resources/x.md` becomes `../resources/x.md`).
+   `[Resource-N](<target>)`. The target is always the resource's local file: `../` followed by the resource's path in
+   `ragnart ls-files --links` (`resources/x.md` becomes `../resources/x.md`). When that listing gives an origin for the
+   label (a page URL or an external URI, not empty), write it after the link as ` — <origin>`, outside the link text.
    Never guess a URL. A draft cites resources, not other collateral items.
 3. Every label in the file, inside a fenced code block too, must be a link, except in the YAML front matter and on
    the one `Coverage:` line, which may list resources in plain text (`Coverage: Resource-1–Resource-12, Resource-15`,

@@ -12,12 +12,19 @@ from __future__ import annotations
 import pytest
 
 from notebook_fakes import Notebook, make_notebook, write_text
-from ragnart.notebook import NotebookError, check_collateral_format, collateral_check, finding_text, ls_links
+from ragnart.notebook import (
+    NotebookError,
+    add,
+    check_collateral_format,
+    collateral_check,
+    finding_text,
+    ls_links,
+)
 
-# The targets of a notebook with Resource-1 (a page URL), Resource-2 (a file), Collateral-1 (a file beside it), and a
-# removed Resource-7.
+# The targets of a notebook with Resource-1 (a file, whatever its origin: D78), Resource-2 (a file), Collateral-1 (a
+# file beside it), and a removed Resource-7.
 TARGETS = {
-    "Resource-1": "https://example.org/zorblax/zorblax-tide-tables",
+    "Resource-1": "../resources/a.md",
     "Resource-2": "../resources/b.md",
     "Collateral-1": "other.md",
 }
@@ -46,7 +53,7 @@ def only(text: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def test_a_clean_file_has_no_findings():
-    text = "# Summary\nTides [Resource-1](https://example.org/zorblax/zorblax-tide-tables) and [Resource-2](../resources/b.md).\n"
+    text = "# Summary\nTides [Resource-1](../resources/a.md) and [Resource-2](../resources/b.md).\n"
     assert check(text) == []
 
 
@@ -63,7 +70,7 @@ def test_an_unclosed_front_matter_fence_is_not_an_exemption():
 def test_the_coverage_line_is_exempt_from_the_link_rule_and_accepts_every_range_form():
     text = (
         "Coverage: Resource-1–Resource-2, Resource-1-Resource-2, Resource-1..Resource-2, Resource-1 - Resource-2\n"
-        "# Body\n[Resource-1](https://example.org/zorblax/zorblax-tide-tables)\n"
+        "# Body\n[Resource-1](../resources/a.md)\n"
     )
     assert check(text) == []
 
@@ -86,11 +93,11 @@ def test_a_bare_label_gets_its_link_target_as_the_fix():
         "line": 2,
         "kind": "bare",
         "text": "Resource-1",
-        "fix": "[Resource-1](https://example.org/zorblax/zorblax-tide-tables)",
+        "fix": "[Resource-1](../resources/a.md)",
         "why": "bare label: every label is a link",
     }
     assert finding_text(finding) == (
-        "line 2: Resource-1 → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "line 2: Resource-1 → [Resource-1](../resources/a.md) "
         "(bare label: every label is a link)"
     )
 
@@ -103,9 +110,16 @@ def test_a_bracketed_label_without_a_link_is_unlinked():
 def test_a_link_to_the_wrong_target_is_a_mismatch():
     finding = only("[Resource-1](https://wrong)\n")
     assert finding_text(finding) == (
-        "line 1: [Resource-1](https://wrong) → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "line 1: [Resource-1](https://wrong) → [Resource-1](../resources/a.md) "
         "(target does not match provenance)"
     )
+
+
+def test_a_link_to_the_page_url_of_a_resource_is_a_mismatch_fixed_to_its_local_file():
+    # D78: the citation target is the local file; the page URL is written after the link, not as its target.
+    finding = only("[Resource-1](https://example.org/zorblax/zorblax-tide-tables)\n")
+    assert finding["kind"] == "mismatched_target"
+    assert finding["fix"] == "[Resource-1](../resources/a.md)"
 
 
 def test_an_unknown_label_names_no_such_resource_and_is_not_given_a_link():
@@ -142,7 +156,7 @@ def test_a_label_inside_a_code_fence_is_checked_and_says_so():
     text = "Intro.\n```\nResource-1\n```\n"
     finding = only(text)
     assert finding_text(finding) == (
-        "line 3: Resource-1 inside a code fence → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "line 3: Resource-1 inside a code fence → [Resource-1](../resources/a.md) "
         "(labels in fences are checked; or list it on the Coverage line)"
     )
 
@@ -152,7 +166,7 @@ def test_a_correct_link_inside_a_code_fence_is_fine():
 
 
 def test_the_word_boundary_keeps_resource_1_and_resource_12_apart():
-    finding = only("[Resource-1](https://example.org/zorblax/zorblax-tide-tables) and Resource-12\n")
+    finding = only("[Resource-1](../resources/a.md) and Resource-12\n")
     assert (finding["kind"], finding["text"]) == ("unknown", "Resource-12")
 
 
@@ -253,13 +267,13 @@ def test_findings_come_back_in_line_order():
 # ---------------------------------------------------------------------------
 
 def _two_resources(nb):
-    nb.add_resource("a.md", "alpha\n", page_url="https://example.org/zorblax/zorblax-tide-tables")
+    nb.add_resource("a.md", "alpha\n", page_url="../resources/a.md")
     nb.add_resource("b.md", "beta\n")
 
 
 def test_collateral_check_of_a_clean_committed_file_has_no_findings(nb):
     _two_resources(nb)
-    nb.write_collateral("summary.md", "Tides [Resource-1](https://example.org/zorblax/zorblax-tide-tables).\n"
+    nb.write_collateral("summary.md", "Tides [Resource-1](../resources/a.md).\n"
                                       "Beta [Resource-2](../resources/b.md).\n")
 
     result = collateral_check(nb.root)
@@ -278,7 +292,7 @@ def test_collateral_check_reports_a_broken_file_with_its_label_and_findings(nb):
     [entry] = result["files"]
     assert entry["label"] == "Collateral-1"
     assert [finding_text(f) for f in entry["findings"]] == [
-        "line 1: [Resource-1](https://wrong) → [Resource-1](https://example.org/zorblax/zorblax-tide-tables) "
+        "line 1: [Resource-1](https://wrong) → [Resource-1](../resources/a.md) "
         "(target does not match provenance)",
         "line 2: Resource-2 → [Resource-2](../resources/b.md) (bare label: every label is a link)",
     ]
@@ -326,7 +340,7 @@ def test_collateral_check_refuses_a_notebook_without_a_marker(tmp_path):
 # ls_links
 # ---------------------------------------------------------------------------
 
-def test_ls_links_lists_every_resource_in_label_order_with_its_url_or_empty(nb):
+def test_ls_links_lists_every_resource_in_label_order_with_its_origin_or_empty(nb):
     for index in range(1, 12):
         url = f"https://example.org/zorblax/page-{index}" if index in (1, 10) else None
         nb.add_resource(f"r{index:02d}.md", f"text {index}\n", page_url=url)
@@ -334,9 +348,24 @@ def test_ls_links_lists_every_resource_in_label_order_with_its_url_or_empty(nb):
     rows = ls_links(nb.root)
 
     assert [row["label"] for row in rows] == [f"Resource-{n}" for n in range(1, 12)]
-    assert rows[0] == {"label": "Resource-1", "path": "resources/r01.md", "url": "https://example.org/zorblax/page-1"}
-    assert rows[1]["url"] == ""
-    assert rows[9]["url"] == "https://example.org/zorblax/page-10"
+    assert rows[0] == {
+        "label": "Resource-1",
+        "path": "resources/r01.md",
+        "origin": "https://example.org/zorblax/page-1",
+    }
+    assert rows[1]["origin"] == ""
+    assert rows[9]["origin"] == "https://example.org/zorblax/page-10"
+
+
+def test_ls_links_shows_an_external_uri_as_the_origin(nb):
+    source = write_text(nb.downloads / "ext.md", "external text\n")
+    nb.config["external_origins"] = {"schemes": ["https"]}
+    add([str(source)], nb.root, nb.registry, nb.config, origin="https://ext.example.invalid/doc/7",
+        title="Doc 7", accessed_at="2026-12-02T09:00:00+00:00")
+
+    rows = ls_links(nb.root)
+
+    assert rows == [{"label": "Resource-1", "path": "resources/ext.md", "origin": "https://ext.example.invalid/doc/7"}]
 
 
 def test_ls_links_of_a_notebook_with_no_resources_is_empty(nb):

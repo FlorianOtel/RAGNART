@@ -228,6 +228,27 @@ def test_json_keeps_score_and_rerank_score_as_returned(client_env, monkeypatch, 
     assert hit["rerank_score"] == 3.21
 
 
+def test_json_passes_the_origin_fields_of_a_hit_through_unchanged(client_env, monkeypatch, capsys):
+    # CF-7: a hit that carries origin fields keeps them in --json; a hit without them has none added.
+    body = search_body(good_hits=1)
+    body["results"][0].update({
+        "origin_uri": "https://example.invalid/q2",
+        "origin_title": "Q2 report",
+        "origin_at": "2026-12-01T10:00:00Z",
+    })
+    fake = FakeRegistries(standard_table(home={"search": body}))
+
+    _, out, _ = _run(monkeypatch, fake, capsys, ["search", "@home", "what", "--json"])
+
+    hits = json.loads(out)["registries"][0]["results"]
+    assert {k: hits[0][k] for k in ("origin_uri", "origin_title", "origin_at")} == {
+        "origin_uri": "https://example.invalid/q2",
+        "origin_title": "Q2 report",
+        "origin_at": "2026-12-01T10:00:00Z",
+    }
+    assert "origin_uri" not in hits[1]
+
+
 def test_the_figure_is_the_score_when_not_reranked():
     assert cli._order_figure({"score": 0.8, "rerank_score": 3.21}, False) == "score 0.8"
     assert cli._order_figure({"score": 0.8}, True) == "rerank n/a"

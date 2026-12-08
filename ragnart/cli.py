@@ -29,13 +29,13 @@ Commands, each named after the git command it mirrors:
   commit        submit the notebook's files to the registry       (git commit)         writes
   promote <drafts/file>  make a draft into collateral/ and commit it  (no git analogue)  writes
   where         name the notebook the working directory is in      (no git analogue)    read-only
-  collateral show  print the notebook's collateral, its freshness, and the resources it does not cite
+  collateral show  print the notebook's collateral and whether each item is fresh
                                                                    (no git analogue)    read-only
   collateral confirm  reset one committed collateral item to fresh after its resources changed
                                                                    (no git analogue)    writes
   collateral check  check the collateral's links (every label a link to its target)
                                                                    (no git analogue)    read-only
-  ls-files --links  print each resource's label, path and page URL  (no git analogue)    read-only
+  ls-files --links  print each resource's label, path and origin  (no git analogue)    read-only
   search        ask the registries named with @ (client card)      (no git analogue)    read-only
   registries    check each registry on the client card, live      (no git analogue)    read-only
 
@@ -596,14 +596,15 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
     Inside a notebook, the plain command (no mode flag, no path) lists the notebook's own files with their labels and
     outcomes (the project view). Any flag or path keeps the NAS behaviour below.
 
-    --links (D69) lists each resource of the notebook as label, path and page URL (empty when it has none), tab
-    separated, in label order. It is notebook-only and config-free: outside a notebook it is refused (exit 1).
+    --links (D69, D78) lists each resource of the notebook as label, path and origin (page URL or external URI; empty
+    otherwise), tab separated, in label order. It is notebook-only and config-free: outside a notebook it is refused
+    (exit 1).
     """
     if args.links:
         if args.paths:
             raise FatalError("--links lists the notebook's resources and takes no path")
         for row in notebook.ls_links(_notebook_here()):
-            print(f"{row['label']}\t{row['path']}\t{row['url']}")
+            print(f"{row['label']}\t{row['path']}\t{row['origin']}")
         return EXIT_OK
 
     plain = not (args.ignored or args.others or args.stage or args.paths)
@@ -1052,11 +1053,6 @@ def _changed_clause(item: dict) -> str:
     )
 
 
-def _coverage_clause(uncited: list) -> str:
-    """The coverage of the shown items (D67), shared by every status line: how many resources none of them cites."""
-    return f"{len(uncited)} uncovered" if uncited else "all resources covered"
-
-
 def cmd_collateral_show(args: argparse.Namespace) -> int:
     """
     Print the collateral of the notebook the working directory is in, or of the notebook named by --notebook when it is
@@ -1066,10 +1062,9 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
     With no argument every collateral item is printed, in label order; with a label or path, that one. Each item's
     section starts with its status line, so the skill copies the item's state into its own status line instead of
     deciding it, then gives the item's full text. The status line is the only boundary between sections. Each status
-    line carries two separate clauses: the item's own freshness (fresh, or stale with the resources changed since it was
-    validated), and the coverage shared by the items printed (N uncovered: the resources none of them cites, which
-    follow in one block, each with its own text). Config-free like `where`: only the notebook folder is read. Exit 1
-    outside a notebook, with no collateral, and for an unknown label.
+    line carries the item's freshness: fresh, or stale with the cited resources changed since it was validated (D79).
+    Config-free like `where`: only the notebook folder is read. Exit 1 outside a notebook, with no collateral, and for
+    an unknown label.
     """
     if args.notebook is not None:
         located = _locate_notebook(args.notebook, None)
@@ -1085,8 +1080,6 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
     else:
         root = _notebook_here()
     view = notebook.collateral_show(root, args.choice)
-    uncited = view["uncited"]
-    coverage = _coverage_clause(uncited)
     for number, item in enumerate(view["items"]):
         if number:
             # The status line is the only boundary between sections: a `---` here could not be told apart from a
@@ -1095,26 +1088,11 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
         state = "committed" if item["committed"] else "uncommitted"
         print(
             f"[ragnart · {view['registry']} · {view['name']} · summary from {_display_name(item)} · {state} · "
-            f"{_changed_clause(item)} · {coverage}]"
+            f"{_changed_clause(item)}]"
         )
         print()
         text = item["text"]
         print(text, end="" if text.endswith("\n") else "\n")
-    if uncited:
-        print()
-        n = len(uncited)
-        print(f"## Not yet in the collateral ({n} resource{'s' if n != 1 else ''})")
-        for res in uncited:
-            print()
-            line = f"### {res['label']} — {res['path']}"
-            if res["url"]:
-                line += f" — {res['url']}"
-            print(line)
-            print()
-            if res["text"] is None:
-                print("(not readable as text here; reach it through the search hits)")
-            else:
-                print(res["text"], end="" if res["text"].endswith("\n") else "\n")
     return EXIT_OK
 
 
@@ -1392,7 +1370,8 @@ def build_parser() -> argparse.ArgumentParser:
             "--ignored lists on-disk files a .ragignore rule excludes. "
             "--others lists on-disk files that are neither excluded nor queued. "
             "--stage lists every queue row as status<TAB>path. "
-            "Inside a notebook, --links lists each resource as label<TAB>path<TAB>page URL, the URL empty when none. "
+            "Inside a notebook, --links lists each resource as label<TAB>path<TAB>origin, the origin (page URL or "
+            "external URI) empty when none. "
             "With <path> arguments, only files under those paths are listed; a path may be "
             "a directory or a file, absolute or relative to cwd. A path outside every "
             "configured root is fatal (exit 128). Like git ls-files, a path that matches "
@@ -1405,7 +1384,8 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument("--stage", action="store_true", help="every queue row with its status")
     modes.add_argument(
         "--links", action="store_true",
-        help="inside a notebook: each resource as label, path and page URL (empty when none), tab separated",
+        help="inside a notebook: each resource as label, path and origin (page URL or external URI; empty otherwise), "
+             "tab separated",
     )
     ls.add_argument(
         "paths", nargs="*", metavar="<path>",
@@ -1545,15 +1525,16 @@ def build_parser() -> argparse.ArgumentParser:
     collateral_sub = collateral_cmd.add_subparsers(dest="collateral_command", required=True, metavar="<action>")
     collateral_show_cmd = collateral_sub.add_parser(
         "show",
-        help="print the collateral items, their state, and the resources none of them cites yet",
+        help="print the collateral items, their state, and whether each is fresh",
         description=(
             "Print, for each collateral item, one status line, [ragnart · <registry> · <notebook> · summary from "
-            "<file> (<label>) · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>) · N uncovered|all "
-            "resources covered], then the item's full text; the status line is the only boundary between items. Then, "
-            "when any resource is uncovered, each resource that none of the items printed cites, with that resource's "
-            "text. With no argument every collateral item is shown, in label order; with a label or path, that item "
-            "alone. Needs no configuration, except with --notebook NAME: that reads this host's configuration and client "
-            "card, and shows the named notebook of this host's registry when its folder is on this host (refused otherwise)."
+            "<file> (<label>) · committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>)], "
+            "then the item's full text; the status line is the only boundary between items. A collateral item is stale "
+            "when a resource it cites changed or was removed since it was validated; resources it does not cite never "
+            "make it stale (D79). With no argument every collateral item is shown, in label order; with a label or "
+            "path, that item alone. Needs no configuration, except with --notebook NAME: that reads this host's "
+            "configuration and client card, and shows the named notebook of this host's registry when its folder is on "
+            "this host (refused otherwise)."
         ),
     )
     collateral_show_cmd.add_argument(
@@ -1572,7 +1553,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Check the collateral under collateral/ (every file, indexed or not, or the one a collateral label or path "
             "names). Every Resource-N and Collateral-N must be a link [Resource-N](<target>) whose target is the "
-            "resource's page URL, or its file, or the collateral file; the YAML front matter and one plain Coverage line "
+            "resource's file or the collateral file (D78: never its page URL); the YAML front matter and one plain "
+            "Coverage line "
             "(Coverage: Resource-1–Resource-12, Resource-15) are exempt; a bold **Coverage:** line and a range written "
             "with an ellipsis (…) are findings, the fix naming the plain line or the en dash (–). Prints nothing and exits 0 when clean; otherwise "
             "one row per file with findings, then each finding as 'line N: text → exact replacement (reason)', and "

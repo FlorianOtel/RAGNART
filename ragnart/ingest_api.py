@@ -48,6 +48,9 @@ from ragnart.schema import (
     FIELD_CONTENT_HASH,
     FIELD_FILE_TYPE,
     FIELD_LABEL,
+    FIELD_ORIGIN_AT,
+    FIELD_ORIGIN_TITLE,
+    FIELD_ORIGIN_URI,
     FIELD_OWNER,
     FIELD_PIPELINE_VERSION,
     FIELD_PROJECT_ID,
@@ -93,7 +96,8 @@ _NON_TEXT_FILE_TYPES = frozenset({"ipynb", "jsonl"})
 # The only metadata an upsert may carry. The worker spreads upsert metadata into every point it
 # writes, so any other name (source_id, source_path, content_hash, ...) would let a host overwrite
 # a field that the registry sets itself. These three are the chat-session fields that
-# ragnart/chat_render.py _parse_claude_chat returns.
+# ragnart/chat_render.py _parse_claude_chat returns. A ragnart:// key adds the notebook fields in
+# _check_upsert_metadata (label and the origin fields, D47, D78).
 ALLOWED_UPSERT_METADATA = frozenset({FIELD_SESSION_ID, FIELD_PROJECT, FIELD_SESSION_TITLE})
 
 # The only metadata a change_metadata request may set. Anything else is refused with 422.
@@ -302,14 +306,15 @@ def _check_upsert_metadata(metadata: dict | None, key: str) -> None:
     Refuse upsert metadata with a field the key may not carry, with 422.
 
     The allowed fields are ALLOWED_UPSERT_METADATA. A ragnart:// key (a managed file of a notebook) may also
-    carry its reference label, FIELD_LABEL (design §14 D47). A plain path key may not: its label would be a
-    claim the NAS side cannot make.
+    carry its reference label, FIELD_LABEL (design §14 D47), and its origin: FIELD_ORIGIN_URI (the copy's page
+    URL or external URI), FIELD_ORIGIN_TITLE and FIELD_ORIGIN_AT (design D72, D78, CF-7). A plain path key may
+    not: its label or origin would be a claim the NAS side cannot make.
     """
     if metadata is None:
         return
     allowed = ALLOWED_UPSERT_METADATA
     if key.startswith(RAGNART_KEY_PREFIX):
-        allowed = ALLOWED_UPSERT_METADATA | {FIELD_LABEL}
+        allowed = ALLOWED_UPSERT_METADATA | {FIELD_LABEL, FIELD_ORIGIN_URI, FIELD_ORIGIN_TITLE, FIELD_ORIGIN_AT}
     unknown = set(metadata) - allowed
     if unknown:
         raise HTTPException(422, f"metadata field(s) not allowed on an upsert: {sorted(unknown)}")
