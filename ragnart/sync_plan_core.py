@@ -62,7 +62,10 @@ class SyncPlan:
     attachment_changes: key -> new project_id. The key is the row's key after this plan's
                         moves, because attachment is applied after them.
     project_upserts:    marker dicts (path, owner, name, id, inherit_access, mode, tags).
-    project_removals:   project ids whose marker is no longer found.
+    project_newly_missing: registered project ids whose marker is not found and not yet marked. Submitted as
+                        POST /v1/projects/missing, which starts the grace period (docs/RAGNART-design.md §4.5).
+    project_removals:   project ids whose marker has been missing since missing_since, at least DEFAULT_GRACE_HOURS
+                        ago. Their removal is submitted.
     stale_rows:         non-completed rows whose source is gone. They have no points, so
                         their queue row is removed at once.
     reasons:            path -> why it is gone, for newly_missing and stale_rows.
@@ -76,6 +79,7 @@ class SyncPlan:
     reappeared: list[str] = field(default_factory=list)
     attachment_changes: dict[str, str] = field(default_factory=dict)
     project_upserts: list[dict] = field(default_factory=list)
+    project_newly_missing: list[str] = field(default_factory=list)
     project_removals: list[str] = field(default_factory=list)
     stale_rows: list[str] = field(default_factory=list)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -109,26 +113,37 @@ def _plan_projects(
     owners: list[str] | None,
     skipped: bool,
     filesystem_id: str,
-) -> tuple[list[dict], list[str]]:
+    malformed_ids: set[str],
+    missing_since_by_id: dict[str, str | None],
+    now: datetime,
+) -> tuple[list[dict], list[str], list[str]]:
     """
-    Work out project upserts and removals.
+    Work out project upserts, newly missing projects and removals.
 
     Projects live in the store, so the existing ones are read from store_db.
 
-    Returns (upserts, removals). upserts are the markers kept after the duplicate and
-    reserved-id checks. removals are the ids of projects whose marker is gone.
+    Returns (upserts, removals, newly_missing). upserts are the markers kept after the duplicate and
+    reserved-id checks. newly_missing are the ids of projects whose marker is not found and that carry no
+    missing_since yet. removals are the ids of projects whose missing_since is at least DEFAULT_GRACE_HOURS old.
 
     `markers` may include projects found outside the crawl roots: the scanner reads each
     registered project's marker directly from its registered path (ragnart/scanner.py
     scan_nfs_roots). So "not found by the walk" is no longer the removal trigger by itself;
-    a project is removed only when no marker with its id was found at all.
+    a project is missing only when no marker with its id was found at all.
 
-    Removal rule: an existing project whose marker was not found is removed, but only
+    Marker guards (docs/RAGNART-design.md §4.5, "Marker guards"):
+      - a project in malformed_ids (its marker is present but unreadable) is not touched: no removal,
+        no tombstone, and its record stays as it is;
+      - a project whose marker is missing is tombstoned (newly_missing) at the first sighting, and removed only
+        once missing_since is DEFAULT_GRACE_HOURS old. Inside the grace period nothing is planned;
+      - a found marker is always upserted, which clears missing_since in the store.
+
+    Missing rule: an existing project whose marker was not found is handled, but only
     when no root was skipped (a skipped root may simply not have been visited), only
     for owners that were scanned (`owners` is None for every owner), and only when the
     project is homed on the NAS source. A project homed on another source (a MBP or
     claude-linux-shared-nfs project) was never found by this crawl, so its absence here
-    says nothing about it, and it is never planned for removal. Its items are
+    says nothing about it, and it is never planned. Its items are
     corrected to 'global' by the attachment sweep of the same run.
     """
     # A marker is ignored when its id is reserved, or when an earlier marker already
@@ -154,9 +169,12 @@ def _plan_projects(
     # The reserved 'global' row is never a marker project, so it is never removed.
     existing = [p for p in store_db.list_projects() if p["id"] != GLOBAL_PROJECT_ID]
     removals: list[str] = []
+    newly_missing: list[str] = []
+    grace = timedelta(hours=DEFAULT_GRACE_HOURS)
     if not skipped:
         for project in existing:
-            if project["id"] in claimed_ids:
+            project_id = project["id"]
+            if project_id in claimed_ids or project_id in malformed_ids:
                 continue
             # Only a project homed on the filesystem source of the catalogue is this crawl's to remove. home_source_id
             # is compared case-insensitively, as the store compares source ids (ragnart/scope.py).
@@ -165,8 +183,12 @@ def _plan_projects(
                 continue
             if owners is not None and project["owner"] not in owners:
                 continue
-            removals.append(project["id"])
-    return kept_markers, removals
+            since = missing_since_by_id.get(project_id)
+            if since is None:
+                newly_missing.append(project_id)
+            elif now - datetime.fromisoformat(since) >= grace:
+                removals.append(project_id)
+    return kept_markers, removals, newly_missing
 
 
 def _plan_vanished(
@@ -321,9 +343,13 @@ def build_sync_plan(
     # Projects. Markers are upserted even when a root was skipped: they only describe
     # what is present, and a skipped root only ever hides markers (so no removal).
     # Projects are homed on the filesystem source, the only source whose catalogue entry can hold them.
-    plan.project_upserts, plan.project_removals = _plan_projects(
+    # The marker guards (docs/RAGNART-design.md §4.5). malformed_registered_ids comes from the scan; missing_since is
+    # read from the store, where a project's first missing sighting was recorded.
+    missing_since_by_id = {project["id"]: project["missing_since"] for project in store_db.list_projects()}
+    plan.project_upserts, plan.project_removals, plan.project_newly_missing = _plan_projects(
         store_db, nfs["project_markers"], owners, plan.skipped,
         single_source_id(config["sources"], CONNECTOR_FILESYSTEM),
+        set(nfs["malformed_registered_ids"]), missing_since_by_id, datetime.fromisoformat(now_iso),
     )
 
     # Reappearance. Only the rows the scan actually saw can be found again.
@@ -378,6 +404,7 @@ def format_plan(plan: SyncPlan) -> str:
             for m in plan.project_upserts
         ],
     )
+    lines += _section("project newly missing (marker not found; grace period starts)", plan.project_newly_missing)
     lines += _section("project removals", plan.project_removals)
     lines += _section("moves", [f"{old} -> {new}" for old, new in plan.moves.items()])
     lines += _section(

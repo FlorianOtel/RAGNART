@@ -94,7 +94,9 @@ def test_where_reports_the_index_registry_as_well_as_the_name_and_folder(tmp_pat
 
     found = where(crawl / "ACME-Q2" / "resources")
 
-    assert found == {"name": "ACME-Q2", "path": str(crawl / "ACME-Q2"), "registry": "aws"}
+    assert found == {
+        "name": "ACME-Q2", "path": str(crawl / "ACME-Q2"), "registry": "aws", "scope": ["name:ACME-Q2"],
+    }
 
 
 def test_where_refuses_a_notebook_whose_index_is_missing(tmp_path):

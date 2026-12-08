@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -674,6 +675,7 @@ def test_nas_publish_writes_the_project_row_and_its_tags(api, config):
             "name": "Marker Project",
             "owner": CONFIGURED_OWNER,
             "home_source_id": SOURCE_ID_NAS,
+            "missing_since": None,
         }
         assert store.project_tags("marker-proj") == {"kind": "repo", "area": "home"}
     finally:
@@ -887,6 +889,76 @@ def test_project_routes_refuse_a_wrong_secret(api):
     """The project routes sit behind the same auth gate as every other write."""
     assert api.post("/v1/projects", headers=_auth(WRONG), json=_publish_body()).status_code == 401
     assert api.post("/v1/projects/remove", headers=_auth(WRONG), json={"id": PROJECT_ID}).status_code == 401
+    assert api.post("/v1/projects/missing", headers=_auth(WRONG), json={"id": PROJECT_ID}).status_code == 401
+
+
+def _missing_since(config, project_id: str):
+    store = _store(config)
+    try:
+        return {p["id"]: p for p in store.list_projects()}[project_id]["missing_since"]
+    finally:
+        store.close()
+
+
+def test_nas_marks_a_project_missing_once_and_keeps_the_first_time(api, config):
+    """missing marks the homed project: missing_since is set to a UTC time, and a second mark keeps the first."""
+    response = api.post("/v1/projects/missing", headers=_auth(NAS_SECRET), json={"id": PROJECT_ID})
+
+    assert response.status_code == 200
+    assert response.json() == {"missing": True, "id": PROJECT_ID}
+    first = _missing_since(config, PROJECT_ID)
+    assert first is not None
+    assert datetime.fromisoformat(first).tzinfo is not None
+
+    again = api.post("/v1/projects/missing", headers=_auth(NAS_SECRET), json={"id": PROJECT_ID})
+
+    assert again.status_code == 200
+    assert _missing_since(config, PROJECT_ID) == first
+
+
+def test_publish_after_a_missing_mark_clears_it(api, config):
+    """A marker found again: the publish that follows clears missing_since (the store upsert)."""
+    published = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body())
+    assert published.status_code == 200
+    marker_id = _publish_body()["id"]
+    api.post("/v1/projects/missing", headers=_auth(NAS_SECRET), json={"id": marker_id})
+    assert _missing_since(config, marker_id) is not None
+
+    response = api.post("/v1/projects", headers=_auth(NAS_SECRET), json=_publish_body())
+
+    assert response.status_code == 200
+    assert _missing_since(config, marker_id) is None
+
+
+def test_missing_mark_of_an_unknown_project_is_404(api):
+    response = api.post("/v1/projects/missing", headers=_auth(NAS_SECRET), json={"id": "no-such-project"})
+
+    assert response.status_code == 404
+
+
+def test_missing_mark_of_a_project_homed_elsewhere_is_409_and_unmarked(api, config):
+    """Only the homing source may mark a project missing (D21). The other source's request changes nothing."""
+    _seed_project(config, "mbp-proj", home="MBP")
+
+    response = api.post("/v1/projects/missing", headers=_auth(NAS_SECRET), json={"id": "mbp-proj"})
+
+    assert response.status_code == 409
+    assert response.json()["refused"] is True
+    assert _missing_since(config, "mbp-proj") is None
+
+
+def test_missing_mark_from_a_source_without_project_support_is_409(api, config):
+    response = api.post("/v1/projects/missing", headers=_auth(MBP_SECRET), json={"id": PROJECT_ID})
+
+    assert response.status_code == 409
+    assert _missing_since(config, PROJECT_ID) is None
+
+
+def test_missing_mark_of_the_global_project_is_409(api, config):
+    response = api.post("/v1/projects/missing", headers=_auth(NAS_SECRET), json={"id": "global"})
+
+    assert response.status_code == 409
+    assert _missing_since(config, "global") is None
 
 
 # ---------------------------------------------------------------------------

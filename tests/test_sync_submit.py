@@ -122,7 +122,7 @@ def _fake_client(label: str, calls: list, request_ids: list, store: StoreDB | No
         return side_effect
 
     for method in ("upsert_bytes", "upsert_text", "delete", "change_key", "change_metadata",
-                   "publish_project", "remove_project"):
+                   "publish_project", "remove_project", "mark_project_missing"):
         getattr(client, method).side_effect = record(method)
     return client
 
@@ -820,6 +820,30 @@ def test_project_removal_refused_with_409_is_counted_as_refused(state, store, cl
     counts = _run(SyncPlan(project_removals=["mbp-proj"]), state, store, clients)
 
     assert counts["project_refused"] == 1
+
+
+def test_newly_missing_project_is_marked_and_not_removed(state, store, clients):
+    """A newly missing project is marked on the registry (POST /v1/projects/missing) and its row is kept."""
+    store.upsert_project("gone-proj", "/srv/nas/owner-a/gone", "Gone", "owner-a", SOURCE_ID_NAS)
+    nas = clients[SOURCE_ID_NAS]
+
+    counts = _run(SyncPlan(project_newly_missing=["gone-proj"]), state, store, clients)
+
+    nas.mark_project_missing.assert_called_once_with("gone-proj")
+    nas.remove_project.assert_not_called()
+    assert counts["project_marked_missing"] == 1
+
+
+def test_a_failed_mark_is_retried_next_run_and_counted(state, store, clients, caplog):
+    nas = clients[SOURCE_ID_NAS]
+    nas.mark_project_missing.side_effect = RegistryError(500, "registry down")
+
+    with caplog.at_level(logging.ERROR):
+        counts = _run(SyncPlan(project_newly_missing=["gone-proj"]), state, store, clients)
+
+    assert counts["project_failed"] == 1
+    assert "retried next run" in caplog.text
+    nas.remove_project.assert_not_called()
 
 
 def _managed_item(key: str) -> dict:

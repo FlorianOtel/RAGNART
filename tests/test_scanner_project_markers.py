@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 import os
 
+import pytest
+
 from conftest import copy_test_catalogue
 from ragnart.scanner import scan_nfs_roots
 from ragnart.state import StateDB
@@ -92,6 +94,7 @@ def test_valid_marker_is_returned_with_its_fields(tmp_path) -> None:
             "format": None,
             "grounding": None,
             "capture": None,
+            "scope": None,
             "inbox_expiry_days": None,
             "tags": {"kind": "customer"},
         }
@@ -455,3 +458,124 @@ def test_registered_project_at_its_registered_path_is_unchanged_and_logs_no_erro
         ("acme-uuid", str(project)),
     ]
     assert not [record for record in caplog.records if record.levelno == logging.ERROR]
+
+
+# ----------------------------------------------------------------------------
+# Marker guards: malformed or unreadable versus missing (docs/RAGNART-design.md §4.5, "Marker guards")
+# ----------------------------------------------------------------------------
+
+
+def test_registered_project_with_a_malformed_marker_is_reported_malformed_not_missing(tmp_path) -> None:
+    # Outside the crawl roots, so only the direct check reads it. Malformed: kept, not returned.
+    root = tmp_path / "nas"
+    _write(str(root / "inside.md"), "a crawled file")
+    outside = tmp_path / "elsewhere" / "acme"
+    _write(str(outside / ".ragnart" / "project.toml"), MALFORMED_MARKER)
+
+    result, _admitted = _scan_with(tmp_path, root, registered={"acme-uuid": (str(outside), OWNER)})
+
+    assert result["project_markers"] == []
+    assert result["malformed_registered_ids"] == {"acme-uuid"}
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a mode-0 file anyway")
+def test_registered_project_with_an_unreadable_marker_is_reported_malformed(tmp_path, caplog) -> None:
+    root = tmp_path / "nas"
+    _write(str(root / "inside.md"), "a crawled file")
+    outside = tmp_path / "elsewhere" / "acme"
+    marker = outside / ".ragnart" / "project.toml"
+    _write(str(marker), VALID_MARKER)
+    os.chmod(str(marker), 0)
+    try:
+        with caplog.at_level(logging.ERROR, logger="ragnart.scanner"):
+            result, _admitted = _scan_with(tmp_path, root, registered={"acme-uuid": (str(outside), OWNER)})
+    finally:
+        os.chmod(str(marker), 0o644)
+
+    assert result["project_markers"] == []
+    assert result["malformed_registered_ids"] == {"acme-uuid"}
+    assert "cannot be read" in caplog.text
+
+
+def test_registered_project_whose_marker_is_missing_is_not_malformed(tmp_path) -> None:
+    # No marker file at all: missing (the planner tombstones it), not malformed (the planner keeps nothing new).
+    root = tmp_path / "nas"
+    _write(str(root / "inside.md"), "a crawled file")
+    gone = tmp_path / "elsewhere" / "acme"
+    os.makedirs(gone)
+
+    result, _admitted = _scan_with(tmp_path, root, registered={"acme-uuid": (str(gone), OWNER)})
+
+    assert result["project_markers"] == []
+    assert result["malformed_registered_ids"] == set()
+
+
+def test_registered_path_carrying_another_id_is_missing_not_malformed(tmp_path) -> None:
+    root = tmp_path / "nas"
+    _write(str(root / "inside.md"), "a crawled file")
+    outside = tmp_path / "elsewhere" / "acme"
+    _write(str(outside / ".ragnart" / "project.toml"), 'name = "Other"\nid = "other-uuid"\n')
+
+    result, _admitted = _scan_with(tmp_path, root, registered={"acme-uuid": (str(outside), OWNER)})
+
+    assert result["malformed_registered_ids"] == set()
+
+
+def test_malformed_marker_of_an_unregistered_folder_is_ignored_and_not_reported(tmp_path) -> None:
+    root = tmp_path / "nas"
+    _write(str(root / "broken" / ".ragnart" / "project.toml"), MALFORMED_MARKER)
+    _write(str(root / "broken" / "notes.md"), "ordinary content")
+
+    result, admitted = _scan_with(tmp_path, root)
+
+    assert result["malformed_registered_ids"] == set()
+    assert str(root / "broken" / "notes.md") in admitted
+
+
+def test_registered_folder_with_a_malformed_marker_inside_the_crawl_is_not_crawled(tmp_path) -> None:
+    # The registered folder is walked, its marker is malformed: its files must not become global items.
+    root = tmp_path / "nas"
+    project = root / "acme"
+    _write(str(project / ".ragnart" / "project.toml"), MALFORMED_MARKER)
+    _write(str(project / "notes.md"), "managed material")
+    _write(str(project / "sub" / "deep.md"), "managed material")
+
+    result, admitted = _scan_with(tmp_path, root, registered={"acme-uuid": (str(project), OWNER)})
+
+    assert result["project_markers"] == []
+    assert result["malformed_registered_ids"] == {"acme-uuid"}
+    assert str(project / "notes.md") not in admitted
+    assert str(project / "sub" / "deep.md") not in admitted
+
+
+@pytest.mark.parametrize("registered_name, copy_name", [("alpha", "zeta"), ("zeta", "alpha")])
+def test_registered_path_wins_a_duplicated_id_whatever_the_walk_order(tmp_path, registered_name, copy_name) -> None:
+    # The copy sorts before or after the registered folder; the registered path keeps the id both ways.
+    root = tmp_path / "nas"
+    registered_path = root / registered_name
+    copy = root / copy_name
+    _write(str(registered_path / ".ragnart" / "project.toml"), VALID_MARKER)
+    _write(str(copy / ".ragnart" / "project.toml"), VALID_MARKER)
+
+    result, _admitted = _scan_with(tmp_path, root, registered={"acme-uuid": (str(registered_path), OWNER)})
+
+    assert [(m["id"], m["path"]) for m in result["project_markers"]] == [("acme-uuid", str(registered_path))]
+    assert result["malformed_registered_ids"] == set()
+
+
+def test_copy_is_not_taken_as_a_move_while_the_registered_marker_is_unreadable(tmp_path, caplog) -> None:
+    # The registered marker is malformed, so it cannot show the project has moved: the copy is not taken.
+    root = tmp_path / "nas"
+    registered_path = root / "acme"
+    copy = root / "acme-moved"
+    _write(str(registered_path / ".ragnart" / "project.toml"), MALFORMED_MARKER)
+    _write(str(copy / ".ragnart" / "project.toml"), VALID_MARKER)
+    _write(str(copy / "notes.md"), "managed material")
+
+    with caplog.at_level(logging.ERROR, logger="ragnart.scanner"):
+        result, admitted = _scan_with(tmp_path, root, registered={"acme-uuid": (str(registered_path), OWNER)})
+
+    assert result["project_markers"] == []
+    assert result["malformed_registered_ids"] == {"acme-uuid"}
+    assert str(copy / "notes.md") not in admitted
+    assert "cannot be read" in caplog.text

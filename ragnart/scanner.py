@@ -283,14 +283,15 @@ def _dirpath_is_excluded(matcher: RagIgnoreMatcher, root: str, dirpath: str) -> 
     return matcher.is_dir_excluded(os.path.dirname(dirpath), os.path.basename(dirpath))
 
 
-def _read_project_marker(dirpath: str, owner: str) -> dict | None:
+def _read_marker_file(dirpath: str, owner: str) -> tuple[dict | None, bool]:
     """
-    Return the project marker of `dirpath` as a dict, or None.
+    Read the project marker of `dirpath`. Return (marker, unreadable).
 
-    The marker is `<dirpath>/.ragnart/project.toml`. A missing file returns None
-    silently. A present but invalid file returns None, and parse_project_toml has
-    already logged the reason at ERROR. The directory then stays an ordinary
-    directory and its files are still scanned.
+    The marker is `<dirpath>/.ragnart/project.toml`. marker is the dict _read_project_marker returns, or None.
+    unreadable is True when the file is there but cannot be read or parsed: invalid TOML, `name` or `id` missing
+    or not a string (parse_project_toml has logged the reason at ERROR), or an OSError. A missing file is
+    (None, False). The caller tells an unreadable marker from a missing one, because the marker guards of
+    docs/RAGNART-design.md §4.5 treat them differently for a registered project.
 
     On success the dict is {path, owner, name, id, inherit_access, mode, tags}.
     `path` is the directory with any trailing separator removed, so it matches the
@@ -298,21 +299,46 @@ def _read_project_marker(dirpath: str, owner: str) -> dict | None:
     """
     toml_path = os.path.join(dirpath, RAGNART_DIRNAME, PROJECT_MARKER_FILENAME)
     if not os.path.isfile(toml_path):
-        return None
-    parsed = parse_project_toml(toml_path)
+        return None, False
+    try:
+        parsed = parse_project_toml(toml_path)
+    except OSError as exc:
+        logger.error("project marker %s cannot be read: %s", toml_path, exc)
+        return None, True
     if parsed is None:
-        return None
+        return None, True
     return {
         "path": dirpath.rstrip(os.sep) or os.sep,
         "owner": owner,
         **parsed,
-    }
+    }, False
+
+
+def _read_project_marker(dirpath: str, owner: str) -> dict | None:
+    """
+    Return the project marker of `dirpath` as a dict, or None.
+
+    A missing file returns None silently. A present but invalid or unreadable file returns None too (see
+    _read_marker_file, which tells the two apart). The directory then stays an ordinary directory and its
+    files are still scanned, unless it is a registered project (see scan_nfs_roots).
+    """
+    marker, _unreadable = _read_marker_file(dirpath, owner)
+    return marker
+
+
+def _registered_id_at(dirpath: str, registered_projects: dict[str, tuple[str, str]]) -> str | None:
+    """Return the id of the registered project whose registered path is `dirpath`, or None (compared with normpath)."""
+    for project_id, (registered_path, _owner) in registered_projects.items():
+        if os.path.normpath(registered_path) == os.path.normpath(dirpath):
+            return project_id
+    return None
 
 
 # The verdicts of _take_marker (docs/RAGNART-design.md §4.5, "Registration" and "Copies").
 MARKER_TAKEN = "taken"      # a project: published, and its folder is not crawled
 MARKER_COPY = "copy"        # a copy of a registered project: not published, but its folder is not crawled
 MARKER_REFUSED = "refused"  # not a project: the folder is walked as ordinary content
+MARKER_UNREADABLE = "unreadable"  # a registered project whose marker cannot be read: kept, not crawled
 
 
 def _take_marker(
@@ -354,7 +380,19 @@ def _take_marker(
             return MARKER_TAKEN
         # The registered folder is elsewhere. Does it still carry this id? Then this folder is a copy.
         # Otherwise the registered folder no longer carries the marker, and the project has moved here.
-        original = _read_project_marker(registered_path, registered_owner)
+        original, original_unreadable = _read_marker_file(registered_path, registered_owner)
+        if original_unreadable:
+            # The registered marker cannot be read, so it cannot show that the project has moved. The record is
+            # kept as it is (docs/RAGNART-design.md §4.5, "Marker guards"): this folder is neither taken nor crawled.
+            logger.error(
+                "project marker %s carries the id %s, but the marker of the registered project at %s cannot be read; "
+                "this folder is not taken as a move, not published and not crawled. Fix the registered marker to clear "
+                "this error.",
+                os.path.join(dirpath, RAGNART_DIRNAME, PROJECT_MARKER_FILENAME),
+                project_id,
+                os.path.join(registered_path, RAGNART_DIRNAME, PROJECT_MARKER_FILENAME),
+            )
+            return MARKER_COPY
         if original is None or original["id"] != project_id:
             return MARKER_TAKEN
         logger.error(
@@ -441,7 +479,10 @@ def scan_nfs_roots(
         After the walk, each registered project the walk did not find is read directly from its
         registered path. Its marker is added when it still carries the registered id. A project
         outside the crawl roots, or under an excluded directory, is therefore not seen as removed.
-        A project whose marker is gone or changed is not added, so the planner removes it.
+        A project whose marker is gone or changed is not added: the planner tombstones it. A project
+        whose marker is present but unreadable is reported in malformed_registered_ids instead, and
+        the planner keeps its last good record. The walk treats a registered folder with an unreadable
+        marker the same way: it is not crawled.
 
     New-file hashing:
         A file with no queue row yet is hashed here, so a move can be detected in the
@@ -454,6 +495,7 @@ def scan_nfs_roots(
           'existing_paths': set[str],    # every admitted path, for find_deleted()
           'skipped_roots': list[str],    # roots that could not be trusted this scan
           'project_markers': list[dict], # {path, owner, name, id, inherit_access, mode, format, grounding, capture, inbox_expiry_days, tags}
+          'malformed_registered_ids': set[str], # registered projects whose marker is unreadable this scan
           'new_hashes': dict[str, str],  # file_path -> content_hash, for genuinely new files only
         }
 
@@ -488,6 +530,7 @@ def scan_nfs_roots(
     existing_paths: set[str] = set()
     skipped_roots: list[str] = []
     project_markers: list[dict] = []
+    malformed_registered_ids: set[str] = set()
     new_hashes: dict[str, str] = {}
     visited_real_dirs: set[str] = set()   # global — prevents re-walking the same real dir via different symlinks
     visited_real_files: set[str] = set()  # global — prevents ingesting the same real file via different symlink paths
@@ -518,16 +561,27 @@ def scan_nfs_roots(
             # never missed because of a rule on its own children. An excluded directory
             # is not a project, so its marker is skipped.
             if RAGNART_DIRNAME in dirnames and not _dirpath_is_excluded(matcher, root, dirpath):
-                marker = _read_project_marker(dirpath, owner)
-                verdict = _take_marker(marker, dirpath, registered, state_db) if marker is not None else None
+                marker, unreadable = _read_marker_file(dirpath, owner)
+                if unreadable:
+                    # An unreadable marker of a registered project keeps its record: the folder is not crawled
+                    # (its files would become global items), and the planner is told the id. Any other unreadable
+                    # marker is ignored, as an invalid marker always was.
+                    registered_id = _registered_id_at(dirpath, registered)
+                    if registered_id is not None:
+                        malformed_registered_ids.add(registered_id)
+                        verdict = MARKER_UNREADABLE
+                    else:
+                        verdict = None
+                else:
+                    verdict = _take_marker(marker, dirpath, registered, state_db) if marker is not None else None
                 if verdict == MARKER_TAKEN:
                     # Only a taken project is published. A copy is not (docs/RAGNART-design.md §4.5, "Copies").
                     project_markers.append(marker)
-                if verdict in (MARKER_TAKEN, MARKER_COPY):
-                    # A project folder, or a copy of one, is not crawled: no subfolder is entered and no
-                    # file directly in it is admitted (docs/RAGNART-design.md §1.2 D). Its material is
-                    # managed by `commit`, not by the crawl, so a copy's files must not become global items.
-                    # Clearing both lists stops the walk here.
+                if verdict in (MARKER_TAKEN, MARKER_COPY, MARKER_UNREADABLE):
+                    # A project folder, a copy of one, or a registered folder whose marker cannot be read, is not
+                    # crawled: no subfolder is entered and no file directly in it is admitted (docs/RAGNART-design.md
+                    # §1.2 D). Its material is managed by `commit`, not by the crawl, so its files must not become
+                    # global items. Clearing both lists stops the walk here.
                     dirnames.clear()
                     filenames.clear()
 
@@ -601,15 +655,21 @@ def scan_nfs_roots(
 
     # Direct check of the registered projects the walk did not take. A registered folder may lie
     # outside the crawl roots, or under an excluded directory, so the walk never reaches its marker.
-    # Reading the registered path directly means such a project is not seen as removed.
-    # The planner removes a registered project only when no marker with its id was found, so a marker
-    # that is gone, or that carries another id, is not added here.
+    # Reading the registered path directly means such a project is not seen as removed. Three outcomes
+    # (docs/RAGNART-design.md §4.5, "Marker guards"):
+    #   found:      the marker carries the registered id; it is added to project_markers;
+    #   malformed:  the marker file is there but cannot be read or parsed; the id goes to
+    #               malformed_registered_ids, and the planner keeps the project's last good record;
+    #   missing:    no marker file, or a marker with another id; nothing is added, and the planner
+    #               tombstones the project (it is removed only after the grace period).
     found_ids = {marker["id"] for marker in project_markers}
     for project_id, (registered_path, registered_owner) in registered.items():
         if project_id in found_ids:
             continue
-        marker = _read_project_marker(registered_path, registered_owner)
-        if marker is not None and marker["id"] == project_id:
+        marker, unreadable = _read_marker_file(registered_path, registered_owner)
+        if unreadable:
+            malformed_registered_ids.add(project_id)
+        elif marker is not None and marker["id"] == project_id:
             project_markers.append(marker)
 
     return {
@@ -617,6 +677,7 @@ def scan_nfs_roots(
         "existing_paths": existing_paths,
         "skipped_roots": skipped_roots,
         "project_markers": project_markers,
+        "malformed_registered_ids": malformed_registered_ids,
         "new_hashes": new_hashes,
     }
 

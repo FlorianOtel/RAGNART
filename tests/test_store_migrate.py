@@ -105,8 +105,9 @@ def test_happy_path_copies_projects_tags_and_grants_and_verifies(migrate, legacy
 
     assert store.list_projects() == [
         {"id": "RAGNART", "path": REPO_PATH, "name": "RAGNART", "owner": "owner-a",
-         "home_source_id": SOURCE_ID_NAS},
-        {"id": "global", "path": None, "name": "Global", "owner": None, "home_source_id": None},
+         "home_source_id": SOURCE_ID_NAS, "missing_since": None},
+        {"id": "global", "path": None, "name": "Global", "owner": None, "home_source_id": None,
+         "missing_since": None},
     ]
     assert store.project_tags("RAGNART") == {"kind": "repo"}
     assert store.list_grants() == [

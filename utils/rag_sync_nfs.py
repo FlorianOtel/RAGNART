@@ -226,6 +226,7 @@ def _would_submit(plan: SyncPlan, state_db: StateDB, catalogue: dict) -> dict[st
     # and only its catalogue entry says projects: true.
     filesystem_id = single_source_id(catalogue, CONNECTOR_FILESYSTEM)
     per_source[filesystem_id]["projects_publish"] += len(plan.project_upserts)
+    per_source[filesystem_id]["projects_mark_missing"] += len(plan.project_newly_missing)
     per_source[filesystem_id]["projects_remove"] += len(plan.project_removals)
     for old_path in plan.moves:
         per_source[source_id_for_key(old_path, catalogue)]["moves"] += 1
@@ -409,6 +410,7 @@ def sync(
         "purge_ready": len(plan.purge_ready),
         "attachment_changes": len(plan.attachment_changes),
         "project_upserts": len(plan.project_upserts),
+        "project_newly_missing": len(plan.project_newly_missing),
         "project_removals": len(plan.project_removals),
         "stale_rows": len(plan.stale_rows),
     })))

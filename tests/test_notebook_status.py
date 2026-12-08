@@ -67,8 +67,10 @@ def _rows(root: Path) -> list[tuple]:
 # ---------------------------------------------------------------------------
 
 def test_where_names_the_notebook_from_its_folder_and_from_below_it(root):
-    assert where(root) == {"name": "ACME-Q2", "path": str(root), "registry": "home"}
-    assert where(root / "resources") == {"name": "ACME-Q2", "path": str(root), "registry": "home"}
+    assert where(root) == {"name": "ACME-Q2", "path": str(root), "registry": "home", "scope": ["name:ACME-Q2"]}
+    assert where(root / "resources") == {
+        "name": "ACME-Q2", "path": str(root), "registry": "home", "scope": ["name:ACME-Q2"],
+    }
 
 
 def test_where_outside_any_notebook_is_none(tmp_path):

@@ -37,12 +37,13 @@ def parse_project_toml(toml_path: str) -> dict | None:
     Parse a `project.toml` file into a project description.
 
     Returns a dict with keys ``name``, ``id``, ``inherit_access`` (default True),
-    ``mode`` (default None), ``format``, ``grounding``, ``capture`` and
+    ``mode`` (default None), ``format``, ``grounding``, ``capture``, ``scope`` and
     ``inbox_expiry_days``, and ``tags`` (every non-reserved key, value as str).
 
-    The last four are the raw values of the marker's keys of the same name. A key the
+    The last five are the raw values of the marker's keys of the same name. A key the
     file does not set is None: the reader applies the design default, so this parser
-    never invents a value.
+    never invents a value. ``scope`` is returned as written (a string or a list); the
+    notebook logic validates it (ragnart/notebook.py scope_terms, D83).
 
     Returns None and logs an ERROR naming the path and the reason when the file
     is not valid TOML, or when ``name`` or ``id`` is missing or not a string.
@@ -82,6 +83,7 @@ def parse_project_toml(toml_path: str) -> dict | None:
         "format": data.get("format"),
         "grounding": data.get("grounding"),
         "capture": data.get("capture"),
+        "scope": data.get("scope"),
         "inbox_expiry_days": data.get("inbox_expiry_days"),
         "tags": tags,
     }

@@ -514,6 +514,11 @@ class ProjectRemoveBody(BaseModel):
     id: str
 
 
+class ProjectMissingBody(BaseModel):
+    """A request to mark a ragnart project's marker as not found. Only the source that homes the project may send it."""
+    id: str
+
+
 # ---------------------------------------------------------------------------
 # Writes: each one records an intake row and returns 202
 # ---------------------------------------------------------------------------
@@ -954,3 +959,34 @@ async def remove_project(
     store.remove_project(body.id)
     logger.info("removed project %s from source %s", body.id, source["id"])
     return {"removed": True, "id": body.id}
+
+
+@app.post("/v1/projects/missing")
+async def mark_project_missing(
+    request: Request,
+    body: ProjectMissingBody,
+    source: dict = Depends(authenticated_source),
+):
+    """
+    Mark one registered project as not found by its marker: set its missing_since to now, once.
+
+    The project is kept (tombstoned) until the grace period is over, when the sync removes it with
+    POST /v1/projects/remove (docs/RAGNART-design.md §4.5, "Marker guards"). A project already marked keeps its
+    first time. A later publish of the project, the marker found again, clears the mark.
+
+    The same checks as POST /v1/projects/remove, in the same order: 409 when the project is homed on another
+    source or is the reserved 'global' (D21), 409 when project support is not built for the source, 404 when the
+    store holds no such project.
+    """
+    store = request.app.state.store
+    existing = _project_by_id(store, body.id)
+    # D21 first, then project support, then existence.
+    if existing is not None and _homed_on_another_source(existing, source):
+        return _home_refusal(source, existing)
+    if not has_projects(request.app.state.catalogue, source["id"]):
+        return _unsupported_refusal(source, body.id, "")
+    if existing is None:
+        raise HTTPException(404, f"no project {body.id!r} in the store")
+    store.set_project_missing_since(body.id, datetime.now(timezone.utc).isoformat())
+    logger.info("marked project %s missing from source %s", body.id, source["id"])
+    return {"missing": True, "id": body.id}

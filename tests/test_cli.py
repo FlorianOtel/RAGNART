@@ -1020,6 +1020,7 @@ def test_where_names_the_notebook_and_its_folder(notebook_here, host_registry_co
         "notebook: ACME-Q2\n"
         f"folder: {notebook_here}\n"
         "index registry: home\n"
+        "scope: name:ACME-Q2\n"
         "host registry: aws\n"
         "grounding: strict\n"
     )

@@ -27,6 +27,7 @@ ingestion API, the search service and the NAS run do not use it.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -35,11 +36,12 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import tomllib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Callable, Literal
 
 import httpx
 
@@ -47,6 +49,8 @@ from .config import external_origin_schemes, state_db_path
 from .endpoint_client import RegistryError
 from .hashing import hash_file
 from .lock import acquire_or_exit
+from .moves import detect_moves
+from .ragignore import RAGIGNORE_FILENAME, RagIgnoreMatcher, append_pattern
 from .projects import parse_project_toml
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id, source_id_for_key
 from .schema import RAGNART_KEY_PREFIX, project_name_is_valid
@@ -104,6 +108,10 @@ class NotebookError(Exception):
     """
 
 
+class ScopeError(NotebookError):
+    """A notebook whose project.toml `scope` key is not a scope term or a list of scope terms (D83)."""
+
+
 # ---------------------------------------------------------------------------
 # Discovery (C.1)
 # ---------------------------------------------------------------------------
@@ -142,9 +150,25 @@ def find_project_root(start: Path) -> Path | None:
 # init (C.2)
 # ---------------------------------------------------------------------------
 
-def init(name: str, directory: Path, registry_client, config: dict) -> dict:
+def init(
+    name: str,
+    directory: Path,
+    registry_client,
+    config: dict,
+    *,
+    source: Path | None = None,
+    with_drafts: bool = False,
+    with_collateral: bool = False,
+) -> dict:
     """
     Create the notebook folder `<directory>/<name>` and publish its record to the registry.
+
+    With `source` (a notebook folder, D81, `ragnart init --from`) the new folder is a fork of that notebook: see
+    _fork_plan. Its resources/ files are copied byte-identical with their labels and provenance, and its label counters
+    carry over, so new resources number after the highest copied label. The source's settings and tags are copied. Its
+    inbox/ and .claude/ are never copied, and nothing else of .ragnart/ except the provenance files. drafts/ is copied
+    only with `with_drafts`, and collateral/ only with `with_collateral`. After the folder is created, the fork is
+    committed (commit), so the copies are submitted under the new id. The source is only read.
 
     The order is fixed. The name is checked first, then the folder is checked for existence, for an owner
     (_notebook_owner) and for a denied real path (the filesystem source's deny_real_paths, as `add --origin` applies it).
@@ -163,15 +187,23 @@ def init(name: str, directory: Path, registry_client, config: dict) -> dict:
         registry_client: A RegistryClient, or a fake with publish_project(project_id, name, path=, owner=, tags=).
         config: The loaded ragnart.yaml. Its crawl roots and users decide who owns the notebook, and its registry name
             becomes the notebook's index registry.
+        source: None for a new notebook, or the folder of the notebook to fork (`init --from`). The source must be a
+            notebook whose index belongs to this host's registry; it is read, never changed.
+        with_drafts: copy the source's drafts/ too. Only valid with `source`.
+        with_collateral: copy the source's collateral/ too. Only valid with `source`.
 
     Returns:
         A dict with name, id, path (absolute), owner, registry (the index registry's name), grounding and capture (both
-        read back from the written project.toml), published (bool) and message (a line for the operator).
+        read back from the written project.toml), published (bool) and message (a line for the operator). For a fork,
+        forked_from ({name, path} of the source), copied ({resources, drafts, collateral}, file counts) and commit (the
+        commit's result) are set too; for a new notebook they are None.
 
     Raises:
         NotebookError: the name is invalid, the directory does not exist or is not a directory, the folder exists, the
             owner cannot be decided (see _notebook_owner), the folder lies under a denied real path, or the registry
-            refused the name (409). Nothing is created in these cases.
+            refused the name (409). For a fork: the source is not a readable notebook of this registry, this host is not
+            the ingestion host, or with_drafts / with_collateral is given without a source. Nothing is created in these
+            cases.
         RegistryError: the registry answered with a 4xx other than the 409 refusal, which is not an unreachable registry.
         CatalogueError: the config has zero, or several, filesystem sources (the denied-path check reads the one source).
     """
@@ -191,11 +223,20 @@ def init(name: str, directory: Path, registry_client, config: dict) -> dict:
             f"the filesystem source of registry {registry_name!r} does not admit {folder} ({refusal}); "
             "the notebook cannot be created there"
         )
+    fork = None
+    if source is None:
+        if with_drafts or with_collateral:
+            raise NotebookError("--with-drafts and --with-collateral need a source notebook (init --from)")
+    else:
+        # The source is read and the ingestion-host rule checked before anything is created,
+        # so a refused fork leaves nothing behind.
+        fork = _fork_plan(Path(os.path.abspath(source)), registry_name, with_drafts, with_collateral)
+        _refuse_off_host(config)
 
     project_id = str(uuid.uuid4())
     published = _publish_before_create(registry_client, project_id, name, folder, owner)
     try:
-        _create_folder(folder, name, project_id, registry_name)
+        _create_folder(folder, name, project_id, registry_name, fork)
     except BaseException:
         # The registry holds a record with no folder behind it, so the record is removed again before the error goes up.
         if published:
@@ -203,7 +244,13 @@ def init(name: str, directory: Path, registry_client, config: dict) -> dict:
         raise
 
     marker = parse_project_toml(str(_marker_path(folder)))
-    if published:
+    commit_result = commit(folder, registry_client, config) if fork is not None else None
+    if fork is not None:
+        message = f"notebook {name} created at {folder}, forked from {fork['source_name']} at {fork['source_path']}"
+        if not published:
+            # The commit publishes the record too, and it has just succeeded, so the record is published now.
+            message += "; the record was not published before the copy and the commit published it"
+    elif published:
         message = f"notebook {name} created at {folder} and published to the registry"
     else:
         message = (
@@ -220,6 +267,9 @@ def init(name: str, directory: Path, registry_client, config: dict) -> dict:
         "capture": marker["capture"],
         "published": published,
         "message": message,
+        "forked_from": None if fork is None else {"name": fork["source_name"], "path": fork["source_path"]},
+        "copied": None if fork is None else dict(fork["counts"]),
+        "commit": commit_result,
     }
 
 
@@ -342,10 +392,16 @@ def _remove_record_best_effort(registry_client, project_id: str) -> None:
         registry_client.remove_project(project_id)
 
 
-def _create_folder(folder: Path, name: str, project_id: str, registry_name: str) -> None:
+def _create_folder(
+    folder: Path, name: str, project_id: str, registry_name: str, fork: dict | None = None,
+) -> None:
     """
     Create the folder layout and its files: `.ragnart/` (with project.toml, index.json and provenance/) and the
     three managed folders. The index is written for `registry_name`.
+
+    With `fork` (_fork_plan's result) the settings, the index, the copied files and their provenance come from the
+    source notebook instead of the defaults. The index is written last, after the copies, so an index never names a
+    file that is not there yet.
 
     os.mkdir is used for the folder itself, so a folder that appeared in the meantime is an error, never reused.
     """
@@ -358,8 +414,18 @@ def _create_folder(folder: Path, name: str, project_id: str, registry_name: str)
     marker_dir = folder / RAGNART_DIRNAME
     marker_dir.mkdir()
     (marker_dir / PROVENANCE_DIRNAME).mkdir()
-    _write_project_toml(folder, name, project_id)
-    write_index(folder, _empty_index(registry_name))
+    if fork is None:
+        _write_project_toml(folder, name, project_id)
+        write_index(folder, _empty_index(registry_name))
+        return
+    _write_project_toml(folder, name, project_id, _fork_project_toml_text(name, project_id, fork["settings"]))
+    for rel in fork["copies"]:
+        destination = folder / rel
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fork["source_root"] / rel, destination)
+    for label in fork["labels"]:
+        shutil.copy2(provenance_path(fork["source_root"], label), provenance_path(folder, label))
+    write_index(folder, fork["index"])
 
 
 def _project_toml_text(name: str, project_id: str) -> str:
@@ -369,21 +435,163 @@ def _project_toml_text(name: str, project_id: str) -> str:
     The name is written as a JSON string. With ensure_ascii off, JSON's escapes for quote, backslash and control
     characters are all valid TOML basic-string escapes, so the name reads back exactly.
     """
-    return (
-        "# Written once by `ragnart init` (docs/RAGNART-design.md §4.5). RAGNART never rewrites this file.\n"
-        f"format = {PROJECT_FORMAT_VERSION}\n"
-        f"name = {json.dumps(name, ensure_ascii=False)}\n"
-        f'id = "{project_id}"\n'
-        'grounding = "strict"\n'
-        "capture = true\n"
-    )
+    return _fork_project_toml_text(name, project_id, {})
 
 
-def _write_project_toml(folder: Path, name: str, project_id: str) -> None:
-    """Write project.toml exclusively: mode 'x' refuses to overwrite, so the file is written once."""
+def _fork_project_toml_text(name: str, project_id: str, settings: dict) -> str:
+    """
+    The text of a project.toml with `settings` (a fork's: the source's keys other than name, id and format) after the
+    identity lines. grounding and capture default to strict and on, as a new notebook's do, and a setting of the
+    source overrides them. Each setting is written with _toml_value, so a value reads back as it was.
+    """
+    merged = {"grounding": "strict", "capture": True, **settings}
+    lines = [
+        "# Written once by `ragnart init` (docs/RAGNART-design.md §4.5). RAGNART never rewrites this file.",
+        f"format = {PROJECT_FORMAT_VERSION}",
+        f"name = {json.dumps(name, ensure_ascii=False)}",
+        f'id = "{project_id}"',
+    ]
+    lines += [f"{_toml_key(key)} = {_toml_value(value)}" for key, value in merged.items()]
+    return "\n".join(lines) + "\n"
+
+
+def _toml_key(key: str) -> str:
+    """A TOML key: the bare key when it is made of letters, digits, '-' and '_', else the key as a quoted string."""
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
+
+
+def _toml_value(value) -> str:
+    """
+    A TOML value for a setting copied from a source project.toml: a string, a boolean, a number or a list of these.
+
+    Raises NotebookError for any other type, since a value that cannot be written as it was must not be guessed at.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, int | float):
+        return repr(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    raise NotebookError(f"a project.toml value of type {type(value).__name__} cannot be copied to the fork")
+
+
+def _write_project_toml(folder: Path, name: str, project_id: str, text: str | None = None) -> None:
+    """Write project.toml exclusively (mode 'x' refuses to overwrite). `text` defaults to a new notebook's text."""
     marker = _marker_path(folder)
     with open(marker, "x", encoding="utf-8") as handle:
-        handle.write(_project_toml_text(name, project_id))
+        handle.write(_project_toml_text(name, project_id) if text is None else text)
+
+
+# Keys of a source project.toml that a fork does not copy: its own name and id, and the format it writes itself.
+_FORK_IDENTITY_KEYS = frozenset({"name", "id", "format"})
+
+
+def _fork_plan(source_root: Path, registry_name: str, with_drafts: bool, with_collateral: bool) -> dict:
+    """
+    Read the source notebook and return what a fork copies (D81, `init --from`). Nothing is written here.
+
+    The source must be a notebook with a readable marker and index, and its index must belong to this host's registry
+    (registry_name), since a fork's labels are only meaningful there. The copies are every file under resources/ (and
+    under collateral/ with `with_collateral`, drafts/ with `with_drafts`), walked as commit walks them; no file under
+    inbox/ or .claude/ is ever listed. A copy of a resource or collateral with an index item keeps that item's label:
+    the fork gets a pending item for it (no content hash, no outcome, no validated_at), so the fork's first commit
+    submits it under the new id. A copy with no item gets its label at that commit. The counters are the source's, so
+    a new resource numbers after the highest copied label. The provenance file of each copied label is copied too.
+
+    Returns:
+        A dict: source_root, source_name, source_path, settings (the source's project.toml keys other than name, id and
+        format), copies (relative paths, sorted per folder), labels (the labels whose provenance is copied), index (the
+        fork's index), and counts ({resources, drafts, collateral}: file counts).
+
+    Raises:
+        NotebookError: the source has no readable marker or index, or its index belongs to another registry.
+    """
+    marker = _read_marker_or_none(source_root)
+    if marker is None:
+        raise NotebookError(f"{source_root} has no readable .ragnart/project.toml; init --from needs a notebook")
+    try:
+        source_index = read_index(source_root)
+    except (OSError, ValueError) as exc:
+        raise NotebookError(
+            f"{index_path(source_root)} is missing or unreadable ({exc}); init --from needs the source's index"
+        ) from exc
+    if source_index.get("registry") != registry_name:
+        raise NotebookError(
+            f"the source notebook's index belongs to registry {source_index.get('registry')!r}, "
+            "but ragnart.yaml on this "
+            f"host names registry {registry_name!r}; nothing was changed"
+        )
+    with open(_marker_path(source_root), "rb") as handle:
+        raw = tomllib.load(handle)
+    settings = {key: value for key, value in raw.items() if key not in _FORK_IDENTITY_KEYS}
+
+    copied_folders = ("resources", "collateral") if with_collateral else ("resources",)
+    copies = _fork_content_files(source_root, copied_folders)
+    drafts = _list_draft_files(source_root) if with_drafts else []
+
+    items = []
+    labels = []
+    for rel in copies:
+        source_item = _item_for_path(source_index, rel)
+        if source_item is None:
+            continue
+        items.append({
+            "path": rel,
+            "label": source_item["label"],
+            "registry": registry_name,
+            "key": None,
+            "content_hash": None,
+            "outcome": None,
+            "reason": None,
+            "updated_at": None,
+        })
+        if provenance_path(source_root, source_item["label"]).is_file():
+            labels.append(source_item["label"])
+    index = {
+        "format": INDEX_FORMAT_VERSION,
+        "registry": registry_name,
+        "next": {kind: source_index["next"][kind] for kind in LABEL_KINDS},
+        "items": items,
+    }
+    return {
+        "source_root": Path(os.path.abspath(source_root)),
+        "source_name": marker["name"],
+        "source_path": str(Path(os.path.abspath(source_root))),
+        "settings": settings,
+        "copies": copies + drafts,
+        "labels": labels,
+        "index": index,
+        "counts": {
+            "resources": sum(1 for rel in copies if rel.startswith("resources/")),
+            "drafts": len(drafts),
+            "collateral": sum(1 for rel in copies if rel.startswith("collateral/")),
+        },
+    }
+
+
+def _fork_content_files(source_root: Path, folders: tuple[str, ...]) -> list[str]:
+    """
+    The relative paths a fork copies from the `folders` of the source, in folder order and sorted within each folder:
+    exactly the files commit lists for them (_list_content_files), so a file a `.ragignore` in the source's content
+    folder excludes is not copied.
+
+    A missing content folder that the fork does not copy is no error (a hand-made source may lack collateral/). Any
+    other listing error (a folder the fork copies is missing, or a `.ragignore` cannot be read) refuses the fork, since
+    a copy made from an incomplete listing would silently lose files.
+
+    Raises:
+        NotebookError: the listing of a copied folder is incomplete.
+    """
+    files, errors = _list_content_files(source_root)
+    not_copied = {f"{folder}/ is missing or is not a folder" for folder in CONTENT_FOLDERS if folder not in folders}
+    blocking = [error for error in errors if error not in not_copied]
+    if blocking:
+        raise NotebookError(
+            "the source notebook's files cannot be listed completely, so nothing was copied: " + "; ".join(blocking)
+        )
+    return [rel for folder in folders for rel in sorted(path for path in files if path.startswith(folder + "/"))]
 
 
 # ---------------------------------------------------------------------------
@@ -752,23 +960,30 @@ def _commit_locked(
     registry_hashes = _registry_hashes(registry_client, project_id)
     files, walk_errors = _list_content_files(root)
     result = _new_result(marker, root)
+    # A rename keeps its label (D81). Only a whole-folder commit with a complete listing decides renames: a file the
+    # listing missed would look vanished.
+    renamed: frozenset[str] = frozenset()
+    if only is None and not walk_errors:
+        renamed = _apply_renames(root, index, project_id, _detect_renames(files, index))
     plan_files = files if only is None else {rel: path for rel, path in files.items() if rel in only}
     candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
     # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
     # below sees it (and its provenance origin). Then the collateral, format-checked against that index.
     resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
     collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
-    submissions = _submit_candidates(registry_client, root, index, resource_candidates, project_id, owner)
+    submissions = _submit_candidates(
+        registry_client, root, index, resource_candidates, project_id, owner, renamed=renamed,
+    )
     # A new collateral file of an interrupted promote keeps the label its promote record gives it (D69), or is refused.
     collateral_candidates, orphan_labels, orphan_refusals = _adopt_orphans(collateral_candidates, index, root)
     collateral_candidates = _format_gate(collateral_candidates, root, index, result)
     submissions += _submit_candidates(
-        registry_client, root, index, collateral_candidates, project_id, owner, orphan_labels,
+        registry_client, root, index, collateral_candidates, project_id, owner, orphan_labels, renamed=renamed,
     )
     # Settled in path order, as every candidate of a commit always was (collateral/ sorts first). The result rows are in
     # label order (_result_row_sort_key), the refusals of orphans (_adopt_orphans) merged in with the submitted items.
     submissions.sort(key=lambda pair: pair[0]["path"])
-    _settle_submissions(registry_client, root, index, submissions)
+    _settle_submissions(registry_client, root, index, submissions, renamed=renamed)
     result["files"] = sorted(
         _file_rows([item for item, _request_id in submissions]) + orphan_refusals, key=_result_row_sort_key,
     )
@@ -878,10 +1093,14 @@ def _list_content_files(root: Path) -> tuple[dict[str, Path], list[str]]:
     """
     Return the files under resources/ and collateral/ as {relative path: absolute path}, with the errors met.
 
-    Every sub-folder is walked and no exclusion rule is applied (design D35): a file that a rule would normally skip
-    is still a member of the notebook. The one exception is an in-progress `add` copy, whose name starts with
-    TEMP_PREFIX. A managed folder that is missing or cannot be read adds an error and contributes no files. The
-    caller then skips the deletion phase, because an empty listing must never read as "every file is gone".
+    Every sub-folder is walked. A file is a member of the notebook (design D35) unless a `.ragignore` file excludes it,
+    and the only such files are the `.ragignore` files that live inside the notebook's content folders (D81, which
+    `rm` writes). Each content folder has its own matcher, rooted at that folder with no global file, so a
+    `.ragignore` in the notebook root, outside the content folders, or above the notebook, never applies. A folder a
+    rule excludes is not walked. The `.ragignore` files themselves are never listed, and neither is an in-progress
+    `add` copy, whose name starts with TEMP_PREFIX. A managed folder that is missing or cannot be read adds an error and
+    contributes no files. The caller then skips the deletion phase, because an empty listing must never read as "every
+    file is gone". A `.ragignore` that cannot be read adds an error and keeps the files it would have excluded.
     """
     files: dict[str, Path] = {}
     errors: list[str] = []
@@ -890,14 +1109,38 @@ def _list_content_files(root: Path) -> tuple[dict[str, Path], list[str]]:
         if not top.is_dir():
             errors.append(f"{folder}/ is missing or is not a folder")
             continue
+        matcher = RagIgnoreMatcher(str(top), None)
         # os.walk reports an unreadable sub-folder through onerror and then skips it, so the error is recorded here.
-        for dirpath, _dirnames, filenames in os.walk(top, onerror=lambda exc: errors.append(str(exc))):
+        for dirpath, dirnames, filenames in os.walk(top, onerror=lambda exc: errors.append(str(exc))):
+            kept_dirs = []
+            for name in dirnames:
+                excluded = _excluded_by_ragignore(
+                    matcher, lambda: matcher.is_dir_excluded(dirpath, name), dirpath, name, errors,
+                )
+                if not excluded:
+                    kept_dirs.append(name)
+            dirnames[:] = kept_dirs
             for name in filenames:
-                if name.startswith(TEMP_PREFIX):
+                if name.startswith(TEMP_PREFIX) or name == RAGIGNORE_FILENAME:
                     continue
                 path = Path(dirpath) / name
+                if _excluded_by_ragignore(matcher, lambda: matcher.is_path_excluded(str(path)), dirpath, name, errors):
+                    continue
                 files[path.relative_to(root).as_posix()] = path
     return files, errors
+
+
+def _excluded_by_ragignore(matcher: RagIgnoreMatcher, decide: Callable[[], bool], dirpath: str, name: str,
+                           errors: list[str]) -> bool:
+    """
+    Ask the matcher about one entry of a content folder. A `.ragignore` that cannot be read is an error (it goes into
+    `errors`, so the deletion phase does not run), and the entry is kept, so a read error never drops a file.
+    """
+    try:
+        return decide()
+    except OSError as exc:
+        errors.append(f"cannot read the .ragignore rules for {Path(dirpath) / name}: {exc}")
+        return False
 
 
 def _list_draft_files(root: Path) -> list[str]:
@@ -1015,6 +1258,72 @@ def _plan_submissions(
     return candidates
 
 
+def _top_folder(rel: str) -> str:
+    """The first path component of a relative path: 'resources' for 'resources/a/b.md'."""
+    return rel.split("/", 1)[0]
+
+
+def _detect_renames(files: dict[str, Path], index: dict) -> dict[str, str]:
+    """
+    Return {new relative path: label} for each file that renames an indexed item (D81: a label survives a rename).
+
+    A rename is an item whose path vanished and a file with no item yet that has the same content hash (exact bytes),
+    paired one to one by detect_moves: a hash held by two vanished items, or by two new files, pairs with none. The pair
+    must lie in the same content folder, so a resource moved into collateral/ gets a fresh label. An item without a
+    content hash never pairs. Each new file is hashed once here (_hash_if_unchanged); a file that cannot be hashed
+    unchanged is not paired.
+    """
+    vanished = {
+        item["path"]: item["content_hash"]
+        for item in index["items"]
+        if item["path"] not in files and item.get("content_hash")
+    }
+    known = {item["path"] for item in index["items"]}
+    new_hashes: dict[str, str] = {}
+    for rel in sorted(files):
+        if rel in known:
+            continue
+        stable = _hash_if_unchanged(files[rel])
+        if stable is not None:
+            new_hashes[rel] = stable[0]
+    label_of = {item["path"]: item["label"] for item in index["items"]}
+    renames: dict[str, str] = {}
+    for old_rel, new_rel in detect_moves(vanished, new_hashes).items():
+        if _top_folder(old_rel) == _top_folder(new_rel):
+            renames[new_rel] = label_of[old_rel]
+    return renames
+
+
+def _apply_renames(root: Path, index: dict, project_id: str, renames: dict[str, str]) -> frozenset[str]:
+    """
+    Move each renamed item to its new path and key, so this commit submits the file under the new key with its label.
+
+    The item keeps its label, its content hash and its outcome; only path and key change, so no label counter moves and
+    no resource is counted as changed or removed (the bytes are the same). The old key is not deleted here: it is no
+    longer an item's key, so the deletion phase finds it in the registry's listing and deletes it, as for any gone file.
+    The copy's provenance file is keyed by label and stays; its recorded path is rewritten to the new path. A provenance
+    file that cannot be read is left as it is.
+
+    Returns the labels renamed here. Their re-upload keeps updated_at and validated_at (keep_stamp), so a rename never
+    makes a citing collateral stale nor marks a collateral fresh (D79).
+    """
+    for new_rel, label in renames.items():
+        item = next(item for item in index["items"] if item["label"] == label)
+        old_rel = item["path"]
+        item["path"] = new_rel
+        item["key"] = _key_for(project_id, new_rel)
+        path = provenance_path(root, label)
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("format") == PROJECT_FORMAT_VERSION and data.get("path") == old_rel:
+            data["path"] = new_rel
+            _write_json_atomic(path, data)
+    return frozenset(renames.values())
+
+
 def _claim_label(index: dict, label: str) -> None:
     """
     Take `label`, an existing label kept from an interrupted promote (see _orphan_label), as the item's own label.
@@ -1063,10 +1372,16 @@ def _parse_time(iso: str) -> datetime:
     return datetime.fromisoformat(iso)
 
 
-def _set_fields(item: dict, at: str | None = None, **fields) -> None:
-    """Set the given fields of an index item and stamp its updated_at (with `at` when the caller holds the time)."""
+def _set_fields(item: dict, at: str | None = None, keep_stamp: bool = False, **fields) -> None:
+    """
+    Set the given fields of an index item and stamp its updated_at (with `at` when the caller holds the time).
+
+    `keep_stamp` True leaves updated_at as it is: a renamed item is re-keyed with the same bytes, which is not a change
+    (see _apply_renames).
+    """
     item.update(fields)
-    item["updated_at"] = at if at is not None else _utc_now()
+    if not keep_stamp:
+        item["updated_at"] = at if at is not None else _utc_now()
 
 
 def _item_validated_at(item: dict) -> str | None:
@@ -1126,9 +1441,13 @@ def _submit_candidates(
     project_id: str,
     owner: str,
     labels: dict[str, str] | None = None,
+    *,
+    renamed: frozenset[str] = frozenset(),
 ) -> list[tuple[dict, str | None]]:
     """
     Submit each planned file and return (item, request id) for each, the request id being None when it was refused.
+
+    An item whose label is in `renamed` (_apply_renames) keeps its updated_at: the upload only re-keys the same bytes.
 
     For each file the item is first set to outcome `pending` with the new hash and key, and the index is written. Only
     then is the file uploaded. So a label is on disk before its file reaches the registry. An upload that the registry refuses
@@ -1148,7 +1467,10 @@ def _submit_candidates(
         key = _key_for(project_id, cand.rel)
         item = cand.item if cand.item is not None else _new_item(index, cand.rel, labels.get(cand.rel))
         _touch_resources_changed(index, item, cand.content_hash)
-        _set_fields(item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None)
+        keep_stamp = item["label"] in renamed
+        _set_fields(
+            item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None, keep_stamp=keep_stamp,
+        )
         if _in_folder(item, "collateral"):
             # The labels this version cites (D79), recorded so the status line decides staleness from the index alone.
             item["cited"] = sorted(_cited_labels(cand.path.read_text(encoding="utf-8", errors="replace")))
@@ -1172,7 +1494,7 @@ def _submit_candidates(
                 metadata=metadata,
             )
         except RegistryError as exc:
-            _set_fields(item, outcome="failed", reason=str(exc))
+            _set_fields(item, outcome="failed", reason=str(exc), keep_stamp=keep_stamp)
             submissions.append((item, None))
             continue
         submissions.append((item, answer["request_id"]))
@@ -1180,7 +1502,7 @@ def _submit_candidates(
     return submissions
 
 
-def _record_status(item: dict, status: dict) -> None:
+def _record_status(item: dict, status: dict, keep_stamp: bool = False) -> None:
     """
     Record one terminal registry status on its item (design C3: the outcome mapping).
 
@@ -1188,6 +1510,8 @@ def _record_status(item: dict, status: dict) -> None:
     the bytes this commit submitted (R2); the locally read hash is kept when the registry reports none.
     ignored → refused, with the registry's admission_reason. failed → failed, with the registry's error.
     Any other status (not reached: wait() returns only terminal statuses) is recorded as pending.
+
+    `keep_stamp` True (a renamed item, _apply_renames) keeps updated_at and, for a collateral, its validated_at.
     """
     state = status["status"]
     if state == "completed":
@@ -1195,36 +1519,46 @@ def _record_status(item: dict, status: dict) -> None:
         _set_fields(
             item,
             at=stamp,
+            keep_stamp=keep_stamp,
             outcome="indexed",
             reason=None,
             content_hash=status.get("content_hash") or item["content_hash"],
         )
-        if _in_folder(item, "collateral"):
+        if _in_folder(item, "collateral") and not keep_stamp:
             item["validated_at"] = stamp
     elif state == "ignored":
-        _set_fields(item, outcome="refused", reason=status.get("admission_reason"))
+        _set_fields(item, outcome="refused", reason=status.get("admission_reason"), keep_stamp=keep_stamp)
     elif state == "failed":
-        _set_fields(item, outcome="failed", reason=status.get("error"))
+        _set_fields(item, outcome="failed", reason=status.get("error"), keep_stamp=keep_stamp)
     else:
-        _set_fields(item, outcome="pending", reason=f"the registry reports status {state!r}")
+        _set_fields(item, outcome="pending", reason=f"the registry reports status {state!r}", keep_stamp=keep_stamp)
 
 
-def _settle_submissions(registry_client, root: Path, index: dict, submissions: list[tuple[dict, str | None]]) -> None:
+def _settle_submissions(
+    registry_client,
+    root: Path,
+    index: dict,
+    submissions: list[tuple[dict, str | None]],
+    *,
+    renamed: frozenset[str] = frozenset(),
+) -> None:
     """
     Wait for each submitted request and record its outcome. A request whose wait times out stays `pending`.
 
     Waiting is done after every upload is submitted, so the registry works on the files in parallel. The index is written
-    once, after the last wait. An item whose upload already failed (request id None) is left as it is.
+    once, after the last wait. An item whose upload already failed (request id None) is left as it is. An item whose
+    label is in `renamed` keeps its updated_at and validated_at (see _apply_renames).
     """
     for item, request_id in submissions:
         if request_id is None:
             continue
+        keep_stamp = item["label"] in renamed
         try:
             status = registry_client.wait(request_id)
         except TimeoutError as exc:
-            _set_fields(item, outcome="pending", reason=str(exc))
+            _set_fields(item, outcome="pending", reason=str(exc), keep_stamp=keep_stamp)
             continue
-        _record_status(item, status)
+        _record_status(item, status, keep_stamp=keep_stamp)
     # A collateral indexed by this commit is validated after the last wait, so no resource of the same commit (settled
     # in submission order, after a collateral when its path sorts first) can be newer than its validated_at (D79). That
     # holds only when every resource it cites that this commit submitted ended indexed: one that ended otherwise changed
@@ -1235,6 +1569,8 @@ def _settle_submissions(registry_client, root: Path, index: dict, submissions: l
         if not _in_folder(item, "collateral") and item.get("outcome") != "indexed"
     }
     for item, request_id in submissions:
+        if item["label"] in renamed:
+            continue
         if request_id is not None and item.get("outcome") == "indexed" and _in_folder(item, "collateral"):
             if unindexed.isdisjoint(item.get("cited", [])):
                 _set_fields(item, at=validated, validated_at=validated)
@@ -1829,8 +2165,12 @@ def where(cwd: Path) -> dict | None:
 
     The registry is the notebook's index registry (`.ragnart/index.json`, the registry its index belongs to).
 
+    The scope is the notebook's own term `name:<name>` first, then the extra terms of the project.toml `scope` key
+    (D83), in the order written and without repeats: the terms the notebook's strict ask searches with.
+
     Raises NotebookError when a notebook is found but its marker cannot be read or is not valid, since then the
     notebook's name is unknown, or when its index is missing, unreadable, or not of the format this RAGNART reads.
+    Raises ScopeError (a NotebookError) when the `scope` key is not a term or a list of terms.
     """
     root = find_project_root(Path(cwd))
     if root is None:
@@ -1844,7 +2184,37 @@ def where(cwd: Path) -> dict | None:
         raise NotebookError(
             f"{index_path(root)} is missing or unreadable ({exc}); the notebook's index is needed to name its registry"
         ) from exc
-    return {"name": marker["name"], "path": str(root), "registry": index["registry"]}
+    return {
+        "name": marker["name"],
+        "path": str(root),
+        "registry": index["registry"],
+        "scope": scope_terms(marker["name"], marker.get("scope")),
+    }
+
+
+def scope_terms(name: str, scope: object) -> list[str]:
+    """
+    The scope terms of a notebook's strict ask (D83): `name:<name>`, then the terms of the project.toml `scope` key.
+
+    The key is a string (one term) or a list of strings (several terms), read as parse_project_toml returns it. None
+    (absent) and an empty string or list add no term. Empty strings inside a list are skipped, and a term that repeats
+    is listed once. Any other type refuses with ScopeError, which names the value it found.
+    """
+    if scope is None:
+        extra: list = []
+    elif isinstance(scope, str):
+        extra = [scope]
+    elif isinstance(scope, list) and all(isinstance(term, str) for term in scope):
+        extra = list(scope)
+    else:
+        raise ScopeError(
+            f"project.toml's scope key must be a scope term or a list of scope terms (found {scope!r})"
+        )
+    terms = [f"name:{name}"]
+    for term in extra:
+        if term.strip() and term not in terms:
+            terms.append(term)
+    return terms
 
 
 def _status_row(label: str | None, rel: str, outcome: str, reason: str | None) -> dict:
@@ -1897,8 +2267,9 @@ def project_status(project_root: Path) -> dict:
     pending commit': the next commit deletes its registry item. A file under drafts/ is 'not indexed (draft)' (D69).
     Rows are sorted by path.
 
-    Exclusion rules do not apply here: a file a rule would skip is still listed, as it is a member of the notebook
-    (design D35).
+    The listing is the one commit uses (_list_content_files): a file is listed unless a `.ragignore` inside a content
+    folder excludes it (design D35, D81). An indexed file that a new `.ragignore` line excludes is therefore 'removed,
+    pending commit' until the next commit deletes its registry item.
 
     Returns:
         A dict with name, path, files (the rows), errors (a managed folder that is missing or unreadable, so its files
@@ -2988,4 +3359,352 @@ def promote(
         "path": target_rel,
         "label": label,
         "commit": commit_result,
+    }
+
+
+# ---------------------------------------------------------------------------
+# rm, mv and fsck (D81): `ragnart rm`, `ragnart mv`, `ragnart fsck`
+# ---------------------------------------------------------------------------
+
+def _content_rel(rel_path: str) -> str:
+    """
+    Return `rel_path`, relative to the notebook root, as a posix path that lies under resources/ or collateral/.
+
+    Raises NotebookError when it is not under one of the content folders, or names a content folder itself.
+    """
+    rel = posixpath.normpath(rel_path.replace(os.sep, "/")) if rel_path else "."
+    parts = rel.split("/")
+    if parts[0] not in CONTENT_FOLDERS or len(parts) < 2:
+        raise NotebookError(f"{rel_path} is not inside resources/ or collateral/ of the notebook")
+    return rel
+
+
+def _notebook_rel(root: Path, path: str) -> str | None:
+    """The posix path of the absolute `path` under the notebook root, or None when it is not inside the notebook."""
+    try:
+        rel = Path(path).relative_to(root).as_posix()
+    except ValueError:
+        return None
+    return None if rel == "." else rel
+
+
+def rm(project_root: Path, rel_path: str) -> dict:
+    """
+    Stop indexing a file or a folder of the notebook by appending its rule to the `.ragignore` beside it (D81).
+
+    `rel_path` is relative to the notebook root and must lie under resources/ or collateral/. The rule is '/<name>'
+    for a file and '/<name>/' for a folder, in the `.ragignore` of the target's own directory, so it names that entry
+    only.
+    Nothing is deleted and nothing is committed. The next commit deletes the registry item of an indexed path (the
+    path is no longer listed), and status shows it as 'removed, pending commit' until then.
+
+    Returns:
+        A dict with rel (the path), ragignore (the rules file, relative to the notebook root), pattern, changed (False
+        when the rule was already there), indexed (True when an index item exists for the path or under it, a folder)
+        and still_listed (True when a later line of a rules file re-includes the entry, so it is still listed).
+
+    Raises:
+        NotebookError: no readable marker; the path is not under a content folder, does not exist, or is a .ragignore.
+    """
+    root = Path(os.path.abspath(project_root))
+    if _read_marker_or_none(root) is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; rm needs a notebook")
+    rel = _content_rel(rel_path)
+    name = posixpath.basename(rel)
+    if name == RAGIGNORE_FILENAME:
+        raise NotebookError(f"{rel} is a rules file, not content; edit it by hand")
+    target = root / rel
+    if not os.path.lexists(target):
+        raise NotebookError(f"{rel} does not exist")
+    is_dir = target.is_dir()
+    pattern = f"/{name}/" if is_dir else f"/{name}"
+    ragignore = target.parent / RAGIGNORE_FILENAME
+    changed = append_pattern(str(ragignore), pattern)
+    index = read_index(root)
+    indexed = any(item["path"] == rel or item["path"].startswith(rel + "/") for item in index["items"])
+    matcher = RagIgnoreMatcher(str(root / rel.split("/", 1)[0]), None)
+    still_listed = not matcher.explain(str(target), is_dir=is_dir).ignored
+    return {
+        "rel": rel,
+        "ragignore": ragignore.relative_to(root).as_posix(),
+        "pattern": pattern,
+        "changed": changed,
+        "indexed": indexed,
+        "still_listed": still_listed,
+    }
+
+
+def _claude_project_name(folder: str) -> str:
+    """
+    The name Claude Code gives a project folder under ~/.claude/projects: the absolute path with every / and every _
+    replaced by -. This is the rule the folder names under ~/.claude/projects on this host show (for example
+    /srv/_team/Sales becomes -srv--team-Sales). Other characters are not checked against it.
+    """
+    return re.sub(r"[/_]", "-", folder)
+
+
+def project_memory_hand_step(old_root: str, new_root: str) -> list[str]:
+    """
+    The lines that tell the operator to move the notebook's Claude Code project memory by hand after a folder move.
+
+    ragnart never touches ~/.claude, so the move is printed, not done (D81).
+    """
+    old_dir = f"~/.claude/projects/{_claude_project_name(old_root)}/memory"
+    new_dir = f"~/.claude/projects/{_claude_project_name(new_root)}/memory"
+    return [
+        "project memory: if this notebook has Claude Code project memory, move it by hand "
+        "(ragnart does not touch ~/.claude):",
+        f"  {old_dir}  ->  {new_dir}",
+    ]
+
+
+def _commit_after_move(root: Path, registry_client, config: dict, moved: str) -> dict:
+    """
+    Commit the notebook after a rename. A commit that fails leaves the rename in place, so the message says so.
+
+    Raises:
+        NotebookError: the commit was refused or could not reach the registry, with the rename named as done.
+    """
+    try:
+        return commit(root, registry_client, config)
+    except (NotebookError, RegistryError, httpx.TransportError) as exc:
+        raise NotebookError(f"{moved}, but the commit failed: {exc}; run ragnart commit once it can run") from exc
+
+
+def _move_file(root: Path, registry_client, config: dict, src: str, dst: str) -> dict:
+    """
+    Move one file to a new name or folder inside its content folder, then commit (see mv).
+
+    The commit keeps the file's label: _detect_renames pairs the vanished item with the new file by content hash.
+    """
+    rel_src = _notebook_rel(root, src)
+    if rel_src is None or "/" not in rel_src or rel_src.split("/", 1)[0] not in CONTENT_FOLDERS:
+        raise NotebookError(f"{src} is not inside resources/ or collateral/ of the notebook {root}; nothing was moved")
+    if not os.path.isfile(src):
+        raise NotebookError(f"{src} is not a file; a folder moves only as the whole notebook; nothing was moved")
+    top = rel_src.split("/", 1)[0]
+    if os.path.isdir(dst):
+        dst = os.path.join(dst, os.path.basename(src))
+    rel_dst = _notebook_rel(root, dst)
+    if rel_dst is None or "/" not in rel_dst:
+        raise NotebookError(f"{dst} is not inside a content folder of the notebook; nothing was moved")
+    dst_top = rel_dst.split("/", 1)[0]
+    if dst_top != top:
+        if dst_top in CONTENT_FOLDERS:
+            raise NotebookError("a move between resources/ and collateral/ is not supported; copy it and commit")
+        raise NotebookError(f"{dst} is not inside {top}/ of the notebook; nothing was moved")
+    if os.path.lexists(dst):
+        raise NotebookError(f"{dst} already exists; nothing was moved")
+    if not os.path.isdir(os.path.dirname(dst)):
+        raise NotebookError(f"{os.path.dirname(dst)} does not exist; nothing was moved")
+    item = _item_for_path(read_index(root), rel_src)
+    label = item["label"] if item is not None else None
+    lock_fd = acquire_commit_lock(root)
+    try:
+        os.rename(src, dst)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+    result = _commit_after_move(root, registry_client, config, f"moved {rel_src} -> {rel_dst}")
+    return {"kind": "file", "old": rel_src, "new": rel_dst, "label": label, "commit": result}
+
+
+def _move_folder(root: Path, registry_client, config: dict, dst: str) -> dict:
+    """
+    Move the notebook folder to `dst` on the same filesystem, then commit it at its new place (see mv).
+
+    The commit lock is taken before the rename and released after it, so a commit running now refuses the move (exit 75)
+    and a move never runs over a commit. Keys do not change: the commit republishes the record at the new path.
+    """
+    src = str(root)
+    dst_path = Path(dst)
+    if dst_path == root or root in dst_path.parents:
+        raise NotebookError(f"{dst} is inside the notebook {src}; a folder cannot move into itself; nothing was moved")
+    if os.path.lexists(dst):
+        raise NotebookError(f"{dst} already exists; nothing was moved")
+    if not os.path.isdir(dst_path.parent):
+        raise NotebookError(f"{dst_path.parent} does not exist; nothing was moved")
+    _refuse_off_host(config)
+    _notebook_owner(dst_path, config)
+    lock_fd = acquire_commit_lock(root)
+    try:
+        try:
+            os.rename(src, dst)
+        except OSError as exc:
+            if exc.errno == errno.EXDEV:
+                raise NotebookError(
+                    "cross-filesystem moves are not supported (NB-13); move the folder within one filesystem; "
+                    "nothing was moved"
+                ) from exc
+            raise
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+    result = _commit_after_move(dst_path, registry_client, config, f"moved {src} -> {dst}")
+    return {
+        "kind": "folder", "old": src, "new": dst, "commit": result,
+        "hand_step": project_memory_hand_step(src, dst),
+    }
+
+
+def mv(project_root: Path, registry_client, config: dict, src: str, dst: str) -> dict:
+    """
+    Move a file within one content folder, or the notebook folder itself, and commit the result (D81).
+
+    `src` and `dst` are absolute paths (the CLI resolves them from the logical working directory), and `project_root`
+    is the notebook that holds `src`.
+
+    - A file: `src` is a file under resources/ or collateral/. `dst` is its new path, or an existing folder of the same
+      content folder (the file keeps its name there). Both must lie in the same content folder; the file's label is
+      kept, and the commit then submits the file under its new key. A refusal leaves everything as it was.
+    - The notebook folder (`src` is the notebook root): `dst` is the new folder, which must not exist, lie outside the
+      notebook and have an existing parent. The rename is refused across filesystems (EXDEV, NB-13). The commit then
+      republishes the record at `dst`; keys do not change. The project-memory hand step is returned with it.
+
+    Returns:
+        For a file: {kind 'file', old, new (notebook-relative), label (None when the file has no item yet), commit}.
+        For a folder: {kind 'folder', old, new (absolute), commit, hand_step (the lines to print)}.
+
+    Raises:
+        NotebookError: a refusal (nothing moved), or the commit failed after the rename (the rename is named).
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock (taken before any rename).
+    """
+    root = Path(os.path.abspath(project_root))
+    if _read_marker_or_none(root) is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; mv needs a notebook")
+    src = os.path.normpath(os.path.abspath(src))
+    dst = os.path.normpath(os.path.abspath(dst))
+    if src == str(root):
+        return _move_folder(root, registry_client, config, dst)
+    return _move_file(root, registry_client, config, src, dst)
+
+
+# The check-6 and check-5 lookup statuses that mean the registry answered (see ragnart/search_client.py).
+_FSCK_ANSWERED = frozenset({"ok", "not_found", "ambiguous"})
+
+
+def _fsck_finding(text: str, fix: str) -> dict:
+    """One finding of fsck: what is wrong (text) and the command or edit that fixes it (fix)."""
+    return {"text": text, "fix": fix}
+
+
+def _highest_label_numbers(index: dict, root: Path) -> dict[str, int]:
+    """The highest number in use per label kind, over the index items and the provenance files (0 when none)."""
+    highest = {kind: 0 for kind in LABEL_KINDS}
+    labels = [item["label"] for item in index["items"]]
+    folder = root / RAGNART_DIRNAME / PROVENANCE_DIRNAME
+    if folder.is_dir():
+        labels += [path.stem for path in folder.glob("*.json")]
+    for label in labels:
+        kind = label.rpartition("-")[0]
+        if kind in highest:
+            highest[kind] = max(highest[kind], _label_number(label))
+    return highest
+
+
+def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> dict:
+    """
+    Check the notebook's own state against its index and its registry record, and report what does not agree.
+
+    Report only: nothing is changed, and each finding names the command or the edit that fixes it. The six checks:
+      1. a file of resources/ or collateral/ that has no index item: fix `ragnart commit`;
+      2. an index item whose file is not listed (gone, or ignored by a `.ragignore`): fix `ragnart commit`;
+      3. a provenance file with no file and no item (_orphan_provenance): informational, nothing to fix;
+      4. a label counter at or below the highest label in use: fix an edit of .ragnart/index.json;
+      5. the registry's record of this notebook: none with this id, or one at another folder: fix `ragnart commit`;
+      6. the registry's item count against the indexed items: fix `ragnart commit`.
+    Checks 1 and 2 are skipped when a managed folder cannot be read (the listing would be wrong). Checks 5 and 6 come
+    from `lookup(name)`, a search-side lookup returning an object with status, reason and project (the registry row).
+    When the registry did not answer, checks 5 and 6 are skipped and one finding says so.
+
+    Args:
+        project_root: The notebook folder.
+        lookup: Looks up the notebook by name on its registry, as ragnart/search_client.py run_project_lookup does.
+        config: The loaded ragnart.yaml; the index must belong to its registry (refused otherwise, as commit does).
+
+    Returns:
+        A dict with name, path, findings (a list of {text, fix}) and registry_answered (False when checks 5 and 6 were
+        skipped because the registry did not answer).
+
+    Raises:
+        NotebookError: no readable marker, an index of another format, or an index of another registry.
+    """
+    root = Path(os.path.abspath(project_root))
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; fsck needs a notebook")
+    index = read_index(root)
+    _refuse_registry_mismatch(index, config)
+    findings: list[dict] = []
+    files, errors = _list_content_files(root)
+    if errors:
+        for error in errors:
+            findings.append(_fsck_finding(f"{error}; checks 1 and 2 skipped", "make the folder readable, run fsck"))
+    else:
+        indexed = {item["path"]: item for item in index["items"]}
+        for rel in sorted(files):
+            if rel not in indexed:
+                findings.append(_fsck_finding(f"{rel} has no index item (not committed)", "ragnart commit"))
+        for item in index["items"]:
+            if item["path"] not in files:
+                findings.append(_fsck_finding(
+                    f"{item['label']} {item['path']} has an index item but no listed file (gone, or ignored)",
+                    "ragnart commit",
+                ))
+    for label in _orphan_provenance(root, index):
+        findings.append(_fsck_finding(
+            f"provenance {label} has no file and no index item (informational, ragnart ignores it)", "none needed",
+        ))
+    highest = _highest_label_numbers(index, root)
+    for kind in LABEL_KINDS:
+        if highest[kind] and index["next"][kind] <= highest[kind]:
+            findings.append(_fsck_finding(
+                f"label counter {kind} is {index['next'][kind]} but {kind}-{highest[kind]} is in use",
+                f"edit .ragnart/index.json: set next.{kind} to {highest[kind] + 1}",
+            ))
+    name = marker["name"]
+    registry_name = _index_registry_name(config)
+    located = lookup(name)
+    status = getattr(located, "status", None)
+    if status == "ok":
+        row = located.project
+        if row["id"] != marker["id"]:
+            findings.append(_fsck_finding(
+                f"the registry has no record with this id ({marker['id']}); "
+                f"its record named {name!r} has id {row['id']}",
+                "ragnart commit",
+            ))
+        elif not _same_directory(str(row["path"]), root):
+            findings.append(_fsck_finding(
+                f"the registry records notebook {name!r} at {row['path']}, not at {root}",
+                "ragnart commit (re-registers it here)",
+            ))
+        if row["id"] == marker["id"]:
+            count = sum(1 for item in index["items"] if item.get("outcome") == "indexed")
+            registered = row.get("item_count")
+            if registered is None:
+                findings.append(_fsck_finding(
+                    "the registry gives no item count for this notebook (Qdrant did not answer); check 6 skipped",
+                    "run fsck again later",
+                ))
+            elif registered != count:
+                findings.append(_fsck_finding(
+                    f"the registry holds {registered} items of this notebook, the index has {count} indexed",
+                    "ragnart commit",
+                ))
+    elif status == "not_found":
+        findings.append(_fsck_finding(
+            f"the registry {registry_name} has no record with this id ({marker['id']}); checks 5 and 6 skipped",
+            "ragnart commit",
+        ))
+    elif status == "ambiguous":
+        findings.append(_fsck_finding(f"{located.reason}; checks 5 and 6 skipped", "rename one on the registry"))
+    else:
+        reason = getattr(located, "reason", None) or status
+        findings.append(_fsck_finding(f"registry unreachable: checks 5 and 6 skipped ({reason})", "run fsck again"))
+    return {
+        "name": name,
+        "path": str(root),
+        "findings": findings,
+        "registry_answered": status in _FSCK_ANSWERED,
     }

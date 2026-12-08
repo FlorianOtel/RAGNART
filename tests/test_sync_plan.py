@@ -64,10 +64,12 @@ def _scan(
     markers=(),
     skipped=(),
     opencode_existing=set(),
+    malformed=(),
 ) -> dict:
     """
     A scan_result as the three scanners return it. `existing` is every path the scan saw,
     new files included. `opencode_existing=None` means the OpenCode API was unreachable.
+    `malformed` is the registered project ids whose marker is present but unreadable.
     """
     return {
         "nfs": {
@@ -75,6 +77,7 @@ def _scan(
             "existing_paths": set(existing),
             "skipped_roots": list(skipped),
             "project_markers": list(markers),
+            "malformed_registered_ids": set(malformed),
             "new_hashes": dict(new_hashes or {}),
         },
         "chats": {"scanned": 0, "existing_paths": set(), "skipped_roots": []},
@@ -425,6 +428,7 @@ def test_removed_marker_is_planned_as_removal_and_reattaches_its_items(state_db,
     test_attachment_sends_change_metadata_and_sets_the_project_after_acceptance).
     """
     store_db.upsert_project("pid-p", "/root/p", "P", OWNER, SOURCE_ID_NAS)
+    store_db.set_project_missing_since("pid-p", EXPIRED)
     doc = "/root/p/doc.md"
     _completed(state_db, doc, project_id="pid-p")
 
@@ -437,10 +441,13 @@ def test_removed_marker_is_planned_as_removal_and_reattaches_its_items(state_db,
 def test_removal_is_limited_to_the_scanned_owner(state_db, store_db):
     """A --user run scanned only owner-a. shared's project is not scanned, so it is not removed."""
     store_db.upsert_project("pid-laf", "/nas/shared/proj", "Shared", "shared", SOURCE_ID_NAS)
+    store_db.set_project_missing_since("pid-laf", EXPIRED)
+    store_db.upsert_project("pid-mine", "/nas/a/proj", "Mine", OWNER, SOURCE_ID_NAS)
+    store_db.set_project_missing_since("pid-mine", EXPIRED)
 
     plan = build_sync_plan(state_db, store_db, _scan(), _config(), NOW, owners=[OWNER])
 
-    assert plan.project_removals == []
+    assert plan.project_removals == ["pid-mine"]
 
 
 def test_attachment_corrects_any_non_global_project_id(state_db, store_db):
@@ -527,7 +534,92 @@ def test_only_projects_homed_on_nas_are_planned_for_removal(state_db, store_db):
     store_db.upsert_project("pid-nas-case", "/nas/b", "B", OWNER, SOURCE_ID_NAS.upper())
     store_db.upsert_project("pid-claude", "/claude/c", "C", OWNER, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
     store_db.upsert_project("pid-unhomed", "/old/d", "D", OWNER, None)
+    for project_id in ("pid-nas", "pid-nas-case", "pid-claude", "pid-unhomed"):
+        store_db.set_project_missing_since(project_id, EXPIRED)
 
     plan = build_sync_plan(state_db, store_db, _scan(), _config(), NOW)
 
     assert sorted(plan.project_removals) == ["pid-nas", "pid-nas-case"]
+    assert plan.project_newly_missing == []
+
+
+# ---------------------------------------------------------------------------
+# Marker guards (docs/RAGNART-design.md §4.5, "Marker guards"): newly missing, grace period, malformed
+# ---------------------------------------------------------------------------
+
+
+def test_missing_marker_of_a_registered_project_is_newly_missing_and_kept(state_db, store_db):
+    store_db.upsert_project("pid-n", "/nas/n", "N", OWNER, SOURCE_ID_NAS)
+
+    plan = build_sync_plan(state_db, store_db, _scan(), _config(), NOW)
+
+    assert plan.project_newly_missing == ["pid-n"]
+    assert plan.project_removals == []
+
+
+def test_missing_marker_inside_the_grace_period_is_not_removed(state_db, store_db):
+    store_db.upsert_project("pid-f", "/nas/f", "F", OWNER, SOURCE_ID_NAS)
+    store_db.set_project_missing_since("pid-f", FRESH)
+
+    plan = build_sync_plan(state_db, store_db, _scan(), _config(), NOW)
+
+    assert plan.project_newly_missing == []
+    assert plan.project_removals == []
+
+
+def test_malformed_marker_keeps_the_project_untouched_even_past_the_grace_period(state_db, store_db):
+    store_db.upsert_project("pid-m", "/nas/m", "M", OWNER, SOURCE_ID_NAS)
+    store_db.set_project_missing_since("pid-m", EXPIRED)
+
+    plan = build_sync_plan(state_db, store_db, _scan(malformed=["pid-m"]), _config(), NOW)
+
+    assert plan.project_removals == []
+    assert plan.project_newly_missing == []
+    assert plan.project_upserts == []
+
+
+def test_malformed_marker_without_a_mark_is_not_tombstoned(state_db, store_db):
+    store_db.upsert_project("pid-m", "/nas/m", "M", OWNER, SOURCE_ID_NAS)
+
+    plan = build_sync_plan(state_db, store_db, _scan(malformed=["pid-m"]), _config(), NOW)
+
+    assert plan.project_newly_missing == []
+
+
+def test_found_marker_with_a_mark_is_upserted_and_not_marked_again(state_db, store_db):
+    # A marker found again: the upsert is planned, which clears the mark in the store on submit.
+    store_db.upsert_project("pid-r", "/nas/r", "R", OWNER, SOURCE_ID_NAS)
+    store_db.set_project_missing_since("pid-r", FRESH)
+
+    plan = build_sync_plan(state_db, store_db, _scan(markers=[_marker("/nas/r", "pid-r", name="R")]), _config(), NOW)
+
+    assert [m["id"] for m in plan.project_upserts] == ["pid-r"]
+    assert plan.project_newly_missing == []
+    assert plan.project_removals == []
+
+
+def test_skipped_root_plans_no_newly_missing_project(state_db, store_db):
+    store_db.upsert_project("pid-s", "/nas/s", "S", OWNER, SOURCE_ID_NAS)
+
+    plan = build_sync_plan(state_db, store_db, _scan(skipped=["/nas/unmounted"]), _config(), NOW)
+
+    assert plan.project_newly_missing == []
+
+
+def test_newly_missing_is_limited_to_the_scanned_owner_and_the_nas_home(state_db, store_db):
+    store_db.upsert_project("pid-mine", "/nas/a", "A", OWNER, SOURCE_ID_NAS)
+    store_db.upsert_project("pid-theirs", "/nas/b", "B", "shared", SOURCE_ID_NAS)
+    store_db.upsert_project("pid-mbp", "/mbp/c", "C", OWNER, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS)
+
+    plan = build_sync_plan(state_db, store_db, _scan(), _config(), NOW, owners=[OWNER])
+
+    assert plan.project_newly_missing == ["pid-mine"]
+
+
+def test_format_plan_lists_newly_missing_projects(state_db, store_db):
+    store_db.upsert_project("pid-n", "/nas/n", "N", OWNER, SOURCE_ID_NAS)
+
+    text = format_plan(build_sync_plan(state_db, store_db, _scan(), _config(), NOW))
+
+    assert "project newly missing (marker not found; grace period starts): 1" in text
+    assert "    pid-n" in text

@@ -9,7 +9,8 @@ submit_plan() sends every change instead. It keeps the same order and the same c
 rewritten for requests. Each step is safe to repeat after a crash, and the state changes only once the
 registry has accepted the request the change depends on:
 
-1. Projects. Each marker is published, then each removal is sent. The registry writes its store row
+1. Projects. Each marker is published, each newly missing project is marked (POST /v1/projects/missing), then each
+   removal whose grace period is over is sent. The registry writes its store row
    synchronously, so the project exists when its answer comes back. A project the registry refuses or cannot
    be reached for is logged and skipped. Its items are unaffected: every item is 'global'.
    A removal first deletes the project's managed items (its ragnart:// keys, found with
@@ -196,7 +197,12 @@ def _delete_managed_items(project_id: str, nas: RegistryClient, counts: Counter)
 
 def _submit_projects(plan: SyncPlan, nas: RegistryClient, counts: Counter) -> None:
     """
-    Step 1. Publish each marker, then remove each project whose marker is gone. Failures are logged and skipped.
+    Step 1. Publish each marker, mark each newly missing project, then remove each project whose grace period is over.
+    Failures are logged and skipped.
+
+    A marker not found is first marked (POST /v1/projects/missing, missing_since set once), and removed only after the
+    grace period (docs/RAGNART-design.md §4.5, "Marker guards"). A marker found again is published, which clears
+    the mark.
 
     A removal deletes the project's managed items first, and removes the row only when all of them are
     accepted (_delete_managed_items). This ordering is what lets a failed item delete be retried: a removed
@@ -221,6 +227,16 @@ def _submit_projects(plan: SyncPlan, nas: RegistryClient, counts: Counter) -> No
         else:
             counts["project_published"] += 1
             logger.info("project %s published from %s", marker["id"], marker["path"])
+
+    for project_id in plan.project_newly_missing:
+        try:
+            nas.mark_project_missing(project_id)
+        except REGISTRY_ERRORS as exc:
+            counts["project_failed"] += 1
+            logger.error("project %s not marked missing (the registry failed; retried next run): %s", project_id, exc)
+        else:
+            counts["project_marked_missing"] += 1
+            logger.info("project %s marked missing (marker not found; kept until the grace period is over)", project_id)
 
     for project_id in plan.project_removals:
         if not _delete_managed_items(project_id, nas, counts):

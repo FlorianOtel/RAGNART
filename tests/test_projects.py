@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import logging
 
+import pytest
+
+from ragnart.notebook import ScopeError, scope_terms
 from ragnart.projects import (
     RESERVED_PROJECT_KEYS,
     parse_project_toml,
@@ -118,3 +121,45 @@ def test_parse_malformed_toml_logs_and_returns_none(tmp_path, caplog):
         record.levelno == logging.ERROR and path in record.getMessage()
         for record in caplog.records
     )
+
+
+# ---------------------------------------------------------------------------
+# the `scope` key (D83): parsed raw, validated by the notebook logic
+# ---------------------------------------------------------------------------
+
+def test_scope_is_returned_raw_as_a_string_or_a_list_and_is_not_a_tag(tmp_path):
+    as_string = parse_project_toml(_write_toml(tmp_path, 'name = "A"\nid = "a"\nscope = "source:nas"\n'))
+    assert as_string["scope"] == "source:nas"
+    assert "scope" not in as_string["tags"]
+
+    as_list = parse_project_toml(_write_toml(tmp_path, 'name = "A"\nid = "a"\nscope = ["tag:k=v", "source:nas"]\n'))
+    assert as_list["scope"] == ["tag:k=v", "source:nas"]
+    assert "scope" not in as_list["tags"]
+
+
+def test_scope_is_none_when_the_key_is_absent(tmp_path):
+    assert parse_project_toml(_write_toml(tmp_path, 'name = "A"\nid = "a"\n'))["scope"] is None
+
+
+def test_parse_does_not_validate_scope_so_a_bad_value_does_not_drop_the_project(tmp_path):
+    parsed = parse_project_toml(_write_toml(tmp_path, 'name = "A"\nid = "a"\nscope = 3\n'))
+    assert parsed is not None
+    assert parsed["scope"] == 3
+
+
+def test_scope_terms_is_the_name_term_then_the_string_or_each_list_term_without_repeats():
+    assert scope_terms("ACME", None) == ["name:ACME"]
+    assert scope_terms("ACME", "") == ["name:ACME"]
+    assert scope_terms("ACME", []) == ["name:ACME"]
+    assert scope_terms("ACME", "source:nas") == ["name:ACME", "source:nas"]
+    assert scope_terms("ACME", ["tag:k=v", "", "source:nas", "tag:k=v"]) == [
+        "name:ACME", "tag:k=v", "source:nas",
+    ]
+
+
+@pytest.mark.parametrize("value", [3, True, {"a": "b"}, ["source:nas", 4], [["nested"]]])
+def test_scope_terms_refuses_any_other_type_and_names_the_value_found(value):
+    with pytest.raises(ScopeError) as excinfo:
+        scope_terms("ACME", value)
+    assert f"(found {value!r})" in str(excinfo.value)
+    assert "project.toml's scope key must be a scope term or a list of scope terms" in str(excinfo.value)

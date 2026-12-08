@@ -33,14 +33,14 @@ OTHER_SOURCE = "other-host-source"
 NOTEBOOK_NAME = "ACME-Q2"
 
 
-def _notebook(root: Path, grounding: str = "open", registry: str = "aws") -> Path:
-    """A real notebook folder at `root`: marker with the grounding, a valid index, and the managed folders."""
+def _notebook(root: Path, grounding: str = "open", registry: str = "aws", extra: str = "") -> Path:
+    """A real notebook folder at `root`: marker with the grounding (and `extra` lines), a valid index, the folders."""
     (root / ".ragnart" / "provenance").mkdir(parents=True)
     for sub in ("resources", "collateral", "inbox"):
         (root / sub).mkdir()
     (root / ".ragnart" / "project.toml").write_text(
         f'format = 1\nname = "{NOTEBOOK_NAME}"\nid = "11111111-2222-3333-4444-555555555555"\n'
-        f'grounding = "{grounding}"\n',
+        f'grounding = "{grounding}"\n{extra}',
         encoding="utf-8",
     )
     (root / ".ragnart" / "index.json").write_text(
@@ -111,6 +111,7 @@ def test_bare_where_prints_the_grounding_of_the_notebook(tmp_path, monkeypatch, 
         f"notebook: {NOTEBOOK_NAME}",
         f"folder: {root}",
         "index registry: aws",
+        f"scope: name:{NOTEBOOK_NAME}",
         "host registry: aws",
         "grounding: open",
     ]
@@ -131,7 +132,7 @@ def test_bare_where_is_card_free(tmp_path, monkeypatch, host, capsys):
 # `where <name> [@<registry>]`: found and local, found and not local
 # ---------------------------------------------------------------------------
 
-def test_where_name_found_on_this_host_prints_the_five_lines(tmp_path, monkeypatch, host, card, capsys):
+def test_where_name_found_on_this_host_prints_the_six_lines(tmp_path, monkeypatch, host, card, capsys):
     root = _notebook(tmp_path / NOTEBOOK_NAME, grounding="open")
     _fake(monkeypatch, _projects(_row("p2", NOTEBOOK_NAME, str(root), SOURCE_ID_NAS)))
 
@@ -143,6 +144,7 @@ def test_where_name_found_on_this_host_prints_the_five_lines(tmp_path, monkeypat
         f"notebook: {NOTEBOOK_NAME}",
         f"folder: {root}",
         "index registry: aws",
+        f"scope: name:{NOTEBOOK_NAME}",
         "host registry: aws",
         "grounding: open",
     ]
@@ -169,6 +171,7 @@ def test_where_name_on_another_source_is_not_on_this_host(monkeypatch, host, car
         f"notebook: {NOTEBOOK_NAME}",
         f"folder: not on this host (registered at /elsewhere/ACME-Q2 on source {OTHER_SOURCE})",
         "index registry: aws",
+        f"scope: name:{NOTEBOOK_NAME}",
         "host registry: aws",
         "grounding: strict (not on this host)",
     ]
@@ -298,7 +301,8 @@ def test_where_name_with_no_host_registry_and_an_at_registry_still_asks(tmp_path
 
     assert code == cli.EXIT_OK
     assert out.splitlines()[2] == "index registry: aws"
-    assert out.splitlines()[3] == "host registry: none (no configuration)"
+    assert out.splitlines()[3] == f"scope: name:{NOTEBOOK_NAME}"
+    assert out.splitlines()[4] == "host registry: none (no configuration)"
 
 
 def test_where_name_with_no_configuration_resolving_exits_1(monkeypatch, card, capsys):
@@ -346,3 +350,55 @@ def test_where_name_takes_no_config_flag():
         cli.build_parser().parse_args(["where", "ACME-Q2", "--config", "x.yaml"])
 
     assert exc.value.code == 2
+
+
+# ---------------------------------------------------------------------------
+# the `scope:` line (D83): the project.toml `scope` key, as a string, a list, or refused
+# ---------------------------------------------------------------------------
+
+def test_bare_where_prints_the_scope_key_terms_after_the_name_term_once(tmp_path, monkeypatch, host, capsys):
+    root = _notebook(tmp_path / NOTEBOOK_NAME, extra='scope = ["tag:kind=spec", "source:nas", "tag:kind=spec"]\n')
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(root))
+
+    code, out, _ = _run(capsys)
+
+    assert code == cli.EXIT_OK
+    assert out.splitlines()[3] == f"scope: name:{NOTEBOOK_NAME}, tag:kind=spec, source:nas"
+
+
+def test_bare_where_with_a_string_scope_key_prints_it_as_one_extra_term(tmp_path, monkeypatch, host, capsys):
+    root = _notebook(tmp_path / NOTEBOOK_NAME, extra='scope = "source:nas"\n')
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(root))
+
+    code, out, _ = _run(capsys)
+
+    assert code == cli.EXIT_OK
+    assert out.splitlines()[3] == f"scope: name:{NOTEBOOK_NAME}, source:nas"
+
+
+@pytest.mark.parametrize("value", ['scope = 3\n', 'scope = {a = "b"}\n', 'scope = ["source:nas", 4]\n'])
+def test_bare_where_refuses_a_scope_key_that_is_not_a_term_or_a_list_of_terms(
+    tmp_path, monkeypatch, host, capsys, value,
+):
+    root = _notebook(tmp_path / NOTEBOOK_NAME, extra=value)
+    monkeypatch.setattr(cli, "logical_cwd", lambda: str(root))
+
+    code, out, err = _run(capsys)
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert "project.toml's scope key must be a scope term or a list of scope terms" in err
+
+
+def test_where_name_on_this_host_refuses_an_invalid_scope_key_instead_of_saying_not_on_this_host(
+    tmp_path, monkeypatch, host, card, capsys,
+):
+    root = _notebook(tmp_path / NOTEBOOK_NAME, extra="scope = 3\n")
+    _fake(monkeypatch, _projects(_row("p2", NOTEBOOK_NAME, str(root), SOURCE_ID_NAS)))
+
+    code, out, err = _run(capsys, NOTEBOOK_NAME)
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert "scope key must be a scope term" in err
+    assert "not on this host" not in err

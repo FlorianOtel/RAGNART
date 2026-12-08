@@ -504,3 +504,32 @@ class RagIgnoreMatcher:
     def _relative_to(path: str, base: str) -> str:
         """Express `path` relative to `base`, with '/' separators and no trailing slash."""
         return os.path.relpath(path, base).replace(os.sep, "/")
+
+
+def append_pattern(ragignore_path: str, pattern: str) -> bool:
+    """
+    Append one rule line to the `.ragignore` at `ragignore_path`, creating the file when it is absent.
+
+    The line is written only when no line of the file is identical to it (the line ending aside), so repeating the
+    call is a no-op. A file whose last line has no newline gets one before the rule is appended. Nothing else in the
+    file changes, and no other file is touched.
+
+    Returns:
+        True when the file was changed (created or appended to), False when the rule was already there.
+    """
+    if "\n" in pattern or "\r" in pattern:
+        raise ValueError("a .ragignore rule is one line: the pattern holds a line break")
+    try:
+        with open(ragignore_path, encoding="utf-8", errors="surrogateescape", newline="") as handle:
+            text = handle.read()
+    except FileNotFoundError:
+        text = None
+    if text is not None:
+        existing = [line.rstrip("\r\n") for line in text.splitlines()]
+        if pattern in existing:
+            return False
+    with open(ragignore_path, "a", encoding="utf-8", errors="surrogateescape", newline="") as handle:
+        if text and not text.endswith(("\n", "\r")):
+            handle.write("\n")
+        handle.write(pattern + "\n")
+    return True

@@ -38,6 +38,9 @@ Commands, each named after the git command it mirrors:
   ls-files --links  print each resource's label, path and origin  (no git analogue)    read-only
   search        ask the registries named with @ (client card)      (no git analogue)    read-only
   registries    check each registry on the client card, live      (no git analogue)    read-only
+  mv <src> <dst>  move a notebook file, or the notebook folder, and commit  (git mv)   writes
+  rm <path>     stop indexing a notebook file or folder (.ragignore)  (git rm, no delete) writes
+  fsck          report what disagrees: files, index, counter, registry record (git fsck) read-only
 
 Exit codes follow git's conventions:
   0    success. For check-ignore: at least one path matched a rule. For search and registries: every named registry
@@ -50,7 +53,7 @@ Exit codes follow git's conventions:
   3    search and registries only: some named registry did not answer (unreachable, secret refused, or an error,
        including a response missing a field the client needs). The other registries' blocks are still printed.
   75   a notebook command found another commit holding the notebook's lock (EXIT_LOCK_HELD, ragnart/lock.py). Also
-       collateral confirm, which takes the same lock.
+       collateral confirm and mv, which take the same lock.
   128  fatal error: unreadable config, path outside every root, unopenable database, or an unusable client card.
   2    usage error, reported by argparse. Git uses 129 here; this CLI does not.
 """
@@ -716,19 +719,70 @@ def cmd_status(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_init(args: argparse.Namespace) -> int:
-    """Create the notebook folder <name> in --dir and publish it (ragnart/notebook.py init)."""
+    """
+    Create the notebook folder <name> in --dir and publish it (ragnart/notebook.py init). With --from, the folder is a
+    fork of the source notebook: <notebook> is its folder, or its name on this host's registry (a name must be local).
+    """
+    if args.source is None and (args.with_drafts or args.with_collateral):
+        print("ragnart: refused: --with-drafts and --with-collateral need --from <notebook>", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
     config = load_config(args.config)
+    source = None
+    if args.source is not None:
+        source, refusal = _init_source(args.source)
+        if refusal is not None:
+            print(f"ragnart: refused: {refusal}", file=sys.stderr)
+            return EXIT_NOTEBOOK_REFUSED
     registry = build_registry_client(config)
     given = os.path.expanduser(args.dir)
     directory = given if os.path.isabs(given) else os.path.join(logical_cwd(), given)
-    result = notebook.init(args.name, Path(os.path.normpath(directory)), registry, config)
+    fork_options = {} if source is None else {
+        "source": source, "with_drafts": args.with_drafts, "with_collateral": args.with_collateral,
+    }
+    result = notebook.init(args.name, Path(os.path.normpath(directory)), registry, config, **fork_options)
     print(result["message"])
     print(f"id: {result['id']}")
     print(f"owner: {result['owner']}")
     print(f"index registry: {result['registry']}")
     print(f"grounding: {result['grounding']}")
     print(f"capture: {'on' if result['capture'] else 'off'}")
-    return EXIT_OK
+    if result.get("forked_from") is None:
+        return EXIT_OK
+    print(f"copied: {_copied_summary(result['copied'], args.with_drafts, args.with_collateral)}")
+    return EXIT_NOTEBOOK_REFUSED if _print_commit_result(result["commit"]) else EXIT_OK
+
+
+def _copied_summary(copied: dict, with_drafts: bool, with_collateral: bool) -> str:
+    """'N resources[, M drafts][, K collateral items]': a fork's file counts, drafts and collateral only when copied."""
+    parts = [f"{copied['resources']} resource{'' if copied['resources'] == 1 else 's'}"]
+    if with_drafts:
+        parts.append(f"{copied['drafts']} draft{'' if copied['drafts'] == 1 else 's'}")
+    if with_collateral:
+        parts.append(f"{copied['collateral']} collateral item{'' if copied['collateral'] == 1 else 's'}")
+    return ", ".join(parts)
+
+
+def _init_source(given: str) -> tuple[Path | None, str | None]:
+    """
+    Resolve `init --from <notebook>` to a local notebook folder: (folder, None), or (None, why it is refused).
+
+    An existing directory that is itself a notebook is the folder. Anything else is a name, resolved on this host's
+    registry (or the @ registry) by _locate_notebook: it must be found and its folder must be on this host.
+    """
+    typed = os.path.expanduser(given)
+    candidate = typed if os.path.isabs(typed) else os.path.join(logical_cwd(), typed)
+    if os.path.isdir(candidate):
+        folder = Path(os.path.abspath(candidate))
+        if notebook.find_project_root(folder) == folder:
+            return folder, None
+    located = _locate_notebook(given, None)
+    if located["status"] == "ok":
+        if located["local"] is None:
+            return None, f"the source notebook '{given}' is not on this host; init --from needs a local folder"
+        return Path(located["local"]["path"]), None
+    if located["status"] == "not_found":
+        return None, f"the source notebook '{given}' was not found on registry {located['registry_name']}"
+    return None, _lookup_refusal(located)
 
 
 def cmd_add(args: argparse.Namespace) -> int:
@@ -905,6 +959,8 @@ def _local_notebook_of(project: dict) -> dict | None:
         return None
     try:
         found = notebook.where(Path(project["path"]))
+    except notebook.ScopeError:
+        raise
     except notebook.NotebookError:
         return None
     if found is None or Path(found["path"]) != Path(os.path.abspath(project["path"])):
@@ -961,6 +1017,7 @@ def _where_here() -> int:
     print(f"notebook: {found['name']}")
     print(f"folder: {found['path']}")
     print(f"index registry: {found['registry']}")
+    print(f"scope: {', '.join(found['scope'])}")
     print(f"host registry: {_host_registry()}")
     print(f"grounding: {_grounding_of(found['path'])}")
     return EXIT_OK
@@ -978,21 +1035,122 @@ def _where_named(name: str, at_registry: str | None) -> int:
         print(f"notebook: {found['name']}")
         print(f"folder: {found['path']}")
         print(f"index registry: {found['registry']}")
+        print(f"scope: {', '.join(found['scope'])}")
         print(f"host registry: {_host_registry()}")
         print(f"grounding: {_grounding_of(found['path'])}")
         return EXIT_OK
     print(f"notebook: {project['name']}")
     print(f"folder: not on this host (registered at {project['path']} on source {project['source_id']})")
     print(f"index registry: {located['registry_name']}")
+    print(f"scope: name:{project['name']}")
     print(f"host registry: {_host_registry()}")
     print("grounding: strict (not on this host)")
     return EXIT_OK
 
 
+def _resolve_logical(given: str) -> str:
+    """`given` as a normalised absolute path; a relative one is joined with the logical working directory."""
+    expanded = os.path.expanduser(given)
+    if os.path.isabs(expanded):
+        return os.path.normpath(expanded)
+    return os.path.normpath(os.path.join(logical_cwd(), expanded))
+
+
+def cmd_mv(args: argparse.Namespace) -> int:
+    """
+    Move a file within its content folder, or the notebook folder itself, and commit (ragnart/notebook.py mv).
+
+    The notebook is the one that holds <src>. A file prints `moved <old> -> <new> (<label>)`, then the commit's lines. A
+    folder prints `moved <old> -> <new>`, then the commit's lines, then the project-memory hand step.
+    """
+    src = _resolve_logical(args.src)
+    dst = _resolve_logical(args.dst)
+    root = notebook.find_project_root(Path(src))
+    if root is None:
+        print(f"ragnart: refused: {args.src} is not inside a ragnart project; nothing was moved", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    config = load_config(args.config)
+    registry = build_registry_client(config)
+    result = notebook.mv(root, registry, config, src, dst)
+    if result["kind"] == "file":
+        print(f"moved {result['old']} -> {result['new']} ({result['label'] or '-'})")
+    else:
+        print(f"moved {result['old']} -> {result['new']}")
+    failed = _print_commit_result(result["commit"])
+    for line in result.get("hand_step", []):
+        print(line)
+    return EXIT_NOTEBOOK_REFUSED if failed else EXIT_OK
+
+
+def cmd_rm(args: argparse.Namespace) -> int:
+    """
+    Stop indexing a notebook file or folder by appending its rule to the .ragignore beside it (ragnart/notebook.py rm).
+
+    Nothing is deleted. An indexed path is named with the command that removes it from the index; a path that was never
+    indexed says so; a rule already present is reported as such.
+    """
+    root = _notebook_here()
+    rel = os.path.relpath(_resolve_logical(args.path), root)
+    result = notebook.rm(root, rel)
+    rel = result["rel"]
+    if not result["changed"]:
+        print(f"{rel} is already ignored")
+    else:
+        where = result["ragignore"].rsplit("/", 1)[0]
+        if result["indexed"]:
+            print(
+                f"ignored {rel} (pattern {result['pattern']} in {where}/.ragignore); "
+                "run `ragnart commit` to remove it from the index"
+            )
+        else:
+            print(f"ignored {rel} (pattern {result['pattern']} in {where}/.ragignore); it was not indexed")
+    if result["still_listed"]:
+        print(
+            f"ragnart: warning: {rel} is still listed: a later line of {result['ragignore']} re-includes it",
+            file=sys.stderr,
+        )
+    return EXIT_OK
+
+
+def _fsck_lookup(registry_name: str | None):
+    """
+    The name lookup fsck uses: the search side's /v1/projects on the one named registry, read from the client card.
+
+    It returns a search_client.ProjectLookup; a registry that cannot be asked gives its own status (unknown_registry,
+    no_client_card, or the status of a failed reply), which fsck reports as unreachable.
+    """
+    def lookup(name: str) -> search_client.ProjectLookup:
+        if registry_name is None:
+            return search_client.ProjectLookup("unknown_registry", "this host's configuration names no registry")
+        located = _locate_notebook(name, registry_name)
+        return search_client.ProjectLookup(located["status"], located["reason"], located["project"])
+    return lookup
+
+
+def cmd_fsck(args: argparse.Namespace) -> int:
+    """
+    Report what does not agree in the notebook the working directory is in (ragnart/notebook.py fsck). Read only.
+
+    One line per finding, `<text>; fix: <fix>`, then the count line. Exit 1 when there are findings, 3 when the registry
+    did not answer (checks 5 and 6 were skipped), 0 when clean.
+    """
+    config = load_config(args.config)
+    root = _notebook_here()
+    registry = config.get("registry")
+    registry_name = registry.get("name") if isinstance(registry, dict) else None
+    result = notebook.fsck(root, _fsck_lookup(registry_name), config)
+    for finding in result["findings"]:
+        print(f"{finding['text']}; fix: {finding['fix']}")
+    print(f"fsck {result['name']}: {len(result['findings'])} finding(s)")
+    if not result["registry_answered"]:
+        return EXIT_SOME_UNANSWERED
+    return EXIT_NOTEBOOK_REFUSED if result["findings"] else EXIT_OK
+
+
 def cmd_where(args: argparse.Namespace) -> int:
     """
-    Print a notebook as labelled lines: its name, its folder, its index registry, this host's registry (the `host
-    registry:` line), and its grounding.
+    Print a notebook as labelled lines: its name, its folder, its index registry, its scope (the `scope:` line, the
+    terms of its strict ask, D83), this host's registry (the `host registry:` line), and its grounding.
 
     With no word, the notebook the working directory is in (config-free and card-free). With `<name> [@<registry>]`,
     the notebook of that name on the registry (default this host's); its folder is shown when it is on this host, and
@@ -1414,13 +1572,27 @@ def build_parser() -> argparse.ArgumentParser:
             "collateral/ and inbox/, and publish its record to the registry. --dir is required; a relative one is "
             "resolved against the working directory. The owner is the one the crawl root of ragnart.yaml "
             "that holds the folder maps to; when no crawl root holds it, the one user in ragnart.yaml owns it. "
-            "Nothing is indexed: use `ragnart add` and then `ragnart commit`."
+            "Nothing is indexed: use `ragnart add` and then `ragnart commit`. With --from the folder is a fork of "
+            "another notebook, and the fork's copies are committed at once."
         ),
     )
     init_cmd.add_argument("name", metavar="<name>", help="the notebook's name: no '/' and no ':'")
     init_cmd.add_argument(
         "--dir", metavar="<dir>", required=True,
         help="the directory the notebook folder is created in (a relative path: against the working directory)",
+    )
+    init_cmd.add_argument(
+        "--from", dest="source", metavar="<notebook>", default=None,
+        help=(
+            "fork a notebook: its folder, or its name on this host's registry (the notebook must be on this host). "
+            "Its resources, their labels and provenance, its settings and tags are copied, and the fork is committed"
+        ),
+    )
+    init_cmd.add_argument(
+        "--with-drafts", action="store_true", help="with --from: copy the source's drafts/ too",
+    )
+    init_cmd.add_argument(
+        "--with-collateral", action="store_true", help="with --from: copy the source's collateral/ too",
     )
     init_cmd.set_defaults(handler=cmd_init)
 
@@ -1494,6 +1666,51 @@ def build_parser() -> argparse.ArgumentParser:
         help="overwrite an existing collateral file (it keeps its label)",
     )
     promote_cmd.set_defaults(handler=cmd_promote)
+
+    mv_cmd = sub.add_parser(
+        "mv",
+        help="move a notebook file within its content folder, or the notebook folder, then commit",
+        description=(
+            "Move a file under resources/ or collateral/ to a new name, or into another folder of the same content "
+            "folder, then commit it: its label is kept, and the registry gets it under its new key. A move between "
+            "resources/ and collateral/ is refused (copy it and commit). Given the notebook folder itself, the "
+            "notebook moves to <dst> (on the same filesystem; a cross-filesystem move is refused) and is committed "
+            "at its new place, its keys unchanged; the project-memory hand step is printed, since ragnart does not "
+            "touch ~/.claude. Exit 1 on a refusal or when the commit was not clean; exit 75 when another commit holds "
+            "the notebook's lock (checked before anything moves)."
+        ),
+    )
+    mv_cmd.add_argument("src", metavar="<src>", help="a file under resources/ or collateral/, or the notebook folder")
+    mv_cmd.add_argument(
+        "dst", metavar="<dst>",
+        help="the new path, or an existing folder of the same content folder (a file keeps its name)",
+    )
+    mv_cmd.set_defaults(handler=cmd_mv)
+
+    rm_cmd = sub.add_parser(
+        "rm",
+        help="stop indexing a notebook file or folder by adding its rule to the .ragignore beside it",
+        description=(
+            "Append '/<name>' (or '/<name>/' for a folder) to the .ragignore in the target's own folder, so the file "
+            "or folder is no longer part of the notebook. Nothing is deleted. An indexed path is removed from the "
+            "registry by the next commit; status shows it as 'removed, pending commit' until then. The path must lie "
+            "under resources/ or collateral/. Exit 1 on a refusal."
+        ),
+    )
+    rm_cmd.add_argument("path", metavar="<path>", help="a file or folder under resources/ or collateral/")
+    rm_cmd.set_defaults(handler=cmd_rm)
+
+    fsck_cmd = sub.add_parser(
+        "fsck",
+        help="report what does not agree between the notebook, its index and its registry record (read only)",
+        description=(
+            "Check the notebook the working directory is in: files without an index item, items without a file, "
+            "orphan provenance, label counters, the registry's record of the notebook and its item count. Each finding "
+            "names the command or edit that fixes it. Nothing is changed. Exit 1 when there are findings, 3 when the "
+            "registry did not answer (its checks are skipped), 0 when clean."
+        ),
+    )
+    fsck_cmd.set_defaults(handler=cmd_fsck)
 
     where_cmd = sub.add_parser(
         "where",

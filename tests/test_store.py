@@ -47,6 +47,7 @@ def test_upsert_inserts_a_new_project(store) -> None:
         "name": "Alpha",
         "owner": "tester",
         "home_source_id": SOURCE_ID_NAS,
+        "missing_since": None,
     }
 
 
@@ -70,11 +71,42 @@ def test_upsert_over_the_seeded_global_row_updates_it_in_place(store) -> None:
     assert globals_[0]["name"] == "Global Renamed"
 
 
-def test_list_projects_has_only_the_v03_columns(store) -> None:
+def test_list_projects_has_the_v04_columns(store) -> None:
     _project(store, "pid-a")
 
     for project in store.list_projects():
-        assert set(project) == {"id", "path", "name", "owner", "home_source_id"}
+        assert set(project) == {"id", "path", "name", "owner", "home_source_id", "missing_since"}
+
+
+def _row(store, project_id: str) -> dict:
+    return {p["id"]: p for p in store.list_projects()}[project_id]
+
+
+def test_set_project_missing_since_is_set_once_and_upsert_clears_it(store) -> None:
+    """The first missing sighting keeps its time; a later one does not move it; a publish clears it (NB-1)."""
+    store.upsert_project("pid-a", "/nas/a", "Alpha", "tester", SOURCE_ID_NAS)
+
+    store.set_project_missing_since("pid-a", "2026-12-01T10:00:00+00:00")
+    store.set_project_missing_since("pid-a", "2026-12-08T10:00:00+00:00")
+    assert _row(store, "pid-a")["missing_since"] == "2026-12-01T10:00:00+00:00"
+
+    store.upsert_project("pid-a", "/nas/a", "Alpha", "tester", SOURCE_ID_NAS)
+    assert _row(store, "pid-a")["missing_since"] is None
+
+
+def test_set_project_missing_since_of_an_unknown_id_changes_nothing(store) -> None:
+    before = store.list_projects()
+
+    store.set_project_missing_since("no-such-project", "2026-12-01T10:00:00+00:00")
+
+    assert store.list_projects() == before
+
+
+def test_project_by_name_returns_missing_since(store) -> None:
+    store.upsert_project("pid-a", "/nas/a", "Alpha", "tester", SOURCE_ID_NAS)
+    store.set_project_missing_since("pid-a", "2026-12-01T10:00:00+00:00")
+
+    assert store.project_by_name("alpha")["missing_since"] == "2026-12-01T10:00:00+00:00"
 
 
 def test_project_by_name_finds_the_project_in_any_letter_case(store) -> None:
@@ -88,6 +120,7 @@ def test_project_by_name_finds_the_project_in_any_letter_case(store) -> None:
         "name": "ACME-Q2",
         "owner": "tester",
         "home_source_id": SOURCE_ID_NAS,
+        "missing_since": None,
     }
 
 

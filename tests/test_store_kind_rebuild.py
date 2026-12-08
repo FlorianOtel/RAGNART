@@ -4,7 +4,7 @@ Tests for store migrations 5 and 6 (v0.4b, session S1) in ragnart/store.py.
   - Migration 5 adds the meta table that holds the registry's name.
   - Migration 6 renames sources.kind 'hub' to 'registrar' by rebuilding the sources table, in one
     transaction (StoreDB._migrate_v6_sources_kind_rename). The tests check:
-      * a store at version 4 with 'hub' and 'endpoint' rows ends at the latest version (8), with every row,
+      * a store at version 4 with 'hub' and 'endpoint' rows ends at the latest version (9), with every row,
         column, default, CHECK and the unique NOCASE index preserved;
       * a failure part-way through the rebuild rolls back, so the original table is left intact.
 
@@ -125,7 +125,7 @@ def test_version_four_store_with_registry_and_endpoint_rows_ends_at_the_latest_v
     upgraded = StoreDB(path)
     fresh = StoreDB(str(tmp_path / "fresh" / "store.db"))
     try:
-        assert _user_version(path) == 8
+        assert _user_version(path) == 9
 
         # Every row survives. The old 'hub' kind became 'registrar' (migration 6) and then 'registry' (migration 8);
         # the endpoint kind is unchanged.
@@ -216,5 +216,5 @@ def test_a_rebuilt_store_reopens_without_changes(tmp_path, monkeypatch) -> None:
 
     StoreDB(path).close()
 
-    assert _user_version(path) == 8
+    assert _user_version(path) == 9
     assert _kind_of(path) == before

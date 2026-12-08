@@ -94,6 +94,7 @@ def test_where_inside_a_notebook_with_no_configuration_names_the_host_as_none(no
         "notebook: ACME-Q2",
         f"folder: {root}",
         "index registry: home",
+        "scope: name:ACME-Q2",
         "host registry: none (no configuration)",
         "grounding: strict",
     ]

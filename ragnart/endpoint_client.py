@@ -282,6 +282,16 @@ class RegistryClient:
         """
         return _json_or_raise(self._send("POST", "/v1/projects/remove", json={"id": project_id}))
 
+    def mark_project_missing(self, project_id: str) -> dict:
+        """
+        Ask the registry to mark a ragnart project's marker as not found (its missing_since, set once).
+
+        The same refusals as remove_project, and they are raised the same way: 404 (no such project), 409 (homed on
+        another source, or project support is not built for the source). The project is removed only after the grace
+        period, by remove_project.
+        """
+        return _json_or_raise(self._send("POST", "/v1/projects/missing", json={"id": project_id}))
+
     # ------------------------------------------------------------------
     # Reads
 

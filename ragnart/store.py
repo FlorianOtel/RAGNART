@@ -13,13 +13,14 @@ The store is one SQLite file, sqlite/store.db, beside rag_state.db. It holds:
 
 The ingestion queue (ingestion_queue) stays in rag_state.db (ragnart/state.py). The two
 files are separate, so each has its own schema version (PRAGMA user_version). The
-store's schema version is 8; its migrations are in _MIGRATIONS below. Migration 3 added the
+store's schema version is 9; its migrations are in _MIGRATIONS below. Migration 3 added the
 intake owner, tag and project_id columns, and migration 4 (v0.4a) the unique index on project names.
 Migration 5 adds the meta table (the registry's name), and migration 6 renames sources.kind 'hub'
 to 'registrar' by rebuilding the sources table. Migration 7 (v0.4b, S3) adds the clients table: the
 clients that may call the search API, each with the SHA-256 hash of its shared secret (ragnart/auth.py).
 Migration 8 (v0.4b, pass 2 of the rename) renames sources.kind 'registrar' to 'registry' by rebuilding the
-sources table, and the meta key 'registrar_name' to 'registry_name'.
+sources table, and the meta key 'registrar_name' to 'registry_name'. Migration 9 (v0.4b, NB-1) adds
+projects.missing_since: the time a registered project's marker was first not found (NULL when it is seen).
 
 Source ids are case-preserving for storage and display, and every comparison of them is
 case-insensitive. A unique index on sources(id COLLATE NOCASE) makes 'MBP' and 'mbp' the
@@ -217,6 +218,11 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
     # 'registrar_name' becomes 'registry_name'. The sources table is rebuilt, so this entry carries no statements:
     # the rebuild and the key rename run in _migrate_v8_registry_rename(), as one transaction.
     (8, []),
+    # Migration 9 (v0.4b, NB-1): projects.missing_since, the time a registered project's marker was first not found.
+    # NULL means the marker was seen. It is additive: an older reader that names its columns is not affected.
+    (9, [
+        "ALTER TABLE projects ADD COLUMN missing_since TEXT",
+    ]),
 ]
 
 # The result columns of an intake row that the registry's intake worker may set. The request's own
@@ -887,8 +893,22 @@ class StoreDB:
             "VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET "
             "    path = excluded.path, name = excluded.name, owner = excluded.owner, "
-            "    home_source_id = excluded.home_source_id",
+            "    home_source_id = excluded.home_source_id, missing_since = NULL",
             (project_id, path, name, owner, home_source_id),
+        )
+        self._conn.commit()
+
+    def set_project_missing_since(self, project_id: str, when: str) -> None:
+        """
+        Mark a registered project as not found by its marker, from `when` (ISO-8601 UTC).
+
+        Only a row whose missing_since is NULL is set, so the first sighting of the missing marker keeps its
+        time and the grace period is measured from it. A row that is already set, or an unknown id, is left as
+        it is. A later upsert of the project (the marker found again) clears it.
+        """
+        self._conn.execute(
+            "UPDATE projects SET missing_since = ? WHERE id = ? AND missing_since IS NULL",
+            (when, project_id),
         )
         self._conn.commit()
 
@@ -896,10 +916,10 @@ class StoreDB:
         """
         Return every row of the projects table, including the reserved 'global' row.
 
-        Each dict has id, path, name, owner and home_source_id.
+        Each dict has id, path, name, owner, home_source_id and missing_since.
         """
         cur = self._conn.execute(
-            "SELECT id, path, name, owner, home_source_id FROM projects ORDER BY id"
+            "SELECT id, path, name, owner, home_source_id, missing_since FROM projects ORDER BY id"
         )
         return [dict(row) for row in cur.fetchall()]
 
@@ -911,7 +931,7 @@ class StoreDB:
         so at most one row matches. The ingestion API uses this to refuse a publish under a taken name (409).
         """
         row = self._conn.execute(
-            "SELECT id, path, name, owner, home_source_id FROM projects WHERE name = ? COLLATE NOCASE",
+            "SELECT id, path, name, owner, home_source_id, missing_since FROM projects WHERE name = ? COLLATE NOCASE",
             (name,),
         ).fetchone()
         return dict(row) if row is not None else None

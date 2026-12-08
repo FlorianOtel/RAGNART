@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from conftest import EXAMPLE_GLOBAL_RAGIGNORE
-from ragnart.ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
+from ragnart.ragignore import RagIgnoreMatcher, Verdict, append_pattern, global_ragignore_path
 
 GLOBAL = "GLOBAL"
 """Marker in an explain expectation meaning 'the global ignore file'."""
@@ -695,3 +695,59 @@ def test_a_configured_global_file_that_is_missing_is_refused(tmp_path) -> None:
     (tmp_path / "rag").mkdir()
     with pytest.raises(FileNotFoundError):
         RagIgnoreMatcher(str(tmp_path / "rag"), str(tmp_path / "missing-ragignore"))
+
+
+# ----------------------------------------------------------------------------
+# append_pattern (D81): the writer `ragnart rm` uses
+# ----------------------------------------------------------------------------
+
+
+def test_append_pattern_creates_an_absent_file_with_one_line(tmp_path):
+    target = tmp_path / ".ragignore"
+
+    assert append_pattern(str(target), "/notes.md") is True
+
+    assert target.read_text(encoding="utf-8") == "/notes.md\n"
+
+
+def test_append_pattern_adds_after_existing_lines_and_keeps_them(tmp_path):
+    target = tmp_path / ".ragignore"
+    target.write_text("# keep\n*.log\n", encoding="utf-8")
+
+    assert append_pattern(str(target), "/notes.md/") is True
+
+    assert target.read_text(encoding="utf-8") == "# keep\n*.log\n/notes.md/\n"
+
+
+def test_append_pattern_is_idempotent(tmp_path):
+    target = tmp_path / ".ragignore"
+    assert append_pattern(str(target), "/notes.md") is True
+    before = target.read_bytes()
+
+    assert append_pattern(str(target), "/notes.md") is False
+
+    assert target.read_bytes() == before
+
+
+def test_append_pattern_matches_an_existing_line_with_crlf_ending(tmp_path):
+    target = tmp_path / ".ragignore"
+    target.write_bytes(b"/notes.md\r\n")
+
+    assert append_pattern(str(target), "/notes.md") is False
+
+    assert target.read_bytes() == b"/notes.md\r\n"
+
+
+def test_append_pattern_adds_the_missing_newline_before_the_line(tmp_path):
+    target = tmp_path / ".ragignore"
+    target.write_text("*.log", encoding="utf-8")
+
+    assert append_pattern(str(target), "/notes.md") is True
+
+    assert target.read_text(encoding="utf-8") == "*.log\n/notes.md\n"
+
+
+def test_append_pattern_refuses_a_line_break_in_the_pattern(tmp_path):
+    with pytest.raises(ValueError):
+        append_pattern(str(tmp_path / ".ragignore"), "/a\n/b")
+    assert not (tmp_path / ".ragignore").exists()

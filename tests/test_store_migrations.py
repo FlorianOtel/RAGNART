@@ -25,8 +25,8 @@ from ragnart import store as store_module
 from ragnart.store import StoreDB
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
-# The schema version that the newest store migration produces (migration 8: the registry rename, v0.4b pass 2).
-LATEST_VERSION = 8
+# The schema version that the newest store migration produces (migration 9: projects.missing_since, NB-1).
+LATEST_VERSION = 9
 
 # The eight tables: five from migration 1, intake from migration 2, meta from migration 5, and clients from migration 7.
 TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake", "meta", "clients"}
@@ -178,7 +178,10 @@ def test_global_project_row_is_seeded_as_the_state_db_seeds_it(tmp_path) -> None
     db = StoreDB(str(tmp_path / "store.db"))
     try:
         assert db.list_projects() == [
-            {"id": "global", "path": None, "name": "Global", "owner": None, "home_source_id": None},
+            {
+                "id": "global", "path": None, "name": "Global", "owner": None, "home_source_id": None,
+                "missing_since": None,
+            },
         ]
     finally:
         db.close()

@@ -465,6 +465,8 @@ def test_dry_run_plans_on_the_live_store_copy_and_leaves_it_unchanged(
     config = _config(root, max_delete_fraction=1.0)
     _first_sync_completed(sync_module, state_db, store_db, config, registry)
     store_db.upsert_project("pid-gone", str(tmp_path / "gone"), "Gone", OWNER, SOURCE_ID_NAS)
+    # Past the grace period: a project marked missing long ago is planned for removal (docs/RAGNART-design.md §4.5).
+    store_db.set_project_missing_since("pid-gone", "2020-01-01T00:00:00+00:00")
     live_store = str(tmp_path / "store" / "store.db")
 
     monkeypatch.setattr(sync_module, "acquire_or_exit", lambda *a, **k: pytest.fail("dry run took the lock"))

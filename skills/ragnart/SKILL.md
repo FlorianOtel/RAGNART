@@ -74,25 +74,30 @@ passages, so they are answered from the notebook's collateral as well, read with
 drafts in `drafts/` are not read here unless the operator names one.
 
 1. Run `ragnart where`. It prints labelled lines: `notebook:` (the notebook's name), `folder:` (the notebook folder),
-   `index registry:` (the registry the notebook's index belongs to), and `host registry:` (this host's registry). If it
+   `index registry:` (the registry the notebook's index belongs to), `scope:` (the terms of its strict ask,
+   comma-separated:
+   `name:<name>`, then the extra terms of its project.toml `scope` key, D83), and `host registry:` (this host's
+   registry). If it
    fails (exit 1, "not inside a ragnart project"), stop and tell the operator that this folder is not a ragnart project.
    Do not search. When it succeeds, record the stage (the session state section).
 2. The notebook's registry is the `index registry:` line. Use it directly, without asking.
 3. The query. When the question is a follow-up that leans on the conversation ("and for storage?"), rewrite it into a
    standalone query from the conversation ("what launched for storage"), and use that. Otherwise the query is the
    question as typed.
-4. Always make the strict search first, ONE search. Record the stage `search` before it runs. The scope is the notebook's own name, `name:<name>`, unless the
-   operator passed `--scope`. Never choose another scope yourself. Put the query in double quotes, and do not start
-   it with `@`:
+4. Always make the strict search first, ONE search. Record the stage `search` before it runs. The scope is the
+   `scope:` line of step 1 (`name:<name>`, and the extra terms of the notebook's `scope` key), unless the operator
+   passed `--scope`. Never choose another scope yourself. Split the `scope:` line at its commas: each term is its own
+   `--scope <term>`, in the order the line gives them. Put the query in double quotes, and do not start it with `@`:
 
    ```bash
-   ragnart search @<registry> --scope name:<name> --json "<query>"
+   ragnart search @<registry> --scope name:<name> --scope <term> --json "<query>"
    ```
 
-   With an operator `--scope <term>`, pass `--scope <term>` instead of `--scope name:<name>`.
+   With an operator `--scope <term>`, pass only that `--scope <term>`: it replaces the notebook's scope entirely, the
+   notebook's own name and its extra terms included.
 
    With `--ext`, the operator asks to widen beyond the notebook's own registry. Then the search covers every registry
-   on the card, and the call is `ragnart search @all --scope name:<name> --json "<query>"`, in place of the
+   on the card, and the call is `ragnart search @all` with the same `--scope` terms, in place of the
    single-registry call above. Show the per-registry blocks as in `search`, one for each registry.
 5. Read the JSON: `registries[0]`. If its `status` is not `ok`, show its block as the CLI prints it, `[ragnart ·
    <registry> · unreachable (…)]`, `401 (secret refused)`, or `error (…)`, then stop. Do not answer.
@@ -113,9 +118,10 @@ drafts in `drafts/` are not read here unless the operator names one.
    item was validated. A resource the item does not cite never makes it stale. Exit 1 means the notebook has no
    collateral; the answer is then search-only.
 7. Status line, the first line of every answer, naming the route:
-   - search only: `[ragnart · <registry> · scope name:<name> · good_hits K · reranked yes]` (with `reranked no` when
+   - search only: `[ragnart · <registry> · scope <terms> · good_hits K · reranked yes]`, `<terms>` being the `scope:`
+     line's terms joined by `, ` (with `reranked no` when
      the registry says so, and the operator's scope term when one was passed);
-   - with the collateral: `[ragnart · <registry> · scope name:<name> · good_hits K · + <file name> (<label>) ·
+   - with the collateral: `[ragnart · <registry> · scope <terms> · good_hits K · + <file name> (<label>) ·
      committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>)]`,
      naming every collateral item read, in the order printed. When the items all share one committed state and one
      staleness, name them together: `+ zorblax-launch-summary.md (Collateral-1), pricing.md (Collateral-2) · committed ·
@@ -143,13 +149,13 @@ drafts in `drafts/` are not read here unless the operator names one.
     - Cite every statement as a link. The link text is `[<registry>/<file name>]`, the file's name on disk, and the
       target is where the source is. Three kinds of source:
       - a collateral item (the section it came from, its file name from the status line's `summary from` clause): its
-        absolute path, `<folder>/collateral/<file name>`, where `<folder>` is the notebook folder, the `folder:` line of
-        `ragnart where`;
+        notebook-relative target, `collateral/<file name>` (D81), relative to the notebook root;
       - a resource of the notebook (one a collateral entry names, or a search hit whose label is a resource of this
-        notebook): its absolute path, `<folder>/resources/<file>`, the target is always the local file (D78), with the
-        path from `ragnart ls-files --links` for that label. Its file name is the last part of its path;
-      - a search hit: its absolute `source_path`, as the CLI prints it on the hit's second line. Its file name is the last
-        part of that path.
+        notebook): its notebook-relative target, `resources/<file>`, with the path from `ragnart ls-files --links` for
+        that label; the target is always the local file (D78). Its file name is the last part of its path;
+      - a search hit that is not a resource of this notebook (an extra term of the `scope:` line can reach other
+        sources): its `source_path`, as the CLI prints it on the hit's second line. It is the one target that is not
+        notebook-relative, because no file of the notebook stands for it. Its file name is the last part of that path.
       The origin written after a citation link as ` — <uri>`, outside the link text, is chosen like this. Only the uri is
       written.
       - A resource of the notebook, when the notebook folder is local: the origin `ragnart ls-files --links` gives for
@@ -157,11 +163,11 @@ drafts in `drafts/` are not read here unless the operator names one.
       - Otherwise (`ask --notebook` on a notebook not on this host, or a search hit that is not one of the current
         notebook's labelled resources): the hit's own `origin_uri` from the `--json` output, when it is not empty.
       A collateral item has no origin and is cited without one. For example
-      `[aws/zorblax-tide-tables.md](<folder>/resources/zorblax-tide-tables.md) — https://example.org/zorblax/zorblax-tide-tables`
-      for a resource with an origin, and `[aws/launch-summary.md](<folder>/collateral/launch-summary.md)` for a collateral
-      item.
+      `[aws/zorblax-tide-tables.md](resources/zorblax-tide-tables.md) — https://example.org/zorblax/zorblax-tide-tables`
+      for a resource with an origin, and `[aws/launch-summary.md](collateral/launch-summary.md)` for a collateral item.
     - A statement from a collateral entry that names its resource labels itself is cited as the collateral link, then
-      the resource link: `[<registry>/<collateral file name>](<its absolute path>) → [<registry>/<resource file name>](<target>)`,
+      the resource link: `[<registry>/<collateral file name>](collateral/<file name>) → [<registry>/<resource file
+      name>](resources/<file>)`,
       or with several resources `→ [..](..), [..](..)`. Use only the labels written in that same entry. Never infer or
       guess a label, or carry one over from another entry. When the entry names no label, cite the collateral link
       alone. Every label an entry names applies to each statement drawn from that entry: the entry, not the sentence, is
@@ -183,18 +189,20 @@ answers from that notebook's registry, its grounding and its collateral, and it 
 call, no `done`, no grounding change, no mode change. Its status line names the notebook.
 
 1. Run `ragnart where <name>`. It prints the labelled lines of the named notebook: `notebook:`, `folder:`, `index
-   registry:`, `host registry:`, `grounding:`. Its `folder:` line is either the notebook folder (the notebook is on this
+   registry:`, `scope:`, `host registry:`, `grounding:`. Its `folder:` line is either the notebook folder (the notebook
+   is on this
    host) or `folder: not on this host (registered at <path> on source <id>)`. When it fails (exit 1: the notebook is not
    found, its name is ambiguous, or no registry is named; exit 3: the registry did not answer), show its line as the CLI
    prints it, and stop. Do not search.
 2. The registry is the `index registry:` line, used directly. It is the registry the status line names.
 3. The grounding. When the folder is on this host, the `grounding:` line is the grounding for this answer. When it is not
    on this host, the grounding is `strict`, and there is no collateral to read: the answer is search only.
-4. The query is the question as typed. Make ONE strict search, scoped to the notebook's name, with the registry from
-   step 2:
+4. The query is the question as typed. Make ONE strict search, scoped by the `scope:` line of step 1 (each
+   comma-separated
+   term its own `--scope <term>`, as ask step 4 gives them), with the registry from step 2:
 
    ```bash
-   ragnart search @<registry> --scope name:<name> --json "<query>"
+   ragnart search @<registry> --scope name:<name> --scope <term> --json "<query>"
    ```
 
    Read `registries[0]` as ask step 5 does: a status that is not `ok` is shown as the CLI prints it, and the answer stops.
@@ -204,7 +212,8 @@ call, no `done`, no grounding change, no mode change. Its status line names the 
    directory, with no `cd`). Read its sections as ask step 6 does, and copy the collateral part of the status line from its
    status lines word for word. Exit 1 means the notebook has no collateral; the answer is then search only.
 6. Status line, the first line of the answer:
-   `[ragnart · <registry> · notebook <name> (outside) · scope name:<name> · good_hits K · reranked yes|no · grounding strict|open]`,
+   `[ragnart · <registry> · notebook <name> (outside) · scope <terms> · good_hits K · reranked yes|no · grounding
+   strict|open]`,
    with `reranked no` when the registry says so. When collateral was read, add the collateral clause of ask step 7 after
    `good_hits K`, in the same form.
 7. The rest is ask steps 8 to 10, with the notebook named by `<name>`: the stale-collateral note, the no-hit rule, and the
@@ -213,9 +222,12 @@ call, no `done`, no grounding change, no mode change. Its status line names the 
 
    `No good hits in this scope.`
 
-   The citations of the notebook's own sources use the `folder:` line of `ragnart where <name>` as `<folder>`. When the
-   notebook is not on this host, only search hits are cited, by their `source_path`, and each one's origin is its
-   `origin_uri` from the `--json` output (ask step 10's origin rule; `ls-files --links` is not run for it).
+   The notebook's own sources are cited with the notebook-relative targets of ask step 10 (`collateral/<file name>`,
+   `resources/<file>`), and the sources list is headed `Sources (from notebook <name>)`, so those targets read against
+   the
+   named notebook. When the notebook is not on this host, only search hits are cited, by their `source_path`, and each
+   one's origin is its `origin_uri` from the `--json` output (ask step 10's origin rule; `ls-files --links` is not run
+   for it).
 8. Never write session state for this one-off: no `ragnart-stage` call of any kind, not `enter-registry`, not `done`.
 
 ## search @<registry> … <free text>

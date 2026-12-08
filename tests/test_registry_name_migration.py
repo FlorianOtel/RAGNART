@@ -139,7 +139,7 @@ def test_writable_open_with_the_same_name_succeeds_and_migrates_both(tmp_path, m
         store.close()
 
     assert _user_version(state_path) == 8
-    assert _user_version(store_path) == store_module.latest_store_version() == 8
+    assert _user_version(store_path) == store_module.latest_store_version() == 9
     assert _meta(state_path) == {"registry_name": "home"}
     assert _meta(store_path) == {"registry_name": "home"}
     assert _meta(store_path).get("registrar_name") is None

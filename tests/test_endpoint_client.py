@@ -451,6 +451,35 @@ def test_remove_project_raises_registry_error_for_404_and_409(nas, config):
     assert foreign.value.status_code == 409
 
 
+def test_mark_project_missing_posts_the_id_and_sets_missing_since(nas, sent, config):
+    """mark_project_missing posts {id} to /v1/projects/missing; the row keeps a missing_since and is not removed."""
+    _seed_project(config, "proj-1", home="nas")
+
+    answer = nas.mark_project_missing("proj-1")
+
+    assert (sent[-1].method, sent[-1].url.path) == ("POST", "/v1/projects/missing")
+    assert _body(sent[-1]) == {"id": "proj-1"}
+    assert answer == {"missing": True, "id": "proj-1"}
+    store = StoreDB(store_db_path(config), read_only=True)
+    try:
+        row = {p["id"]: p for p in store.list_projects()}["proj-1"]
+        assert row["missing_since"] is not None
+    finally:
+        store.close()
+
+
+def test_mark_project_missing_raises_registry_error_for_404_and_409(nas, config):
+    """As remove_project, a refusal is raised for the caller to decide on."""
+    with pytest.raises(RegistryError) as missing:
+        nas.mark_project_missing("no-such-project")
+    assert missing.value.status_code == 404
+
+    _seed_project(config, "mbp-proj", home="MBP")
+    with pytest.raises(RegistryError) as foreign:
+        nas.mark_project_missing("mbp-proj")
+    assert foreign.value.status_code == 409
+
+
 # ---------------------------------------------------------------------------
 # Failures: RegistryError carries the status and the registry's detail
 # ---------------------------------------------------------------------------
