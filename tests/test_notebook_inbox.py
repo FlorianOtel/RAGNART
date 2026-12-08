@@ -15,8 +15,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from notebook_fakes import make_notebook, write_text
+from conftest import copy_test_catalogue
+from notebook_fakes import FakeRegistry, Notebook, make_notebook, write_text
 from ragnart import inbox, notebook
+from ragnart.lock import ENV_HOLDERS
 from ragnart.notebook import (
     NotebookError,
     add,
@@ -25,6 +27,8 @@ from ragnart.notebook import (
     external_origin,
     gc,
     inbox_rows,
+    init,
+    note,
     page_origin,
     project_status,
     provenance_path,
@@ -535,3 +539,77 @@ def test_gc_trim_of_a_missing_capture_log_is_a_no_op(nb):
 
     assert gc(nb.root, now=NOW) == {"inbox": 0, "dropped": 0}
     assert not (nb.root / ".ragnart" / "capture.log").exists()
+
+
+# ---------------------------------------------------------------------------
+# a notebook outside every crawl root: keep and restore are not admission (the file is already in the notebook)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def outside_nb(tmp_path, monkeypatch) -> Notebook:
+    """
+    A notebook in a folder that is no crawl root of its registry's filesystem source (F1, D28). The one user of the
+    configuration owns it. The files of the tests come from a mail export folder beside it, which no crawl root holds.
+    """
+    monkeypatch.delenv(ENV_HOLDERS, raising=False)
+    crawl = tmp_path / "crawl"
+    crawl.mkdir()
+    secret = tmp_path / "nas.secret"
+    secret.write_text("not-a-real-secret", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    config = {
+        "db_base_path": str(tmp_path / "db"),
+        "sources": copy_test_catalogue(),
+        "registry": {"name": "home"},
+        "users": {"a@example.test": {"owner": "owner-a", "nfs_roots": [str(crawl)]}},
+        "rag": {"nas_ingest": {"secrets": {"nas": str(secret)}}},
+    }
+    registry = FakeRegistry()
+    init("ACME-Q2", elsewhere, registry, config)
+    return Notebook(root=elsewhere / "ACME-Q2", config=config, registry=registry, downloads=tmp_path / "mail-export")
+
+
+def test_keep_from_outside_every_crawl_root_moves_the_inbox_item_in(outside_nb):
+    _inbox_item(outside_nb, "notes.md", "notes\n")
+
+    result = _keep(outside_nb, "notes.md", no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "pending"
+    assert result["commit"] is not None
+    assert (outside_nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == "notes\n"
+    assert not (outside_nb.root / "inbox" / "notes.md").exists()
+    assert _held(outside_nb, "resources/notes.md")
+
+
+def test_restore_from_outside_every_crawl_root_puts_the_dropped_item_back(outside_nb):
+    _inbox_item(outside_nb, "notes.md", "notes\n")
+    _keep(outside_nb, "notes.md", no_commit=False)
+    drop(outside_nb.root, "resources/notes.md", outside_nb.registry, outside_nb.config)
+
+    result = _keep(outside_nb, "notes.md", from_dropped=True, no_commit=False)
+
+    assert result["copies"][0]["label"] == "Resource-2"
+    assert result["copies"][0]["outcome"] == "pending"
+    assert (outside_nb.root / "resources" / "notes.md").read_text(encoding="utf-8") == "notes\n"
+    assert not (outside_nb.root / ".ragnart" / "dropped" / "notes.md").exists()
+
+
+def test_note_from_outside_every_crawl_root_is_written_to_resources(outside_nb):
+    result = note(outside_nb.root, "a note written by the operator\n", outside_nb.registry, outside_nb.config)
+
+    assert result["copies"][0]["outcome"] == "pending"
+    assert result["commit"] is not None
+    assert list((outside_nb.root / "resources").glob("*.md"))
+
+
+def test_an_outside_file_added_from_outside_every_crawl_root_is_still_refused(outside_nb):
+    outside = write_text(outside_nb.downloads / "elsewhere.md", "material\n")
+
+    result = add([str(outside)], outside_nb.root, outside_nb.registry, outside_nb.config, no_commit=True)
+
+    [row] = result["copies"]
+    assert row["outcome"] == "refused"
+    assert "does not admit" in row["reason"]
+    assert not (outside_nb.root / "resources" / "elsewhere.md").exists()
+    assert outside_nb.registry.upserts == []

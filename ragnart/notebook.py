@@ -2554,9 +2554,10 @@ def add(
             identity_origin = page_origin(page_url, fetched_at)
         for original, rel in planned:
             kind = keep_kind(root, original)
-            if kind is not None and original.is_symlink():
-                # A symbolic link in inbox/ or .ragnart/dropped/ is refused by _keep_one before the admission check, so
-                # its row names the link and not the location of its target.
+            if kind is not None:
+                # An inbox or dropped item is already inside the notebook: keep (or restore) moves it into resources/,
+                # so the crawl-root admission does not apply to it. _keep_one keeps its other checks: a symbolic link is
+                # refused there, so its row names the link and not the location of its target; CF-8 and the lock apply.
                 rows.append(_keep_one(root, index, maps, marker["id"], config, original, rel, kind, added_at))
                 continue
             # A saved web page and an external file belong to no crawl root (D28, D73): each is admitted from anywhere
@@ -2567,9 +2568,6 @@ def add(
             )
             if refusal is not None:
                 rows.append(_refused_by_admission(index, original, rel, refusal, config))
-                continue
-            if kind is not None:
-                rows.append(_keep_one(root, index, maps, marker["id"], config, original, rel, kind, added_at))
                 continue
             row = _resolve_identity(root, index, maps, original, rel, identity_origin, added_at, primary)
             if row is None:
