@@ -2,6 +2,8 @@
 title: "RAGNART -- contributor notes"
 created_at: 2026-12-07--19-28
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
+updated_by: Claude Code (Claude Opus 5.5, 2026-12-08 -- pointer to the Order)
+updated_at: 2026-12-08--12-20
 context: >
   Written in the external-systems session (2026-12-07, session 20261207T163530Z-18118), when the operator decided how
   documentation is split between this public repository and the private side repositories of each instance. It states
@@ -10,6 +12,8 @@ context: >
 ---
 
 # RAGNART -- contributor notes
+
+Where work stands and what is next: `docs/Implementation-plan.md` §6, the **Order** paragraph.
 
 ## Documentation placement: core and side repositories
 
