@@ -2090,18 +2090,51 @@ def _item_for_label(index: dict, label: str) -> dict | None:
     return next((item for item in index["items"] if item["label"] == label), None)
 
 
+# The front-matter keys capture writes into a captured Markdown file (capture.markdown_front_matter). A leading
+# front-matter block made of these keys only is the capture's own, so CF-8 leaves it out of the normalised text;
+# a block with any other key is the operator's content and stays.
+CAPTURE_FRONT_MATTER_KEYS = frozenset({"title", "url", "fetched_at"})
+_FRONT_MATTER_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:")
+
+
+def _without_capture_front_matter(lines: list[str]) -> list[str]:
+    """
+    `lines` (right-stripped) without a leading capture front-matter block and the blank lines after it.
+
+    The block is removed only when its first line is `---`, a later `---` line closes it, it has at least one line, and
+    every line between the two is a top-level `key: value` line whose key is in CAPTURE_FRONT_MATTER_KEYS. Otherwise
+    `lines` is returned unchanged.
+    """
+    if not lines or lines[0] != "---":
+        return lines
+    end = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
+    if end is None or end == 1:
+        return lines
+    for line in lines[1:end]:
+        match = _FRONT_MATTER_KEY_RE.match(line)
+        if match is None or match.group(1) not in CAPTURE_FRONT_MATTER_KEYS:
+            return lines
+    start = end + 1
+    while start < len(lines) and lines[start] == "":
+        start += 1
+    return lines[start:]
+
+
 def normalised_text_bytes(data: bytes) -> bytes | None:
     """
     The text of `data` as CF-8 compares text: UTF-8, universal newlines, trailing whitespace of each line removed,
-    trailing blank lines removed, and one final newline. None when the bytes are not UTF-8 text.
+    a leading capture front-matter block removed (_without_capture_front_matter), trailing blank lines removed, and one
+    final newline. None when the bytes are not UTF-8 text.
 
-    Two files whose only difference is their line endings or trailing spaces have the same normalised text.
+    Two files whose only difference is their line endings, trailing spaces or capture front matter (title, url and
+    fetched_at) have the same normalised text. Front matter with any other key is part of the text.
     """
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
     lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    lines = _without_capture_front_matter(lines)
     while lines and lines[-1] == "":
         lines.pop()
     return ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
@@ -2152,7 +2185,7 @@ def _build_identity_maps(root: Path, index: dict) -> tuple[dict, dict, dict]:
                 normalised = normalised_text_bytes((Path(root) / item["path"]).read_bytes())
             except OSError:
                 continue
-            if normalised is not None:
+            if normalised:
                 text_to_label.setdefault(hash_bytes(normalised), item["label"])
     return uri_to_label, hash_to_label, text_to_label
 
@@ -2220,6 +2253,19 @@ def _origin_outcome(
     return {"path": rel, "label": label, "outcome": "origin added", "reason": reason}
 
 
+def _same_normalised_text(final: Path, original: Path) -> bool:
+    """
+    True when both files are text (.md, .markdown, .txt by name) and their normalised texts are equal (CF-8).
+
+    False for a binary on either side, for a text that is not UTF-8, and for different text: those compare by bytes.
+    """
+    if not (_is_text_identity_file(final.name) and _is_text_identity_file(original.name)):
+        return False
+    first = normalised_text_bytes(final.read_bytes())
+    second = normalised_text_bytes(original.read_bytes())
+    return bool(first) and first == second
+
+
 def _same_uri_outcome(
     root: Path, index: dict, item: dict, rel: str, original: Path, digest: str, origin: dict, added_at: str,
     primary: bool,
@@ -2227,7 +2273,9 @@ def _same_uri_outcome(
     """
     The row of a file whose URI (origin) is already held by the resource `item` (CF-8, first rule of add).
 
-    Same bytes: 'already present', with the primary change of _origin_outcome when primary is given. Different bytes:
+    Same content: 'already present', with the primary change of _origin_outcome when primary is given, and nothing is
+    replaced. The content is the normalised text of a text file (_same_normalised_text) and the bytes of a binary; the
+    bytes of the file are checked first, so identical bytes always say 'same URI and bytes as'. Different content:
     'updated': the resource's file is replaced in place (_replace_in_place) and its index item is pending, so the
     commit re-uploads it; _touch_resources_changed makes citing collateral stale (D79). The label and path are kept.
     """
@@ -2238,6 +2286,8 @@ def _same_uri_outcome(
         return {"path": rel, "label": label, "outcome": "refused", "reason": reason}
     if hash_file(str(final))[1] == digest:
         return _origin_outcome(root, item, rel, origin, added_at, primary, "same URI and bytes as")
+    if _same_normalised_text(final, original):
+        return _origin_outcome(root, item, rel, origin, added_at, primary, "same URI and normalised text as")
     _touch_resources_changed(index, item, digest)
     replaced = _replace_in_place(final, original)
     _set_fields(item, content_hash=replaced, outcome="pending", reason=None)
@@ -2256,8 +2306,8 @@ def _resolve_identity(
     Match a file the operator is adding against the notebook's resources (CF-8), and return its row, or None.
 
     In order:
-      1. Its URI (origin: a page URL or an external URI) is held by a resource: same bytes give 'already present';
-         different bytes give 'updated' (_same_uri_outcome).
+      1. Its URI (origin: a page URL or an external URI) is held by a resource: the same content (normalised text, or
+         bytes for a binary) gives 'already present'; different content gives 'updated' (_same_uri_outcome).
       2. Its bytes are a resource's content hash: with a URI, the URI becomes a further origin of that resource
          ('origin added'); without one, 'already present', naming the resource (it adds nothing).
       3. It is a text file (.md, .markdown, .txt) whose normalised text is a text resource's: as 2, with
@@ -2275,7 +2325,7 @@ def _resolve_identity(
     label = hash_to_label.get(digest)
     if label is None and _is_text_identity_file(original.name):
         normalised = normalised_text_bytes(original.read_bytes())
-        if normalised is not None:
+        if normalised:
             label = text_to_label.get(hash_bytes(normalised))
             lead = "same normalised text as"
     item = _item_for_label(index, label) if label is not None else None
@@ -2404,7 +2454,7 @@ def _register_pending(maps: tuple[dict, dict, dict], root: Path, item: dict | No
         uri_to_label.setdefault(uri, item["label"])
     if _is_text_identity_file(item["path"]):
         normalised = normalised_text_bytes((root / item["path"]).read_bytes())
-        if normalised is not None:
+        if normalised:
             text_to_label.setdefault(hash_bytes(normalised), item["label"])
 
 

@@ -234,6 +234,138 @@ def test_a_binary_with_different_bytes_under_the_same_name_is_refused_naming_the
     assert (nb.root / "resources" / "x.pdf").read_bytes() == b"\x00\x01"
 
 
+# --- capture front matter is not content -----------------------------------------------------------------------------
+
+OTHER_PAGE = "https://example.test/other"
+LATER = "2026-12-05T09:00:00+00:00"
+
+
+def _captured(body: str, fetched: str = FETCHED) -> str:
+    """A Markdown file as capture writes it: the title, url and fetched_at front matter, a blank line, the body."""
+    return f'---\ntitle: "Report"\nurl: "{PAGE}"\nfetched_at: "{fetched}"\n---\n\n{body}'
+
+
+def _add_page(nb: Notebook, path: Path, fetched: str, url: str = PAGE) -> dict:
+    """Add one file with a page URL and its fetch time (as add --page-url --fetched-at), and return its row."""
+    kwargs = {"no_commit": True, "page_url": url, "fetched_at": fetched}
+    [row] = add([str(path)], nb.root, nb.registry, nb.config, **kwargs)["copies"]
+    return row
+
+
+def test_a_recapture_of_an_unchanged_page_at_a_new_fetch_time_is_already_present_and_nothing_is_copied(nb):
+    nb.add_resource("a.md", _captured("alpha\n"), page_url=PAGE)
+    uploads = len(nb.registry.upserts)
+
+    row = _add_page(nb, _file(nb, "two", "again.md", _captured("alpha\n", LATER)), LATER)
+
+    assert row == {
+        "path": "resources/again.md", "label": "Resource-1", "outcome": "already present",
+        "reason": "same URI and normalised text as Resource-1 (resources/a.md)",
+    }
+    assert not (nb.root / "resources" / "again.md").exists()
+    assert (nb.root / "resources" / "a.md").read_text(encoding="utf-8") == _captured("alpha\n")
+    assert len(nb.registry.upserts) == uploads
+
+
+def test_a_recapture_of_an_unchanged_page_at_a_new_url_adds_the_origin_by_normalised_text(nb):
+    nb.add_resource("a.md", _captured("alpha\n"), page_url=PAGE)
+
+    row = _add_page(nb, _file(nb, "two", "again.md", _captured("alpha\n", LATER)), LATER, url=OTHER_PAGE)
+
+    assert row == {
+        "path": "resources/again.md", "label": "Resource-1", "outcome": "origin added",
+        "reason": "same normalised text as Resource-1 (resources/a.md)",
+    }
+    urls = [origin.get("url") for origin in _provenance(nb, "Resource-1")["origins"]]
+    assert sorted(urls) == sorted([PAGE, OTHER_PAGE])
+    assert len(read_index(nb.root)["items"]) == 1
+
+
+def test_a_changed_body_under_a_recaptured_url_is_updated_and_the_front_matter_is_replaced_with_it(nb):
+    nb.add_resource("a.md", _captured("alpha\n"), page_url=PAGE)
+
+    row = _add_page(nb, _file(nb, "two", "again.md", _captured("alpha, revised\n", LATER)), LATER)
+
+    assert row["outcome"] == "updated"
+    assert row["label"] == "Resource-1"
+    assert row["reason"] == "same URI as Resource-1 (resources/a.md)"
+    assert (nb.root / "resources" / "a.md").read_text(encoding="utf-8") == _captured("alpha, revised\n", LATER)
+
+
+def test_a_hand_written_front_matter_key_other_than_the_capture_keys_is_content(nb):
+    hand = '---\ntitle: "Report"\nauthor: "Jo"\n---\n\nalpha\n'
+    nb.add_resource("a.md", hand, page_url=PAGE)
+
+    row = _add_page(nb, _file(nb, "two", "again.md", _captured("alpha\n", LATER)), LATER)
+
+    assert row["outcome"] == "updated"
+    assert row["reason"] == "same URI as Resource-1 (resources/a.md)"
+
+
+def test_a_hand_written_front_matter_with_other_keys_matches_only_an_identical_front_matter(nb):
+    hand = '---\ntitle: "Report"\nauthor: "Jo"\n---\n\nalpha\n'
+    nb.add_resource("a.md", hand)
+
+    other = _file(nb, "two", "copy.md", '---\ntitle: "Report"\nauthor: "Ann"\n---\n\nalpha\n')
+    assert _add(nb, other)["outcome"] == "pending"
+
+    same = _file(nb, "three", "again.md", hand.replace("\n", "\r\n"))
+    row = _add(nb, same)
+    assert row["outcome"] == "already present"
+    assert row["reason"] == "same normalised text as Resource-1 (resources/a.md)"
+
+
+def test_a_capture_front_matter_block_is_left_out_of_the_normalised_text():
+    assert normalised_text_bytes(_captured("alpha\n").encode()) == b"alpha\n"
+    assert normalised_text_bytes(_captured("alpha\n", LATER).encode()) == b"alpha\n"
+    assert normalised_text_bytes(_captured("").encode()) == b""
+
+
+@pytest.mark.parametrize("text", [
+    '---\ntitle: "x"\nauthor: "y"\n---\n\nalpha\n',
+    '---\ntitle: "x"\n  nested: "y"\n---\n\nalpha\n',
+    '---\ntitle: "x"\n- item\n---\n\nalpha\n',
+    '---\ntitle: "x"\nalpha\n',
+    '---\ntitle: "x"\n',
+    "---\n---\n\nalpha\n",
+    'alpha\n---\ntitle: "x"\n---\n',
+])
+def test_front_matter_that_is_not_only_capture_keys_is_kept_in_the_normalised_text(text):
+    assert normalised_text_bytes(text.encode()) == (text.rstrip("\n") + "\n").encode()
+
+
+# --- empty normalised text is no text identity ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("first, second", [("", "   \n"), ("\n\n", "  \r\n\r\n")])
+def test_two_text_files_with_empty_normalised_text_and_different_bytes_are_separate_resources(nb, first, second):
+    _add(nb, _file(nb, "one", "a.md", first))
+
+    row = _add(nb, _file(nb, "two", "b.md", second))
+
+    assert row["outcome"] == "pending"
+    assert row["label"] == "Resource-2"
+    assert len(read_index(nb.root)["items"]) == 2
+
+
+def test_two_empty_text_files_added_in_one_call_are_separate_resources(nb):
+    first = _file(nb, "one", "a.md", "")
+    second = _file(nb, "two", "b.md", "  \n")
+
+    rows = add([str(first), str(second)], nb.root, nb.registry, nb.config, no_commit=True)["copies"]
+
+    assert [(row["outcome"], row["label"]) for row in rows] == [("pending", "Resource-1"), ("pending", "Resource-2")]
+
+
+def test_empty_text_files_with_the_same_bytes_are_still_already_present(nb):
+    _add(nb, _file(nb, "one", "a.md", "\n\n"), commit_now=True)
+
+    row = _add(nb, _file(nb, "two", "b.md", "\n\n"))
+
+    assert row["outcome"] == "already present"
+    assert row["label"] == "Resource-1"
+    assert len(read_index(nb.root)["items"]) == 1
+
+
 # --- several origins, the primary one --------------------------------------------------------------------------------
 
 def test_primary_puts_a_new_origin_first_and_says_it_was_added(nb):

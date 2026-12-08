@@ -613,3 +613,132 @@ def test_an_outside_file_added_from_outside_every_crawl_root_is_still_refused(ou
     assert "does not admit" in row["reason"]
     assert not (outside_nb.root / "resources" / "elsewhere.md").exists()
     assert outside_nb.registry.upserts == []
+
+
+# ---------------------------------------------------------------------------
+# smoke-fix-2: a keep or restore that CF-8 matches; the commit after it must not re-upload the resource
+# ---------------------------------------------------------------------------
+
+NEW_URL = "https://example.test/other"
+
+
+def _dropped_item(nb, name: str, text: str, origin: dict) -> None:
+    write_text(nb.root / ".ragnart" / "dropped" / name, text)
+    inbox.write_sidecar(
+        inbox.dropped_sidecar_path(nb.root, name),
+        inbox.new_dropped_sidecar(f"resources/{name}", [origin], "Resource-1", FETCHED),
+    )
+
+
+def test_restore_of_a_uri_and_bytes_already_held_is_already_present_and_the_commit_uploads_nothing(nb):
+    nb.add_resource("a.md", "alpha\n", page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    _dropped_item(nb, "again.md", "alpha\n", page_origin(URL, FETCHED))
+    uploads = len(nb.registry.items())
+
+    result = _keep(nb, "again.md", from_dropped=True, no_commit=False)
+
+    [row] = result["copies"]
+    assert row["outcome"] == "already present"
+    assert row["label"] == "Resource-1"
+    assert "same URI and bytes as Resource-1 (resources/a.md)" == row["reason"]
+    assert not (nb.root / ".ragnart" / "dropped" / "again.md").exists()
+    assert result["commit"]["counts"]["indexed"] == 0
+    assert result["commit"]["counts"]["pending"] == 0
+    assert len(nb.registry.items()) == uploads
+    item = next(item for item in read_index(nb.root)["items"] if item["label"] == "Resource-1")
+    assert item["outcome"] == "indexed"
+
+
+def test_keep_of_a_uri_and_bytes_already_held_with_a_commit_is_already_present_and_uploads_nothing(nb):
+    nb.add_resource("a.md", "alpha\n", page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    _inbox_item(nb, "again.md", "alpha\n", origin=page_origin(URL, FETCHED))
+    uploads = len(nb.registry.items())
+
+    result = _keep(nb, "again.md", no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "already present"
+    assert result["copies"][0]["label"] == "Resource-1"
+    assert result["commit"]["counts"]["indexed"] == 0
+    assert len(nb.registry.items()) == uploads
+
+
+def test_restore_of_the_same_bytes_under_a_new_uri_adds_the_origin_and_uploads_nothing(nb):
+    nb.add_resource("a.md", "alpha\n", page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    _dropped_item(nb, "again.md", "alpha\n", page_origin(NEW_URL, FETCHED))
+    uploads = len(nb.registry.items())
+
+    result = _keep(nb, "again.md", from_dropped=True, no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "origin added"
+    assert result["copies"][0]["label"] == "Resource-1"
+    assert result["commit"]["counts"]["indexed"] == 0
+    assert len(nb.registry.items()) == uploads
+    assert not (nb.root / ".ragnart" / "dropped" / "again.md").exists()
+
+
+def test_keep_of_a_uri_held_with_new_bytes_and_a_commit_reuploads_the_resource(nb):
+    nb.add_resource("a.md", "alpha\n", page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    uploads = len(nb.registry.upserts)
+    _inbox_item(nb, "newer.md", "alpha, revised\n", origin=page_origin(URL, FETCHED))
+
+    result = _keep(nb, "newer.md", no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "updated"
+    assert result["copies"][0]["label"] == "Resource-1"
+    assert result["commit"]["counts"]["indexed"] == 1
+    assert len(nb.registry.upserts) == uploads + 1
+
+
+LATER = "2026-12-05T09:00:00+00:00"
+
+
+def _captured_text(body: str, fetched: str) -> str:
+    """A captured Markdown file: the front matter capture writes (title, url, fetched_at), a blank line, the body."""
+    return f'---\ntitle: "Report"\nurl: "{URL}"\nfetched_at: "{fetched}"\n---\n\n{body}'
+
+
+def test_keep_of_a_recaptured_unchanged_page_is_already_present_and_uploads_nothing(nb):
+    nb.add_resource("a.md", _captured_text("alpha\n", FETCHED), page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    _inbox_item(nb, "again.md", _captured_text("alpha\n", LATER), origin=page_origin(URL, LATER))
+    uploads = len(nb.registry.items())
+
+    result = _keep(nb, "again.md", no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "already present"
+    assert result["copies"][0]["label"] == "Resource-1"
+    assert result["commit"]["counts"]["indexed"] == 0
+    assert len(nb.registry.items()) == uploads
+    assert not (nb.root / "inbox" / "again.md").exists()
+
+
+def test_restore_of_a_recaptured_unchanged_page_is_already_present_and_uploads_nothing(nb):
+    nb.add_resource("a.md", _captured_text("alpha\n", FETCHED), page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    _dropped_item(nb, "again.md", _captured_text("alpha\n", LATER), page_origin(URL, LATER))
+    uploads = len(nb.registry.items())
+
+    result = _keep(nb, "again.md", from_dropped=True, no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "already present"
+    assert result["copies"][0]["label"] == "Resource-1"
+    assert result["commit"]["counts"]["indexed"] == 0
+    assert len(nb.registry.items()) == uploads
+    assert not (nb.root / ".ragnart" / "dropped" / "again.md").exists()
+
+
+def test_keep_of_a_recaptured_page_with_a_changed_body_is_updated_and_the_commit_reuploads_it(nb):
+    nb.add_resource("a.md", _captured_text("alpha\n", FETCHED), page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    uploads = len(nb.registry.upserts)
+    _inbox_item(nb, "newer.md", _captured_text("alpha, revised\n", LATER), origin=page_origin(URL, LATER))
+
+    result = _keep(nb, "newer.md", no_commit=False)
+
+    assert result["copies"][0]["outcome"] == "updated"
+    assert result["commit"]["counts"]["indexed"] == 1
+    assert len(nb.registry.upserts) == uploads + 1
