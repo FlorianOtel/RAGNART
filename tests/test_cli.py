@@ -26,6 +26,7 @@ from conftest import EXAMPLE_GLOBAL_RAGIGNORE, TEST_REGISTRY_NAME, copy_test_cat
 from ragnart import cli
 from ragnart import notebook as notebook_module
 from ragnart import status as status_module
+from ragnart.config import ConfigError
 from ragnart.endpoint_client import RegistryError
 from ragnart.notebook import NotebookError
 from ragnart.state import StateDB
@@ -996,11 +997,55 @@ def test_status_outside_a_notebook_is_the_queue_view(env, capsys, fake_qdrant, m
     assert "Ingestion queue (all users):" in out
 
 
-def test_where_names_the_notebook_and_its_folder(notebook_here, capsys):
+@pytest.fixture
+def host_registry_config(monkeypatch):
+    """A host whose configuration resolves to registry 'aws'. Set `resolve` to None to make no configuration resolve."""
+    state = {"resolve": "/fixture/ragnart.yaml"}
+
+    def resolve(explicit=None):
+        if state["resolve"] is None:
+            raise ConfigError("no configuration given")
+        return Path(state["resolve"])
+
+    monkeypatch.setattr(cli, "resolve_config_path", resolve)
+    monkeypatch.setattr(cli, "load_config", lambda path=None: {"registry": {"name": "aws"}})
+    return state
+
+
+def test_where_names_the_notebook_and_its_folder(notebook_here, host_registry_config, capsys):
     rc, out, _ = _run(capsys, "where")
 
     assert rc == 0
-    assert out == f"ACME-Q2\t{notebook_here}\thome\n"
+    assert out == (
+        "notebook: ACME-Q2\n"
+        f"folder: {notebook_here}\n"
+        "index registry: home\n"
+        "host registry: aws\n"
+    )
+
+
+def test_where_host_registry_is_none_without_a_configuration(notebook_here, host_registry_config, capsys):
+    host_registry_config["resolve"] = None
+
+    rc, out, _ = _run(capsys, "where")
+
+    assert rc == 0
+    assert out.splitlines()[-1] == "host registry: none (no configuration)"
+    assert "index registry: home" in out.splitlines()
+
+
+def test_where_host_registry_is_none_when_the_configuration_is_unreadable(notebook_here, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "resolve_config_path", lambda explicit=None: Path("/fixture/broken.yaml"))
+
+    def broken(path=None):
+        raise ConfigError("cannot read configuration /fixture/broken.yaml")
+
+    monkeypatch.setattr(cli, "load_config", broken)
+
+    rc, out, _ = _run(capsys, "where")
+
+    assert rc == 0
+    assert out.splitlines()[-1] == "host registry: none (configuration unreadable)"
 
 
 def test_where_outside_a_notebook_exits_one(outside_notebooks, capsys):

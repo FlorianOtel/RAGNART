@@ -73,7 +73,7 @@ from . import notebook, search_client, session_stage
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
 from .client_card import load_client_card
 from .collection import alias_name
-from .config import ConfigError, load_config, store_db_path, state_db_path
+from .config import ConfigError, load_config, resolve_config_path, store_db_path, state_db_path
 from .endpoint_client import RegistryClient, RegistryError
 from .identity import RegistryIdentityError
 from .ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
@@ -830,13 +830,37 @@ def _print_promote_result(result: dict) -> int:
     return EXIT_NOTEBOOK_REFUSED if (unclean or not result["kept"]) else EXIT_OK
 
 
+def _host_registry() -> str:
+    """
+    This host's registry name (D75): the registry.name of the configuration that resolves, or 'none' with the reason.
+
+    `where` does not require a configuration, so an absent or unreadable one is shown on the host line instead of
+    failing the command.
+    """
+    try:
+        path = resolve_config_path(None)
+    except ConfigError:
+        return "none (no configuration)"
+    try:
+        config = load_config(str(path))
+    except ConfigError:
+        return "none (configuration unreadable)"
+    return config["registry"]["name"]
+
+
 def cmd_where(args: argparse.Namespace) -> int:
-    """Print the notebook the working directory is in: '<name>', a tab, its folder, a tab, and its index registry."""
+    """
+    Print the notebook the working directory is in, as labelled lines: its name, its folder, its index registry, and
+    this host's registry (the `host registry:` line, from the configuration when one resolves).
+    """
     found = notebook.where(Path(logical_cwd()))
     if found is None:
         print("ragnart: not inside a ragnart project", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
-    print(f"{found['name']}\t{found['path']}\t{found['registry']}")
+    print(f"notebook: {found['name']}")
+    print(f"folder: {found['path']}")
+    print(f"index registry: {found['registry']}")
+    print(f"host registry: {_host_registry()}")
     return EXIT_OK
 
 

@@ -68,3 +68,32 @@ def test_every_command_but_where_accepts_config(no_config, argv):
 
     assert args.config == "x.yaml"
 
+
+
+def test_where_inside_a_notebook_with_no_configuration_names_the_host_as_none(no_config, monkeypatch, capsys):
+    # Inside a notebook `where` still works with neither source: the host line says so, and the exit code is 0.
+    from ragnart import config as config_module
+
+    monkeypatch.setattr(config_module, "CONFIG_POINTER_PATH", str(no_config / "no-pointer"))
+    root = no_config / "ACME-Q2"
+    (root / ".ragnart" / "provenance").mkdir(parents=True)
+    (root / "resources").mkdir()
+    (root / ".ragnart" / "project.toml").write_text(
+        'format = 1\nname = "ACME-Q2"\nid = "11111111-2222-3333-4444-555555555555"\ngrounding = "strict"\n',
+        encoding="utf-8",
+    )
+    (root / ".ragnart" / "index.json").write_text(
+        '{"format": 2, "registry": "home", "next": {"Resource": 1, "Collateral": 1}, "items": []}', encoding="utf-8",
+    )
+    monkeypatch.chdir(root / "resources")
+
+    code = cli.main(["where"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    assert captured.out.splitlines() == [
+        "notebook: ACME-Q2",
+        f"folder: {root}",
+        "index registry: home",
+        "host registry: none (no configuration)",
+    ]

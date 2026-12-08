@@ -73,11 +73,11 @@ strict search. Overview questions (a summary, what launched) score below the reg
 passages, so they are answered from the notebook's collateral as well, read with `ragnart collateral show`. The
 drafts in `drafts/` are not read here unless the operator names one.
 
-1. Run `ragnart where`. It prints three tab-separated fields: `<name>`, the notebook folder, and `<registry>`, the
-   registry the notebook's index belongs to. If it fails (exit 1, "not inside a ragnart project"), stop and tell the
-   operator that this folder is not a ragnart project. Do not search. When it succeeds, record the stage (the session
-   state section).
-2. The notebook's registry is the third field of that line, `<registry>`. Use it directly, without asking.
+1. Run `ragnart where`. It prints labelled lines: `notebook:` (the notebook's name), `folder:` (the notebook folder),
+   `index registry:` (the registry the notebook's index belongs to), and `host registry:` (this host's registry). If it
+   fails (exit 1, "not inside a ragnart project"), stop and tell the operator that this folder is not a ragnart project.
+   Do not search. When it succeeds, record the stage (the session state section).
+2. The notebook's registry is the `index registry:` line. Use it directly, without asking.
 3. The query. When the question is a follow-up that leans on the conversation ("and for storage?"), rewrite it into a
    standalone query from the conversation ("what launched for storage"), and use that. Otherwise the query is the
    question as typed.
@@ -145,7 +145,7 @@ drafts in `drafts/` are not read here unless the operator names one.
     - Cite every statement as a link. The link text is `[<registry>/<file name>]`, the file's name on disk, and the
       target is where the source is. Three kinds of source:
       - a collateral item (the section it came from, its file name from the status line's `summary from` clause): its
-        absolute path, `<folder>/collateral/<file name>`, where `<folder>` is the notebook folder, the second field of
+        absolute path, `<folder>/collateral/<file name>`, where `<folder>` is the notebook folder, the `folder:` line of
         `ragnart where`;
       - a resource of the notebook (a labelled entry of the "Not yet in the collateral" block, or one a collateral
         entry names): its page URL, when `ragnart ls-files --links` gives one for that label, else its absolute path,
@@ -296,9 +296,11 @@ leaves it only by ending (D64), so it cannot create or open another.
 
 1. Run `(cd <path> && ragnart where)`. It must succeed: `<path>` holds a notebook with a valid marker. When it fails, tell
    the operator that `<path>` is not a ragnart notebook, and stop. Do not search for notebooks.
-2. The third field of its output is the notebook's index registry. It must be this host's registry. The skill does not read
-   the host's configuration: when the operator has not said which registry this host is, ask. A notebook whose index
-   registry belongs to another host is not opened here, because its commits run on that host.
+2. Compare the `index registry:` line of its output with its `host registry:` line. When they are equal, go on to step 3.
+   When they differ, refuse, naming both: "this notebook indexes into <a>, this host's registry is <b>". Do not open a
+   notebook whose index registry belongs to another host here, because its commits run on that host. When the
+   `host registry:` line is `none`, ask the operator which registry this host is, and do not open the notebook until
+   they answer.
 3. Ask the operator to type `/cd <path>` in this session. Wait for the operator to say it is done.
 4. Run the entry step.
 
