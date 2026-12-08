@@ -1497,7 +1497,7 @@ resource in place or is refused. Placed with NB-B7. Not built.
 **Entry criteria.** v0.4a's Definition of done met, and the checkpoint above held.
 
 **Work items.** Each is reviewed at the checkpoint before it is built.
--  NB-1. Marker guards (design §4.5, D29). First part built (2026-12-08, `<commit>`): a registered project whose marker
+-  NB-1. Marker guards (design §4.5, D29). First part built (2026-12-08, `b7c8466`): a registered project whose marker
   is
   malformed or unreadable keeps its last good record; one whose marker is missing is tombstoned (`missing_since`, set by
   `POST /v1/projects/missing`) and removed after the 24-hour grace period; the registered path keeps a duplicated id.
@@ -1505,7 +1505,7 @@ resource in place or is refused. Placed with NB-B7. Not built.
   ingestion host is found by the next sync by its `id`, and its `projects` row takes the new path. Keys are
   project-relative
   (`ragnart://<id>/<path>`), so a folder move rewrites no key and re-embeds nothing. Built in NB-B4 (2026-12-08,
-  `<commit>`)
+  `b7c8466`)
   with `ragnart mv`: a file, or the folder (move plus its commit).
 - NB-3. Dropped (D81): `ragnart repair <path>`, which would re-register a folder moved by hand to a place no
   registration or walk covers (design §4.5). D81 (NB-B4 session, 2026-12-07): no separate `repair` verb — the first `commit` in a moved folder re-registers it (`mv` = move + that commit + NB-2's locator rewrite); NB-1's tombstone covers the gap.
@@ -1551,7 +1551,7 @@ resource in place or is refused. Placed with NB-B7. Not built.
 - NB-11. The remaining concurrency rules (design §10.6): R4, R5 in full, R8, R9, R10
   and R12.
 - NB-12. The rest of the `ragnart` CLI, built on the git mapping (`docs/RAGNART-design.md` §1.2). Built in NB-B4
-  (2026-12-08, `<commit>`): `init --from`, `mv` (a file, or a ragnart project's folder), `rm` (appends a pattern to the
+  (2026-12-08, `b7c8466`): `init --from`, `mv` (a file, or a ragnart project's folder), `rm` (appends a pattern to the
   `.ragignore` beside the file; never deletes a file), and `fsck` (report only, six checks). `repair` is dropped (no
   repair
   verb, D81): the first `commit` in a moved folder re-registers it. Not built: `diff`, `gc`, `capture`, `drop`, `note`,
@@ -1635,7 +1635,7 @@ cited by its title.
 |---|---|---|---|---|
 | NB-B1 Notebook integrity, docs and output | One session in three parts: (a) the guards that keep a notebook's registry record and files right; (b) the docs and skill text, with the §2 tests closed from the pilot's evidence; (c) the CLI's output, which is the same code as (a) | — | Still open after NB-B1: the two §2 items ("`ragnart collateral confirm` is denied by Claude Code's auto-mode permission check"; "An invoked skill may not pick up a changed `SKILL.md` within a running session"), and "`init` does not print the notebook's grounding and capture" (NB-8) | done (2026-12-03, `b86a84c`) |
 | NB-B6a Config pointer | The configuration lookup order and `ragnart --version`; built together with CF-6 (external origins) | A1 (`--config`, `RAGNART_CONFIG`, then the `~/.ragnart/` pointer; `--version`); registry step on every registry (parity, D63): the instance's installer writes the pointer | "No default `RAGNART_CONFIG` on a notebook's host" (decided: D75; closed) | done (2026-12-07, `b7ec2bc`) |
-| NB-B4 Folder lifecycle | Copy (fork), move and rename of a notebook folder; no separate `repair` verb | NB-1 (its first part), NB-2, NB-12 (`init --from`, `mv`, `rm`, `fsck`) | — | done (2026-12-08, `<commit>`); design D81 |
+| NB-B4 Folder lifecycle | Copy (fork), move and rename of a notebook folder; no separate `repair` verb | NB-1 (its first part), NB-2, NB-12 (`init --from`, `mv`, `rm`, `fsck`) | — | done (2026-12-08, `b7c8466`); design D81 |
 | NB-B5 Citations and collateral | What an answer and a collateral file can cite, and how a collateral's freshness follows its citations (D78, D79) | NB-17 (the rest), CF-7 (external origins shown, D72, D78) | "No supported way to ask a notebook which page URLs it holds" (the rest); "Detecting (re)ingestion of partial duplicates" (tentative, D80) | done (2026-12-08, `e1de365`); D80 deferred (Open issues) |
 | NB-B6 Session and notebook | How a session finds, creates and opens its notebook (D77), and the skill's knobs | NB-7, NB-8, NB-9, NB-18 (the rest), NB-19 (the rest), NB-20 | — (the item "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built" closed with this batch, 2026-12-08) | done (2026-12-08, `838cb5c`, `2003000`); NB-20 deferred |
 | NB-B10 Ask from outside | `ask` for a named notebook from a session outside it; the NB-B6 review's leftovers (the workflows command-table row for `where` names the host registry line; a blank line in `tests/test_cli_where_exempt.py`) | NB-22 | "`ask` for a notebook from a session outside it" (closed with this batch, 2026-12-08) | done (2026-12-08, `3c7ef3c`) |
@@ -1661,7 +1661,7 @@ resources"), and "Detecting (re)ingestion of partial duplicates" (tentative) poi
 
 **Order.** Done: NB-B1, NB-B6a, CF-6 (with its fix), NB-6 (pulled forward from NB-B8), NB-B6 (all deployed on both
 registries, main `00456d0`), then NB-B10 (`3c7ef3c`) and NB-B5 with CF-7 (2026-12-08, `e1de365`), NB-B4 (2026-12-08,
-`<commit>`) and NB-B8, settled by D83. The N checkpoint (2026-12-07)
+`b7c8466`) and NB-B8, settled by D83. The N checkpoint (2026-12-07)
 decided NB-B4, NB-B5 and NB-B6 by design (D77 to D83). Next: NB-B7 with CF-8 (inbox and capture, updates and
 duplicates).
 NB-B9 last.
