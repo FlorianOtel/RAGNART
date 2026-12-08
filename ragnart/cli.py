@@ -24,7 +24,7 @@ Commands, each named after the git command it mirrors:
   check-ignore  explain which .ragignore rule excludes each path   (git check-ignore)   read-only
   ls-files      list indexed, ignored, untracked or queued files   (git ls-files)       read-only
   status        queue counts and Qdrant point counts               (git status)         read-only
-  init <name>   create a notebook folder in --dir and publish it  (git init)           writes
+  init <name>   create a notebook folder in --dir and publish it   (git init)           writes
   add <path>    copy files or folders into the notebook            (git add)            writes
   commit        submit the notebook's files to the registry       (git commit)         writes
   promote <drafts/file>  make a draft into collateral/ and commit it  (no git analogue)  writes

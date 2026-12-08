@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes)
-updated_at: 2026-12-07--22-30
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references)
+updated_at: 2026-12-08--10-39
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -43,7 +43,8 @@ follows from where the session is: outside every notebook, or at or below a note
 
 A plain follow-up question in the registry search workflow, with no `/ragnart search`, is
 searched with the last request's registries and scope, under the session's grounding, until
-`/ragnart exit`. **Not built (v0.4c):** today each `/ragnart search` stands alone. `/ragnart
+`/ragnart exit`. The session state keeps the search's registries, scope and grounding, and after a
+resume the session-start hook prints them again (`docs/RAGNART-statusline-install.md`). `/ragnart
 search @<registry> …` run inside a notebook is a one-off: it answers from those registries, and
 the session stays in the notebook workflow (§2.3.6).
 
@@ -103,8 +104,7 @@ registries:
 `/ragnart search @<registry> … <question>` is how the registry search workflow is entered:
 explicitly, by the first such command. A plain follow-up question, with no `/ragnart search`, is
 searched with the last request's registries and scope, under the session's grounding, until the
-workflow is left. **Not built (v0.4c):** this persistence; today each `/ragnart search` stands
-alone.
+workflow is left. A resumed session gets the same search back (§2.3.1).
 
 `/ragnart exit` leaves the registry search workflow, back to the plain assistant, and removes its state from the status line.
 It is **built**, outside every notebook only: inside a notebook it is refused, with the reason (§0, §2.6).
@@ -373,21 +373,25 @@ them is set.
 `where`, `search` and `registries` need no `ragnart.yaml`; the last two read only the client card (§1.1).
 
 ```bash
-cd ~/Notebooks                         # any writable folder
-ragnart init ACME-Q2
+ragnart init ACME-Q2 --dir ~/Notebooks   # --dir: an existing, writable folder
 ```
+
+`--dir` is required. A relative one is resolved against the working directory, and `~` is expanded. The folder must exist:
+`init` creates the notebook folder inside it and no parent folder.
 
 `init` does, in order:
 
-1. Checks the name: not empty, no `/`, no `:`, and no folder of that name in the working directory.
+1. Checks the name: not empty, no `/`, no `:`. Checks `--dir`: it must exist and be a directory, and `<dir>/ACME-Q2`
+   must not exist.
 2. Checks the owner: a folder under a crawl root of `ragnart.yaml` takes the owner that the crawl root maps
    to; a folder outside every crawl root takes the one `users:` entry of `ragnart.yaml` (a stopgap until
    per-principal ownership). When there is not exactly one such entry, `init` refuses and says so.
    The notebook's index registry is the `registry.name` of `ragnart.yaml`, and it is recorded in
-   `.ragnart/index.json`.
+   `.ragnart/index.json`. A folder under a denied real path of the registry's filesystem source is refused here, as
+   `add --origin` refuses a file there (D59).
 3. Publishes the notebook's record (id, name, path, owner) to its index registry. A name already used by
    another notebook, compared without regard to case, is refused and nothing is created.
-4. Creates `ACME-Q2/` with `.ragnart/project.toml`, `.ragnart/index.json`,
+4. Creates `<dir>/ACME-Q2/` with `.ragnart/project.toml`, `.ragnart/index.json`,
    `.ragnart/provenance/`, `resources/`, `collateral/`, `inbox/` and `drafts/`.
 
 When the registry cannot be reached, `init` still creates the folder and says the record is not
@@ -406,8 +410,8 @@ capture = true
 You may add tags (`customer = "ACME"`); a commit publishes them with the record. Do not edit
 `id`.
 
-**Not built (v0.4c):** creating a notebook from inside a Claude Code session, with the session
-moved into the new folder; `ragnart init --from`. (`docs/RAGNART-design.md` §7.3.)
+Creating a notebook from inside a Claude Code session, with the session moved into the new folder, is built
+(§2.3.1). **Not built (v0.4c):** `ragnart init --from`. (`docs/RAGNART-design.md` §7.3.)
 
 ### 2.3 Using a notebook from Claude Code
 
@@ -437,9 +441,23 @@ judges each command and never asks. The `.claude/` folder inside a notebook is n
 `resources/` and `collateral/`, so nothing under `.claude/` is submitted, whatever the global ragignore holds. Edit or
 delete the file to change the rules; the hook never rewrites it.
 
-**Not built (v0.4c):** a session's *current project*, set once and recorded by a reference to the
-session in the notebook; `/ragnart open <name>`; resuming a session in a notebook folder with its
-notebook's references restored. (`docs/RAGNART-design.md` §4.5, §7.3, §7.4.)
+**Moving in from a Claude Code session** is built. A session that is in no notebook can create one, with
+`ragnart init <name> --dir <dir>`, or open an existing one by path, with `/ragnart open <path>` (the path must hold a
+notebook, and its index registry must be this host's). Then the operator types `/cd <folder>`: Claude Code moves the
+session, its transcript and its settings into the folder. Claude Code fires no hook on `/cd`
+(`docs/RAGNART-statusline-install.md`), so the skill runs the session-start hook's Claude Code mode itself, which records
+the notebook in the session state, writes the notebook's permissions when absent and prints the context lines. The
+client without `/cd` uses the fork and resume of D38 instead. The skill asks the operator for the directory and never
+picks one.
+
+A session's notebook is the one its folder is in, not the notebook the session state last named. After a resume, a
+compaction or `/clear`, the hook takes the notebook from the folder again. When the session state names another notebook,
+the status line shows `notebook unclear` and `ragnart status` prints the same warning with both names (§2.6). The
+operator decides which is right. A registry search in progress is restored after a resume, and a plain follow-up continues
+it until `/ragnart exit` (§1.2).
+
+**Not built (NB-B8):** the notebook's references as material (a session or another notebook referenced by it), and
+resuming with those references restored. The current project is the notebook holding the session's folder (D77). (`docs/RAGNART-design.md` §4.5, §7.3, §7.4.)
 
 #### 2.3.2 Asking: `/ragnart ask`
 
@@ -628,7 +646,7 @@ Toggles:
 | Toggle | Built |
 |---|---|
 | One question at another scope: `/ragnart ask --scope all <question>` (the term is sent as given) | Yes |
-| `/ragnart scope project \| <selection> \| all \| web \| none` for the rest of the conversation | **Not built (v0.4c)** |
+| `/ragnart scope …` (a session scope) | Dropped (D77): there is no session scope; widen one question at a time with `/ragnart search @<registry> …` or `/ragnart ask --scope <term>` |
 | `/ragnart grounding strict \| open`, for the session, in both workflows; shown on the status line | Yes |
 | `/ragnart source <source id>`: the source that completes a bare path | **Not built (v0.4c)** |
 | `web` as a scope: the skill searches the web through the harness's tools | **Not built (v0.4c)** |
@@ -961,7 +979,7 @@ The commands that create, read and index a notebook. They need the instance's co
 
 | Command | Does | Writes |
 |---|---|---|
-| `ragnart init <name>` | Creates a notebook in the working directory and publishes it | Yes |
+| `ragnart init <name> --dir <dir>` | Creates a notebook in `<dir>` and publishes it | Yes |
 | `ragnart add <path>…` | Copies files or folders into `resources/`, then commits | Yes |
 | `ragnart commit` | Indexes the notebook's current files; refuses a collateral file that fails the format check, on its own row | Yes |
 | `ragnart promote drafts/<file> [--as <name>] [--replace]` | Makes a draft into collateral: a snapshot in `collateral/`, with its provenance, committed as that one file | Yes |
@@ -979,19 +997,28 @@ printed); 75 another commit of the same notebook holds its lock (the holder is p
 128 a fatal error: an unreadable configuration, a path outside every configured root, a database
 that cannot be opened.
 
-#### `ragnart init <name>`
+#### `ragnart init <name> --dir <dir>`
 
 ```
-$ ragnart init ACME-Q2
-notebook ACME-Q2 created at <notebook folder>/ACME-Q2 and published to the registry
+$ ragnart init ACME-Q2 --dir ~/Notebooks
+notebook ACME-Q2 created at <dir>/ACME-Q2 and published to the registry
 id: <id>
 owner: <owner>
 index registry: <registry>
+grounding: strict
+capture: on
 ```
 
-The message is followed by the notebook's id, its owner and its index registry, one line each. `init` works at any path the client can write to. Refused: a name with `/` or `:`; an existing folder;
-an owner that cannot be decided (a folder outside every crawl root, when `ragnart.yaml` does not list
-exactly one user); a registry that has no `registry.name`; a name another notebook holds.
+The message is followed by the notebook's id, its owner, its index registry, its grounding and its capture, one line each.
+The grounding and the capture are read back from the new `project.toml`; `capture` is `on` or `off`. When the registry
+could not be reached, the first line reads `notebook ACME-Q2 created at <folder>; record not published (the registry was
+unreachable), the next commit publishes it`.
+
+`--dir` is required. It must exist and be a directory; a relative one is resolved against the working directory. Refused
+(exit 1, nothing created): a name with `/` or `:`; an existing folder, or a `--dir` that does not exist or is not a
+directory; a folder under a denied real path of the registry's filesystem source (D59); an owner that cannot be decided
+(a folder outside every crawl root, when `ragnart.yaml` does not list exactly one user); a registry that has no
+`registry.name`; a name another notebook holds.
 
 #### `ragnart add [--no-commit] [--page-url URL --fetched-at TIME | --origin URI [--parent URI] [--title TEXT] [--accessed-at TIME]] <path>…`
 
@@ -1402,7 +1429,15 @@ Inside a notebook, with no option. `status` prints a header, the files that are 
 place of the rows. Provenance that is left with no file (its label has no index item and its file is gone, as after a
 delete) is named on a line `provenance without a file: <labels>`, which follows the count line or, on a notebook with no
 files, the no-files line. `status` only reports it: nothing is deleted, and the line is absent when there is no such
-provenance:
+provenance. An entry is reported as having no file when no index item holds its label, and either its file is gone, or
+an index item with another label holds its path (a file removed and added again under a new label). A file on disk with
+no index item at all, such as the copy of an `add --no-commit` awaiting its first commit, is not reported.
+
+When the session state names a notebook other than the one this folder is in (a Claude Code session that moved, or was
+resumed, elsewhere), `ragnart status` first prints one line on stderr,
+`ragnart: notebook unclear: session state says <A>, this folder is <B>`, where `<B>` is the folder's notebook or `outside
+any notebook`. The output and the exit code are unchanged. The line is advisory: the operator decides which notebook is
+meant.
 
 ```
 $ ragnart status
@@ -1477,8 +1512,10 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 | Adding a file from an external system on request | save to a temporary file, `ragnart add --origin <uri>` | Yes |
 | `/ragnart grounding strict \| open` | Sets the session's grounding, shown on the status line (§2.3.4) | Yes |
 | `/ragnart exit` | Refused inside a notebook, with the reason: a notebook is left only by ending the session (D64) | Yes |
-| `/ragnart scope …`, `/ragnart source …` | Session toggles | **Not built (v0.4c)** |
-| `/ragnart open <name>` | Open a notebook from inside a session | **Not built (v0.4c)** |
+| Creating a notebook on request (Claude Code) | `ragnart init <name> --dir <dir>`, then the operator's `/cd` and the entry step (§2.3.1) | Yes |
+| `/ragnart open <path>` (Claude Code) | Opens the notebook at `<path>` from a session in no notebook: the operator's `/cd`, then the entry step (§2.3.1) | Yes |
+| `/ragnart scope …` | Dropped (D77): no session scope (§2.3.4) | Dropped |
+| `/ragnart source …` | Session toggle | **Not built (v0.4c)** |
 | Keep, drop, note, expect, the collateral action | The action vocabulary | **Not built (v0.4c)** |
 | OpenCode | The same skill in OpenCode | **Not built (v0.4c)** |
 
@@ -1492,10 +1529,10 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 
 | Part | Design |
 |---|---|
-| The registry search workflow's follow-up persistence (searching with the last request's registries and scope until `/ragnart exit`) | `docs/RAGNART-design.md` §8.2, §8.4, D66 |
-| A session's current project, recorded by a reference to the session; `/ragnart open`; creating a notebook from a session and moving the session into it | `docs/RAGNART-design.md` §4.5, §7.3, §7.4 |
+| Resuming a notebook with its references restored (NB-B8) | `docs/RAGNART-design.md` §4.5, §7.3, §7.4 |
+| Creating and opening a notebook from OpenCode, and `/cd` in the Claude desktop app (the move-in route is Claude Code only) | `docs/Open-issues.md` |
 | Inbox and References lines of the status line (`Inbox-<n>`, `Reference-<n>`) | `docs/RAGNART-design.md` §7.4 (v0.4c) |
-| Scope toggles (`/ragnart scope`); `/ragnart source`; `web` as a scope; the default source; defaults at three levels | `docs/RAGNART-design.md` §8.2, §8.4 |
+| `/ragnart source`; `web` as a scope; the default source; defaults at three levels (`/ragnart scope` is dropped, D77) | `docs/RAGNART-design.md` §8.2, §8.4 |
 | References to notebooks and sessions (`Reference-<n>`) | `docs/RAGNART-design.md` §4.5 |
 | Capture into `inbox/`, keep, drop, note, expiry (`Inbox-<n>`) | `docs/RAGNART-design.md` §7.3, §7.5 |
 | The collateral action; stale collateral from `sources:` in its front matter (NB-17) | `docs/RAGNART-design.md` §7.3 |

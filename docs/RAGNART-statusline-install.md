@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- the OPEN clause in the project-name colour)
-updated_at: 2026-12-03--12-10
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- the OPEN clause in the project-name colour); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C2: /cd fires no hook on Claude Code 2.1.337, so the skill runs the entry step; the status line follows workspace.project_dir; the notebook unclear line)
+updated_at: 2026-12-08--10-25
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -98,6 +98,21 @@ Answer plain questions through /ragnart ask.
 
 No JSON envelope is needed: plain stdout from a SessionStart hook is added to the model's context, as the Claude Code
 hooks documentation describes.
+
+### `/cd` and the entry step (Claude Code 2.1.337)
+
+`/cd` fires no SessionStart hook and no CwdChanged hook on Claude Code 2.1.337 (the probe of 2026-12-07 found that a shell
+`cd` fires CwdChanged, and `/cd` does not). This document therefore adds no hook registration for `/cd`. After the
+operator's `/cd` into a notebook, the skill runs the same hook itself, in its Claude Code mode
+(`session-start.sh --client claude-code --cwd <folder> --session "$CLAUDE_CODE_SESSION_ID"`), which records the notebook,
+writes the notebook's permissions and prints the same context lines. That is the entry step in `skills/ragnart/SKILL.md`
+(create and open a notebook). No change to `~/.claude/settings.json` is needed for it.
+
+The status line decides a session's folder from `workspace.project_dir` of Claude Code's JSON. That field follows `/cd`
+and not a shell `cd`, so the status line follows the operator's `/cd`. When the session state names a notebook that does
+not contain that folder, the notebook block is replaced by one line, `RAGNART · notebook unclear`, which names the notebook
+the state names and the session's folder. The session state is then not shown as the folder's notebook, and the operator
+decides which one is right.
 
 ### The notebook's Claude Code permissions (D70)
 

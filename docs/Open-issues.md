@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes)
-updated_at: 2026-12-07--22-30
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added)
+updated_at: 2026-12-08--10-29
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -40,27 +40,7 @@ sections as its state changes, and its title does not change.
 
 ## 1. Bug fixes
 
-### 2026-12-01 17:34 -- `init` does not print the notebook's grounding and capture
-
-**What it is:** `ragnart init` prints the message `notebook <name> created at <folder> and published to the registry`,
-then the notebook's `id`, `owner` and `index registry`. `docs/RAGNART-design.md` §7.3 (creation from inside a session,
-step 1) has the operator see the folder, `name`, `id`, `grounding = strict` and `capture = on`, and the skill reads the
-folder and the `id` from that output. The grounding and the capture are visible today only by reading
-`.ragnart/project.toml`. Fix: print the grounding and the capture too, in a form the skill can parse;
-`docs/RAGNART-workflows.md` §2.6 shows the output.
-
-**Area:** notebook, CLI
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, N0 first-notebook trial (creating its notebook on aws)
-
-**Trigger:** before NB-8 (creation from inside a session), which depends on it; independent of every other item, so it
-can be fixed at any time
-
-**Status:** open for the grounding and the capture; the id, owner and index registry lines are built (batch NB-B1)
-
-**Tracked:** this register; `docs/Implementation-plan.md` NB-8 and the N batches (NB-B1).
+None.
 
 ## 2. To test
 
@@ -111,6 +91,47 @@ the answer.
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-08 -- OpenCode: no move-in route into a notebook from a running session
+
+**What it is:** A session running in OpenCode cannot be moved into a notebook. The RAGNART plugin reads the session's
+directory at `session.created` only, and no equivalent of Claude Code's `/cd` that changes a running session's directory
+is known for OpenCode. The Claude Code move-in (`/cd`, then the skill's entry step, D77) therefore has no OpenCode form:
+the route is a new session started in the notebook folder, or the fork-and-resume sequence of D38, whose behaviour on
+OpenCode is not verified (whether an OpenCode fork keeps each turn's message id is also open). The OpenCode Desktop
+app's live check is pending. The operator chose Claude Code first, so OpenCode parity is parked.
+
+**Area:** notebook, skill, OpenCode plugin
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-08, the NB-B6 design of session and notebook, from the plugin's directory reading
+
+**Trigger:** the operator asks for move-in from OpenCode, or the OpenCode Desktop live check is run
+
+**Status:** open; parked by the operator (Claude Code first); D38 fork-and-resume on OpenCode not verified; OpenCode Desktop 2.4.3 live check pending
+
+**Tracked:** this register; `docs/Implementation-plan.md` NB-B6, NB-19; `docs/RAGNART-design.md` §7.4, §13.3, D71, D77.
+
+### 2026-12-08 -- `/cd` in the Claude desktop app is not verified
+
+**What it is:** Move-in into a notebook uses the operator's `/cd <folder>` in Claude Code 2.1.337, verified in a
+tmux-driven Claude Code session (the probe of 2026-12-07). Whether `/cd` in the Claude desktop app moves a running
+session and its transcript the same way, and whether the skill's entry step can run there, is not verified. Until it
+is, the desktop app's route is the fork-and-resume fallback (D38), whose desktop form is itself open
+(`docs/RAGNART-design.md` §13.3).
+
+**Area:** notebook, skill, Claude desktop app
+
+**Concern:** Notebook workflow (N workstream)
+
+**Discovered:** 2026-12-08, NB-B6 as built (the `/cd` probe ran in the Claude Code client, not the desktop app)
+
+**Trigger:** the first move-in from the Claude desktop app, or the operator asks for move-in from the desktop app
+
+**Status:** open; not verified
+
+**Tracked:** this register; `docs/Implementation-plan.md` NB-8, NB-9; `docs/RAGNART-design.md` §13.3, D77.
 
 ### 2026-12-07 -- Detecting (re)ingestion of partial duplicates
 
@@ -430,28 +451,6 @@ documented (`docs/RAGNART-workflows.md` §2.4.4) as a display-only limit.
 
 **Tracked:** this register; `docs/Implementation-plan.md` NB-14, NB-17; `docs/RAGNART-design.md` §7.3, D69; `docs/RAGNART-workflows.md` §2.4.4, §2.6.
 
-### 2026-12-02 00:44 -- The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built
-
-**What it is:** The restructuring of `docs/RAGNART-workflows.md` into a registry search workflow
-and a notebook workflow (`docs/RAGNART-design.md` D66) documents a part of the registry search
-workflow that is not built: its persistence, a follow-up question searched with the last request's
-registries and scope, until the workflow is left. Today each `/ragnart search` stands alone.
-`/ragnart grounding strict|open` and `/ragnart exit` are built, minimally and state only (D68): the
-grounding is per session and shown on the status line, and `/ragnart exit` leaves the workflow
-outside every notebook.
-
-**Area:** skill, registry search
-
-**Concern:** Notebook workflow (N workstream)
-
-**Discovered:** 2026-12-01, the registry-search / notebook workflow docs restructuring
-
-**Trigger:** NB-18 (the completed `/ragnart` skill); not a blocker
-
-**Status:** partly built (2026-12-02, `ragnart-statusline` branch): grounding and exit built; mode across a resume built (NB-B6, D77, 2026-12-07); persistence (a plain follow-up reusing the last request's registries and scope) still open, documented as Not built
-
-**Tracked:** this register; `docs/Implementation-plan.md` NB-18, NB-19; `docs/RAGNART-design.md` §8.1, §8.2, §8.4, D64, D66, D68, D77; `docs/RAGNART-workflows.md` §1.2, §3; `skills/ragnart/SKILL.md`.
-
 ### 2026-12-02 00:38 -- No defined collateral format; citations are not links
 
 **What it is:** Built (D69). A collateral file is Markdown, and every `Resource-N` and `Collateral-N` in it is a link
@@ -528,8 +527,6 @@ the grounding, nor what the skill is doing. The operator wanted a RAGNART mode t
 
 **Still open:**
 
-- Registry search follow-up persistence (a plain follow-up searched with the last request's registries and scope, with no
-  `/ragnart search`). Not built; see the item "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built".
 - `/ragnart source`, and the Inbox and References lines of the badge (`Inbox-<n>`, `Reference-<n>`): v0.4c.
   `/ragnart scope` is dropped, not deferred (D77, NB-B6).
 **octmux badge (built, D71):** octmux, the terminal client for OpenCode, runs the shared renderer locally

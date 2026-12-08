@@ -1,12 +1,12 @@
 ---
 name: ragnart
-description: Ask questions of the current RAGNART notebook, search the registries named with @ (from this host's client card), list those registries, and show notebook status — /ragnart ask <question>, /ragnart search @<registry> … <free text>, /ragnart registry list, /ragnart status — and bring material into the notebook (a web page, or an item of an external system such as a mail, a chat message, a document or a meeting record, with this host's add-ons). Use when the working directory is inside a ragnart project folder, or when the operator names a registry with @.
+description: Ask questions of the current RAGNART notebook, search the registries named with @ (from this host's client card), list those registries, show notebook status, and create or open a notebook — /ragnart ask <question>, /ragnart search @<registry> … <free text>, /ragnart registry list, /ragnart status, /ragnart open <path> — and bring material into the notebook (a web page, or an item of an external system such as a mail, a chat message, a document or a meeting record, with this host's add-ons). Use when the working directory is inside a ragnart project folder, when the operator names a registry with @, or when the operator asks to create or open a notebook.
 ---
 
 # /ragnart — the notebook's librarian and the client of the registries
 
 Design reference: `docs/RAGNART-design.md` §8.1 (scope and grounding), §8.3 (status line and the no-hit stop),
-§7.4 and D68 (the session state the status line shows), §8.8 (the API), §2.4.3 (the client). The `/rag` command is retired (v0.4b S3): `/ragnart search` replaces it.
+§7.4 and D68 (the session state the status line shows), §8.8 (the API), §2.4.3 (the client).
 
 Rules for the whole skill:
 
@@ -216,6 +216,13 @@ The setting lasts for the session, with one reset. In a notebook, a resume, a co
 project's grounding from its `project.toml`, because the session-start hook re-enters the notebook with that value
 (design §8.4). Outside a notebook the hook does nothing, so the setting stays until `/ragnart exit`.
 
+## widening
+
+The scope is not a session setting. There is no `/ragnart scope` and no `/ragnart source`, and the skill offers neither. To
+search wider, the operator asks per question: `/ragnart search @<registry> … <question>` (or `@all`), with a `--scope` term
+when one is wanted, or, inside a notebook, `/ragnart ask --scope <term> <question>`. Only the operator opens the grounding:
+`/ragnart grounding open`.
+
 ## exit
 
 `/ragnart exit` leaves the registry search workflow, back to the plain assistant. It is valid only outside every notebook.
@@ -225,6 +232,15 @@ project's grounding from its `project.toml`, because the session-start hook re-e
   registry search workflow, outside every notebook."
 - Outside a notebook: run `exit` (the session state section), then reply: "Left the registry search workflow. Plain
   questions are answered as the plain assistant again." This is also the reply when the session was not in that workflow.
+
+## registry search follow-ups
+
+In the registry search workflow (outside every notebook), the session state keeps the registries, the scope and the
+grounding. After a resume, the session-start hook prints `RAGNART registry search: registries <a>, <b>, scope <scope>,
+grounding <value>.` and `Follow-ups continue this registry search until /ragnart exit.` Follow that block. A plain
+follow-up question, mid-session or after a resume, is a `/ragnart search` at the same registries, scope and grounding,
+run with the registry search stages above, until `/ragnart exit`. The operator changes them only by typing a
+`/ragnart search` with its own `@` tokens or `--scope`, a `/ragnart grounding` line, or `/ragnart exit`.
 
 ## registry list
 
@@ -240,6 +256,85 @@ their labels and outcomes, and one count line (`status <name>: indexed N, refuse
 no file, a line `provenance without a file: <labels>` follows the count line, or the no-files line on an empty notebook;
 show it as it is. A notebook with no files says so. Outside a notebook it prints the queue view. For every file's outcome, including the indexed ones, run
 `ragnart ls-files` (inside a notebook, the full listing with no header and no count line) and show that.
+
+If `ragnart status` prints a `ragnart: notebook unclear` line, show it first, and see "location and resume" below.
+
+## create and open a notebook (Claude Code)
+
+Creating and opening are Claude Code workflows. Only the operator can type `/cd`: Claude Code moves the session, its
+transcript and its settings into the folder when `/cd` runs. The skill never types `/cd`, and never picks a folder.
+
+**Gate, for both.** Run `ragnart where` in the working directory. It must fail (exit 1, not inside a notebook). When it
+succeeds, the session is already in a notebook: name that notebook from its output, and stop. A session in a notebook
+leaves it only by ending (D64), so it cannot create or open another.
+
+**Create a notebook**, when the operator asks for a new notebook named `<name>`:
+
+1. Ask the operator for the directory the notebook folder goes in. Never pick one, and never default to the working
+   directory. Wait for the answer.
+2. Run `ragnart init <name> --dir <dir>`. It creates `<dir>/<name>`. A refusal (exit 1) is reported with the reason the
+   CLI prints, for example a folder that already exists, a directory that does not exist, a folder under a path the
+   registry's filesystem source denies, or a name another notebook holds. Nothing is created then.
+3. Read its output. It has this form, one line each:
+
+   ```
+   notebook <name> created at <folder> and published to the registry
+   id: <id>
+   owner: <owner>
+   index registry: <registry>
+   grounding: <strict|open>
+   capture: on|off
+   ```
+
+   When the registry could not be reached, the first line reads `notebook <name> created at <folder>; record not published
+   (the registry was unreachable), the next commit publishes it`. Show the folder, the id, the grounding and the capture
+   to the operator.
+4. Ask the operator to type `/cd <folder>` in this session. Wait for the operator to say it is done.
+5. Run the entry step.
+
+**Open a notebook**, when the operator types `/ragnart open <path>`:
+
+1. Run `(cd <path> && ragnart where)`. It must succeed: `<path>` holds a notebook with a valid marker. When it fails, tell
+   the operator that `<path>` is not a ragnart notebook, and stop. Do not search for notebooks.
+2. The third field of its output is the notebook's index registry. It must be this host's registry. The skill does not read
+   the host's configuration: when the operator has not said which registry this host is, ask. A notebook whose index
+   registry belongs to another host is not opened here, because its commits run on that host.
+3. Ask the operator to type `/cd <path>` in this session. Wait for the operator to say it is done.
+4. Run the entry step.
+
+**Entry step** (the same for both). After the operator's `/cd`, run this in Bash, with `<skill dir>` resolved as for
+`bin/ragnart-stage` (the base directory the harness reports for this skill; never write an instance path):
+
+```bash
+cd <folder> && "<skill dir>/hooks/session-start.sh" --client claude-code --cwd <folder> --session "$CLAUDE_CODE_SESSION_ID"
+```
+
+The hook records the notebook in the session state, writes the notebook's `.claude/settings.local.json` when that file
+is absent, and prints the context lines:
+
+```
+RAGNART notebook: <name> (<path>), registry <registry>, grounding <strict|open>.
+Answer plain questions through /ragnart ask.
+```
+
+Show those lines to the operator. The hook is silent outside a notebook, and it records no state without a session id.
+When no lines print, or `$CLAUDE_CODE_SESSION_ID` is empty, tell the operator which of the two it is, and stop.
+
+**Without `/cd`.** A client with no `/cd` (or a Claude Code build without it) moves the session by fork and resume (D38):
+the operator types `/exit`, then runs `cd <folder> && claude --resume <id>`, with `<id>` the session's id, `$CLAUDE_CODE_SESSION_ID`.
+The resumed session runs the session-start hook itself, so its context lines show on their own; run the entry step only
+when they do not. OpenCode is not covered yet (`docs/Open-issues.md`).
+
+## location and resume
+
+The session's notebook is the one its folder is in: the folder the session started in, or the folder `/cd` moved it to. The
+shell's working directory does not decide it, and neither does the notebook the session state last named. After a resume,
+a compaction or `/clear`, the session-start hook takes the notebook from the folder again.
+
+When the status line shows `notebook unclear`, or `ragnart status` prints `ragnart: notebook unclear: session state says
+<A>, this folder is <B>` (`<B>` is `outside any notebook` when the folder is in none), the session state names a notebook
+other than the folder's. Tell the operator both names, and do not guess which one is right. The operator decides; the
+usual fix is a `/cd` into the folder the session should be in, then the entry step.
 
 ## pages: add a web page the operator asks for
 
