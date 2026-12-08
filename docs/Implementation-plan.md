@@ -1478,7 +1478,7 @@ prints `already present` for the same URI; a different recorded URI is refused (
 **CF-7 — External origins shown** (D72, D78). `ls-files --links` and citations show a resource's external origin: the
 citation target is always the resource's local file (D78), with the origin URI, when there is one, written after the
 link as provenance, for every scheme alike, never only `https`. `commit` carries the origin (URI, title, accessed-at or
-fetched-at) in each chunk's metadata, not in the embedded text; the bench gate applies, expected neutral. Done (2026-12-08,
+fetched-at) in each chunk's metadata, not in the embedded text; the bench gate applies, expected neutral. Done (2026-12-08, `e1de365`,
 with NB-B5): the origin fields (`origin_uri`, `origin_title`, `origin_at`) are in the payload, the search results carry
 them, and `commit` sends them for page and external copies. Existing chunks get the origin at their next commit (no
 backfill; Open issues).
@@ -1644,14 +1644,14 @@ cited by its title.
 | NB-B1 Notebook integrity, docs and output | One session in three parts: (a) the guards that keep a notebook's registry record and files right; (b) the docs and skill text, with the §2 tests closed from the pilot's evidence; (c) the CLI's output, which is the same code as (a) | — | Still open after NB-B1: the two §2 items ("`ragnart collateral confirm` is denied by Claude Code's auto-mode permission check"; "An invoked skill may not pick up a changed `SKILL.md` within a running session"), and "`init` does not print the notebook's grounding and capture" (NB-8) | done (2026-12-03, `b86a84c`) |
 | NB-B6a Config pointer | The configuration lookup order and `ragnart --version`; built together with CF-6 (external origins) | A1 (`--config`, `RAGNART_CONFIG`, then the `~/.ragnart/` pointer; `--version`); registry step on every registry (parity, D63): the instance's installer writes the pointer | "No default `RAGNART_CONFIG` on a notebook's host" (decided: D75; closed) | done (2026-12-07, `b7ec2bc`) |
 | NB-B4 Folder lifecycle | Copy (fork), move and rename of a notebook folder; no separate `repair` verb | NB-1 (its first part, needing no design), NB-2, NB-12 (split: `init --from`, `mv`, `rm`, `fsck` stay in NB-B4) | — | after NB-B1; design done (D81, 2026-12-07) |
-| NB-B5 Citations and collateral | What an answer and a collateral file can cite, and how a collateral's freshness follows its citations (D78, D79) | NB-17 (the rest), CF-7 (external origins shown, D72, D78) | "No supported way to ask a notebook which page URLs it holds" (the rest); "Detecting (re)ingestion of partial duplicates" (tentative, D80) | done (2026-12-08); D80 deferred (Open issues) |
+| NB-B5 Citations and collateral | What an answer and a collateral file can cite, and how a collateral's freshness follows its citations (D78, D79) | NB-17 (the rest), CF-7 (external origins shown, D72, D78) | "No supported way to ask a notebook which page URLs it holds" (the rest); "Detecting (re)ingestion of partial duplicates" (tentative, D80) | done (2026-12-08, `e1de365`); D80 deferred (Open issues) |
 | NB-B6 Session and notebook | How a session finds, creates and opens its notebook (D77), and the skill's knobs | NB-7, NB-8, NB-9, NB-18 (the rest), NB-19 (the rest), NB-20 | — (the item "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built" closed with this batch, 2026-12-08) | done (2026-12-08, `838cb5c`, `2003000`); NB-20 deferred |
 | NB-B10 Ask from outside | `ask` for a named notebook from a session outside it; the NB-B6 review's leftovers (the workflows command-table row for `where` names the host registry line; a blank line in `tests/test_cli_where_exempt.py`) | NB-22 | "`ask` for a notebook from a session outside it" (closed with this batch, 2026-12-08) | done (2026-12-08, `3c7ef3c`) |
 | NB-B7 Inbox and capture | The Transient tier: inbox, capture, keep, note, drop | NB-10, NB-14, NB-15, NB-16, CF-8 (updates and duplicates by uri) | "A recurring collateral refresh needs a live Claude Code session" (RAGNART's side only); "Updates and duplicates by uri" (with "No way to ask whether a file is already a notebook's resource, by content"); "No path to add a meeting transcript (AYA) to a notebook" (the rest) | after NB-B6 |
 | NB-B8 References | Sessions and other notebooks or registries as references | NB-4, NB-5, NB-6 (done 2026-12-07, `38c6b08`) | — | design first: whether references (NB-4, NB-5) are needed at all, given that membership is by location (D77) (operator, 2026-12-08) |
 | NB-B9 Calibration and concurrency | Retrieval knobs and the remaining concurrency rules | NB-11, NB-21 | — | last; NB-21 needs real use for its labelled set |
 
-**NB-B5 with CF-7 (2026-12-08).** Built: D78 (the citation target is the local file, the origin after the link), D79
+**NB-B5 with CF-7 (2026-12-08, `e1de365`).** Built: D78 (the citation target is the local file, the origin after the link), D79
 (`collateral show` has no coverage part; a collateral is stale only for a resource it cites, and the index records each
 item's cited labels at `commit`), the Drafts row newest first, and CF-7's origin in
 each chunk's metadata at `commit`. D80 (deck collateral, `--primary-copy`) is deferred until non-text resources are
@@ -1668,7 +1668,7 @@ resources"), and "Detecting (re)ingestion of partial duplicates" (tentative) poi
 - NB-13 (`ragnart mv` of a ragnart project to another source), watched until a second source holds notebooks (D81).
 
 **Order.** Done: NB-B1, NB-B6a, CF-6 (with its fix), NB-6 (pulled forward from NB-B8), NB-B6 (all deployed on both
-registries, main `00456d0`), then NB-B10 (`3c7ef3c`) and NB-B5 with CF-7 (2026-12-08). The N checkpoint (2026-12-07)
+registries, main `00456d0`), then NB-B10 (`3c7ef3c`) and NB-B5 with CF-7 (2026-12-08, `e1de365`). The N checkpoint (2026-12-07)
 decided NB-B4, NB-B5 and NB-B6 by design (D77 to D82). Next: NB-B4 (forks and folder verbs, which reuse NB-B5's relative
 citations and the label rules); then NB-B7 with CF-8 (inbox and capture, updates and duplicates). NB-B8
 (references) is *design first*: whether references are needed at all is an open operator question. NB-B9 last.
