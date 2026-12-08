@@ -1490,7 +1490,7 @@ backfill; Open issues).
 by uri"). Matching widened at the N checkpoint to three kinds: same bytes (the existing content-hash check), same
 extracted text, and several origins recorded for one resource, accepted rather than refused (pilot evidence: four
 resources shared one mail-message URI origin). The CF-6 fix (origin dropped on an `add --origin` of a same-bytes file)
-is CF-8's first slice. Done (2026-12-08, `<commit>`), in NB-B7: the outcomes `indexed`, `already present`, `origin added`,
+is CF-8's first slice. Done (2026-12-08, `7c0042f`), in NB-B7: the outcomes `indexed`, `already present`, `origin added`,
 `updated` and `refused` (D84; `origin recorded` is retired); several origins with a primary, and `--primary`; matching
 by URI, then bytes, then normalised text for `.md`, `.markdown` and `.txt` (binaries by bytes only, a stated limitation);
 an update in place under the existing label. Whether `add --origin` of a URI the notebook already holds is refused or
@@ -1548,11 +1548,11 @@ updated is settled: it is updated in place (D84).
 - NB-9. Opening an existing ragnart project from inside a session (design §7.3):
   `/ragnart open <path>`, by path with no registry lookup, the creation sequence without `init`, behind the
   same gate; only a project on a source of the session's own host. Done (2026-12-08, `838cb5c`, `2003000`): built by path, not by name.
-- NB-10. `add` and `commit`, completed (design §7.3). Done (2026-12-08, `<commit>`, NB-B7): `add` takes a file from the
+- NB-10. `add` and `commit`, completed (design §7.3). Done (2026-12-08, `7c0042f`, NB-B7): `add` takes a file from the
   project's own `inbox/` (keep) and from `.ragnart/dropped/` (restore), with its provenance; `note` and `drop` commit.
   Not built: the move of a file from `collateral/` into `resources/` (the D80 loop). The generation number that `add`
   waits on is NB-11.
-- NB-11. The remaining concurrency rules (design §10.6). Done (2026-12-08, `<commit>`, NB-B7): R4 (the commit
+- NB-11. The remaining concurrency rules (design §10.6). Done (2026-12-08, `7c0042f`, NB-B7): R4 (the commit
   generation in `index.json`, and the `add` that waits up to 60 seconds for a commit covering its files), R8 and R9 (the
   keep, restore and gc moves under the commit lock). R5 is built in its reduced form (a `commit` exits 75 at once).
   R10 is moot (D83); R12 was built in NB-1's first part. Not built: the priority lane of an interactive submission.
@@ -1562,23 +1562,23 @@ updated is settled: it is updated in place (D84).
   repair
   verb, D81): the first `commit` in a moved folder re-registers it. Not built: `diff`,
   `expect`, `calibrate`, `grant`, `revoke`, `transfer`, and the metadata listing (`ls` with type and time filters). The
-  split: `capture`, `drop`, `note` and `gc` are built in NB-B7 (2026-12-08, `<commit>`); `expect` and `calibrate` to NB-B9; `grant`, `revoke` and
+  split: `capture`, `drop`, `note` and `gc` are built in NB-B7 (2026-12-08, `7c0042f`); `expect` and `calibrate` to NB-B9; `grant`, `revoke` and
   `transfer` to CF-5. NB-13 is out of NB-B4 (D81, 2026-12-07): watched, not batched, until a second source holds
   notebooks.
 - NB-13. `ragnart mv` of a ragnart project to another source (design §4.5): copy,
   verify, release the old home, claim the new one; the registry rewrites the
   `source_id` of the managed files' chunks, the fifth request of the
   ingestion API (design §2.3), added to the v0.3 API in this version. Out of NB-B4 (D81, 2026-12-07): watched, not batched, until a second source holds notebooks.
-- NB-14. Done (2026-12-08, `<commit>`): `inbox/` as the Transient cache (design §7.5). Files only, not indexed, 30-day
+- NB-14. Done (2026-12-08, `7c0042f`): `inbox/` as the Transient cache (design §7.5). Files only, not indexed, 30-day
   expiry (`inbox_expiry_days`), `drop` into `.ragnart/dropped/` with a 7-day grace, and `gc` at every commit and as its
   own verb. `gc` is not part of the ingestion run.
-- NB-15. Done (2026-12-08, `<commit>`): capture (design §7.3). `ragnart capture <url>` fetches the page itself (http and
+- NB-15. Done (2026-12-08, `7c0042f`): capture (design §7.3). `ragnart capture <url>` fetches the page itself (http and
   https; HTML converted to Markdown by the CPU-pinned docling converter; a PDF or a text file kept as it is) and writes
   it to `inbox/`, with its origin in the sidecar `.ragnart/inbox/<name>.json`: no label and no provenance entry. The
   Claude Code capture hook (`PostToolUse` on `WebFetch`, `skills/ragnart/hooks/capture-hook.sh`) runs it detached when
   the notebook's `capture` is on. The skill instructs the model to do every web search and fetch with the harness's
   tools, never `curl` or a shell command. Not built: the OpenCode plugin.
-- NB-16. Done (2026-12-08, `<commit>`): keep and note (design §7.3). Keep is `ragnart add inbox/<item>`: the item moves to
+- NB-16. Done (2026-12-08, `7c0042f`): keep and note (design §7.3). Keep is `ragnart add inbox/<item>`: the item moves to
   `resources/` under a fresh label, with its origin, and is committed. Restore is `add .ragnart/dropped/<item>` within
   the grace period. `ragnart note <file|->` saves a Markdown note in `resources/` with origin kind `note`, and commits.
 - NB-17. Collateral (design §7.3): Markdown written by the agent's own file tools
@@ -1646,9 +1646,9 @@ cited by its title.
 | NB-B5 Citations and collateral | What an answer and a collateral file can cite, and how a collateral's freshness follows its citations (D78, D79) | NB-17 (the rest), CF-7 (external origins shown, D72, D78) | "No supported way to ask a notebook which page URLs it holds" (the rest); "Detecting (re)ingestion of partial duplicates" (tentative, D80) | done (2026-12-08, `e1de365`); D80 deferred (Open issues) |
 | NB-B6 Session and notebook | How a session finds, creates and opens its notebook (D77), and the skill's knobs | NB-7, NB-8, NB-9, NB-18 (the rest), NB-19 (the rest), NB-20 | — (the item "The registry search workflow's mode, `/ragnart grounding` and `/ragnart exit` are not built" closed with this batch, 2026-12-08) | done (2026-12-08, `838cb5c`, `2003000`); NB-20 deferred |
 | NB-B10 Ask from outside | `ask` for a named notebook from a session outside it; the NB-B6 review's leftovers (the workflows command-table row for `where` names the host registry line; a blank line in `tests/test_cli_where_exempt.py`) | NB-22 | "`ask` for a notebook from a session outside it" (closed with this batch, 2026-12-08) | done (2026-12-08, `3c7ef3c`) |
-| NB-B7 Inbox and capture | The Transient tier: inbox, capture, keep, note, drop | NB-10, NB-14, NB-15, NB-16, CF-8 (updates and duplicates by uri), NB-11 (R4, R5 reduced, R8, R9) | Closed with this batch (2026-12-08): "A recurring collateral refresh needs a live Claude Code session" (nothing left on RAGNART's side); "Updates and duplicates by uri"; "No way to ask whether a file is already a notebook's resource, by content"; "No path to add a meeting transcript (AYA) to a notebook" (the route and rendering belong to the external-systems recipes). "Detecting (re)ingestion of partial duplicates" is as-is: CF-8 is built (D84) | done (2026-12-08, `<commit>`) |
+| NB-B7 Inbox and capture | The Transient tier: inbox, capture, keep, note, drop | NB-10, NB-14, NB-15, NB-16, CF-8 (updates and duplicates by uri), NB-11 (R4, R5 reduced, R8, R9) | Closed with this batch (2026-12-08): "A recurring collateral refresh needs a live Claude Code session" (nothing left on RAGNART's side); "Updates and duplicates by uri"; "No way to ask whether a file is already a notebook's resource, by content"; "No path to add a meeting transcript (AYA) to a notebook" (the route and rendering belong to the external-systems recipes). "Detecting (re)ingestion of partial duplicates" is as-is: CF-8 is built (D84) | done (2026-12-08, `7c0042f`) |
 | NB-B8 References | Sessions and other notebooks or registries as references | NB-4, NB-5 (dropped, D83), NB-6 (done 2026-12-07, `38c6b08`) | — | settled by D83 (2026-12-08): references dropped, the `scope` key is the one extra term list; nothing left |
-| NB-B9 Calibration and concurrency | Retrieval knobs and the remaining concurrency rules | NB-11 (built in NB-B7, 2026-12-08, `<commit>`), NB-21 | — | NB-21 deferred (2026-12-08): it needs a labelled set from real use (Open issues) |
+| NB-B9 Calibration and concurrency | Retrieval knobs and the remaining concurrency rules | NB-11 (built in NB-B7, 2026-12-08, `7c0042f`), NB-21 | — | NB-21 deferred (2026-12-08): it needs a labelled set from real use (Open issues) |
 
 **NB-B5 with CF-7 (2026-12-08, `e1de365`).** Built: D78 (the citation target is the local file, the origin after the link), D79
 (`collateral show` has no coverage part; a collateral is stale only for a resource it cites, and the index records each
@@ -1668,7 +1668,7 @@ resources"), and "Detecting (re)ingestion of partial duplicates" (tentative) poi
 
 **Order.** Done: NB-B1, NB-B6a, CF-6 (with its fix), NB-6 (pulled forward from NB-B8), NB-B6 (all deployed on both
 registries, main `00456d0`), then NB-B10 (`3c7ef3c`) and NB-B5 with CF-7 (2026-12-08, `e1de365`), NB-B4 (2026-12-08,
-`b7c8466`) and NB-B8, settled by D83, then NB-B7 with CF-8 and NB-11 (2026-12-08, `<commit>`). The N checkpoint
+`b7c8466`) and NB-B8, settled by D83, then NB-B7 with CF-8 and NB-11 (2026-12-08, `7c0042f`). The N checkpoint
 (2026-12-07) decided NB-B4, NB-B5 and NB-B6 by design (D77 to D83). Next: NB-21 when a labelled set exists (deferred by
 the operator, 2026-12-08); CF-2 to CF-5; NB-13 watched.
 Deploy rule for every batch: aws first, then home with the operator's confirmation; home runs its code from the
