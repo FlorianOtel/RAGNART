@@ -1022,12 +1022,13 @@ class StateDB:
         """
         Return the fields the NAS reconcile compares with the registry listing, for every queue row.
 
-        Each dict has file_path, status, owner, project_id and chunk_count. Read by ragnart/sync_reconcile.py
+        Each dict has file_path, status, owner, project_id, chunk_count and origin_path. Read by ragnart/sync_reconcile.py
         (session B2, step A.10); the reconcile filters the rows by source itself. chunk_count is needed to tell
         a zero-chunk completion (no points, never listed by the registry) from a row whose count is unrecorded (NULL).
+        origin_path is the file the bytes or the transcript are read from (the migration tick checks it is still there).
         """
         cur = self._conn.execute(
-            "SELECT file_path, status, owner, project_id, chunk_count FROM ingestion_queue ORDER BY file_path"
+            "SELECT file_path, status, owner, project_id, chunk_count, origin_path FROM ingestion_queue ORDER BY file_path"
         )
         return [dict(row) for row in cur.fetchall()]
 

@@ -553,10 +553,23 @@ def _ocr_picture(pil: Any) -> str:
     return _ocr_document_text(result.document)
 
 
-def _vlm_describe(url: str, pil: Any) -> tuple[str, str | None]:
+# Errors that mean the vision server cannot be reached or did not answer in time. The first one within an item trips
+# the item's breaker; an HTTP error status or a bad answer does not.
+_VLM_CONNECTION_ERRORS = (httpx.NetworkError, httpx.TimeoutException)
+
+
+class _DescriptionBreaker:
+    """Per-item circuit breaker for the vision model. Tripped by the first connection-level failure of the item."""
+
+    def __init__(self) -> None:
+        self.tripped = False
+
+
+def _vlm_describe(url: str, pil: Any) -> tuple[str, str | None, bool]:
     """
     One OpenAI-compatible chat request for one picture: the prompt and the picture as an RGBA PNG data URI, with the
-    pinned model and sampling settings. Returns (content, error); error is None when the server answered.
+    pinned model and sampling settings. Returns (content, error, connection_level); error is None when the server
+    answered, and connection_level is True when the server was unreachable or timed out.
     Never raises for a request or response problem.
     """
     buf = io.BytesIO()
@@ -577,15 +590,17 @@ def _vlm_describe(url: str, pil: Any) -> tuple[str, str | None]:
     }
     try:
         response = _vlm_post(url, payload)
+    except _VLM_CONNECTION_ERRORS as exc:
+        return "", f"request failed: {exc}", True
     except httpx.HTTPError as exc:
-        return "", f"request failed: {exc}"
+        return "", f"request failed: {exc}", False
     if not response.is_success:
-        return "", f"HTTP {response.status_code}: {response.text[:300]}"
+        return "", f"HTTP {response.status_code}: {response.text[:300]}", False
     try:
         message = response.json()["choices"][0].get("message") or {}
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-        return "", f"unparsable response: {exc}"
-    return (message.get("content") or "").strip(), None
+        return "", f"unparsable response: {exc}", False
+    return (message.get("content") or "").strip(), None, False
 
 
 def _vlm_post(url: str, payload: dict) -> httpx.Response:
@@ -593,26 +608,45 @@ def _vlm_post(url: str, payload: dict) -> httpx.Response:
     return httpx.post(url, json=payload, timeout=PICTURE_DESCRIPTION_TIMEOUT_S)
 
 
-def _describe_picture(url: str | None, pil: Any, where: str) -> str | None:
+def _describe_picture(
+    url: str | None, pil: Any, where: str, breaker: _DescriptionBreaker, remaining: int,
+) -> str | None:
     """
-    The vision model's description of one picture, or None when it failed. Never raises.
+    The vision model's description of one picture, or None when it failed or was skipped. Never raises.
 
     A failure (no server configured, a request or HTTP error, an unparsable or empty answer) writes one warning line
     that begins 'picture description failed:', which the watchdog counts. The item is still indexed, with the
     picture's OCR text alone. `where` names the item and the picture in that line.
+
+    Circuit breaker: a connection-level failure (server unreachable, refused, timed out) trips `breaker`. The line
+    for that failure also says how many pictures of the item are left undescribed; once tripped, later pictures of
+    the item get no request and no line (`remaining` is the count still to come, after this picture).
     """
-    content, error = "", None
+    if breaker.tripped:
+        logger.debug("picture description skipped (%s): the vision server failed earlier in this item", where)
+        return None
+    content, error, connection_level = "", None, False
     if not url:
         error = "no image_description.server_url configured"
     else:
         try:
-            content, error = _vlm_describe(url, pil)
+            content, error, connection_level = _vlm_describe(url, pil)
         except Exception as exc:  # noqa: BLE001 - one picture must not stop the item
             error = f"unexpected error: {exc}"
     if error is None and not content:
         error = "empty description"
     if error is not None:
-        logger.warning("picture description failed: %s (%s)", error, where)
+        if connection_level:
+            breaker.tripped = True
+            if remaining > 0:
+                logger.warning(
+                    "picture description failed: %s (%s); skipping description for the remaining %d picture(s) "
+                    "of this item", error, where, remaining,
+                )
+            else:
+                logger.warning("picture description failed: %s (%s)", error, where)
+        else:
+            logger.warning("picture description failed: %s (%s)", error, where)
         return None
     return content
 
@@ -623,38 +657,43 @@ def _join_picture_text(description: str | None, ocr_text: str) -> str:
     return "\n\n".join(parts)
 
 
-def _picture_record(pil: Any, page: int, label: str | None, image_url: str | None, where: str) -> PictureRecord | None:
+def _picture_record(
+    pil: Any, page: int, image_url: str | None, where: str, breaker: _DescriptionBreaker, remaining: int,
+) -> PictureRecord:
     """
-    Filter, OCR and describe one picture. Returns None when the picture does not qualify (no OCR, no description).
+    OCR and describe one picture that has already passed the filter (_qualifies_picture).
 
     An OCR failure is logged and leaves the description to stand alone. A description failure is logged by
     _describe_picture and leaves the OCR text alone, so the item is still indexed.
     """
-    if not _qualifies_picture(pil, label):
-        logger.info("picture not indexed (%s): size %sx%s, class %s", where, pil.size[0], pil.size[1], label)
-        return None
     try:
         ocr_text = _ocr_picture(pil)
     except Exception as exc:  # noqa: BLE001 - OCR failure is logged, the picture is still described
         logger.warning("picture OCR failed: %s (%s)", exc, where)
         ocr_text = ""
-    description = _describe_picture(image_url, pil, where)
+    description = _describe_picture(image_url, pil, where, breaker, remaining)
     return PictureRecord(page=page, text=_join_picture_text(description, ocr_text), generated=description is not None)
 
 
 def _document_pictures(doc: Any, image_url: str | None, where: str) -> list[PictureRecord]:
     """The qualifying pictures of a converted document, in document order. Page from the picture's provenance."""
-    records: list[PictureRecord] = []
+    candidates: list[tuple[Any, int, str]] = []
     for n, pic in enumerate(doc.pictures):
         pil = _picture_pil(doc, pic)
         if pil is None:
             logger.info("picture without an image skipped (%s picture %d)", where, n)
             continue
+        label = _picture_label(pic)
+        if not _qualifies_picture(pil, label):
+            logger.info("picture not indexed (%s picture %d): size %sx%s, class %s", where, n, pil.size[0], pil.size[1], label)
+            continue
         page = pic.prov[0].page_no if pic.prov else 0
-        record = _picture_record(pil, page, _picture_label(pic), image_url, f"{where} picture {n}")
-        if record is not None:
-            records.append(record)
-    return records
+        candidates.append((pil, page, f"{where} picture {n}"))
+    breaker = _DescriptionBreaker()
+    return [
+        _picture_record(pil, page, image_url, pic_where, breaker, len(candidates) - i - 1)
+        for i, (pil, page, pic_where) in enumerate(candidates)
+    ]
 
 
 def _image_file_pictures(file_path: str, image_url: str | None, where: str) -> list[PictureRecord]:
@@ -663,8 +702,10 @@ def _image_file_pictures(file_path: str, image_url: str | None, where: str) -> l
 
     with Image.open(file_path) as img:
         pil = img.convert("RGB")
-    record = _picture_record(pil, 0, None, image_url, where)
-    return [record] if record is not None else []
+    if not _qualifies_picture(pil, None):
+        logger.info("picture not indexed (%s): size %sx%s", where, pil.size[0], pil.size[1])
+        return []
+    return [_picture_record(pil, 0, image_url, where, _DescriptionBreaker(), 0)]
 
 
 def _parse_document(

@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--05-02
+updated_at: 2026-12-09--14-08
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -96,3 +96,25 @@ Home results only. The aws run is pending model approval.
 - Reading: with reciprocal-rank fusion over the text and image lists, the image vector moves the ranking but not the file-level recall on this catalogue. The image vector alone was not measured, so this run does not show whether the image vector ranks the right pictures first.
 - Cost: image embedding took 3430 s for 137 pictures (25 s per picture, CPU fp32, 8 threads, with the registry in use). Peak RSS of the harness process 22048 MiB. The OCR timings differ between the `ocr` run (8.4 s per picture) and this run (5.6 s per picture) because the host load differed; the OCR text is identical.
 - Result file kept in the scratch directory, not committed.
+
+## S1 — stage 1, core
+
+### 2026-12-09 — S1 decisions and phase A
+
+- Executor: Claude Haiku 5.5 (phase A and this entry).
+- Decisions: protocol p2 is p1 plus picture chunks. Pictures come from PDF, DOCX and PPTX items, and standalone
+  png, jpg and jpeg files only where a registry admits them (aws admits them; home does not, its crawl roots hold
+  far more image files than its index). A picture is kept when its shorter side is at least 64 px and its top
+  classifier label is not logo, icon, signature, qr_code, bar_code or stamp. The description model is granite-vision-5.0
+  4B (Q4_K_M), pinned in code with the E0 prompt, seed 0, temperature 0, max tokens 1000 and a 120 s timeout. Requests
+  are direct, so a failure leaves an OCR-only picture chunk (generated false). Text chunks are byte-identical to p1.
+  Picture chunks carry the real page (PDF) or slide (PPTX), and 0 for DOCX and standalone images. `image_description.server_url`
+  is required on registries. Merge text: plan §9.
+- Built: phase A, commit 26cfa67 on the branch. Test suite 3064 passed.
+- Verified: the markdown text of PDF, DOCX and PPTX items is byte-identical to p1, the PDF case with the real
+  classifier and layout weights. PPTX picture chunks carry the slide number. DOCX picture chunks carry page 0.
+- Model weights: docling's picture classifier (docling-project/DocumentFigureClassifier-v2.5) and the layout
+  weights are downloaded on first use, about 538 MB together. They are pre-fetched on registry hosts before
+  deployment (S1-home step 3).
+- Cost: PDF parse takes about 10 s with picture work, against 3 s for p1 on the aws host.
+- Not yet done: S1-aws and S1-home. No registry was changed by this step.

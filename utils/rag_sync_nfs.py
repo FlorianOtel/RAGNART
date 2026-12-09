@@ -54,6 +54,12 @@ Usage (run from project root):
     python utils/rag_sync_nfs.py --user <owner>
     python utils/rag_sync_nfs.py --allow-mass-delete
     python utils/rag_sync_nfs.py --rebuild-from-registry
+    python utils/rag_sync_nfs.py --resubmit-older-only [--batch-size N]
+
+--resubmit-older-only is the p1 -> p2 migration tick (ragnart/sync_reconcile.py resubmit_older_only). It runs reconcile
+rule (c) for each source and submits only the rows that rule re-queued: no scan, no poll, no other rule. Its cap is
+--batch-size, else rag.nas_ingest.resubmit_batch_size. A cap of 0 sends nothing. Its lines are prefixed [migrate].
+The wrapper scripts/ragnart-ingest-run.sh --resubmit-older-only takes the NAS lock for it and skips a busy lock.
 """
 
 from __future__ import annotations
@@ -83,7 +89,7 @@ from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE  # noqa: E402
 from ragnart.state import StateDB  # noqa: E402
 from ragnart.sync_plan_core import SyncPlan, build_sync_plan, format_plan  # noqa: E402
 from ragnart.sync_poll import poll_outstanding  # noqa: E402
-from ragnart.sync_reconcile import present_keys, rebuild_from_registry, reconcile_source  # noqa: E402
+from ragnart.sync_reconcile import present_keys, rebuild_from_registry, reconcile_source, resubmit_older_only  # noqa: E402
 from ragnart.sync_submit import (  # noqa: E402
     REGISTRY_ERRORS,
     check_nas_sources_have_no_fixed_owner,
@@ -155,11 +161,17 @@ def build_clients(config: dict) -> dict[str, RegistryClient]:
 
 
 def resubmit_batch_size(config: dict) -> int:
-    """rag.nas_ingest.resubmit_batch_size, default DEFAULT_RESUBMIT_BATCH_SIZE. Raises ValueError below 1."""
+    """
+    rag.nas_ingest.resubmit_batch_size, default DEFAULT_RESUBMIT_BATCH_SIZE. 0 turns version re-submission off.
+    Raises ValueError below 0.
+    """
     value = _nas_ingest_block(config).get("resubmit_batch_size", DEFAULT_RESUBMIT_BATCH_SIZE)
     # bool is a subclass of int, so it is refused explicitly.
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise ValueError(f"ragnart.yaml rag.nas_ingest.resubmit_batch_size must be an integer of at least 1; got {value!r}")
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(
+            f"ragnart.yaml rag.nas_ingest.resubmit_batch_size must be an integer of at least 0 (0 turns version "
+            f"re-submission off); got {value!r}"
+        )
     return value
 
 
@@ -450,6 +462,40 @@ def run_rebuild(config: dict, state_db: StateDB, clients: dict[str, RegistryClie
     return EXIT_OK
 
 
+def run_resubmit_older_only(
+    config: dict,
+    state_db: StateDB,
+    store_db: StoreDB,
+    clients: dict[str, RegistryClient],
+    args: argparse.Namespace,
+) -> int:
+    """
+    --resubmit-older-only: one migration tick. Reconcile rule (c) per source, then submit exactly the rows it re-queued.
+
+    No scan, no poll, and none of the other reconcile rules. The cap is --batch-size when given, else
+    rag.nas_ingest.resubmit_batch_size. A cap of 0 sends nothing. Lines are prefixed [migrate]. Exit 2 when a source's
+    registry listing or info could not be read (the other sources still run), else 0.
+    """
+    catalogue = config["sources"]
+    check_nas_sources_have_no_fixed_owner(store_db, catalogue)
+    cap = args.batch_size if args.batch_size is not None else resubmit_batch_size(config)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    queued: set[str] = set()
+    unread: list[str] = []
+    for source_id in source_ids(catalogue):
+        try:
+            queued.update(resubmit_older_only(state_db, clients[source_id], source_id, catalogue, cap))
+        except REGISTRY_ERRORS as exc:
+            unread.append(source_id)
+            logger.error("[migrate] %s: the registry could not be read; nothing sent for it this tick: %s", source_id, exc)
+
+    # Only the rows this tick re-queued are sent. Other pending rows wait for the normal run.
+    counts = submit_plan(SyncPlan(), state_db, store_db, clients, config, now_iso, upsert_keys=frozenset(queued))
+    logger.info("[migrate] submit: %s", _counter_text(counts))
+    return EXIT_REGISTRY_UNAVAILABLE if unread else EXIT_OK
+
+
 def _copy_database(src_path: str, dst_path: str) -> None:
     """
     Copy a SQLite database with SQLite's backup API, reading the source read-only.
@@ -533,6 +579,8 @@ def _run_against_registry(config: dict, db_path: str, store_path: str, clients: 
         try:
             # Refuse a store that belongs to another registry, the same as the queue database.
             store_db.check_or_set_identity(config["registry"]["name"])
+            if getattr(args, "resubmit_older_only", False):
+                return run_resubmit_older_only(config, state_db, store_db, clients, args)
             return sync(config, state_db, store_db, clients, args)
         finally:
             store_db.close()
@@ -565,6 +613,20 @@ def main() -> None:
         help="Use this rag_state.db instead of the live one. Only with --rebuild-from-registry, so a rebuild can be "
              "checked against a scratch file. Usage error without --rebuild-from-registry.",
     )
+    parser.add_argument(
+        "--resubmit-older-only",
+        action="store_true",
+        help="Migration tick: reconcile rule (c) only (items on an older pipeline version), then submit those rows. "
+             "No scan. Cap: --batch-size, else rag.nas_ingest.resubmit_batch_size.",
+    )
+    parser.add_argument(
+        "--batch-size",
+        metavar="N",
+        type=int,
+        default=None,
+        help="With --resubmit-older-only: the most items re-submitted in this run (0 sends none). "
+             "Default: rag.nas_ingest.resubmit_batch_size.",
+    )
     parser.add_argument("--config", default=None, help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path)")
     args = parser.parse_args()
     if args.dry_run and args.rebuild_from_registry:
@@ -573,6 +635,15 @@ def main() -> None:
         # Only a rebuild may point at another file. A normal run or dry run on a stray path would sync against a
         # state that is not the live one, so the flag is refused instead of being quietly honoured.
         parser.error("--state-db is accepted only together with --rebuild-from-registry.")
+    if args.resubmit_older_only and (
+        args.dry_run or args.rebuild_from_registry or args.state_db is not None or args.user or args.allow_mass_delete
+    ):
+        parser.error("--resubmit-older-only runs no scan and no deletion: it takes no --dry-run, --rebuild-from-registry, "
+                     "--state-db, --user or --allow-mass-delete.")
+    if args.batch_size is not None and not args.resubmit_older_only:
+        parser.error("--batch-size is accepted only together with --resubmit-older-only.")
+    if args.batch_size is not None and args.batch_size < 0:
+        parser.error("--batch-size must be 0 or more.")
 
     try:
         config = load_config(args.config)

@@ -18,6 +18,12 @@
 #   RAGNART_CONFIG           the registry's ragnart.yaml. The data root (db_base_path) and every other
 #                            deployment value are read from it through `python -m ragnart.config get`.
 #
+# Arguments are passed through to utils/rag_sync_nfs.py. One form has its own run:
+#   --resubmit-older-only [--batch-size N]
+#       The p1 -> p2 migration tick: reconcile rule (c) only, then submit those rows (no scan). It takes the same
+#       NAS lock, writes its [migrate] lines to the same log, and skips the WAL checkpoints and the snapshot. A busy
+#       lock is not a failure here: it logs "[migrate] NAS lock busy, skipped" and exits 0, so the timer unit stays green.
+#
 # Optional environment:
 #   RAG_LOGFILE              log file path (default: NAS logs dir, see below)
 #   RAG_SNAPSHOT_MIN_AGE_H   take a snapshot only if the newest NAS snapshot is older
@@ -66,8 +72,31 @@ file_mtime() { stat -c%Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null || echo 
 # replaces this process with the `run --which nas` wrapper. The wrapper takes the lock and re-invokes this
 # script, so the second invocation's `held` check succeeds and the body runs. The venv python is named
 # explicitly, from RAGNART_PYTHON.
+# The migration form (--resubmit-older-only) is recognised here, so the outer process can tell a busy lock apart.
+MIGRATE=0
+for arg in "$@"; do
+    if [[ "$arg" == "--resubmit-older-only" ]]; then MIGRATE=1; fi
+done
+
 if ! "$RAGNART_PYTHON" -m ragnart.lock held --which nas; then
+    if (( MIGRATE )); then
+        # Not exec: the outer process must see the lock wrapper's exit code. 75 is a busy lock, a skipped tick.
+        migrate_rc=0
+        "$RAGNART_PYTHON" -m ragnart.lock run --which nas -- bash "$SELF" "$@" || migrate_rc=$?
+        if (( migrate_rc == 75 )); then
+            log "[migrate] NAS lock busy, skipped"
+            exit 0
+        fi
+        exit "$migrate_rc"
+    fi
     exec "$RAGNART_PYTHON" -m ragnart.lock run --which nas -- bash "$SELF" "$@"
+fi
+
+# The migration tick: the sync in its own form, then out. No checkpoints and no snapshot on this path.
+if (( MIGRATE )); then
+    migrate_rc=0
+    python utils/rag_sync_nfs.py "$@" 2>&1 | tee -a "$LOGFILE" || migrate_rc=$?
+    exit "$migrate_rc"
 fi
 
 # Logged here, after the guard, so the start line is written once per run (by the
@@ -84,7 +113,7 @@ log "--- rag_sync_nfs.py ---"
 # `|| rc=$?` stops set -e from aborting on a failing sync. pipefail makes the
 # pipeline's status the sync's own exit code, not the exit code of tee.
 rc=0
-python utils/rag_sync_nfs.py 2>&1 | tee -a "$LOGFILE" || rc=$?
+python utils/rag_sync_nfs.py "$@" 2>&1 | tee -a "$LOGFILE" || rc=$?
 if (( rc != 0 )); then
     log "WARN: sync exited $rc — deletions not applied; see log above"
     if (( SYNC_RC == 0 )); then

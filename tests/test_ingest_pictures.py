@@ -548,3 +548,141 @@ def test_image_description_is_required_by_the_registry_loader_only():
     # not use it, so an endpoint.yaml without image_description still loads (tests/test_endpoint_filesystem.py).
     assert "image_description.server_url" in config_module._REQUIRED_KEYS
     assert endpoint.load_config is not config_module.load_config
+
+
+# ---------------------------------------------------------------------------
+# Circuit breaker: a connection-level failure stops the item's remaining description requests
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def docx_with_three_pictures(tmp_path, picture) -> Path:
+    from docx import Document
+    from docx.shared import Inches
+
+    doc = Document()
+    doc.add_paragraph("Three pictures in one report.")
+    for _ in range(3):
+        doc.add_picture(str(picture), width=Inches(2))
+    path = tmp_path / "three.docx"
+    doc.save(path)
+    return path
+
+
+def _ok_answer() -> httpx.Response:
+    return httpx.Response(
+        200, json={"choices": [{"message": {"content": DESCRIPTION}, "finish_reason": "stop"}]},
+        request=httpx.Request("POST", IMAGE_URL),
+    )
+
+
+def _scripted_vlm(monkeypatch, outcomes: list) -> list[dict]:
+    """
+    Replace the HTTP call with one answer per request, in order: an exception is raised, a response is returned. Once
+    the list is used up, its last entry answers again, so a test that expects fewer calls fails on the count.
+    Returns the list of payloads received.
+    """
+    payloads: list[dict] = []
+
+    def fake(url, payload):
+        payloads.append(payload)
+        outcome = outcomes[min(len(payloads), len(outcomes)) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(ingest, "_vlm_post", fake)
+    return payloads
+
+
+def _failure_lines(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.getMessage().startswith("picture description failed: ")]
+
+
+@pytest.mark.parametrize("error", [
+    httpx.ConnectError("connection refused"),
+    httpx.ReadTimeout("the model did not answer in time"),
+    httpx.ConnectTimeout("no connection in time"),
+])
+def test_connection_failure_on_the_first_picture_skips_the_rest_of_the_item(
+    error, docx_with_three_pictures, classifier, ocr, monkeypatch, caplog,
+):
+    payloads = _scripted_vlm(monkeypatch, [error])
+
+    with caplog.at_level(logging.WARNING, logger="ragnart.ingest"):
+        result, client = _ingest_spool(docx_with_three_pictures, "/srv/nas/three.docx", "docx")
+
+    assert result.status == "completed"
+    assert len(payloads) == 1, "only the first picture makes a request"
+    assert len(ocr) == 3, "every picture is still OCR'd"
+    pictures = _picture_points(client)
+    assert len(pictures) == 3
+    assert all(point.payload[FIELD_GENERATED] is False for point in pictures)
+    assert all(point.payload["text"] == OCR_TEXT for point in pictures)
+    lines = _failure_lines(caplog)
+    assert len(lines) == 1
+    assert "skipping description for the remaining 2 picture(s) of this item" in lines[0]
+
+
+def test_connection_failure_on_the_last_picture_logs_no_skip_clause(
+    docx_with_three_pictures, classifier, ocr, monkeypatch, caplog,
+):
+    payloads = _scripted_vlm(monkeypatch, [_ok_answer(), _ok_answer(), httpx.ConnectError("connection refused")])
+
+    with caplog.at_level(logging.WARNING, logger="ragnart.ingest"):
+        _result, client = _ingest_spool(docx_with_three_pictures, "/srv/nas/three.docx", "docx")
+
+    assert len(payloads) == 3
+    assert [point.payload[FIELD_GENERATED] for point in _picture_points(client)] == [True, True, False]
+    lines = _failure_lines(caplog)
+    assert len(lines) == 1 and "request failed" in lines[0]
+    assert "skipping" not in lines[0]
+
+
+def test_an_http_error_does_not_trip_the_breaker(docx_with_three_pictures, classifier, ocr, monkeypatch, caplog):
+    error_answer = httpx.Response(500, text="model not loaded", request=httpx.Request("POST", IMAGE_URL))
+    payloads = _scripted_vlm(monkeypatch, [error_answer, _ok_answer()])
+
+    with caplog.at_level(logging.WARNING, logger="ragnart.ingest"):
+        _result, client = _ingest_spool(docx_with_three_pictures, "/srv/nas/three.docx", "docx")
+
+    assert len(payloads) == 3, "the pictures after a 500 are still described"
+    assert [point.payload[FIELD_GENERATED] for point in _picture_points(client)] == [False, True, True]
+    lines = _failure_lines(caplog)
+    assert len(lines) == 1 and "HTTP 500" in lines[0]
+    assert "skipping" not in lines[0]
+
+
+def test_an_unparsable_answer_does_not_trip_the_breaker(docx_with_three_pictures, classifier, ocr, monkeypatch, caplog):
+    bad_answer = httpx.Response(200, text="<html>", request=httpx.Request("POST", IMAGE_URL))
+    payloads = _scripted_vlm(monkeypatch, [bad_answer, _ok_answer()])
+
+    with caplog.at_level(logging.WARNING, logger="ragnart.ingest"):
+        _ingest_spool(docx_with_three_pictures, "/srv/nas/three.docx", "docx")
+
+    assert len(payloads) == 3
+    assert len(_failure_lines(caplog)) == 1
+
+
+def test_the_breaker_is_per_item(docx_with_three_pictures, classifier, ocr, monkeypatch, caplog):
+    """A tripped item does not stop the next item: its first picture is requested again."""
+    payloads = _scripted_vlm(monkeypatch, [httpx.ConnectError("connection refused")])
+
+    with caplog.at_level(logging.WARNING, logger="ragnart.ingest"):
+        _ingest_spool(docx_with_three_pictures, "/srv/nas/one.docx", "docx")
+        _ingest_spool(docx_with_three_pictures, "/srv/nas/two.docx", "docx")
+
+    assert len(payloads) == 2
+    assert len(_failure_lines(caplog)) == 2
+
+
+def test_a_standalone_image_with_a_connection_failure_logs_the_plain_line(picture, classifier, ocr, monkeypatch, caplog):
+    payloads = _scripted_vlm(monkeypatch, [httpx.ConnectError("connection refused")])
+
+    with caplog.at_level(logging.WARNING, logger="ragnart.ingest"):
+        result, client = _ingest_spool(picture, "/srv/nas/photo.png", "png")
+
+    assert result.status == "completed"
+    assert len(payloads) == 1
+    lines = _failure_lines(caplog)
+    assert len(lines) == 1 and "skipping" not in lines[0]
+    assert _picture_points(client)[0].payload[FIELD_GENERATED] is False

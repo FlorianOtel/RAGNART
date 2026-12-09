@@ -65,7 +65,7 @@ rag:
     # The URL of this registry's ingestion API, as the NAS-side scripts and the notebook commands reach it.
     registry_url: "http://YOUR_HOST:8101"
     # The most rule-(c) resubmissions per run, so a pipeline version change does not spool everything at once.
-    resubmit_batch_size: 200            # optional; must be at least 1
+    resubmit_batch_size: 200            # optional; 0 turns version re-submission off, negative is refused
     # One secret file per source id: the source's Bearer secret, read once when the run starts.
     secrets:
       YOUR-SOURCE-ID: "~/.ragnart/secrets/YOUR-SOURCE-ID"

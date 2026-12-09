@@ -412,11 +412,26 @@ def test_a_point_with_no_version_is_older_and_resubmitted(state, registry):
     assert counts["version_resubmitted"] == 1
 
 
-def test_a_batch_size_below_one_is_refused_before_anything_is_read(state, registry):
-    """A resubmit batch of zero is a configuration error: nothing is read from the registry or written."""
+def test_a_negative_batch_size_is_refused_before_anything_is_read(state, registry):
+    """A negative resubmit batch is a configuration error: nothing is read from the registry or written."""
     with pytest.raises(ValueError):
-        _reconcile(state, registry, resubmit_batch_size=0)
+        _reconcile(state, registry, resubmit_batch_size=-1)
     registry.items.assert_not_called()
+
+
+def test_a_batch_size_of_zero_turns_version_resubmission_off_and_says_so_once(state, registry, caplog):
+    """Zero is allowed: rule (c) sends nothing and the run logs 'version re-submission off' once for the source."""
+    _completed(state, NAS_A)
+    registry.info.return_value = {"pipeline_version": "p2"}
+    registry.items.return_value = [_item(NAS_A, pipeline_version="p1")]
+
+    with caplog.at_level(logging.INFO, logger="ragnart.sync_reconcile"):
+        counts = _reconcile(state, registry, present={NAS_A}, resubmit_batch_size=0)
+
+    assert _statuses(state)[NAS_A] == "completed"
+    assert "version_resubmitted" not in counts and "version_deferred" not in counts
+    lines = [r.getMessage() for r in caplog.records if "version re-submission off" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].startswith(f"{SOURCE_ID_NAS}: ")
 
 
 # ---------------------------------------------------------------------------

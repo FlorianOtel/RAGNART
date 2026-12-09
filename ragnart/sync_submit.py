@@ -493,8 +493,18 @@ def _refuse_at_door(key: str, client: RegistryClient, state_db: StateDB, exc: Re
     logger.info("refused by the registry %s: %s", key, exc.detail)
 
 
-def _submit_upserts(state_db: StateDB, clients: dict[str, RegistryClient], config: dict, counts: Counter) -> None:
-    """Step 8. Send every pending row, oldest first. Outcomes are as described in the module docstring."""
+def _submit_upserts(
+    state_db: StateDB,
+    clients: dict[str, RegistryClient],
+    config: dict,
+    counts: Counter,
+    only_keys: frozenset[str] | None = None,
+) -> None:
+    """
+    Step 8. Send every pending row, oldest first. Outcomes are as described in the module docstring.
+
+    only_keys: when given, only the pending rows with these keys are sent (the --resubmit-older-only run).
+    """
     rag_cfg = config.get("rag", {})
     oc_api_url = rag_cfg.get("opencode_api_url", DEFAULT_OPENCODE_API_URL)
     oc_password_env_file = config.get("opencode", {}).get("password_env_file")
@@ -502,6 +512,8 @@ def _submit_upserts(state_db: StateDB, clients: dict[str, RegistryClient], confi
 
     for row in state_db.pending_rows():
         key = row["file_path"]
+        if only_keys is not None and key not in only_keys:
+            continue
         client = clients[source_id_for_key(key, catalogue)]
         try:
             answer, launch_dir, fingerprint = _send_item(
@@ -556,12 +568,15 @@ def submit_plan(
     clients: dict[str, RegistryClient],
     config: dict,
     now_iso: str,
+    upsert_keys: frozenset[str] | None = None,
 ) -> Counter:
     """
     Carry out a plan through the ingestion API. Returns how many of each outcome there were.
 
     Args:
         plan:        The SyncPlan from build_sync_plan(). Read only.
+        upsert_keys: None (the default) sends every pending row, as a normal run does. A set sends only the pending
+                     rows with these keys (the --resubmit-older-only run passes the rows it just re-queued).
         state_db:    The NAS side's rag_state.db. Written after each accepted request.
         store_db: The store, opened for reading. It is read only by check_nas_sources_have_no_fixed_owner.
                      Nothing is written to it here.
@@ -593,5 +608,5 @@ def submit_plan(
     _submit_purges(plan, state_db, clients, catalogue, counts)
     _submit_attachments(plan, state_db, clients, catalogue, counts)
     _backfill_session_ownership(state_db, catalogue, counts)
-    _submit_upserts(state_db, clients, config, counts)
+    _submit_upserts(state_db, clients, config, counts, only_keys=upsert_keys)
     return counts

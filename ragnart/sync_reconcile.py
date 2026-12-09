@@ -30,6 +30,8 @@ Reconcile rules, applied to each source in this order:
   (c) OLDER VERSION. A completed, present row whose registry pipeline_version is older than GET /v1/info's
       (ragnart/schema.py pipeline_version_is_older) is set pending again. At most `resubmit_batch_size`
       rows are re-sent in one run (default 200), so a version change never spools the whole corpus at once.
+      A `resubmit_batch_size` of 0 turns this rule off. resubmit_older_only() runs this rule alone, for the
+      migration ticks of `utils/rag_sync_nfs.py --resubmit-older-only`.
 
   (d) DRIFT. A completed row whose registry owner or project_id differs from the local value gets a
       change_metadata request carrying the local value of each differing field.
@@ -89,7 +91,9 @@ from .endpoint_client import RegistryClient
 from .hashing import hash_file, hash_text
 from .scanner import collect_claude_session_winners, nfs_roots_from_config
 from .schema import (
+    CLAUDE_KEY_PREFIX,
     DEFAULT_RESUBMIT_BATCH_SIZE,
+    OPENCODE_KEY_PREFIX,
     RAGNART_KEY_PREFIX,
     pipeline_version_is_older,
 )
@@ -219,8 +223,16 @@ def _resubmit_older_versions(
     batch_size: int,
     dry_run: bool,
     counts: Counter,
-) -> None:
-    """Rule (c). At most batch_size completed, present rows with an older registry pipeline version go back to pending."""
+) -> tuple[list[str], int]:
+    """
+    Rule (c). At most batch_size completed, present rows with an older registry pipeline version go back to pending.
+
+    Returns (the keys set pending, the number of rows on an older version). A batch_size of 0 turns the rule off:
+    nothing is counted or sent, and the run says so once.
+    """
+    if batch_size == 0:
+        logger.info("%s: version re-submission off (rag.nas_ingest.resubmit_batch_size is 0)", source_id)
+        return [], 0
     stale = [
         key for key in sorted(registry)
         if key in local
@@ -231,17 +243,35 @@ def _resubmit_older_versions(
     # The rest waits for a later run, so each run stays within the batch size.
     batch, deferred = stale[:batch_size], stale[batch_size:]
     counts["version_deferred"] += len(deferred)
+    resubmitted: list[str] = []
     for key in batch:
         if dry_run:
             counts["version_would_resubmit"] += 1
             continue
         state_db.reset_to_pending(key)
         counts["version_resubmitted"] += 1
+        resubmitted.append(key)
     if deferred:
         logger.info(
             "%s: %d item(s) on an older pipeline version; %d resubmitted this run, %d deferred",
             source_id, len(stale), len(batch), len(deferred),
         )
+    return resubmitted, len(stale)
+
+
+def _on_disk_for_migration(row: dict) -> bool:
+    """
+    Whether a completed row's item is still there, for the migration tick (which runs no scan).
+
+    A NAS file: its origin path (or its key). A Claude session: its transcript (origin_path). An OpenCode session is
+    read from the OpenCode API when it is submitted, and the submit path leaves it pending when that API is down,
+    so it counts as present here.
+    """
+    key = row["file_path"]
+    if key.startswith(OPENCODE_KEY_PREFIX):
+        return True
+    path = row["origin_path"] if key.startswith(CLAUDE_KEY_PREFIX) else (row["origin_path"] or key)
+    return bool(path) and os.path.exists(path)
 
 
 def _fix_drift(
@@ -302,7 +332,7 @@ def reconcile_source(
         present:             Keys the scan saw this run (see present_keys()).
         max_delete_fraction: rag.sync.max_delete_fraction, the orphan guard's limit. Applied to this source's
                              own completed rows.
-        resubmit_batch_size: The most rule (c) resubmissions in one run. Must be at least 1.
+        resubmit_batch_size: The most rule (c) resubmissions in one run. 0 turns rule (c) off.
         dry_run:             True to count what would happen, without sending or writing anything.
         registry_items:           The source's listing, when the caller has already fetched it (so it can time the
                              listing). None (the default) makes this function fetch it with client.items().
@@ -313,11 +343,11 @@ def reconcile_source(
         drift_failed, and inconsistent_items (items whose points disagree). In dry-run the keys end in _would_*.
 
     Raises:
-        ValueError: resubmit_batch_size is below 1. Nothing is read or sent.
+        ValueError: resubmit_batch_size is below 0. Nothing is read or sent.
         RegistryError or httpx.HTTPError: the listing or the info could not be read. Nothing is sent.
     """
-    if resubmit_batch_size < 1:
-        raise ValueError(f"resubmit_batch_size must be at least 1; got {resubmit_batch_size}")
+    if resubmit_batch_size < 0:
+        raise ValueError(f"resubmit_batch_size must be 0 or more; got {resubmit_batch_size}")
 
     current_version = client.info()["pipeline_version"]
     listing = client.items() if registry_items is None else registry_items
@@ -342,6 +372,52 @@ def reconcile_source(
 
     logger.info("%s: reconcile %s %s", source_id, "(dry run)" if dry_run else "", dict(sorted(counts.items())))
     return counts
+
+
+def resubmit_older_only(
+    state_db: StateDB,
+    client: RegistryClient,
+    source_id: str,
+    catalogue: dict,
+    batch_size: int,
+) -> list[str]:
+    """
+    One migration tick for one source: reconcile rule (c) and nothing else (no scan, no rules a, b or d, no poll).
+
+    The registry's listing and info are read (GET). Rule (c) sets at most batch_size completed, present rows with an
+    older pipeline version back to pending, and their keys are returned. The caller submits exactly those keys.
+    A batch_size of 0 reads nothing and returns []. The log line is prefixed [migrate]: N is the number of rows on an
+    older version that this tick can send, X the number sent now, and Y = N - X the number left for later ticks.
+    Rows still pending or processing are not counted until they complete.
+
+    Raises:
+        ValueError: batch_size is below 0. Nothing is read or written.
+        RegistryError or httpx.HTTPError: the listing or the info could not be read. Nothing is written.
+    """
+    if batch_size < 0:
+        raise ValueError(f"resubmit_batch_size must be 0 or more; got {batch_size}")
+    if batch_size == 0:
+        logger.info("[migrate] %s: version re-submission off (cap 0); nothing sent", source_id)
+        return []
+
+    current_version = client.info()["pipeline_version"]
+    listing = client.items()
+    registry = {item["key"]: item for item in listing if not item["key"].startswith(RAGNART_KEY_PREFIX)}
+    local = _local_rows_of_source(state_db, source_id, catalogue)
+    # Presence is checked only for the registry's items this source holds locally and has completed.
+    present = {
+        key for key in registry
+        if key in local and local[key]["status"] == "completed" and _on_disk_for_migration(local[key])
+    }
+    counts: Counter = Counter()
+    resubmitted, older = _resubmit_older_versions(
+        state_db, source_id, registry, local, present, current_version, batch_size, False, counts,
+    )
+    logger.info(
+        "[migrate] %s: %d item(s) still on an older pipeline version; %d resubmitted this tick, %d remaining",
+        source_id, older, len(resubmitted), older - len(resubmitted),
+    )
+    return resubmitted
 
 
 # ---------------------------------------------------------------------------

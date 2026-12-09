@@ -105,7 +105,10 @@ def _config(root: Path | None = None, batch: int = 200) -> dict:
 
 
 def _args(**overrides) -> argparse.Namespace:
-    values = {"user": None, "allow_mass_delete": False, "dry_run": False, "rebuild_from_registry": False}
+    values = {
+        "user": None, "allow_mass_delete": False, "dry_run": False, "rebuild_from_registry": False,
+        "resubmit_older_only": False, "batch_size": None,
+    }
     values.update(overrides)
     return argparse.Namespace(**values)
 
@@ -285,11 +288,22 @@ def test_a_fixed_owner_refuses_the_run_before_any_scan_or_write(sync_module, sta
     assert state_db.get_counts()["total"] == 0
 
 
-def test_a_batch_size_below_one_is_refused_before_any_scan(sync_module, state_db, store_db, monkeypatch):
+def test_a_negative_batch_size_is_refused_before_any_scan(sync_module, state_db, store_db, monkeypatch):
     monkeypatch.setattr(sync_module, "scan_nfs_roots", lambda *a, **k: pytest.fail("scan ran with a bad batch size"))
 
     with pytest.raises(ValueError, match="resubmit_batch_size"):
-        sync_module.sync(_config(batch=0), state_db, store_db, _clients(_registry()), _args())
+        sync_module.sync(_config(batch=-1), state_db, store_db, _clients(_registry()), _args())
+
+
+def test_a_batch_size_of_zero_runs_the_normal_sync_with_version_resubmission_off(sync_module, state_db, store_db, monkeypatch, caplog):
+    """Zero is allowed: the reconcile phase runs, rule (c) is off for each source, and the log says so once per source."""
+    scan_result = {name: {"existing_paths": set()} for name in ("nfs", "chats", "opencode")}
+    registry = _registry()
+    with caplog.at_level("INFO"):
+        sync_module._reconcile_all(state_db, _clients(registry), _config(batch=0), scan_result, dry_run=False)
+
+    assert sum("version re-submission off" in r.getMessage() for r in caplog.records) == len(SOURCES)
+    registry.upsert_bytes.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

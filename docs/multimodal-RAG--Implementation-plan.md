@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation plan (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--05-02
+updated_at: 2026-12-09--14-08
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Operator parked CF-2 on 2026-12-08; this plan is the evaluation track for it.
 ---
@@ -71,15 +71,62 @@ Each session has a scope, a definition of done, and a rollback.
 
 ### S1 — stage 1, core
 
-- **Scope.** Picture extraction for PDF, DOCX and PPTX, and admission of image file types. Picture classification. A description chunk is marked as generated, with its page or slide number (`FIELD_PAGE` is 0 today, in `ingest.py`) and its saved-image path. The image path is returned in results. Pipeline version decision (D30, D50). If existing points change, the §4 bench gate of `docs/Implementation-plan.md` applies.
-- **Definition of done.** Recorded in the log at the S1 step. Requires R1 adopted.
-- **Rollback.** Revert the S1 commits. Existing points are unchanged unless the pipeline-version rule was triggered; in that case the D30 rollback applies.
+- **Scope.** Protocol `p2` is `p1` plus picture chunks. Pictures come from PDF, DOCX and PPTX items (docling), and
+  standalone png, jpg and jpeg files only where a registry's configuration admits them. The aws registry admits them.
+  The home registry does not: its crawl roots hold several hundred thousand image files, about twice its whole index.
+  The markdown text of every item is byte-identical to `p1`.
+- **Filter.** A picture is kept when its shorter side is at least 64 px and its top classifier label (docling
+  DocumentFigureClassifier) is not one of logo, icon, signature, qr_code, bar_code or stamp. Standalone images are not
+  classified. Classification stays out of the markdown export.
+- **Description.** Each kept picture is OCR'd (RapidOCR) and described by granite-vision-5.0 4B (Q4_K_M) through
+  `image_description.server_url`. The model and its settings are pinned in code: the E0 prompt verbatim, seed 0,
+  temperature 0, max tokens 1000, timeout 120 s. Requests are direct OpenAI-compatible calls, so errors and empty
+  answers are counted. A failed request leaves an OCR-only picture chunk with `generated` false. A connection failure
+  skips description for the rest of that item.
+- **Payload.** Every `p2` point carries `chunk_kind` (`text` or `picture`). Picture chunks also carry `generated` and
+  `description_model`, and their `page` is real: the page for PDF, the slide for PPTX, 0 for DOCX and standalone
+  images. No picture crop is stored and no image path is returned.
+- **Configuration.** A registry requires `image_description.server_url`. A registry refuses an `image_description`
+  section that names anything but that URL, because the model is pinned in code (D50, amended in §9).
+- **Definition of done.** Phase A tests pass on the branch (full suite, Reviewer PASS, commit). The live tests of
+  S1-aws and S1-home below pass. Recorded in the log at the S1 step. Requires R1 adopted (met on home, §6 E0).
+- **Rollback.** Revert the S1 commits. Points already written as `p2` stay (D30). A rollback therefore leaves their
+  picture chunks in the collection; removing them is a separate step.
 
-### S1-aws, S1-home — deploy and live test
+### S1-aws — deploy and live test
 
-- **Scope.** Deploy S1 to `aws`, then to `home`, with the same model and settings on both.
-- **Definition of done.** An image's OCR text is found by search on `aws`, then on `home`. A search on what an image shows, not only on its text, finds that image on both. The description model and settings are the same on both.
-- **Rollback.** Redeploy the previous commit on the registry concerned.
+- **Scope.** In order: (1) snapshot (`scripts/sqlite-qdrant-snapshot.sh`); (2) aws configuration: `image_description.server_url`
+  (local Ollama) and the extensions png, jpg and jpeg in `include_extensions`; (3) deploy the branch commit to the aws
+  checkout, detached, recording the prior commit; (4) restart search and ingest-api; (5) the NAS run re-submits the `p1`
+  items and intake drains; (6) live test. aws has no 14-query bench; the live test is the gate.
+- **Definition of done.** An image's OCR text is found by search. A query on what a slide or picture shows returns the
+  right file with `chunk_kind` picture and its page. The description model and settings equal the home registry's.
+- **Rollback.** Redeploy the prior commit. Restore the snapshot if needed.
+
+### S1-home — staged rollout
+
+- **Scope.** In order:
+  1. Snapshot, and a 14-query "before" capture on the current configuration.
+  2. Home configuration: `image_description.server_url` (home Ollama); no image extensions.
+  3. Systemd drop-ins point `ragnart-search`, `ragnart-ingest-api`, `ragnart-intake` and `ragnart-ingest` at the branch
+     worktree. Picture-classifier weights are pre-fetched and readable by the service user. Each unit must import
+     ragnart from the worktree, and `/v1/info` must report `p2` after restart.
+  4. The NAS run's cap `rag.nas_ingest.resubmit_batch_size` is set to 0.
+  5. A temporary migrate job: `ragnart-migrate.service` and timer, running `utils/rag_sync_nfs.py --resubmit-older-only`,
+     hourly at :30, 50 items per tick, under the same NAS lock. The lock never waits: a second holder exits at once.
+  6. A watchdog every 10 min (`scripts/ragnart-watchdog.sh`). On an alert it pauses only `ragnart-migrate.timer`, so
+     ingestion continues. It writes `[watchdog]` lines, and the migrate job writes `[migrate]` lines, to the NAS-run log.
+  7. Checkpoints: at the first tick, after about 4 ticks, then about every 12 h, and a final bench and picture query.
+     Bench rule: two post-deploy captures are stable at 14/14. Differences from "before" are reported. A lost expected
+     file blocks the rollout until it is investigated.
+  8. After the migration: remove the migrate and watchdog units, and restore the NAS run's cap to the value the operator
+     decides.
+- **Definition of done.** Bench rule met. An image's OCR text is found by search, and a search on what an image shows
+  finds that image with its page. The description model and settings equal the aws registry's.
+- **Rollback.** Light: remove the drop-ins, daemon-reload, restart. `p2` points stay (D30). Heavy: stop the timers and
+  services, restore the snapshot, then the light rollback.
+- **Handover.** The check commands, healthy ranges and alert actions are in the home instance repository's rollout
+  handover, so any session can run a checkpoint.
 
 ### S2 — second named dense vector, RRF
 
@@ -107,3 +154,21 @@ Each session has a scope, a definition of done, and a rollback.
 2. Each instance repository lists them in a short scrub handover, `bench/multimodal-RAG/multimodal-RAG--private-ledger.md`, with a private denylist, `bench/multimodal-RAG/denylist.txt`.
 3. Branch docs refer to them only generically, for example "approval recorded in the aws instance repository".
 4. At merge (M), run the scrub gate in section M and walk each handover.
+
+## 9. Design decisions recorded for merge
+
+Ready to paste at merge (M) into `docs/RAGNART-design.md`. Nothing here is applied on the branch's design doc.
+
+**Decisions table (§14), new row:**
+
+```
+| D85 | S1, picture chunks (protocol p2 = p1 plus picture chunks). Pictures of PDF, DOCX and PPTX items, and standalone png, jpg and jpeg files where a registry's configuration admits them, are OCR'd and described; each kept picture is a chunk with `chunk_kind` picture, `generated`, `description_model` and its real page or slide. Text chunks are byte-identical to p1. The description model (granite-vision-5.0 4B, Q4_K_M) and its settings are pinned in code, and a registry refuses an `image_description` section that names anything but its server URL. This amends D50 for the description model | A description in words lets a search on what an image shows find it, with the OCR text indexed alongside. Pinning the model in code keeps it equal on every registry, as D50 does for the embedding model | A change of picture extraction or admission is a parsing change, applied per item as sources re-submit (D30). A change of description model is a new pipeline version. Points written as p2 stay on a rollback |
+```
+
+**§13.3, answered:**
+
+> **Answered by D85.** The OCR engine is RapidOCR, the same engine on Linux and macOS. A new file type, or picture extraction for a file type, is a parsing change: it is applied per item as sources re-submit, and old and new points coexist (D30).
+
+**§4.4, payload, new paragraph:**
+
+> Every chunk carries `chunk_kind` (`text` or `picture`, D85). Picture chunks also carry `generated` (true when the description came from the model, false for an OCR-only picture) and `description_model`. On a picture chunk `page` is real: the page for PDF, the slide for PPTX, and 0 for DOCX and standalone images.
