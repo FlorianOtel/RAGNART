@@ -116,10 +116,11 @@ try:
 finally:
     conn.close()
 queued = by_status.get("received", 0) + by_status.get("processing", 0)
+failed = by_status.get("failed", 0)
 print(f"points={points}")
 print(f"older={older}")
 print(f"intake_queue={queued}")
-print(f"intake_failed={by_status.get('failed', 0)}")
+print(f"intake_failed={failed}")
 '
 
 if [[ ! -f "$STORE_PATH" ]]; then

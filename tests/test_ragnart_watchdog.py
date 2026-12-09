@@ -13,7 +13,9 @@ and a probe failure, which is an ERROR line and exit 1.
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -184,3 +186,61 @@ def test_a_failed_probe_is_an_error_line_with_exit_1_and_no_state(world):
     assert result.returncode == 1
     assert "[watchdog] ERROR probe failed" in result.stdout
     assert not world["state"].exists()
+
+
+# --- The embedded PROBE snippet: the bash string must carry the Python exactly -----------------------------------------
+# A single quote inside PROBE='...' ends the bash string early, so Python receives a broken program. The stub above
+# never runs the real snippet, so these tests extract PROBE the way bash defines it and run it.
+
+# eval, not source <(...): bash 3.2 (macOS) drops the assignment made by a sourced process substitution.
+EXTRACT_PROBE = r'''eval "$(sed -n "/^PROBE=/,/^'$/p" "$1")"; printf %s "$PROBE"'''
+
+
+def _extract_probe(script: Path) -> str:
+    result = subprocess.run(["bash", "-c", EXTRACT_PROBE, "_", str(script)], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_the_probe_snippet_has_no_single_quote_and_compiles():
+    probe = _extract_probe(WATCHDOG)
+
+    assert probe.startswith("\nimport sqlite3"), probe[:80]
+    assert "'" not in probe, "a single quote inside PROBE='...' ends the bash string early"
+    compile(probe, "<PROBE>", "exec")
+
+
+def test_the_probe_snippet_runs_and_reports_the_intake_failures(tmp_path):
+    """Runs the extracted PROBE against a real store.db, with stub modules for the ragnart package it imports."""
+    pkg = tmp_path / "stubs" / "ragnart"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "collection.py").write_text(
+        "class _Count:\n    def __init__(self, n):\n        self.count = n\n"
+        "class _Client:\n    def count(self, name, exact):\n        return _Count(42)\n"
+        "def alias_name(registry):\n    return 'alias'\n"
+        "def count_affected_older_points(client, name, version):\n    return 3\n"
+        "def get_client(url):\n    return _Client()\n",
+        encoding="utf-8",
+    )
+    (pkg / "config.py").write_text(
+        "def load_config():\n    return {'rag': {'qdrant_url': 'x'}, 'registry': {'name': 'r'}}\n", encoding="utf-8")
+    (pkg / "schema.py").write_text("CURRENT_PIPELINE_VERSION = 1\n", encoding="utf-8")
+    store = tmp_path / "store.db"
+    conn = sqlite3.connect(store)
+    conn.execute("CREATE TABLE intake (status TEXT)")
+    conn.executemany("INSERT INTO intake VALUES (?)",
+                     [("received",), ("processing",), ("failed",), ("failed",), ("failed",), ("done",)])
+    conn.commit()
+    conn.close()
+    probe = _extract_probe(WATCHDOG)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+
+    # cwd is the stub folder: python -c puts the cwd first on sys.path, ahead of the repository's real ragnart package.
+    result = subprocess.run([sys.executable, "-c", probe, str(store)], env=env, cwd=str(tmp_path / "stubs"),
+                            capture_output=True, text=True, timeout=60)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "points=42", "older=3", "intake_queue=2", "intake_failed=3",
+    ]
