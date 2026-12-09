@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text)
-updated_at: 2026-12-08--20-33
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9)
+updated_at: 2026-12-09--22-58
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -743,15 +743,19 @@ upload (`docs/Open-issues.md`, "A resource's chunks carry the origin of its last
 
 #### 2.4.2 Adding a web page
 
-A page enters a notebook as the harness's fetch tool returned it; the CLI never fetches a URL.
-Ask the agent to add the page. The skill:
+A page enters a notebook through capture, never as the harness's fetch tool returned it. Ask the agent to add the page.
+The skill:
 
-1. fetches it with the harness's web-fetch tool;
-2. saves the web-fetch tool's output, as it is, to a temporary `.md` file;
-3. runs `ragnart add <file> --page-url <url> --fetched-at <time>`.
+1. runs `ragnart capture <url>`, which fetches the page over http or https, converts it to Markdown and puts it in
+   `inbox/` (§2.4.6);
+2. when the capture is refused, tells you the refusal and stops; when the captured page is a sign-in wall, tells you
+   and does not keep it. A host's own add-on may name a browser route for such a page;
+3. otherwise runs `ragnart add inbox/<name>`, which moves the item into `resources/` under a new label, with its page
+   origin, and commits.
 
-The page's provenance records its URL and fetch time. From a shell, without an agent, the same
-works with a file you saved yourself.
+The harness's fetch tool is for reading a page and for searching; its output is never a resource. The page's provenance
+records its URL and the time of its capture. From a shell, a page you saved yourself is added with
+`ragnart add <file> --page-url <url> --fetched-at <time>` (§2.6).
 
 A page the agent fetches while capture is on is not added here: it is captured into `inbox/` and waits there until you
 keep it, drop it or it expires (§2.4.6).
@@ -962,7 +966,8 @@ return it twice (NB-6, `docs/RAGNART-design.md` §4.2).
 The inbox is material you have not decided to keep. It is not indexed, and it expires.
 
 **What enters it.** Two things: a web page the agent fetches while capture is on, and any file you put in `inbox/`
-by hand. Capture is the notebook's `capture` key in `.ragnart/project.toml`; `init` writes `capture = true`, and a
+by hand. The skill's pages route (§2.4.2) runs `ragnart capture <url>` itself too, and the page then waits in the inbox
+until it is kept. Capture is the notebook's `capture` key in `.ragnart/project.toml`; `init` writes `capture = true`, and a
 notebook without the key counts as on. Set it to `false` to stop capture. While it is on, the skill has the agent do
 every web search and fetch with the harness's own tools, never `curl` or a shell command, so that the capture hook
 sees each page. The hook is the Claude Code `PostToolUse` hook on `WebFetch`
@@ -1121,7 +1126,7 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart rm <path>` | Stops indexing a file or folder of a content folder: appends its rule to the `.ragignore` beside it; deletes nothing | Yes (`.ragignore`) |
 | `ragnart fsck` | Reports what does not agree in the notebook: six checks, one line each with its fix; changes nothing | No |
 | `ragnart promote drafts/<file> [--as <name>] [--replace]` | Makes a draft into collateral: a snapshot in `collateral/`, with its provenance, committed as that one file | Yes |
-| `ragnart where [<name>] [@<registry>]` | Names the notebook the working directory is in, or the notebook called `<name>` on a registry: its folder (on this host), its index registry, its scope, this host's registry and its grounding | No |
+| `ragnart where [<name>] [@<registry>] [--json]` | Names the notebook the working directory is in, or the notebook called `<name>` on a registry: its folder (on this host), its index registry, its scope, this host's registry and its grounding; `--json` prints them as one object | No |
 | `ragnart collateral show [<label-or-path>] [--notebook <name>]` | Prints the collateral items (all, or the one named): each item's committed state and its fresh or stale state; `--notebook` reads the named notebook on this host's registry, from any folder | No |
 | `ragnart collateral check [<label-or-path>]` | Checks the links of the collateral: every file, or the one named; prints each finding (exit 1) | No |
 | `ragnart collateral confirm <label-or-path>` | Resets one committed collateral item to fresh after its resources changed, and names those resources | Yes (`index.json`) |
@@ -1249,11 +1254,35 @@ in the notebook is reported against that resource's label, with the reason that 
 - `origin added`: the same bytes (or the same normalised text) as a resource, under a URI the resource does not yet
   have. The URI becomes a further origin of that resource, with its file untouched. The reason names the resource:
   `same bytes as Resource-2 (resources/<file>)`.
-- `updated`: the same URI as a resource, with new bytes. The resource's file is replaced in place, atomically, and keeps
-  its label; the commit re-indexes it, and collateral citing it becomes stale.
+- `updated`: the same URI as a resource, with new bytes. When the new file has the same extension as the resource's
+  file, it replaces that file in place, atomically, and keeps its label; the commit re-indexes it. When the extension
+  differs (a type change, such as `.md` to `.txt`), the new file is written under its own name, the old file is removed
+  in the same commit, and the label, origins and provenance are kept. The line's path is the new file, and its reason
+  names the old one: `same URI as Resource-1 (resources/a.md)`. A type change is refused when another item already
+  holds the new path (`<rel> (<label>) already holds that path; nothing was changed`). Either way collateral citing the
+  resource becomes stale, and the time of this read is recorded on the matched origin (`accessed_at` for an external
+  origin, `fetched_at` for a page); its `added_at` is kept.
+- `updated`, restoring an orphan: a provenance entry with no file and no index item (§2.6 `status`) is restored when its
+  origin is added again. The file goes under the orphan's own label, not a new one, and the reason reads
+  `restored <label> from its provenance; its file was missing at <path>`. When another item holds the entry's recorded
+  path, the entry is not restored: the file is added as for an unknown file (by its bytes, or as a new resource), and
+  the entry stays for `status` and `fsck` to report.
 - `refused`: a name that another, different file holds, with no URI to match it by. Its reason is
   `resources/<file> (<label>) already holds different content; nothing was replaced`; nothing changes. A file that is
-  a folder, or a provenance entry that cannot be read, is refused the same way (exit 1).
+  a folder, or a provenance entry that cannot be read, is refused the same way (exit 1). A file whose name differs from
+  an existing file's name only in case is refused too, since a case-insensitive filesystem would hold both as one: its
+  reason is `<rel> differs only in case from <existing rel> (<label>); nothing was added`, and the existing file is
+  named as it is on disk. This refusal applies only when no existing resource already matches the new file by URI,
+  bytes or normalised text; a file with identical bytes under a case-different name is `already present` under the
+  existing label. Core never takes two paths that differ in case for one item; the operator or the notebook's
+  tools decide, and the file is added again under the existing URI.
+
+URI identity (the same URI as a resource) follows RFC 3986, section on case normalisation (design D85): the scheme is
+compared case-insensitively; the host is compared case-insensitively for http and https only, since those hosts are DNS
+names; the authority of any other scheme is an opaque id and is compared as given; the path, query and fragment are
+compared case-sensitively. A URI is stored and shown as it was given. A URI that differs from another only in the case of
+its path is a different URI. A file whose name differs only in case from an existing file's is refused (`refused`
+above) only when no resource already matches it by URI, bytes or normalised text.
 
 With `add`, the origin is written as an external origin (kind `external`) when a `--origin` is given; a file whose
 primary origin is a path, a draft or a note gains the URI as its primary origin, without `--primary`; a page or an
@@ -1441,9 +1470,8 @@ fsck ACME-Q2: 2 finding(s)
 
 The six checks: a file of `resources/` or `collateral/` with no index item (fix `ragnart commit`); an index item whose
 file
-is not listed, gone or ignored (fix `ragnart commit`); a provenance file with no file and no item (informational,
-nothing
-to fix); a label counter at or below the highest label in use (fix an edit of `.ragnart/index.json`); the registry's
+is not listed, gone or ignored (fix `ragnart commit`); a provenance file with no file and no item (informational; its
+fix is the hint: re-add from its origin to restore it, or remove the entry by hand when it has no origin); a label counter at or below the highest label in use (fix an edit of `.ragnart/index.json`); the registry's
 record
 of the notebook, missing or at another folder (fix `ragnart commit`); the registry's item count against the indexed
 items
@@ -1620,6 +1648,26 @@ registry is not on the card. Exit 3 with `ragnart: refused: registry <registry> 
 registry does not answer: unreachable, secret refused (401), or an error. One `@` word and one name at most; a bare
 `where` takes none. `where <name>` takes no `--config`.
 
+`--json` (`ragnart where --json`, `ragnart where <name> [@<registry>] --json`) prints one JSON object instead of the
+labelled lines, with the same fields, in this order. This is the stable machine form of `where`; the labelled lines are
+for people:
+
+```
+{
+  "notebook": "ACME-Q2",
+  "folder": "<notebook folder>/ACME-Q2",
+  "index_registry": "<registry>",
+  "scope": ["name:ACME-Q2"],
+  "host_registry": "<registry>",
+  "grounding": "strict"
+}
+```
+
+`notebook`, `folder`, `index_registry`, `host_registry` and `grounding` are strings, as the lines print them. `scope` is a
+list of the scope terms, not the comma-joined line. A notebook not on this host keeps the same six keys: its `folder`
+is the `not on this host (registered at <path> on source <id>)` text, and its `grounding` is `strict (not on this
+host)`. Refusals are unchanged: plain text on stderr, with the same exit codes, and nothing on stdout.
+
 #### `ragnart collateral show [<label-or-path>] [--notebook <name>]`
 
 Fresh, one item (the status line names each item by its file name, and its label in parentheses where a reference is
@@ -1795,8 +1843,10 @@ Exit codes for `collateral check`: 0 every checked file is clean; 1 a file has f
 Inside a notebook, with no option. `status` prints a header, the files that are not `indexed` (the drafts are listed as
 `not indexed (draft)`), and one count line. A notebook with no files prints `no files in resources/ or collateral/` in
 place of the rows. Provenance that is left with no file (its label has no index item and its file is gone, as after a
-delete) is named on a line `provenance without a file: <labels>`, which follows the count line or, on a notebook with no
-files, the no-files line. `status` only reports it: nothing is deleted, and the line is absent when there is no such
+delete) is named on a line `provenance without a file: <label> (<hint>)`, which follows the count line or, on a notebook
+with no files, the no-files line. The hint is `re-add from <uri> to restore` when the entry has an origin: adding that
+URI again restores the orphan under its label (§2.6, `updated`). Without an origin the hint is `the provenance entry can
+be removed by hand`. `status` only reports it: nothing is deleted, and the line is absent when there is no such
 provenance. An entry is reported as having no file when no index item holds its label, and either its file is gone, or
 an index item with another label holds its path (a file removed and added again under a new label). A file on disk with
 no index item at all, such as the copy of an `add --no-commit` awaiting its first commit, is not reported.
@@ -1818,7 +1868,7 @@ ragnart project ACME-Q2 at <notebook folder>/ACME-Q2
 -  not indexed (not committed)  resources/new-notes.md
 Resource-4  refused  resources/refuse-nul.md  [binary: NUL byte in first 8KB]
 status ACME-Q2: indexed 4, refused 1, failed 0, pending 0, not committed 1, draft 2, removed pending commit 0
-provenance without a file: Resource-2
+provenance without a file: Resource-2 (re-add from https://example.org/notes/ACME-Q2 to restore)
 ```
 
 `ls-files` prints every file, the indexed ones too, with no header and no count line:

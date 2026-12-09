@@ -292,22 +292,24 @@ def test_a_changed_body_under_a_recaptured_url_is_updated_and_the_front_matter_i
     assert (nb.root / "resources" / "a.md").read_text(encoding="utf-8") == _captured("alpha, revised\n", LATER)
 
 
-def test_a_hand_written_front_matter_key_other_than_the_capture_keys_is_content(nb):
+def test_a_hand_written_front_matter_is_ignored_too(nb):
     hand = '---\ntitle: "Report"\nauthor: "Jo"\n---\n\nalpha\n'
     nb.add_resource("a.md", hand, page_url=PAGE)
 
     row = _add_page(nb, _file(nb, "two", "again.md", _captured("alpha\n", LATER)), LATER)
 
-    assert row["outcome"] == "updated"
-    assert row["reason"] == "same URI as Resource-1 (resources/a.md)"
+    assert row["outcome"] == "already present"
+    assert row["reason"] == "same URI and normalised text as Resource-1 (resources/a.md)"
 
 
-def test_a_hand_written_front_matter_with_other_keys_matches_only_an_identical_front_matter(nb):
+def test_a_hand_written_front_matter_never_blocks_a_text_match(nb):
     hand = '---\ntitle: "Report"\nauthor: "Jo"\n---\n\nalpha\n'
     nb.add_resource("a.md", hand)
 
     other = _file(nb, "two", "copy.md", '---\ntitle: "Report"\nauthor: "Ann"\n---\n\nalpha\n')
-    assert _add(nb, other)["outcome"] == "pending"
+    row = _add(nb, other)
+    assert row["outcome"] == "already present"
+    assert row["reason"] == "same normalised text as Resource-1 (resources/a.md)"
 
     same = _file(nb, "three", "again.md", hand.replace("\n", "\r\n"))
     row = _add(nb, same)
@@ -325,12 +327,19 @@ def test_a_capture_front_matter_block_is_left_out_of_the_normalised_text():
     '---\ntitle: "x"\nauthor: "y"\n---\n\nalpha\n',
     '---\ntitle: "x"\n  nested: "y"\n---\n\nalpha\n',
     '---\ntitle: "x"\n- item\n---\n\nalpha\n',
+    "---\nsome free text\n---\n\nalpha\n",
+])
+def test_front_matter_whatever_its_keys_is_left_out_of_the_normalised_text(text):
+    assert normalised_text_bytes(text.encode()) == b"alpha\n"
+
+
+@pytest.mark.parametrize("text", [
     '---\ntitle: "x"\nalpha\n',
     '---\ntitle: "x"\n',
     "---\n---\n\nalpha\n",
     'alpha\n---\ntitle: "x"\n---\n',
 ])
-def test_front_matter_that_is_not_only_capture_keys_is_kept_in_the_normalised_text(text):
+def test_text_that_is_not_a_closed_leading_front_matter_block_is_kept_in_the_normalised_text(text):
     assert normalised_text_bytes(text.encode()) == (text.rstrip("\n") + "\n").encode()
 
 

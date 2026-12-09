@@ -264,6 +264,14 @@ def test_capture_of_a_url_already_a_resource_still_lands_in_the_inbox(nb, monkey
     assert read_index(nb.root)["items"][0]["label"] == "Resource-1"
 
 
+def test_capture_matches_a_resource_whose_http_host_differs_only_in_case(nb, monkeypatch):
+    _clock(monkeypatch, FETCHED)
+    nb.add_resource("q2.md", "# Q2\n", page_url="HTTPS://EXAMPLE.test/reports/q2")
+    result = notebook.capture(nb.root, URL, nb.config, transport=_transport())
+    assert result["already_resource"] == "Resource-1"
+    assert (nb.root / "inbox" / result["name"]).is_file()
+
+
 def test_capture_outside_a_notebook_is_refused(tmp_path):
     with pytest.raises(NotebookError, match="no readable .ragnart/project.toml"):
         notebook.capture(tmp_path, URL, {}, transport=_transport())

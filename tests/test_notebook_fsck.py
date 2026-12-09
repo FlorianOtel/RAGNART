@@ -88,7 +88,7 @@ def test_check_2_an_item_whose_file_a_ragignore_excludes_is_reported_too(tmp_pat
     assert _fixes(result) == ["ragnart commit"]
 
 
-def test_check_3_an_orphan_provenance_file_is_informational_with_no_fix_needed(tmp_path, monkeypatch):
+def test_check_3_an_orphan_provenance_file_without_an_origin_is_informational_and_says_to_remove_it(tmp_path, monkeypatch):
     notebook = _committed(tmp_path, monkeypatch)
     provenance = notebook.root / ".ragnart" / "provenance"
     provenance.mkdir(parents=True, exist_ok=True)
@@ -103,7 +103,28 @@ def test_check_3_an_orphan_provenance_file_is_informational_with_no_fix_needed(t
     assert _texts(result) == [
         "provenance Resource-9 has no file and no index item (informational, ragnart ignores it)",
     ]
-    assert _fixes(result) == ["none needed"]
+    assert _fixes(result) == ["the provenance entry can be removed by hand"]
+
+
+def test_check_3_an_orphan_provenance_file_with_an_origin_names_the_uri_to_re_add_from(tmp_path, monkeypatch):
+    notebook = _committed(tmp_path, monkeypatch)
+    provenance = notebook.root / ".ragnart" / "provenance"
+    provenance.mkdir(parents=True, exist_ok=True)
+    origin = {"kind": "external", "uri": "mail://mailbox/AAMkADkyZ-9", "parent": None, "title": None,
+              "accessed_at": "2026-12-01T10:00:00+00:00"}
+    data = {"format": PROJECT_FORMAT_VERSION, "label": "Resource-9", "path": "resources/gone.md",
+            "origins": [origin], "origin": origin, "added_at": "2026-12-01T10:00:00+00:00"}
+    (provenance / "Resource-9.json").write_text(json.dumps(data), encoding="utf-8")
+    index = read_index(notebook.root)
+    index["next"]["Resource"] = 10
+    write_index(notebook.root, index)
+
+    result = fsck(notebook.root, _lookup(_ok(notebook, 1)), notebook.config)
+
+    assert _texts(result) == [
+        "provenance Resource-9 has no file and no index item (informational, ragnart ignores it)",
+    ]
+    assert _fixes(result) == ["re-add from mail://mailbox/AAMkADkyZ-9 to restore"]
 
 
 def test_check_4_a_label_counter_at_or_below_the_highest_label_names_the_edit(tmp_path, monkeypatch):

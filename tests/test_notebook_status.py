@@ -303,3 +303,43 @@ def test_an_unreadable_or_other_format_provenance_file_is_skipped(root):
     _write(root / ".ragnart" / "provenance" / "Resource-2.json", json.dumps(other))
 
     assert project_status(root)["orphan_provenance"] == []
+
+
+def test_orphan_provenance_detail_names_the_uri_to_re_add_from(root):
+    origin = {"kind": "external", "uri": "mail://mailbox/AAMkADkyZ-1", "parent": None, "title": None,
+              "accessed_at": _ADDED_AT}
+    notebook_module.write_provenance(root, "Resource-1", "resources/gone.md", origin, _ADDED_AT)
+
+    view = project_status(root)
+
+    assert view["orphan_provenance"] == ["Resource-1"]
+    assert view["orphan_provenance_detail"] == [
+        {"label": "Resource-1", "hint": "re-add from mail://mailbox/AAMkADkyZ-1 to restore"},
+    ]
+
+
+def test_orphan_provenance_detail_names_the_url_of_a_page_origin(root):
+    origin = {"kind": "page", "url": "https://example.test/report", "fetched_at": _ADDED_AT}
+    notebook_module.write_provenance(root, "Resource-1", "resources/gone.md", origin, _ADDED_AT)
+
+    assert project_status(root)["orphan_provenance_detail"] == [
+        {"label": "Resource-1", "hint": "re-add from https://example.test/report to restore"},
+    ]
+
+
+def test_orphan_provenance_detail_without_a_uri_says_the_entry_can_be_removed_by_hand(root):
+    notebook_module.write_provenance(root, "Resource-1", "resources/gone.md", _PATH_ORIGIN, _ADDED_AT)
+
+    assert project_status(root)["orphan_provenance_detail"] == [
+        {"label": "Resource-1", "hint": "the provenance entry can be removed by hand"},
+    ]
+
+
+def test_orphan_provenance_detail_has_the_same_labels_as_the_label_list(root):
+    notebook_module.write_provenance(root, "Resource-2", "resources/a.md", _PATH_ORIGIN, _ADDED_AT)
+    notebook_module.write_provenance(root, "Resource-10", "resources/b.md", _PATH_ORIGIN, _ADDED_AT)
+
+    view = project_status(root)
+
+    assert [entry["label"] for entry in view["orphan_provenance_detail"]] == view["orphan_provenance"]
+    assert view["orphan_provenance"] == ["Resource-2", "Resource-10"]

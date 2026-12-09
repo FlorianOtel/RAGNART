@@ -937,7 +937,7 @@ def test_status_names_provenance_with_no_file_after_the_count_line_and_deletes_n
         f"ragnart project ACME-Q2 at {notebook_here}",
         "-  not indexed (not committed)  resources/notes.md",
         "status ACME-Q2: indexed 0, refused 0, failed 0, pending 0, not committed 1, draft 0, removed pending commit 0",
-        "provenance without a file: Resource-2",
+        "provenance without a file: Resource-2 (the provenance entry can be removed by hand)",
     ]
     assert (notebook_here / ".ragnart" / "provenance" / "Resource-2.json").is_file()
 
