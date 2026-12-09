@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-09--22-43 -- CF-9: URI case, front matter, type-change update, orphan restore, `where --json`, pages by capture
 
-**What was done.** Commit `<CF-9 commit>` (CF-9, core batch C, built in a git worktree; review pending, not yet merged):
+**What was done.** Commit `0fed80d` (CF-9, core batch C, built in a git worktree; review pending, not yet merged):
 - Text matching (C3): `add`'s text match ignores the whole leading front-matter block, whatever its keys. Before, only the keys `title`, `url` and `fetched_at` were dropped. The stored file and the index are unchanged.
 - URI identity (C2): the match form lowercases the scheme of every URI, and the host only for http and https (DNS names). The path, query, fragment and the authority of any other scheme are kept as given. Origins are stored and shown as given. A file whose name differs from an existing file's only in case is refused, naming that file as it is on disk and its label; nothing is added.
 - Type-change update (C1): a same-URI update whose new file has a different extension is written under its own name, the old file is removed in the same commit, and the label, origins and provenance are kept. Another item holding the new path refuses it. Every `updated` refreshes the time of this read on the matched origin (`accessed_at` for an external origin, `fetched_at` for a page); `added_at` is kept.

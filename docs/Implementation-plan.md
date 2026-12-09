@@ -1508,8 +1508,8 @@ Every `updated` refreshes the time of this read on the matched origin. (4) An or
 index item) is restored by `add` of its origin, under its own label, as `updated`; `status` and `fsck` print a hint
 (`re-add from <uri> to restore`, or `the provenance entry can be removed by hand`). (5) `ragnart where --json` prints one
 object with the same fields as the labelled lines. (6) The public skill's pages route is `ragnart capture <url>` and then
-`ragnart add inbox/<name>`; web-fetch output is never saved as a resource. Built (2026-12-09), commit pending:
-`<CF-9 commit>`. Not built: capture does not detect a sign-in wall; the skill judges it from the captured page.
+`ragnart add inbox/<name>`; web-fetch output is never saved as a resource. Built (2026-12-09):
+`0fed80d`. Not built: capture does not detect a sign-in wall; the skill judges it from the captured page.
 
 ### NB — Notebook thread (open-ended)
 
@@ -1684,7 +1684,7 @@ resources"), and "Detecting (re)ingestion of partial duplicates" (tentative) poi
 **Order.** Done: NB-B1, NB-B6a, CF-6 (with its fix), NB-6 (pulled forward from NB-B8), NB-B6 (all deployed on both
 registries, main `00456d0`), then NB-B10 (`3c7ef3c`) and NB-B5 with CF-7 (2026-12-08, `e1de365`), NB-B4 (2026-12-08,
 `b7c8466`) and NB-B8, settled by D83, then NB-B7 with CF-8 and NB-11 (2026-12-08, `7c0042f`), then CF-9 (built
-2026-12-09, `<CF-9 commit>`, commit pending: the operator's review, then the merge and deploy in the order of the deploy
+2026-12-09, `0fed80d`; merged and deployed in the order of the deploy
 rule). The N checkpoint
 (2026-12-07) decided NB-B4, NB-B5 and NB-B6 by design (D77 to D83). Next: NB-21 when a labelled set exists (deferred by
 the operator, 2026-12-08); CF-2 to CF-5 parked by the operator (2026-12-08, `docs/Open-issues.md`); NB-13 watched.
@@ -2063,7 +2063,7 @@ set (`docs/RAGNART-design.md` §5.5, §9.3).
 | CF-3 Symlink hygiene report | planned | — | — |
 | CF-4 Kotaemon | planned | — | — |
 | CF-5 Tenancy & authentication | planned | — | — |
-| CF-9 Core batch C (URI case, front matter, type-change update, orphan restore, `where --json`, pages by capture) | built 2026-12-09, commit pending | 1 (build) | `<CF-9 commit>` |
+| CF-9 Core batch C (URI case, front matter, type-change update, orphan restore, `where --json`, pages by capture) | done (2026-12-09) | 1 (build) | `0fed80d` |
 
 Each version's session updates its own row (`planned` → `in progress` →
 `done`) and fills in the session count and commit hash(es) when it finishes.
