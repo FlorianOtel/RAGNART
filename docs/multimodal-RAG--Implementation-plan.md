@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation plan (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--17-18
+updated_at: 2026-12-09--17-24
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Operator parked CF-2 on 2026-12-08; this plan is the evaluation track for it.
 ---
@@ -92,6 +92,11 @@ Each session has a scope, a definition of done, and a rollback.
   equivalent for it.
 - **Configuration.** A registry requires `image_description.server_url`. A registry refuses an `image_description`
   section that names anything but that URL, because the model is pinned in code (D50, amended in §9).
+- **Commit of a slow request.** `commit` waits 90 s for each request it submits. An item whose request is not terminal
+  by then stays `pending` with its request id in `.ragnart/index.json`. The next `commit` reads that request's status
+  once, without waiting: a terminal status is recorded as the outcome (indexed, refused or failed); a request still
+  processing leaves the item pending and is not re-submitted; a request the registry does not know (404) is submitted
+  again. An item whose content changed since is submitted again.
 - **Definition of done.** Phase A tests pass on the branch (full suite, Reviewer PASS, commit). The live tests of
   S1-aws and S1-home below pass. Recorded in the log at the S1 step. Requires R1 adopted (met on home, §6 E0).
 - **Rollback.** Revert the S1 commits. Points already written as `p2` stay (D30). A rollback therefore leaves their
@@ -144,17 +149,14 @@ Each session has a scope, a definition of done, and a rollback.
   2. Back up `.ragnart/index.json`.
   3. Under the notebook's commit lock, set those items' outcome to `pending`.
   4. Run `ragnart commit`. It re-submits them through the normal path.
-  5. An item still processing after commit's 90 s wait stays `pending`. Once the registry's intake has finished,
-     confirm it `indexed` when the registry holds it at the current version with the same content hash. Do not run
-     `commit` again for it: commit re-submits a `pending` item.
+  5. An item still processing after commit's 90 s wait stays `pending` with its request id. Once the registry's
+     intake has finished, run `commit` again: it records the request's outcome without re-submitting the item, and
+     the item is `indexed` when the registry holds it at the current version with the same content hash.
 - **Checks.** `ragnart status` before (no uncommitted changes) and after (0 pending).
 
 ### S1 — open items
 
-1. `commit` re-submits a `pending` item instead of polling its recorded request. With p2, a large PDF or deck can
-   exceed the client's fixed 90 s wait (`ragnart/endpoint_client.py`, `wait`), so each commit re-sends it. Fix before
-   home, or accept.
-2. A p2 standalone image ingested before the classifier fix keeps its unclassified result until it is re-ingested
+1. A p2 standalone image ingested before the classifier fix keeps its unclassified result until it is re-ingested
    (aws only, a few icons).
 
 ### S2 — second named dense vector, RRF

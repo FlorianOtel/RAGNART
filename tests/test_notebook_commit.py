@@ -58,6 +58,7 @@ class FakeRegistry:
         self.verdicts: dict[str, str] = {}
         self.upload_error: Exception | None = None
         self.delete_error: Exception | None = None
+        self.status_error: Exception | None = None
         self.during_wait = None
         self._requests: dict[str, tuple[str, str]] = {}
 
@@ -91,6 +92,24 @@ class FakeRegistry:
         verdict = self.verdicts.get(key, "completed")
         if verdict == "timeout":
             raise TimeoutError(f"request {request_id} is still received after {timeout_seconds:g} s")
+        return self._terminal(key, digest, verdict)
+
+    def status(self, request_id):
+        """
+        One status read. A request whose verdict is 'timeout' is still processing until the test changes the verdict of its
+        key; an unknown request id is a 404, as the registry answers it.
+        """
+        if self.status_error is not None:
+            raise self.status_error
+        if request_id not in self._requests:
+            raise RegistryError(404, f"no request {request_id}")
+        key, digest = self._requests[request_id]
+        verdict = self.verdicts.get(key, "completed")
+        if verdict == "timeout":
+            return {"status": "received", "content_hash": None, "admission_reason": None, "error": None}
+        return self._terminal(key, digest, verdict)
+
+    def _terminal(self, key, digest, verdict):
         if verdict == "completed":
             self.held[key] = digest
             return {"status": "completed", "content_hash": digest, "admission_reason": None, "error": None}
@@ -401,6 +420,135 @@ def test_a_wait_that_times_out_leaves_the_item_pending(nb):
     assert item["outcome"] == "pending"
     assert "still received" in item["reason"]
     assert result["counts"]["pending"] == 1
+
+
+def _time_out_first_commit(nb, rel="resources/notes.md", text="hello"):
+    """Commit one file whose request the registry does not finish within the wait; return the pending item."""
+    write(nb.root / rel, text)
+    nb.registry.verdicts[key_of(nb.root, rel)] = "timeout"
+    commit(nb.root, nb.registry, nb.config)
+    return items_by_path(nb.root)[rel]
+
+
+def test_a_timed_out_request_is_recorded_on_its_pending_item(nb):
+    item = _time_out_first_commit(nb)
+
+    assert item["outcome"] == "pending"
+    assert item["request_id"] in nb.registry._requests
+    assert nb.registry._requests[item["request_id"]][0] == key_of(nb.root, "resources/notes.md")
+
+
+def test_a_pending_item_whose_request_is_still_processing_is_polled_not_resubmitted(nb):
+    first = _time_out_first_commit(nb)
+    submissions_before = len(nb.registry.upserts)
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert len(nb.registry.upserts) == submissions_before
+    assert item["outcome"] == "pending"
+    assert item["request_id"] == first["request_id"]
+    assert "still received at the registry" in item["reason"]
+    assert result["counts"]["pending"] == 1
+    assert result["counts"]["unchanged"] == 0
+    assert [row["path"] for row in result["files"]] == ["resources/notes.md"]
+
+
+def test_a_pending_item_whose_request_has_completed_is_indexed_without_resubmission(nb):
+    first = _time_out_first_commit(nb)
+    nb.registry.verdicts[key_of(nb.root, "resources/notes.md")] = "completed"
+    submissions_before = len(nb.registry.upserts)
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert len(nb.registry.upserts) == submissions_before
+    assert item["outcome"] == "indexed"
+    assert "request_id" not in item
+    assert item["label"] == first["label"]
+    assert nb.registry.held[key_of(nb.root, "resources/notes.md")] == item["content_hash"]
+    assert result["counts"]["indexed"] == 1
+
+
+def test_a_pending_item_whose_request_completed_as_refused_is_recorded_as_refused(nb):
+    _time_out_first_commit(nb)
+    nb.registry.verdicts[key_of(nb.root, "resources/notes.md")] = "ignored"
+    submissions_before = len(nb.registry.upserts)
+
+    commit(nb.root, nb.registry, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert len(nb.registry.upserts) == submissions_before
+    assert item["outcome"] == "refused"
+    assert "request_id" not in item
+
+
+def test_a_pending_item_whose_request_the_registry_does_not_know_is_resubmitted(nb):
+    _time_out_first_commit(nb)
+    nb.registry._requests.clear()
+    nb.registry.verdicts[key_of(nb.root, "resources/notes.md")] = "completed"
+    submissions_before = len(nb.registry.upserts)
+
+    commit(nb.root, nb.registry, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert len(nb.registry.upserts) == submissions_before + 1
+    assert item["outcome"] == "indexed"
+    assert "request_id" not in item
+
+
+def test_a_pending_item_whose_content_changed_is_resubmitted_not_polled(nb):
+    _time_out_first_commit(nb, text="hello")
+    nb.registry.verdicts[key_of(nb.root, "resources/notes.md")] = "completed"
+    write(nb.root / "resources" / "notes.md", "hello, changed")
+    submissions_before = len(nb.registry.upserts)
+
+    commit(nb.root, nb.registry, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert len(nb.registry.upserts) == submissions_before + 1
+    assert item["outcome"] == "indexed"
+    assert item["content_hash"] == hash_file(nb.root / "resources" / "notes.md")[1]
+
+
+def test_a_pending_item_whose_status_read_fails_with_a_server_error_stays_pending_and_is_not_resubmitted(nb):
+    first = _time_out_first_commit(nb)
+    nb.registry.status_error = RegistryError(503, "registry busy")
+    submissions_before = len(nb.registry.upserts)
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    item = items_by_path(nb.root)["resources/notes.md"]
+    assert item["outcome"] == "pending"
+    assert "registry busy" in item["reason"]
+    assert "could not be read" in item["reason"]
+    assert item["request_id"] == first["request_id"]
+    assert len(nb.registry.upserts) == submissions_before
+    assert result["counts"]["pending"] == 1
+
+
+def test_a_pending_item_holding_a_request_id_that_is_renamed_drops_it_and_is_resubmitted_under_the_new_key(nb):
+    first = _time_out_first_commit(nb)
+    nb.registry.verdicts.clear()
+    old_path = nb.root / "resources" / "notes.md"
+    new_path = nb.root / "resources" / "renamed.md"
+    old_path.rename(new_path)
+    submissions_before = len(nb.registry.upserts)
+    status_reads: list[str] = []
+    real_status = nb.registry.status
+    nb.registry.status = lambda request_id: (status_reads.append(request_id), real_status(request_id))[1]
+
+    commit(nb.root, nb.registry, nb.config)
+
+    assert status_reads == []
+    assert len(nb.registry.upserts) == submissions_before + 1
+    assert nb.registry.upserts[-1]["key"] == key_of(nb.root, "resources/renamed.md")
+    item = items_by_path(nb.root)["resources/renamed.md"]
+    assert item["label"] == first["label"]
+    assert item["outcome"] == "indexed"
+    assert "request_id" not in item
+    assert "resources/notes.md" not in items_by_path(nb.root)
+    assert nb.registry.held[key_of(nb.root, "resources/renamed.md")] == item["content_hash"]
 
 
 # ---------------------------------------------------------------------------

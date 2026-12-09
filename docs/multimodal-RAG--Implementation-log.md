@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--17-18
+updated_at: 2026-12-09--17-24
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -141,3 +141,10 @@ Home results only. The aws run is pending model approval.
   one PDF chart query).
 - Fixed: the import in `utils/rag_search_cli.py` (also broken on main).
 - S1-aws definition of done met (plan §6, S1-aws). Open items for S1 are in plan §6, "S1 — open items".
+
+#### 2026-12-09 — commit polls a recorded request
+
+- Executor: Claude Haiku 5.5 (Actor).
+- `ragnart/notebook.py`: a submitted item records its `request_id` in the index (an optional field; format stays 2). The
+  next `commit` polls a pending item's request once instead of re-submitting it (`_poll_pending`). Tests in
+  `tests/test_notebook_commit.py`. Full suite green.

@@ -48,7 +48,7 @@ import httpx
 
 from .capture import CaptureError, fetch_and_convert, markdown_front_matter, markdown_title, slug_for_url, slug_of
 from .config import external_origin_schemes, state_db_path
-from .endpoint_client import RegistryError
+from .endpoint_client import TERMINAL_STATUSES, RegistryError
 from .hashing import hash_bytes, hash_file
 from .inbox import (
     DEFAULT_INBOX_EXPIRY_DAYS, DROPPED_DIRNAME, DROPPED_GRACE_DAYS, INBOX_DIRNAME, SIDECAR_SUFFIX, dropped_dir,
@@ -978,12 +978,15 @@ def commit(project_root: Path, registry_client, config: dict, *, only: set[str] 
       3. Publish the project record. Publishing is idempotent; a refusal (for example the name is taken) aborts here,
          before any file is submitted.
       4. Walk resources/ and collateral/ and hash each file (R1, R2). Read the registry's items of this project.
-      5. Plan: a file is submitted when it is new to the index, changed, or missing from the registry (see _needs_submit).
+      5. Poll: a pending item whose earlier request is recorded is read once from the registry (_poll_pending), and is
+         not planned again this run. Plan: a file is submitted when it is new to the index, changed, or missing from the
+         registry (see _needs_submit).
       6. Submit the planned resources first (a new one gets its label now), then format-check each planned collateral/
          file against the index as it now stands (D69, check_collateral_format, so a resource new in this commit is
          linkable); one with findings is refused on its own (result["format_refused"]) and is not submitted. Unchanged
          indexed collateral is not checked. Then submit the collateral that passed.
-      7. Wait for each request, so the registry works on the files in parallel.
+      7. Wait for each request, so the registry works on the files in parallel. A request not terminal after the wait
+         leaves its item pending with its request id, for step 5 of the next commit.
       8. Delete the managed items of files that are gone, when the marker still names this project (R13).
 
     The index is written after each phase. A label therefore reaches the disk before its file is submitted.
@@ -1068,6 +1071,11 @@ def _commit_locked(
     if only is None and not walk_errors:
         renamed = _apply_renames(root, index, project_id, _detect_renames(files, index))
     plan_files = files if only is None else {rel: path for rel, path in files.items() if rel in only}
+    # A pending item whose request an earlier commit recorded is polled, not re-submitted (_poll_pending). Its file is not
+    # planned again this run, whatever the outcome of the poll.
+    polled = _poll_pending(registry_client, root, index, plan_files, project_id, renamed)
+    polled_rels = {item["path"] for item in polled}
+    plan_files = {rel: path for rel, path in plan_files.items() if rel not in polled_rels}
     candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
     # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
     # below sees it (and its provenance origin). Then the collateral, format-checked against that index.
@@ -1085,9 +1093,9 @@ def _commit_locked(
     # Settled in path order, as every candidate of a commit always was (collateral/ sorts first). The result rows are in
     # label order (_result_row_sort_key), the refusals of orphans (_adopt_orphans) merged in with the submitted items.
     submissions.sort(key=lambda pair: pair[0]["path"])
-    _settle_submissions(registry_client, root, index, submissions, renamed=renamed)
+    _settle_submissions(registry_client, root, index, submissions, renamed=renamed, polled=polled)
     result["files"] = sorted(
-        _file_rows([item for item, _request_id in submissions]) + orphan_refusals, key=_result_row_sort_key,
+        _file_rows([item for item, _request_id in submissions] + polled) + orphan_refusals, key=_result_row_sort_key,
     )
     _delete_phase(
         registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
@@ -1307,7 +1315,8 @@ def _needs_submit(item: dict | None, digest: str, registry_hash: str | None) -> 
       content changes (design C3).
     - A file the index recorded as indexed, with the same hash, is submitted only when the registry does not hold it with
       that hash (the registry lost it, or holds another version).
-    - Any other outcome (pending, failed) with the same hash is submitted again.
+    - Any other outcome (pending, failed) with the same hash is submitted again. A pending item with a recorded request
+      is not reached here: _poll_pending settles it or leaves it in flight first.
     """
     if item is None:
         return True
@@ -1585,6 +1594,7 @@ def _submit_candidates(
         _set_fields(
             item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None, keep_stamp=keep_stamp,
         )
+        item.pop("request_id", None)
         if _in_folder(item, "collateral"):
             # The labels this version cites (D79), recorded so the status line decides staleness from the index alone.
             item["cited"] = sorted(_cited_labels(cand.path.read_text(encoding="utf-8", errors="replace")))
@@ -1611,6 +1621,9 @@ def _submit_candidates(
             _set_fields(item, outcome="failed", reason=str(exc), keep_stamp=keep_stamp)
             submissions.append((item, None))
             continue
+        # The request is recorded as soon as the registry accepts it, so a later commit can poll it (_poll_pending).
+        item["request_id"] = answer["request_id"]
+        write_index(root, index)
         submissions.append((item, answer["request_id"]))
     write_index(root, index)
     return submissions
@@ -1628,6 +1641,8 @@ def _record_status(item: dict, status: dict, keep_stamp: bool = False) -> None:
     `keep_stamp` True (a renamed item, _apply_renames) keeps updated_at and, for a collateral, its validated_at.
     """
     state = status["status"]
+    if state in TERMINAL_STATUSES:
+        item.pop("request_id", None)
     if state == "completed":
         stamp = _utc_now()
         _set_fields(
@@ -1648,6 +1663,65 @@ def _record_status(item: dict, status: dict, keep_stamp: bool = False) -> None:
         _set_fields(item, outcome="pending", reason=f"the registry reports status {state!r}", keep_stamp=keep_stamp)
 
 
+def _poll_pending(
+    registry_client,
+    root: Path,
+    index: dict,
+    files: dict[str, Path],
+    project_id: str,
+    renamed: frozenset[str],
+) -> list[dict]:
+    """
+    Read once the registry's status of each pending item whose earlier request commit recorded (`request_id`), and
+    return the items this commit settled or left in flight. Each returned item is not planned for submission this run.
+
+    Only an item whose file is in `files` (this commit's scope) and whose content hash is unchanged is polled. A changed
+    file is planned as usual and re-submitted. A renamed item (_apply_renames) is re-keyed, so its old request is dropped.
+    - terminal status: the outcome is recorded as commit's settle would record it (_record_status).
+    - still non-terminal: the item stays pending with the registry's state as its reason, and is not re-submitted.
+    - the registry does not know the request (404, expired): the id is dropped and the file is planned as usual.
+    - any other registry error on the status read: the item stays pending with the error as its reason, not re-submitted.
+    No long wait is made here: one status read per item.
+    """
+    polled: list[dict] = []
+    for item in index["items"]:
+        request_id = item.get("request_id")
+        if item.get("outcome") != "pending" or not request_id:
+            continue
+        rel = item["path"]
+        if item["label"] in renamed:
+            item.pop("request_id", None)
+            continue
+        if rel not in files:
+            continue
+        stable = _hash_if_unchanged(files[rel])
+        if stable is None or stable[0] != item.get("content_hash"):
+            continue
+        try:
+            status = registry_client.status(request_id)
+        except RegistryError as exc:
+            if exc.status_code == 404:
+                item.pop("request_id", None)
+                continue
+            _set_fields(
+                item, reason=f"request {request_id} could not be read ({exc}); not resubmitted", keep_stamp=True,
+            )
+            polled.append(item)
+            continue
+        if status["status"] in TERMINAL_STATUSES:
+            _record_status(item, status)
+        else:
+            _set_fields(
+                item,
+                reason=f"request {request_id} is still {status['status']} at the registry; not resubmitted",
+                keep_stamp=True,
+            )
+        polled.append(item)
+    if polled:
+        write_index(root, index)
+    return polled
+
+
 def _settle_submissions(
     registry_client,
     root: Path,
@@ -1655,13 +1729,17 @@ def _settle_submissions(
     submissions: list[tuple[dict, str | None]],
     *,
     renamed: frozenset[str] = frozenset(),
+    polled: list[dict] | None = None,
 ) -> None:
     """
-    Wait for each submitted request and record its outcome. A request whose wait times out stays `pending`.
+    Wait for each submitted request and record its outcome. A request whose wait times out stays `pending`, with its
+    request id, so the next commit polls it (_poll_pending).
 
     Waiting is done after every upload is submitted, so the registry works on the files in parallel. The index is written
     once, after the last wait. An item whose upload already failed (request id None) is left as it is. An item whose
-    label is in `renamed` keeps its updated_at and validated_at (see _apply_renames).
+    label is in `renamed` keeps its updated_at and validated_at (see _apply_renames). `polled` are the items this commit
+    settled or left in flight from earlier requests (_poll_pending); they count as this commit's resources for the
+    collateral check below.
     """
     for item, request_id in submissions:
         if request_id is None:
@@ -1682,12 +1760,18 @@ def _settle_submissions(
         item["label"] for item, _request_id in submissions
         if not _in_folder(item, "collateral") and item.get("outcome") != "indexed"
     }
-    for item, request_id in submissions:
+    polled = polled or []
+    unindexed |= {
+        item["label"] for item in polled if not _in_folder(item, "collateral") and item.get("outcome") != "indexed"
+    }
+    settled_collateral = [
+        item for item, request_id in submissions if request_id is not None and _in_folder(item, "collateral")
+    ] + [item for item in polled if _in_folder(item, "collateral")]
+    for item in settled_collateral:
         if item["label"] in renamed:
             continue
-        if request_id is not None and item.get("outcome") == "indexed" and _in_folder(item, "collateral"):
-            if unindexed.isdisjoint(item.get("cited", [])):
-                _set_fields(item, at=validated, validated_at=validated)
+        if item.get("outcome") == "indexed" and unindexed.isdisjoint(item.get("cited", [])):
+            _set_fields(item, at=validated, validated_at=validated)
     write_index(root, index)
 
 
