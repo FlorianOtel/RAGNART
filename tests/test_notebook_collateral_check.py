@@ -221,6 +221,91 @@ def test_a_bold_coverage_line_without_items_is_fixed_to_a_bare_coverage_line():
     assert only("**Coverage:**\n")["fix"] == "Coverage:"
 
 
+# ---------------------------------------------------------------------------
+# Citation targets parse as CommonMark: angle form, balanced parentheses, percent-encoding (D85 (7))
+# ---------------------------------------------------------------------------
+
+PAREN = "../resources/Report (Q3) – FAQ.pdf"
+PAREN_TARGETS = {
+    "Resource-3": PAREN,
+    "Resource-4": "../resources/Q3 report.pdf",
+    "Resource-5": "../resources/a<b>.md",
+}
+
+
+def check_paren(text: str) -> list[dict]:
+    return check_collateral_format(text, PAREN_TARGETS, REMOVED)
+
+
+def only_paren(text: str) -> dict:
+    findings = check_paren(text)
+    assert len(findings) == 1, findings
+    return findings[0]
+
+
+def test_a_path_with_parentheses_passes_in_the_angle_form():
+    assert check_paren("Cited [Resource-3](<../resources/Report (Q3) – FAQ.pdf>).\n") == []
+
+
+def test_a_path_with_parentheses_passes_percent_encoded():
+    encoded = "../resources/Report%20%28Q3%29%20%E2%80%93%20FAQ.pdf"
+    assert check_paren(f"[Resource-3](<{encoded}>)\n") == []
+    assert check_paren(f"[Resource-3]({encoded})\n") == []
+
+
+def test_a_raw_target_with_balanced_parentheses_passes():
+    assert check_paren("[Resource-3](../resources/Report (Q3) – FAQ.pdf)\n") == []
+
+
+def test_a_raw_target_with_unbalanced_parentheses_is_not_a_link():
+    finding = only_paren("[Resource-3](../resources/Report (Q3 FAQ.pdf)\n")
+    assert (finding["kind"], finding["text"]) == ("unlinked", "[Resource-3]")
+
+
+def test_a_wrong_target_in_the_angle_form_still_fails():
+    finding = only_paren("[Resource-3](<../resources/Other (Q3).pdf>)\n")
+    assert finding["kind"] == "mismatched_target"
+    assert finding["fix"] == "[Resource-3](<../resources/Report (Q3) – FAQ.pdf>)"
+
+
+def test_an_unclosed_angle_form_is_not_a_link():
+    assert [f["kind"] for f in check_paren("[Resource-3](<../resources/Report (Q3) – FAQ.pdf)\n")] == ["unlinked"]
+
+
+def test_an_unescaped_angle_bracket_inside_the_angle_form_is_not_a_target():
+    assert [f["kind"] for f in check_paren("[Resource-5](<../resources/a<b.md>)\n")] == ["unlinked"]
+
+
+def test_a_label_inside_a_target_is_not_reported_as_a_bare_label():
+    findings = check_paren("[Resource-3](<../resources/Resource-4 (copy).pdf>)\n")
+    assert [f["kind"] for f in findings] == ["mismatched_target"]
+
+
+def test_the_fix_for_a_path_with_parentheses_is_in_the_angle_form():
+    finding = only_paren("Bare Resource-3 here.\n")
+    assert finding["fix"] == "[Resource-3](<../resources/Report (Q3) – FAQ.pdf>)"
+
+
+def test_the_fix_for_a_path_with_a_space_is_in_the_angle_form_and_passes_when_pasted():
+    finding = only_paren("Bare Resource-4 here.\n")
+    assert finding["fix"] == "[Resource-4](<../resources/Q3 report.pdf>)"
+    assert check_paren(finding["fix"] + "\n") == []
+
+
+def test_the_fix_for_a_path_with_angle_brackets_escapes_them_and_passes_when_pasted():
+    finding = only_paren("Bare Resource-5 here.\n")
+    assert finding["fix"] == "[Resource-5](<../resources/a\\<b\\>.md>)"
+    assert check_paren(finding["fix"] + "\n") == []
+
+
+def test_the_fix_for_a_plain_path_stays_in_the_raw_form():
+    assert check("Bare Resource-1 here.\n")[0]["fix"] == "[Resource-1](../resources/a.md)"
+
+
+def test_an_existing_raw_citation_of_a_path_with_spaces_still_passes():
+    assert check_paren("[Resource-4](../resources/Q3 report.pdf)\n") == []
+
+
 def test_a_range_written_with_an_ellipsis_is_a_finding_whose_fix_uses_an_en_dash():
     finding = only("Coverage: Resource-1…Resource-2\n")
     assert finding_text(finding) == (

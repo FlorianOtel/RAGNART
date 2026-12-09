@@ -521,6 +521,7 @@ collateral, and the operator decides when.
    `[Resource-N](<target>)`. The target is always the resource's local file: `../` followed by the resource's path in
    `ragnart ls-files --links` (`resources/x.md` becomes `../resources/x.md`). When that listing gives an origin for the
    label (a page URL or an external URI, not empty), write it after the link as ` — <origin>`, outside the link text.
+   A path with spaces or parentheses is written in the angle form, and percent-encoding is accepted.
    Never guess a URL. A draft cites resources, not other collateral items.
 3. Every label in the file, inside a fenced code block too, must be a link, except in the YAML front matter and on
    the one `Coverage:` line, which may list resources in plain text (`Coverage: Resource-1–Resource-12, Resource-15`,

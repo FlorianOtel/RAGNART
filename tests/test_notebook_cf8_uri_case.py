@@ -108,7 +108,7 @@ def test_a_custom_scheme_in_capitals_still_matches_its_own_authority(nb):
 
 @pytest.mark.parametrize(("uri", "expected"), [
     ("HTTPS://Example.TEST/Report?Q=A#F", "https://example.test/Report?Q=A#F"),
-    ("https://User@Host.Test:8443/x", "https://User@host.test:8443/x"),
+    ("https://User@example.TEST:8443/x", "https://User@example.test:8443/x"),
     ("mail://MailboxID/x", "mail://MailboxID/x"),
     ("MAIL://MailboxID/x", "mail://MailboxID/x"),
     ("mail://mailbox/AAMkADkyZ-1", "mail://mailbox/AAMkADkyZ-1"),

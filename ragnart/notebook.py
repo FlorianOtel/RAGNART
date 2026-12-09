@@ -35,6 +35,7 @@ import posixpath
 import re
 import shutil
 import sqlite3
+import string
 import tempfile
 import time
 import tomllib
@@ -42,7 +43,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Literal
+from typing import TYPE_CHECKING, Callable, Iterator, Literal
+from urllib.parse import unquote
 
 import httpx
 
@@ -3400,9 +3402,9 @@ def _cited_labels(text: str) -> frozenset[str]:
     cited: set[str] = set()
     coverage_seen = False
     for line in lines[_front_matter_end(lines):]:
-        for token in _LABEL_TOKEN_RE.finditer(line):
-            if token.group("bracket") is not None and token.group("target") is not None:
-                cited.add(token.group("bracket"))
+        for _, _, label, is_bare, link in _label_tokens(line):
+            if not is_bare and link is not None:
+                cited.add(label)
         coverage = _COVERAGE_RE.match(line)
         if coverage is not None and not coverage_seen:
             coverage_seen = True
@@ -3664,11 +3666,87 @@ def collateral_confirm(project_root: Path, choice: str) -> dict:
 _LABEL = r"(?:Resource|Collateral)-\d+"
 
 # A label in a line: a whole word, either bracketed, optionally with a registry prefix in the
-# link text ([home/Resource-3]) and optionally followed by a target in parentheses, or bare.
+# link text ([home/Resource-3]), or bare. A bracketed label may be followed by its link target, read by _link_target.
 _LABEL_TOKEN_RE = re.compile(
-    rf"\[(?:[A-Za-z0-9_.\-]+/)?(?P<bracket>{_LABEL})\](?:\((?P<target>[^)]*)\))?"
+    rf"\[(?:[A-Za-z0-9_.\-]+/)?(?P<bracket>{_LABEL})\]"
     rf"|(?<![A-Za-z0-9_])(?P<bare>{_LABEL})(?![A-Za-z0-9_])"
 )
+
+# The ASCII punctuation a backslash may escape in a link destination (CommonMark).
+_ESCAPABLE = frozenset(string.punctuation)
+_BACKSLASH_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
+
+
+def _link_target(text: str, start: int) -> tuple[str, int] | None:
+    """
+    The target of the link whose '(' is at text[start]: (the target as the link means it, the index after its ')'),
+    or None when the parentheses hold no well-formed target.
+
+    Read as CommonMark reads a destination. The angle form, (<…>), runs to the first '>' that is not escaped, and
+    that '>' must be followed by ')'; an unescaped '<' inside it is not a target. The raw form ends at the ')' that
+    closes the opening '(', so its parentheses balance. A raw target may contain spaces, which CommonMark does not
+    allow: they are accepted so that a draft that already cites such a file still passes. A backslash before ASCII
+    punctuation is an escape in the angle form and is taken off the target (the raw form has none).
+    """
+    if text.startswith("<", start + 1):
+        index = start + 2
+        while index < len(text):
+            char = text[index]
+            if char == "\\" and index + 1 < len(text) and text[index + 1] in _ESCAPABLE:
+                index += 2
+                continue
+            if char == "<":
+                return None
+            if char == ">":
+                if not text.startswith(")", index + 1):
+                    return None
+                return _BACKSLASH_ESCAPE_RE.sub(r"\1", text[start + 2:index]), index + 2
+            index += 1
+        return None
+    depth = 0
+    for index in range(start + 1, len(text)):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                return text[start + 1:index], index + 1
+            depth -= 1
+    return None
+
+
+def _label_tokens(text: str) -> Iterator[tuple[int, int, str, bool, tuple[str, int] | None]]:
+    """
+    Each label of `text` as (start, end, label, is_bare, link), in order. `link` is _link_target's result for a
+    bracketed label followed by '(' (else None), and `end` is the index after the link, or after the label. A label
+    inside the target of a link already read is not yielded.
+    """
+    done = 0
+    for token in _LABEL_TOKEN_RE.finditer(text):
+        if token.start() < done:
+            continue
+        is_bare = token.group("bare") is not None
+        label = token.group("bare") if is_bare else token.group("bracket")
+        link = None if is_bare or not text.startswith("(", token.end()) else _link_target(text, token.end())
+        end = link[1] if link is not None else token.end()
+        done = end
+        yield token.start(), end, label, is_bare, link
+
+
+def _same_target(target: str, expected: str) -> bool:
+    """Whether a link's target names the expected target, which is the resource's path with no percent-encoding."""
+    return target == expected or unquote(target) == expected
+
+
+def _link_fix(label: str, target: str) -> str:
+    """
+    The link a finding suggests for `label`: the angle form when the target holds a space, '(', ')', '<' or '>', else
+    the raw form. In the angle form a backslash escapes '\\', '<' and '>'.
+    """
+    if any(char in target for char in " ()<>"):
+        escaped = re.sub(r"([\\<>])", r"\\\1", target)
+        return f"[{label}](<{escaped}>)"
+    return f"[{label}]({target})"
 
 # An opening or closing code fence (up to three spaces of indent), with the rest of the line.
 _FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
@@ -3754,30 +3832,29 @@ def _coverage_findings(line: int, raw: str, content: str, targets: dict[str, str
 def _label_findings(line: int, text: str, targets: dict[str, str], removed: frozenset[str], fenced: bool) -> list[dict]:
     """The findings of one ordinary line: every label in it must be a link to its target (fenced lines included)."""
     found: list[dict] = []
-    for token in _LABEL_TOKEN_RE.finditer(text):
-        bare = token.group("bare")
-        label = bare if bare is not None else token.group("bracket")
+    for start, end, label, is_bare, link in _label_tokens(text):
+        whole = text[start:end]
         if label not in targets:
-            shown = label if bare is not None else token.group(0)
+            shown = label if is_bare else whole
             kind = "removed" if label in removed else "unknown"
             found.append(_missing_label_finding(line, kind, label, shown))
             continue
         target = targets[label]
-        if bare is not None or token.group("target") is None:
-            kind = "bare" if bare is not None else "unlinked"
-            shown = label if bare is not None else f"[{label}]"
-            fix = f"[{label}]({target})"
+        if is_bare or link is None:
+            kind = "bare" if is_bare else "unlinked"
+            shown = label if is_bare else f"[{label}]"
+            fix = _link_fix(label, target)
             if fenced:
                 found.append(_finding(
                     line, kind, f"{shown} inside a code fence", fix,
                     "labels in fences are checked; or list it on the Coverage line",
                 ))
-            elif bare is not None:
+            elif is_bare:
                 found.append(_finding(line, kind, shown, fix, "bare label: every label is a link"))
             else:
                 found.append(_finding(line, kind, shown, fix, "label in brackets has no link target"))
-        elif token.group("target") != target:
-            found.append(_finding(line, "mismatched_target", token.group(0), f"[{label}]({target})", "target does not match provenance"))
+        elif not _same_target(link[0], target):
+            found.append(_finding(line, "mismatched_target", whole, _link_fix(label, target), "target does not match provenance"))
     return found
 
 
