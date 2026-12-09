@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--19-12
+updated_at: 2026-12-09--22-52
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -170,3 +170,22 @@ Home results only. The aws run is pending model approval.
   +25k to +40k estimate.
 - Operating note: while the home registry runs from the worktree, an edit to its code reaches the home intake at its
   next run. Larger code changes go to a separate worktree and reach home by commit.
+
+#### 2026-12-09 — S1-home — docling stack level with aws; checkpoint 2
+
+- The docling stack differed between the registries: docling 2.89.0 on both, but home had docling-core 2.73.0,
+  docling-ibm-models 3.13.0 and docling-parse 5.9.0 against 2.108.0, 3.15.0 and 5.11.0 on aws; the project pinned only
+  docling. A measurement on 14 home documents (old stack against new, scratch venv): text byte-identical in 4 of 13,
+  small differences in 9, one deck much longer; chunk counts equal in 12 of 13; pictures and classifier labels
+  identical in all 13; one document fails on both; the model revisions are the same.
+- Home was brought level mid-migration (p2 re-ingests every document type docling parses, so the remaining documents
+  get the new stack): the intake, NAS-run and migrate timers and the running intake were stopped (its claimed requests
+  are reset by the next run), the four packages installed with the dependencies pip added (doclang, opencv-python 5.1,
+  requests 2.34.2), search and the ingestion API restarted, the registry reported p2, the timers resumed. Ingestion
+  paused about 7 minutes. The package list before the upgrade is kept as the rollback set. 211 documents migrated
+  before the upgrade carry the older stack's text; they are listed in the home instance repository.
+- A first attempt failed cleanly (an extra pin conflicted with a docling-core requirement; nothing changed). Restarting
+  the migrate timer fires one tick at once.
+- Checkpoint 2 (7 ticks): 1,545 of 1,845 documents remaining, affected older points 63,252 (from 67,977), points
+  +5,033 since the start and at most 330 in a 10-minute window, 0 description and 0 intake failures, 0 alerts.
+  Projection: about 31 more ticks.
