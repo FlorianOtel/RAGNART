@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--17-24
+updated_at: 2026-12-09--19-12
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -148,3 +148,25 @@ Home results only. The aws run is pending model approval.
 - `ragnart/notebook.py`: a submitted item records its `request_id` in the index (an optional field; format stays 2). The
   next `commit` polls a pending item's request once instead of re-submitting it (`_poll_pending`). Tests in
   `tests/test_notebook_commit.py`. Full suite green.
+
+#### 2026-12-09 — S1-home — install and first tick
+
+- Executor: Claude Haiku 5.5 (Actor).
+- aws moved to 2ca4df4 (the commit polls a pending item's request).
+- home runs the branch from its worktree. Four processes (search, ingestion API, intake, NAS run) start through systemd
+  drop-ins. Verified: each process imports the branch code, and the registry reports p2.
+- Before the change: a snapshot pair was taken; the picture-classifier weights were fetched; config set
+  `image_description.server_url`, NAS-run version re-submission off (cap 0), and no image extensions.
+- Bench (14 queries): 9 of 14 expected files found before the deploy and 9 of 14 after it, in two captures. 12 of 14
+  top-5 lists are identical between the two captures; the other differences are RRF tie order, seen before on this
+  registry. No query lost its expected file.
+- Watchdog: the probe's Python snippet held a single quote that ended its bash string, so the first run failed. Fixed
+  in c8b5980, with tests that run the real snippet. Every 10-minute run since then reports OK.
+- First migrate tick (50 per hour, at :30): 1,845 affected documents found, 50 re-submitted, 1,795 remaining. About
+  11,800 items of unaffected types were left alone. The queue drained in about 15 minutes, with 0 description failures
+  and 0 intake failures. GPU use 6.7 of 12.2 GB. Affected older points went from 67,977 to 67,181; points grew by 376
+  net. The following normal NAS run was clean with version re-submission off.
+- Projection: about 37 ticks, so about 37 hours. The picture chunks so far suggest a total growth well below the
+  +25k to +40k estimate.
+- Operating note: while the home registry runs from the worktree, an edit to its code reaches the home intake at its
+  next run. Larger code changes go to a separate worktree and reach home by commit.
