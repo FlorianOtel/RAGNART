@@ -546,8 +546,9 @@ def _print_project_view(root: Path, header: bool) -> int:
             print(f"inbox: {view['inbox']} item(s)")
         if view["files"]:
             print(_status_counts_line(view["name"], view["files"]))
-        if view["orphan_provenance"]:
-            print("provenance without a file: " + ", ".join(view["orphan_provenance"]))
+        if view["orphan_provenance_detail"]:
+            parts = [f"{entry['label']} ({entry['hint']})" for entry in view["orphan_provenance_detail"]]
+            print("provenance without a file: " + ", ".join(parts))
     else:
         for row in view["files"]:
             _print_outcome_row(row)
@@ -1025,22 +1026,42 @@ def _lookup_refusal(located: dict) -> str:
     return f"registry {located['registry_name']} at {located['url']}: {located['status']} ({located['reason'] or 'no reason'})"
 
 
-def _where_here() -> int:
+def _print_where(fields: dict, as_json: bool) -> None:
+    """
+    The fields of `where`: the six labelled lines (the text form, unchanged), or with as_json one JSON object with the
+    same fields under the keys notebook, folder, index_registry, scope, host_registry, grounding. scope is a list in
+    the JSON; the text line joins it with ', '.
+    """
+    if as_json:
+        print(json.dumps(fields, ensure_ascii=False, indent=2))
+        return
+    print(f"notebook: {fields['notebook']}")
+    print(f"folder: {fields['folder']}")
+    print(f"index registry: {fields['index_registry']}")
+    print(f"scope: {', '.join(fields['scope'])}")
+    print(f"host registry: {fields['host_registry']}")
+    print(f"grounding: {fields['grounding']}")
+
+
+def _where_here(as_json: bool = False) -> int:
     """`where` with no name: the notebook the working directory is in. Config-free and card-free."""
     found = notebook.where(Path(logical_cwd()))
     if found is None:
         print("ragnart: not inside a ragnart project", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
-    print(f"notebook: {found['name']}")
-    print(f"folder: {found['path']}")
-    print(f"index registry: {found['registry']}")
-    print(f"scope: {', '.join(found['scope'])}")
-    print(f"host registry: {_host_registry()}")
-    print(f"grounding: {_grounding_of(found['path'])}")
+    fields = {
+        "notebook": found["name"],
+        "folder": str(found["path"]),
+        "index_registry": found["registry"],
+        "scope": list(found["scope"]),
+        "host_registry": _host_registry(),
+        "grounding": _grounding_of(found["path"]),
+    }
+    _print_where(fields, as_json)
     return EXIT_OK
 
 
-def _where_named(name: str, at_registry: str | None) -> int:
+def _where_named(name: str, at_registry: str | None, as_json: bool = False) -> int:
     """`where <name> [@<registry>]`: the named notebook, with its folder when it is on this host."""
     located = _locate_notebook(name, at_registry)
     if located["status"] != "ok":
@@ -1049,19 +1070,24 @@ def _where_named(name: str, at_registry: str | None) -> int:
     project = located["project"]
     found = located["local"]
     if found is not None:
-        print(f"notebook: {found['name']}")
-        print(f"folder: {found['path']}")
-        print(f"index registry: {found['registry']}")
-        print(f"scope: {', '.join(found['scope'])}")
-        print(f"host registry: {_host_registry()}")
-        print(f"grounding: {_grounding_of(found['path'])}")
-        return EXIT_OK
-    print(f"notebook: {project['name']}")
-    print(f"folder: not on this host (registered at {project['path']} on source {project['source_id']})")
-    print(f"index registry: {located['registry_name']}")
-    print(f"scope: name:{project['name']}")
-    print(f"host registry: {_host_registry()}")
-    print("grounding: strict (not on this host)")
+        fields = {
+            "notebook": found["name"],
+            "folder": str(found["path"]),
+            "index_registry": found["registry"],
+            "scope": list(found["scope"]),
+            "host_registry": _host_registry(),
+            "grounding": _grounding_of(found["path"]),
+        }
+    else:
+        fields = {
+            "notebook": project["name"],
+            "folder": f"not on this host (registered at {project['path']} on source {project['source_id']})",
+            "index_registry": located["registry_name"],
+            "scope": [f"name:{project['name']}"],
+            "host_registry": _host_registry(),
+            "grounding": "strict (not on this host)",
+        }
+    _print_where(fields, as_json)
     return EXIT_OK
 
 
@@ -1259,7 +1285,7 @@ def cmd_where(args: argparse.Namespace) -> int:
             print("ragnart: refused: where needs a notebook name before @<registry>: where <name> [@<registry>]",
                   file=sys.stderr)
             return EXIT_NOTEBOOK_REFUSED
-        return _where_here()
+        return _where_here(as_json=args.json)
     if plain[0] == "":
         print("ragnart: refused: the notebook name is empty", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
@@ -1267,7 +1293,7 @@ def cmd_where(args: argparse.Namespace) -> int:
     if at_registry == "":
         print("ragnart: refused: an '@' word names no registry: write @<registry>", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
-    return _where_named(plain[0], at_registry)
+    return _where_named(plain[0], at_registry, as_json=args.json)
 
 
 def _format_utc_minute(iso: str) -> str:
@@ -1876,7 +1902,9 @@ def build_parser() -> argparse.ArgumentParser:
             "<this host's registry>, grounding: <strict|open>. With no argument, the notebook the working directory is "
             "in. With <name> [@<registry>], the notebook of that name on the registry (default: this host's registry); "
             "when its folder is on this host the same five lines are printed, otherwise the folder line reads "
-            "'folder: not on this host (registered at <path> on source <id>)' and the grounding is strict. Exit 1 when "
+            "'folder: not on this host (registered at <path> on source <id>)' and the grounding is strict. --json "
+            "prints one JSON object with the same fields instead (keys: notebook, folder, index_registry, scope as a "
+            "list, host_registry, grounding). Exit 1 when "
             "the directory is not in a notebook, or the name is not found or the registry is not on the card; exit 3 "
             "when the registry does not answer."
         ),
@@ -1885,6 +1913,7 @@ def build_parser() -> argparse.ArgumentParser:
         "words", nargs="*", metavar="<name> [@<registry>]",
         help="a notebook name, and optionally one @<registry> (default this host's registry); none for the working directory",
     )
+    where_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the labelled lines")
     where_cmd.set_defaults(handler=cmd_where)
 
     collateral_cmd = sub.add_parser(

@@ -314,8 +314,10 @@ answer. Do not read the card to answer this.
 
 Run `ragnart status` and show its output. Inside a notebook it prints a header, the files that are not `indexed` with
 their labels and outcomes, and one count line (`status <name>: indexed N, refused N, ...`). When provenance is left with
-no file, a line `provenance without a file: <labels>` follows the count line, or the no-files line on an empty notebook;
-show it as it is. A notebook with no files says so. Outside a notebook it prints the queue view. For every file's outcome, including the indexed ones, run
+no file, a line `provenance without a file: <label> (<hint>)` follows the count line, or the no-files line on an empty
+notebook; show it as it is. The hint says how to deal with it: `re-add from <uri> to restore` means the same URI, added
+again, restores the orphan under its label (see "Add outcomes"), and `the provenance entry can be removed by hand` means
+no origin is recorded. Do not delete the entry yourself. A notebook with no files says so. Outside a notebook it prints the queue view. For every file's outcome, including the indexed ones, run
 `ragnart ls-files` (inside a notebook, the full listing with no header and no count line) and show that.
 
 If `ragnart status` prints a `ragnart: notebook unclear` line, show it first, and see "location and resume" below.
@@ -401,15 +403,22 @@ usual fix is a `/cd` into the folder the session should be in, then the entry st
 
 ## pages: add a web page the operator asks for
 
-1. Fetch the page with the harness's web-fetch tool.
-2. Save the web-fetch tool's output, as it is, to a new temporary `.md` file (for example `mktemp --suffix=.md`).
-3. Run `ragnart add <that file> --page-url <url> --fetched-at <time>`, where `<time>` is the fetch time as an
-   ISO-8601 string with a UTC offset, for example `date -u +%Y-%m-%dT%H:%M:%S+00:00`.
-4. Report the outcome line that `ragnart add` prints (label, outcome, path). Exit 1 means the registry refused or failed
-   the page.
+A page enters the notebook only through capture: never by saving the output of the harness's web-fetch tool.
 
-If the page is already in the inbox (capture is on, see below), keep it with `ragnart add inbox/<item>` instead of
-fetching and adding it again.
+1. Run `ragnart capture <url>`. It fetches the page, converts it to Markdown and puts it in `inbox/`, and prints
+   `captured <url> -> inbox/<name> (<kind>, <size> bytes)`. Note the `<name>`.
+2. When capture is refused (exit 1; for example `ragnart: refused: <url> answered HTTP <n>; nothing was captured`, or a
+   type of page that cannot be captured), tell the operator the refusal line verbatim, and stop. Do not save the page
+   another way. A host add-on may name a browser route for such a page; name it only as the add-on gives it, and let the
+   operator decide.
+3. When the captured page is a sign-in or log-in page instead of the content the operator asked for (read the inbox
+   file to judge), tell the operator that the page is a sign-in wall, and do not keep it. Capture cannot tell a sign-in
+   wall from a page, so this judgement is yours. A host add-on may name a browser route, as in step 2.
+4. Otherwise keep the item: run `ragnart add inbox/<name>` (see "inbox, capture, keep, drop, note" below), and report
+   its outcome line verbatim (see "Add outcomes").
+
+The harness's web-fetch tool stays available for reading a page and for searching. Its output is never the source of a
+resource, and is never saved as one.
 
 Adding a page changes neither the scope nor the grounding.
 
@@ -449,9 +458,19 @@ outcome word and reason, and do not reword it. The outcome words:
   same normalised text, capture front matter aside), or this content with no URI given. Nothing changes.
 - `origin added`: the bytes (or, for a text file, the text) are already a resource of the notebook, and the URI is new.
   The URI becomes a further origin of that resource.
-- `updated`: the URI is already a resource and its content (for a text file, its body) changed. The resource's file is replaced in place under its
-  label, and the next commit indexes it again.
-- `refused`: a different file already holds that name, and nothing changed. Report the reason.
+- `updated`: the URI is already a resource and its content (for a text file, its body) changed. When the new file has
+  the same extension, it replaces the resource's file in place under its label, and the next commit indexes it again.
+  When it has a different extension (a type change), the new file is written under its own name, the old file is
+  removed in the same commit, and the label, origins and provenance are kept; the reason names the old path, and the
+  line's path is the new one. The same URI's origin is also refreshed: its time of this read is recorded.
+  An orphan restore is also `updated`: a provenance entry of the notebook with no file and no index item is restored
+  by adding its origin, under its own label, and the reason reads `restored <label> from its provenance; its file was
+  missing at <path>`.
+- `refused`: a different file already holds that name, and nothing changed. Report the reason. A file whose name
+  differs from an existing file's only in case is refused as well, with the reason `<rel> differs only in case from
+  <existing rel> (<label>); nothing was added`: name that file and its label to the operator, and do not add it under
+  another name. This applies only when no existing resource already matches the new file by URI, bytes or normalised
+  text; a file with identical bytes under a case-different name is `already present` under the existing label.
 
 `--primary` goes with `--origin` only. Use it when the operator says a URI is the material's home origin (the system it
 is kept in), so that citations name that URI; the reason then reads `now the primary origin of <label>`.
@@ -502,6 +521,7 @@ collateral, and the operator decides when.
    `[Resource-N](<target>)`. The target is always the resource's local file: `../` followed by the resource's path in
    `ragnart ls-files --links` (`resources/x.md` becomes `../resources/x.md`). When that listing gives an origin for the
    label (a page URL or an external URI, not empty), write it after the link as ` — <origin>`, outside the link text.
+   A path with spaces or parentheses is written in the angle form, and percent-encoding is accepted.
    Never guess a URL. A draft cites resources, not other collateral items.
 3. Every label in the file, inside a fenced code block too, must be a link, except in the YAML front matter and on
    the one `Coverage:` line, which may list resources in plain text (`Coverage: Resource-1–Resource-12, Resource-15`,

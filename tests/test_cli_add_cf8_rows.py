@@ -13,7 +13,7 @@ import pytest
 from notebook_fakes import Notebook, make_notebook, write_text
 from ragnart import cli, inbox
 from ragnart.lock import ENV_HOLDERS
-from ragnart.notebook import commit, page_origin
+from ragnart.notebook import commit, page_origin, read_index
 
 URL = "https://example.test/report"
 NEW_URL = "https://example.test/other"
@@ -167,3 +167,23 @@ def test_an_add_of_a_recaptured_unchanged_page_at_a_new_fetch_time_prints_alread
     reason = "same URI and normalised text as Resource-1 (resources/a.md)"
     assert lines[0] == f"Resource-1  already present  resources/again.md  [{reason}]"
     assert len(nb.registry.items()) == uploads
+
+
+def test_a_restore_with_the_same_uri_and_a_new_extension_prints_updated_and_the_commit_removes_the_old_file(nb, capsys):
+    nb.add_resource("a.md", "alpha\n", page_url=URL)
+    commit(nb.root, nb.registry, nb.config)
+    uploads = len(nb.registry.upserts)
+    old_key = next(item["key"] for item in read_index(nb.root)["items"])
+    path = _dropped(nb, "again.txt", "alpha, revised\n", URL)
+    capsys.readouterr()
+
+    code = cli.main(["add", path])
+
+    assert code == cli.EXIT_OK
+    lines = _lines(capsys.readouterr().out)
+    assert lines[0] == "Resource-1  updated  resources/again.txt  [same URI as Resource-1 (resources/a.md)]"
+    assert lines[1] == "Resource-1  indexed  resources/again.txt"
+    assert lines[2] == "-  removed  resources/a.md"
+    assert ": indexed 1, " in lines[3]
+    assert len(nb.registry.upserts) == uploads + 1
+    assert old_key not in nb.registry.held

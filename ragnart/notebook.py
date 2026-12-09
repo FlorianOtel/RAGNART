@@ -35,6 +35,7 @@ import posixpath
 import re
 import shutil
 import sqlite3
+import string
 import tempfile
 import time
 import tomllib
@@ -42,7 +43,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Literal
+from typing import TYPE_CHECKING, Callable, Iterator, Literal
+from urllib.parse import unquote
 
 import httpx
 
@@ -101,6 +103,9 @@ ORIGIN_KINDS = ("item", "page", "path", "draft", "external", "note")
 # A well-formed URI for `add --origin` and `--parent` (D72): a scheme, '://', then a non-empty rest with no white space.
 # It is checked for shape only; the URI is never resolved.
 URI_PATTERN = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?P<rest>\S+)")
+
+# The parts of a URI that identity compares: the scheme, the authority (up to the next '/', '?' or '#') and the rest.
+_URI_PARTS = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?P<authority>[^/?#]*)(?P<rest>.*)", re.DOTALL)
 
 # The most `resources_removed` entries an index keeps (D67). Older entries are pruned first; see _prune_resources_removed.
 RESOURCES_REMOVED_CAP = 100
@@ -845,11 +850,12 @@ def _origin_identity(origin: dict):
     """
     What makes two origins the same one: the URI of an external origin or the URL of a page, else the whole origin.
 
-    Two origins with the same URI are one origin, whatever else differs (their titles, their fetch times).
+    Two origins with the same URI are one origin, whatever else differs (their titles, their fetch times). The URI is
+    compared as _normalised_uri_for_match gives it.
     """
     uri = _origin_uri(origin)
     if uri is not None:
-        return ("uri", uri)
+        return ("uri", _normalised_uri_for_match(uri))
     return ("whole", json.dumps(origin, sort_keys=True))
 
 
@@ -2091,7 +2097,27 @@ def with_front_matter_label(text: str, label: str) -> str:
     return bom + "---" + newline + entry + newline + "---" + newline + body
 
 
-def _place_copy(original: Path, final: Path, rel: str, label: str | None = None) -> tuple[str, str | None, str]:
+def _case_clash(index: dict, final: Path, rel: str) -> tuple[str, str | None] | None:
+    """
+    A file in final's folder whose name differs from final's only in case, as (its path, its label), or None.
+
+    This is a pure comparison of names in the folder's listing, so it gives the same answer on a case-sensitive and a
+    case-insensitive filesystem. The label is None when the index has no item at that path. A file with exactly
+    final's name is not a clash here; _place_copy handles it.
+    """
+    if not final.parent.is_dir():
+        return None
+    for name in sorted(os.listdir(final.parent)):
+        if name != final.name and name.lower() == final.name.lower():
+            existing_rel = posixpath.join(posixpath.dirname(rel), name)
+            item = _item_for_path(index, existing_rel)
+            return existing_rel, (item["label"] if item is not None else None)
+    return None
+
+
+def _place_copy(
+    original: Path, final: Path, rel: str, index: dict, label: str | None = None,
+) -> tuple[str, str | None, str]:
     """
     Place a copy of `original` at `final` without ever replacing a file (design §10.6 R3).
 
@@ -2099,10 +2125,13 @@ def _place_copy(original: Path, final: Path, rel: str, label: str | None = None)
     filesystem. os.link refuses to replace an existing file, and that is the point: the copy is linked into place
     only when nothing is there. When something is there, the two contents are compared.
 
+    A file whose name differs from final's only in case (_case_clash) is refused before anything else, naming that
+    file and its label; it is never taken as the same file, even when the bytes match.
+
     Returns (outcome, reason, content hash of the original bytes):
       'pending': the copy is in place, and commit will index it.
       'already present': the same bytes are already in place, so nothing new is added.
-      'refused': different bytes, or a folder, are in place. Nothing is replaced.
+      'refused': different bytes, a folder, or a case-only name clash is in place. Nothing is replaced.
     The temporary copy is removed in every case.
     """
     final.parent.mkdir(parents=True, exist_ok=True)
@@ -2110,6 +2139,11 @@ def _place_copy(original: Path, final: Path, rel: str, label: str | None = None)
     try:
         shutil.copy2(original, temp)
         _size, digest = hash_file(str(temp))
+        clash = _case_clash(index, final, rel)
+        if clash is not None:
+            existing_rel, existing_label = clash
+            held = f" ({existing_label})" if existing_label is not None else ""
+            return "refused", f"{rel} differs only in case from {existing_rel}{held}; nothing was added", digest
         try:
             os.link(temp, final)
         except FileExistsError:
@@ -2156,6 +2190,26 @@ def _read_provenance_or_none(project_root: Path, label: str) -> dict | None:
     return data
 
 
+def _normalised_uri_for_match(uri: str) -> str:
+    """
+    `uri` as identity compares it (RFC 3986, syntax-based normalisation: case); never used to store or display a URI.
+
+    The scheme is compared case-insensitively, so it is lowercased. The host is compared case-insensitively only for
+    http and https, whose hosts are DNS names; the authority of any other scheme is an opaque id and is kept as given
+    (so mail://MailboxID/x and mail://mailboxid/x are different). A userinfo part is never lowercased. The path, query
+    and fragment are case-sensitive and kept. A string with no 'scheme://' form is returned unchanged.
+    """
+    match = _URI_PARTS.fullmatch(uri)
+    if match is None:
+        return uri
+    scheme = match.group("scheme").lower()
+    authority = match.group("authority")
+    if scheme in ("http", "https"):
+        userinfo, at, hostport = authority.rpartition("@")
+        authority = userinfo + at + hostport.lower()
+    return f"{scheme}://{authority}{match.group('rest')}"
+
+
 def _origin_uri(origin: dict | None) -> str | None:
     """The URI an origin is known by: an external origin's uri, a page's url; None for any other origin or no origin."""
     if origin is None:
@@ -2174,30 +2228,19 @@ def _item_for_label(index: dict, label: str) -> dict | None:
     return next((item for item in index["items"] if item["label"] == label), None)
 
 
-# The front-matter keys capture writes into a captured Markdown file (capture.markdown_front_matter). A leading
-# front-matter block made of these keys only is the capture's own, so CF-8 leaves it out of the normalised text;
-# a block with any other key is the operator's content and stays.
-CAPTURE_FRONT_MATTER_KEYS = frozenset({"title", "url", "fetched_at"})
-_FRONT_MATTER_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:")
-
-
-def _without_capture_front_matter(lines: list[str]) -> list[str]:
+def _without_front_matter(lines: list[str]) -> list[str]:
     """
-    `lines` (right-stripped) without a leading capture front-matter block and the blank lines after it.
+    `lines` (right-stripped) without a leading front-matter block and the blank lines after it.
 
-    The block is removed only when its first line is `---`, a later `---` line closes it, it has at least one line, and
-    every line between the two is a top-level `key: value` line whose key is in CAPTURE_FRONT_MATTER_KEYS. Otherwise
-    `lines` is returned unchanged.
+    Front matter is transient metadata, not content, so the block is removed whatever its keys. It is removed only when
+    its first line is `---`, a later `---` line closes it, and it has at least one line between the delimiters.
+    Otherwise `lines` is returned unchanged.
     """
     if not lines or lines[0] != "---":
         return lines
     end = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
     if end is None or end == 1:
         return lines
-    for line in lines[1:end]:
-        match = _FRONT_MATTER_KEY_RE.match(line)
-        if match is None or match.group(1) not in CAPTURE_FRONT_MATTER_KEYS:
-            return lines
     start = end + 1
     while start < len(lines) and lines[start] == "":
         start += 1
@@ -2207,18 +2250,18 @@ def _without_capture_front_matter(lines: list[str]) -> list[str]:
 def normalised_text_bytes(data: bytes) -> bytes | None:
     """
     The text of `data` as CF-8 compares text: UTF-8, universal newlines, trailing whitespace of each line removed,
-    a leading capture front-matter block removed (_without_capture_front_matter), trailing blank lines removed, and one
-    final newline. None when the bytes are not UTF-8 text.
+    a leading front-matter block removed, whatever its keys (_without_front_matter), trailing blank lines removed, and
+    one final newline. None when the bytes are not UTF-8 text.
 
-    Two files whose only difference is their line endings, trailing spaces or capture front matter (title, url and
-    fetched_at) have the same normalised text. Front matter with any other key is part of the text.
+    Two files whose only difference is their line endings, trailing spaces or front matter have the same normalised
+    text: front matter is transient metadata, not content.
     """
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
     lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-    lines = _without_capture_front_matter(lines)
+    lines = _without_front_matter(lines)
     while lines and lines[-1] == "":
         lines.pop()
     return ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
@@ -2256,7 +2299,7 @@ def _build_identity_maps(root: Path, index: dict) -> tuple[dict, dict, dict]:
         for origin in _read_origins(data):
             uri = _origin_uri(origin)
             if uri is not None:
-                uri_to_label.setdefault(uri, label)
+                uri_to_label.setdefault(_normalised_uri_for_match(uri), label)
     hash_to_label: dict[str, str] = {}
     text_to_label: dict[str, str] = {}
     for item in index["items"]:
@@ -2350,9 +2393,94 @@ def _same_normalised_text(final: Path, original: Path) -> bool:
     return bool(first) and first == second
 
 
+def _refresh_matched_origin(root: Path, label: str, rel_path: str, origin: dict, when: str) -> None:
+    """
+    Record that the copy `label` was read again just now, from the origin `origin` (A2 of CF-9).
+
+    The copy's matched origin (the one with origin's identity, _origin_identity) gets the time of this read: accessed_at
+    for an external origin, fetched_at for a page. Its added_at is kept. The file's recorded path becomes `rel_path`,
+    the path the copy has now. A provenance file that is missing or unreadable, or has no matching origin, is left as
+    it is (nothing is written).
+    """
+    path = provenance_path(root, label)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+        return
+    origins = list(_read_origins(data))
+    identity = _origin_identity(origin)
+    matched = next((held for held in origins if _origin_identity(held) == identity), None)
+    if matched is None:
+        return
+    matched["fetched_at" if matched.get("kind") == "page" else "accessed_at"] = when
+    data["path"] = rel_path
+    data["origins"] = origins
+    data["origin"] = origins[0]
+    _write_json_atomic(path, data)
+
+
+def _move_resource_to(
+    root: Path, index: dict, label: str, item: dict | None, rel: str, original: Path, digest: str, project_id: str,
+) -> dict | None:
+    """
+    Make `rel` the path of the resource `label`, with the new bytes of `original` (C1 and C5).
+
+    The bytes are placed at `rel` first (_place_copy, which never replaces a file). When another item already holds
+    `rel`, or the placement refuses, the refused row is returned and nothing is changed. Otherwise the old file of
+    `item` (when it is at another path) is removed; the item is the given one, or a new item under `label` when it is
+    None (a restored orphan); and the item is pending at `rel` with the new content hash, so the commit submits the new
+    key and the deletion phase removes the old one (the one-upload mechanism of _apply_renames). Returns None when the
+    file is placed.
+    """
+    held = _item_for_path(index, rel)
+    if held is not None:
+        held_label = held["label"]
+        reason = f"{rel} ({held_label}) already holds that path; nothing was changed"
+        return {"path": rel, "label": held_label, "outcome": "refused", "reason": reason}
+    outcome, reason, _digest = _place_copy(original, root / rel, rel, index)
+    if outcome == "refused":
+        return {"path": rel, "label": None, "outcome": "refused", "reason": reason}
+    if item is None:
+        item = _new_item(index, rel, label=label)
+    elif item["path"] != rel:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(root / item["path"])
+    _touch_resources_changed(index, item, digest)
+    item["path"] = rel
+    _set_fields(item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None)
+    write_index(root, index)
+    return None
+
+
+def _type_change_outcome(
+    root: Path, index: dict, item: dict, rel: str, original: Path, digest: str, origin: dict, added_at: str,
+    primary: bool, project_id: str,
+) -> dict:
+    """
+    The row of a same-URI file whose extension differs from the resource's current file (C1, operator decision of
+    2026-12-09): the new file is written under its own name and the old file is removed. The label, the origins and
+    the provenance are kept; the matched origin's time of this read is refreshed (_refresh_matched_origin).
+
+    The row is 'updated' and names the old path it replaces. A refusal (_move_resource_to) leaves the old file and its
+    item as they are.
+    """
+    label, path = item["label"], item["path"]
+    refusal = _move_resource_to(root, index, label, item, rel, original, digest, project_id)
+    if refusal is not None:
+        return refusal
+    if primary:
+        write_provenance(root, label, rel, origin, added_at, further=True, primary=True)
+    _refresh_matched_origin(root, label, rel, origin, added_at)
+    reason = _named_reason(label, path, rel, "same URI as")
+    return {"path": rel, "label": label, "outcome": "updated", "reason": reason}
+
+
 def _same_uri_outcome(
     root: Path, index: dict, item: dict, rel: str, original: Path, digest: str, origin: dict, added_at: str,
-    primary: bool,
+    primary: bool, project_id: str,
 ) -> dict:
     """
     The row of a file whose URI (origin) is already held by the resource `item` (CF-8, first rule of add).
@@ -2360,8 +2488,11 @@ def _same_uri_outcome(
     Same content: 'already present', with the primary change of _origin_outcome when primary is given, and nothing is
     replaced. The content is the normalised text of a text file (_same_normalised_text) and the bytes of a binary; the
     bytes of the file are checked first, so identical bytes always say 'same URI and bytes as'. Different content:
-    'updated': the resource's file is replaced in place (_replace_in_place) and its index item is pending, so the
-    commit re-uploads it; _touch_resources_changed makes citing collateral stale (D79). The label and path are kept.
+    'updated'. When the extension is the same, the resource's file is replaced in place (_replace_in_place) and its
+    index item is pending, so the commit re-uploads it; the label and path are kept. When the extension differs, the
+    new file is written under its own name and the old one removed (_type_change_outcome). Either way
+    _touch_resources_changed makes citing collateral stale (D79), and the matched origin's time of this read is
+    refreshed (A2 of CF-9); its added_at is kept.
     """
     label, path = item["label"], item["path"]
     final = root / path
@@ -2372,26 +2503,73 @@ def _same_uri_outcome(
         return _origin_outcome(root, item, rel, origin, added_at, primary, "same URI and bytes as")
     if _same_normalised_text(final, original):
         return _origin_outcome(root, item, rel, origin, added_at, primary, "same URI and normalised text as")
+    if Path(path).suffix.lower() != Path(rel).suffix.lower():
+        return _type_change_outcome(root, index, item, rel, original, digest, origin, added_at, primary, project_id)
     _touch_resources_changed(index, item, digest)
     replaced = _replace_in_place(final, original)
     _set_fields(item, content_hash=replaced, outcome="pending", reason=None)
     write_index(root, index)
     if primary:
         write_provenance(root, label, path, origin, added_at, further=True, primary=True)
+    _refresh_matched_origin(root, label, path, origin, added_at)
     reason = _named_reason(label, path, rel, "same URI as")
+    return {"path": rel, "label": label, "outcome": "updated", "reason": reason}
+
+
+def _orphan_restorable(root: Path, index: dict, label: str) -> dict | None:
+    """
+    The provenance data of `label` when that label is an orphan add may restore (C5), else None.
+
+    An orphan is a provenance entry with no index item under its label whose recorded path has no file on disk, or is
+    held by an index item with another label (_orphan_provenance). A recorded path that another label holds is not
+    restored: the entry is left for status and fsck to report.
+    """
+    try:
+        recorded = _read_provenance_or_none(root, label)
+    except NotebookError:
+        return None
+    if recorded is None:
+        return None
+    rel = recorded.get("path")
+    if not isinstance(rel, str) or _item_for_path(index, rel) is not None or os.path.lexists(root / rel):
+        return None
+    return recorded
+
+
+def _restore_orphan_outcome(
+    root: Path, index: dict, label: str, recorded: dict, rel: str, original: Path, digest: str, origin: dict,
+    added_at: str, primary: bool, project_id: str,
+) -> dict:
+    """
+    Restore the orphan `label` from an add of its origin (C5): the file goes under the orphan's own label, at `rel`.
+
+    The row is 'updated' and its reason names the restore and the path the file was missing at (the recorded path). A
+    refusal (_move_resource_to, for example another resource holds `rel`) is returned as it is; the orphan stays an
+    orphan.
+    The provenance file keeps its origins and added_at; its matched origin's time of this read is refreshed, and its
+    path becomes `rel`.
+    """
+    refusal = _move_resource_to(root, index, label, None, rel, original, digest, project_id)
+    if refusal is not None:
+        return refusal
+    if primary:
+        write_provenance(root, label, rel, origin, added_at, further=True, primary=True)
+    _refresh_matched_origin(root, label, rel, origin, added_at)
+    reason = f"restored {label} from its provenance; its file was missing at {recorded['path']}"
     return {"path": rel, "label": label, "outcome": "updated", "reason": reason}
 
 
 def _resolve_identity(
     root: Path, index: dict, maps: tuple[dict, dict, dict], original: Path, rel: str, origin: dict | None,
-    added_at: str, primary: bool,
+    added_at: str, primary: bool, project_id: str,
 ) -> dict | None:
     """
     Match a file the operator is adding against the notebook's resources (CF-8), and return its row, or None.
 
     In order:
       1. Its URI (origin: a page URL or an external URI) is held by a resource: the same content (normalised text, or
-         bytes for a binary) gives 'already present'; different content gives 'updated' (_same_uri_outcome).
+         bytes for a binary) gives 'already present'; different content gives 'updated' (_same_uri_outcome). A URI
+         held only by an orphan provenance entry restores that entry under its label (C5, _restore_orphan_outcome).
       2. Its bytes are a resource's content hash: with a URI, the URI becomes a further origin of that resource
          ('origin added'); without one, 'already present', naming the resource (it adds nothing).
       3. It is a text file (.md, .markdown, .txt) whose normalised text is a text resource's: as 2, with
@@ -2401,10 +2579,17 @@ def _resolve_identity(
     uri_to_label, hash_to_label, text_to_label = maps
     digest = hash_file(str(original))[1]
     uri = _origin_uri(origin)
-    if uri is not None and uri in uri_to_label:
-        item = _item_for_label(index, uri_to_label[uri])
+    key = _normalised_uri_for_match(uri) if uri is not None else None
+    if key is not None and key in uri_to_label:
+        label = uri_to_label[key]
+        item = _item_for_label(index, label)
         if item is not None and _in_folder(item, ADD_FOLDER):
-            return _same_uri_outcome(root, index, item, rel, original, digest, origin, added_at, primary)
+            return _same_uri_outcome(root, index, item, rel, original, digest, origin, added_at, primary, project_id)
+        recorded = _orphan_restorable(root, index, label) if item is None else None
+        if recorded is not None:
+            return _restore_orphan_outcome(
+                root, index, label, recorded, rel, original, digest, origin, added_at, primary, project_id,
+            )
     lead = "same bytes as"
     label = hash_to_label.get(digest)
     if label is None and _is_text_identity_file(original.name):
@@ -2469,7 +2654,7 @@ def _add_one(
     """
     final = root / rel
     item = _item_for_path(index, rel)
-    outcome, reason, digest = _place_copy(original, final, rel, item["label"] if item else None)
+    outcome, reason, digest = _place_copy(original, final, rel, index, item["label"] if item else None)
     if outcome == "refused":
         return {"path": rel, "label": item["label"] if item else None, "outcome": "refused", "reason": reason}
     if outcome == "already present":
@@ -2535,7 +2720,7 @@ def _register_pending(maps: tuple[dict, dict, dict], root: Path, item: dict | No
         hash_to_label.setdefault(item["content_hash"], item["label"])
     uri = _origin_uri(origin)
     if uri is not None:
-        uri_to_label.setdefault(uri, item["label"])
+        uri_to_label.setdefault(_normalised_uri_for_match(uri), item["label"])
     if _is_text_identity_file(item["path"]):
         normalised = normalised_text_bytes((root / item["path"]).read_bytes())
         if normalised:
@@ -2583,7 +2768,7 @@ def _keep_one(
     sidecar = inbox_sidecar_path(root, original.name) if kind == "inbox" else dropped_sidecar_path(root, original.name)
     origins = sidecar_origins(read_sidecar(sidecar))
     keep_origin = origins[0] if origins else None
-    row = _resolve_identity(root, index, maps, original, rel, keep_origin, added_at, False)
+    row = _resolve_identity(root, index, maps, original, rel, keep_origin, added_at, False, project_id)
     if row is None:
         row = _add_one(
             root, index, project_id, config, original, rel, None, None, added_at, origins=origins or None,
@@ -2703,7 +2888,9 @@ def add(
             if refusal is not None:
                 rows.append(_refused_by_admission(index, original, rel, refusal, config))
                 continue
-            row = _resolve_identity(root, index, maps, original, rel, identity_origin, added_at, primary)
+            row = _resolve_identity(
+                root, index, maps, original, rel, identity_origin, added_at, primary, marker["id"],
+            )
             if row is None:
                 row = _add_one(
                     root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at,
@@ -3140,22 +3327,25 @@ def _status_row(label: str | None, rel: str, outcome: str, reason: str | None) -
     return {"path": rel, "label": label, "outcome": outcome, "reason": reason}
 
 
-def _orphan_provenance(root: Path, index: dict) -> list[str]:
+def _orphan_provenance_detail(root: Path, index: dict) -> list[dict]:
     """
-    The labels of the provenance files that no longer describe a copy (design §4.5, the provenance row: an entry whose
-    file is gone is reported and ignored).
+    The provenance files that no longer describe a copy, each with the hint that says how to deal with it (C5).
 
-    A provenance entry is an orphan when no index item has its label, and either its file is not on disk, or an index
-    item with another label holds its path (the file was removed and added again under a new label, so the old entry
-    names a file the index now records under a different label). A file on disk with no index item at all, such as a
-    copy of an add with --no-commit awaiting its first commit, is not reported.
-    Nothing is deleted or changed. A file that cannot be read, or is not of the current format, is skipped. Sorted by
-    kind and then by number, so Resource-2 comes before Resource-10.
+    An entry is an orphan (design §4.5, the provenance row: an entry whose file is gone is reported and ignored) when
+    no index item has its label, and either its file is not on disk, or an index item with another label holds its path
+    (the file was removed and added again under a new label, so the old entry names a file the index now records under a
+    different label). A file on disk with no index item at all, such as a copy of an add with --no-commit awaiting its
+    first commit, is not reported.
+
+    Each orphan is returned as {"label", "hint"}. The hint is "re-add from <uri> to restore" when its primary origin has
+    a URI or URL (the URI as stored, not normalised: an add of that origin restores the label, _orphan_restorable), else
+    "the provenance entry can be removed by hand". Nothing is deleted or changed. A file that cannot be read, or is not
+    of the current format, is skipped. Sorted by kind and then by number, so Resource-2 comes before Resource-10.
     """
     held = {item["label"] for item in index["items"]}
     indexed_paths = {item["path"] for item in index["items"]}
     folder = Path(root) / RAGNART_DIRNAME / PROVENANCE_DIRNAME
-    orphans: list[str] = []
+    orphans: list[dict] = []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         label = path.stem
         if label in held:
@@ -3172,8 +3362,19 @@ def _orphan_provenance(root: Path, index: dict) -> list[str]:
             continue
         if os.path.lexists(root / rel) and rel not in indexed_paths:
             continue
-        orphans.append(label)
-    return sorted(orphans, key=lambda label: (label.rpartition("-")[0], _label_number(label)))
+        origins = _read_origins(data)
+        uri = _origin_uri(origins[0]) if origins else None
+        hint = (
+            f"re-add from {uri} to restore" if uri is not None
+            else "the provenance entry can be removed by hand"
+        )
+        orphans.append({"label": label, "hint": hint})
+    return sorted(orphans, key=lambda entry: (entry["label"].rpartition("-")[0], _label_number(entry["label"])))
+
+
+def _orphan_provenance(root: Path, index: dict) -> list[str]:
+    """The labels of the orphan provenance files, see _orphan_provenance_detail (the same entries, without hints)."""
+    return [entry["label"] for entry in _orphan_provenance_detail(root, index)]
 
 
 def project_status(project_root: Path) -> dict:
@@ -3204,7 +3405,8 @@ def project_status(project_root: Path) -> dict:
     index = read_index(root)
     items_by_path = {item["path"]: item for item in index["items"]}
     files, errors = _list_content_files(root)
-    orphans = _orphan_provenance(root, index)
+    orphan_detail = _orphan_provenance_detail(root, index)
+    orphans = [entry["label"] for entry in orphan_detail]
 
     rows: list[dict] = []
     for rel in files:
@@ -3222,7 +3424,7 @@ def project_status(project_root: Path) -> dict:
     rows.sort(key=lambda row: row["path"])
     return {
         "name": marker["name"], "path": str(root), "files": rows, "errors": errors, "orphan_provenance": orphans,
-        "inbox": len(inbox_item_names(root)),
+        "orphan_provenance_detail": orphan_detail, "inbox": len(inbox_item_names(root)),
     }
 
 
@@ -3284,9 +3486,9 @@ def _cited_labels(text: str) -> frozenset[str]:
     cited: set[str] = set()
     coverage_seen = False
     for line in lines[_front_matter_end(lines):]:
-        for token in _LABEL_TOKEN_RE.finditer(line):
-            if token.group("bracket") is not None and token.group("target") is not None:
-                cited.add(token.group("bracket"))
+        for _, _, label, is_bare, link in _label_tokens(line):
+            if not is_bare and link is not None:
+                cited.add(label)
         coverage = _COVERAGE_RE.match(line)
         if coverage is not None and not coverage_seen:
             coverage_seen = True
@@ -3548,11 +3750,87 @@ def collateral_confirm(project_root: Path, choice: str) -> dict:
 _LABEL = r"(?:Resource|Collateral)-\d+"
 
 # A label in a line: a whole word, either bracketed, optionally with a registry prefix in the
-# link text ([home/Resource-3]) and optionally followed by a target in parentheses, or bare.
+# link text ([home/Resource-3]), or bare. A bracketed label may be followed by its link target, read by _link_target.
 _LABEL_TOKEN_RE = re.compile(
-    rf"\[(?:[A-Za-z0-9_.\-]+/)?(?P<bracket>{_LABEL})\](?:\((?P<target>[^)]*)\))?"
+    rf"\[(?:[A-Za-z0-9_.\-]+/)?(?P<bracket>{_LABEL})\]"
     rf"|(?<![A-Za-z0-9_])(?P<bare>{_LABEL})(?![A-Za-z0-9_])"
 )
+
+# The ASCII punctuation a backslash may escape in a link destination (CommonMark).
+_ESCAPABLE = frozenset(string.punctuation)
+_BACKSLASH_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
+
+
+def _link_target(text: str, start: int) -> tuple[str, int] | None:
+    """
+    The target of the link whose '(' is at text[start]: (the target as the link means it, the index after its ')'),
+    or None when the parentheses hold no well-formed target.
+
+    Read as CommonMark reads a destination. The angle form, (<…>), runs to the first '>' that is not escaped, and
+    that '>' must be followed by ')'; an unescaped '<' inside it is not a target. The raw form ends at the ')' that
+    closes the opening '(', so its parentheses balance. A raw target may contain spaces, which CommonMark does not
+    allow: they are accepted so that a draft that already cites such a file still passes. A backslash before ASCII
+    punctuation is an escape in the angle form and is taken off the target (the raw form has none).
+    """
+    if text.startswith("<", start + 1):
+        index = start + 2
+        while index < len(text):
+            char = text[index]
+            if char == "\\" and index + 1 < len(text) and text[index + 1] in _ESCAPABLE:
+                index += 2
+                continue
+            if char == "<":
+                return None
+            if char == ">":
+                if not text.startswith(")", index + 1):
+                    return None
+                return _BACKSLASH_ESCAPE_RE.sub(r"\1", text[start + 2:index]), index + 2
+            index += 1
+        return None
+    depth = 0
+    for index in range(start + 1, len(text)):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                return text[start + 1:index], index + 1
+            depth -= 1
+    return None
+
+
+def _label_tokens(text: str) -> Iterator[tuple[int, int, str, bool, tuple[str, int] | None]]:
+    """
+    Each label of `text` as (start, end, label, is_bare, link), in order. `link` is _link_target's result for a
+    bracketed label followed by '(' (else None), and `end` is the index after the link, or after the label. A label
+    inside the target of a link already read is not yielded.
+    """
+    done = 0
+    for token in _LABEL_TOKEN_RE.finditer(text):
+        if token.start() < done:
+            continue
+        is_bare = token.group("bare") is not None
+        label = token.group("bare") if is_bare else token.group("bracket")
+        link = None if is_bare or not text.startswith("(", token.end()) else _link_target(text, token.end())
+        end = link[1] if link is not None else token.end()
+        done = end
+        yield token.start(), end, label, is_bare, link
+
+
+def _same_target(target: str, expected: str) -> bool:
+    """Whether a link's target names the expected target, which is the resource's path with no percent-encoding."""
+    return target == expected or unquote(target) == expected
+
+
+def _link_fix(label: str, target: str) -> str:
+    """
+    The link a finding suggests for `label`: the angle form when the target holds a space, '(', ')', '<' or '>', else
+    the raw form. In the angle form a backslash escapes '\\', '<' and '>'.
+    """
+    if any(char in target for char in " ()<>"):
+        escaped = re.sub(r"([\\<>])", r"\\\1", target)
+        return f"[{label}](<{escaped}>)"
+    return f"[{label}]({target})"
 
 # An opening or closing code fence (up to three spaces of indent), with the rest of the line.
 _FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
@@ -3638,30 +3916,29 @@ def _coverage_findings(line: int, raw: str, content: str, targets: dict[str, str
 def _label_findings(line: int, text: str, targets: dict[str, str], removed: frozenset[str], fenced: bool) -> list[dict]:
     """The findings of one ordinary line: every label in it must be a link to its target (fenced lines included)."""
     found: list[dict] = []
-    for token in _LABEL_TOKEN_RE.finditer(text):
-        bare = token.group("bare")
-        label = bare if bare is not None else token.group("bracket")
+    for start, end, label, is_bare, link in _label_tokens(text):
+        whole = text[start:end]
         if label not in targets:
-            shown = label if bare is not None else token.group(0)
+            shown = label if is_bare else whole
             kind = "removed" if label in removed else "unknown"
             found.append(_missing_label_finding(line, kind, label, shown))
             continue
         target = targets[label]
-        if bare is not None or token.group("target") is None:
-            kind = "bare" if bare is not None else "unlinked"
-            shown = label if bare is not None else f"[{label}]"
-            fix = f"[{label}]({target})"
+        if is_bare or link is None:
+            kind = "bare" if is_bare else "unlinked"
+            shown = label if is_bare else f"[{label}]"
+            fix = _link_fix(label, target)
             if fenced:
                 found.append(_finding(
                     line, kind, f"{shown} inside a code fence", fix,
                     "labels in fences are checked; or list it on the Coverage line",
                 ))
-            elif bare is not None:
+            elif is_bare:
                 found.append(_finding(line, kind, shown, fix, "bare label: every label is a link"))
             else:
                 found.append(_finding(line, kind, shown, fix, "label in brackets has no link target"))
-        elif token.group("target") != target:
-            found.append(_finding(line, "mismatched_target", token.group(0), f"[{label}]({target})", "target does not match provenance"))
+        elif not _same_target(link[0], target):
+            found.append(_finding(line, "mismatched_target", whole, _link_fix(label, target), "target does not match provenance"))
     return found
 
 
@@ -4529,7 +4806,8 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
     Report only: nothing is changed, and each finding names the command or the edit that fixes it. The six checks:
       1. a file of resources/ or collateral/ that has no index item: fix `ragnart commit`;
       2. an index item whose file is not listed (gone, or ignored by a `.ragignore`): fix `ragnart commit`;
-      3. a provenance file with no file and no item (_orphan_provenance): informational, nothing to fix;
+      3. a provenance file with no file and no item (_orphan_provenance_detail): informational; its fix is the hint
+         (re-add from its origin to restore it, or remove the entry by hand when it has no origin);
       4. a label counter at or below the highest label in use: fix an edit of .ragnart/index.json;
       5. the registry's record of this notebook: none with this id, or one at another folder: fix `ragnart commit`;
       6. the registry's item count against the indexed items: fix `ragnart commit`.
@@ -4571,9 +4849,10 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
                     f"{item['label']} {item['path']} has an index item but no listed file (gone, or ignored)",
                     "ragnart commit",
                 ))
-    for label in _orphan_provenance(root, index):
+    for entry in _orphan_provenance_detail(root, index):
         findings.append(_fsck_finding(
-            f"provenance {label} has no file and no index item (informational, ragnart ignores it)", "none needed",
+            f"provenance {entry['label']} has no file and no index item (informational, ragnart ignores it)",
+            entry["hint"],
         ))
     highest = _highest_label_numbers(index, root)
     for kind in LABEL_KINDS:
@@ -4741,7 +5020,7 @@ def capture(project_root: Path, url: str, config: dict, *, transport=None) -> di
         "url": url,
         "title": fetched["title"],
         "replaced": prior is not None,
-        "already_resource": uri_to_label.get(url),
+        "already_resource": uri_to_label.get(_normalised_uri_for_match(url)),
     }
 
 
@@ -4799,7 +5078,7 @@ def note(project_root: Path, text: str, registry_client, config: dict) -> dict:
             maps = _build_identity_maps(root, index)
             name = _note_name(text, created, lambda taken: _resource_name_taken(root, index, taken))
             rel = f"{ADD_FOLDER}/{name}"
-            row = _resolve_identity(root, index, maps, original, rel, None, added_at, False)
+            row = _resolve_identity(root, index, maps, original, rel, None, added_at, False, marker["id"])
             if row is None:
                 origin = {"kind": "note", "created_at": added_at}
                 row = _add_one(root, index, marker["id"], config, original, rel, None, None, added_at, origins=[origin])
