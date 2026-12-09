@@ -793,10 +793,10 @@ def test_422_on_an_edited_file_deletes_nothing_and_keeps_the_old_row(ws, registr
 # ---------------------------------------------------------------------------
 
 def test_completed_item_on_an_older_pipeline_is_submitted_again(ws, registry_config, qdrant, monkeypatch):
-    """/v1/info reports p3 while the points say p2: the completed item is sent again, and its row is pending."""
+    """/v1/info reports p4 while the points say p3 (a hypothetical version): the completed item is sent again, and its row is pending."""
     key = settle_first_upload(ws, registry_config, qdrant)
-    monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p3")
-    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p3", CHANGES_ALL_FILE_TYPES)
+    monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p4")
+    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p4", CHANGES_ALL_FILE_TYPES)
 
     assert run(ws, now=NOW) == 0
 
@@ -805,7 +805,7 @@ def test_completed_item_on_an_older_pipeline_is_submitted_again(ws, registry_con
 
 
 def test_older_pipeline_resubmission_is_capped_per_run(ws, registry_config, qdrant, monkeypatch):
-    """Three items on p2 with /v1/info at p3 and a batch of two: two are sent in the first run, the third in the next."""
+    """Three items on p3 with /v1/info at p4 and a batch of two: two are sent in the first run, the third in the next."""
     names = ["a.md", "b.md", "c.md"]
     keys = [str(ws.root / name) for name in names]
     for name in names:
@@ -819,8 +819,8 @@ def test_older_pipeline_resubmission_is_capped_per_run(ws, registry_config, qdra
         store.close()
     qdrant.scroll.return_value = ([point(key) for key in keys], None)
     assert run(ws, now=NOW) == 0
-    monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p3")
-    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p3", CHANGES_ALL_FILE_TYPES)
+    monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p4")
+    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p4", CHANGES_ALL_FILE_TYPES)
 
     assert run(ws, now=NOW, resubmit_batch_size=2) == 0
     assert [len(upserts_for(registry_config, key)) for key in keys] == [2, 2, 1]

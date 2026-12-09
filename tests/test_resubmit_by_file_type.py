@@ -22,7 +22,7 @@ from conftest import TEST_CATALOGUE
 
 from ragnart.endpoint import FoundFile, plan_actions, stale_registry_keys
 from ragnart.endpoint_client import RegistryClient
-from ragnart.schema import SOURCE_ID_NAS
+from ragnart.schema import CURRENT_PIPELINE_VERSION, SOURCE_ID_NAS
 from ragnart.state import StateDB
 from ragnart.sync_reconcile import reconcile_source, resubmit_older_only
 
@@ -78,7 +78,7 @@ def _statuses(state: StateDB) -> dict[str, str]:
 @pytest.fixture
 def registry() -> MagicMock:
     client = MagicMock(spec=RegistryClient)
-    client.info.return_value = {"pipeline_version": "p2"}
+    client.info.return_value = {"pipeline_version": CURRENT_PIPELINE_VERSION}
     return client
 
 
@@ -196,7 +196,8 @@ def test_the_endpoint_selects_only_the_changed_types_as_stale():
         _item("/srv/nas/photo.png", "png", pipeline_version="p2"),
     ]
 
-    assert stale_registry_keys(listing, "p2") == frozenset({"/srv/nas/report.pdf"})
+    # The p2 png is already on p2, the version before the current one, and no p2->p3 change covers png: not stale.
+    assert stale_registry_keys(listing, CURRENT_PIPELINE_VERSION) == frozenset({"/srv/nas/report.pdf"})
 
 
 def test_the_endpoint_plan_submits_stale_affected_items_and_skips_the_unaffected_ones():
@@ -207,7 +208,7 @@ def test_the_endpoint_plan_submits_stale_affected_items_and_skips_the_unaffected
     found = {key: _found(key, file_type) for key, file_type in keys.items()}
     rows = {key: _row(key) for key in keys}
     listing = [_item(key, file_type) for key, file_type in keys.items()]
-    stale = stale_registry_keys(listing, "p2")
+    stale = stale_registry_keys(listing, CURRENT_PIPELINE_VERSION)
 
     actions = plan_actions(
         found, rows, True, NOW, timedelta(hours=1), set(keys), allow_moves=True,
@@ -222,7 +223,7 @@ def test_the_endpoint_plan_respects_the_resubmit_limit_over_the_affected_items_o
     keys = {"/srv/nas/a.pdf": "pdf", "/srv/nas/b.pdf": "pdf", "/srv/nas/c.md": "md"}
     found = {key: _found(key, file_type) for key, file_type in keys.items()}
     rows = {key: _row(key) for key in keys}
-    stale = stale_registry_keys([_item(key, file_type) for key, file_type in keys.items()], "p2")
+    stale = stale_registry_keys([_item(key, file_type) for key, file_type in keys.items()], CURRENT_PIPELINE_VERSION)
 
     actions = plan_actions(
         found, rows, True, NOW, timedelta(hours=1), set(keys), allow_moves=True,

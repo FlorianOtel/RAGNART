@@ -26,7 +26,7 @@ import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
 from ragnart.config import load_config, store_db_path
 from ragnart.store import StoreDB
-from ragnart.schema import SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
+from ragnart.schema import CURRENT_PIPELINE_VERSION, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
 # Secrets used by the seeded sources. The store stores only their hashes.
 MBP_SECRET = "mbp-secret-for-tests"
@@ -602,7 +602,7 @@ def test_info_echoes_config(api):
 
     assert response.status_code == 200
     assert response.json() == {
-        "pipeline_version": "p2",
+        "pipeline_version": CURRENT_PIPELINE_VERSION,
         "accepted_file_types": [".md", ".pdf"],
         "admission": {
             "max_text_file_size_bytes": TEXT_CAP_BYTES,

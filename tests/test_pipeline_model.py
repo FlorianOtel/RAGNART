@@ -15,6 +15,7 @@ from ragnart.schema import (
     PIPELINE_MODELS,
     PIPELINE_VERSION_P1,
     PIPELINE_VERSION_P2,
+    PIPELINE_VERSION_P3,
     PipelineModelError,
     check_pipeline_model,
 )
@@ -25,12 +26,14 @@ def _config_naming(model: str) -> dict:
     return {"rag": {"embedding_model": model}}
 
 
-def test_p1_and_p2_are_declared_to_use_bge_m3():
-    assert PIPELINE_MODELS == {PIPELINE_VERSION_P1: "bge-m3", PIPELINE_VERSION_P2: "bge-m3"}
+def test_p1_p2_and_p3_are_declared_to_use_bge_m3():
+    assert PIPELINE_MODELS == {
+        PIPELINE_VERSION_P1: "bge-m3", PIPELINE_VERSION_P2: "bge-m3", PIPELINE_VERSION_P3: "bge-m3",
+    }
 
 
-def test_p2_is_the_current_pipeline_and_pins_the_description_model():
-    assert CURRENT_PIPELINE_VERSION == PIPELINE_VERSION_P2 == "p2"
+def test_p3_is_the_current_pipeline_and_p2_pins_the_description_model():
+    assert CURRENT_PIPELINE_VERSION == PIPELINE_VERSION_P3 == "p3"
     assert PIPELINE_DESCRIPTION_MODELS == {PIPELINE_VERSION_P2: "granite-vision-5.0:4b-q4km"}
     assert PICTURE_DESCRIPTION_MODEL == "granite-vision-5.0:4b-q4km"
 

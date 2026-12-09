@@ -18,7 +18,7 @@ import pytest
 from conftest import TEST_CATALOGUE
 
 from ragnart.endpoint_client import RegistryClient
-from ragnart.schema import SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
+from ragnart.schema import CURRENT_PIPELINE_VERSION, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 from ragnart.state import StateDB
 from ragnart.sync_reconcile import resubmit_older_only
 
@@ -35,7 +35,7 @@ def state(tmp_path) -> StateDB:
 @pytest.fixture
 def registry() -> MagicMock:
     client = MagicMock(spec=RegistryClient)
-    client.info.return_value = {"pipeline_version": "p2"}
+    client.info.return_value = {"pipeline_version": CURRENT_PIPELINE_VERSION}
     client.items.return_value = []
     return client
 
@@ -74,7 +74,7 @@ def test_only_rule_c_runs_and_the_other_rules_are_left_alone(state, registry, tm
         _completed(state, key)
     registry.items.return_value = [
         _item(older, pipeline_version="p1"),
-        _item(drifted, owner="someone-else", pipeline_version="p2"),
+        _item(drifted, owner="someone-else", pipeline_version=CURRENT_PIPELINE_VERSION),
         _item(orphan_on_registry, pipeline_version="p1"),
     ]
 

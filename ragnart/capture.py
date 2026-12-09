@@ -8,9 +8,10 @@ fetch_and_convert fetches one URL and returns its content as a Markdown or PDF f
     held in memory whole. A Content-Length above the cap is refused before any byte is read.
   - a non-2xx answer is refused, naming the status.
   - application/pdf (or a .pdf URL whose body starts with %PDF) is kept as the bytes fetched.
-  - text/html and application/xhtml+xml are converted to Markdown by docling (convert_html), pinned to the CPU as
-    ragnart/ingest.py pins its converters, so the output is the same on the Linux and macOS registries. The HTML goes
-    to docling as an in-memory stream; nothing is written to disk.
+  - text/html and application/xhtml+xml are converted to Markdown by docling (convert_html). The docling converter is
+    built by build_html_converter, which ragnart/ingest.py shares for the .html files it parses; it is pinned to the
+    CPU, so the output is the same on the Linux and macOS registries. The HTML goes to docling as an in-memory
+    stream; nothing is written to disk.
   - text/plain and text/markdown are kept as the text fetched (kind "markdown").
   - any other type is refused by name, before its body is read.
 The title is the HTML <title>, else the first heading (parsed with html.parser, never by regular expression).
@@ -162,20 +163,27 @@ def markdown_title(text: str) -> str | None:
 _CONVERTER = None
 
 
+def build_html_converter():
+    """
+    A new docling converter for HTML, pinned to the CPU accelerator. Shared by capture (convert_html, through a cache
+    here) and ragnart/ingest.py (the .html files it parses, through its own thread-local cache). Pure: it builds a
+    converter and caches nothing.
+    """
+    from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import ConvertPipelineOptions
+    from docling.document_converter import DocumentConverter, HTMLFormatOption
+
+    cpu_accelerator = AcceleratorOptions(device=AcceleratorDevice.CPU)
+    html_options = ConvertPipelineOptions(accelerator_options=cpu_accelerator)
+    return DocumentConverter(format_options={InputFormat.HTML: HTMLFormatOption(pipeline_options=html_options)})
+
+
 def _html_converter():
-    """The docling converter for HTML, built once: the CPU accelerator is set explicitly, as ragnart/ingest.py does."""
+    """The docling converter for HTML, built once per process by build_html_converter."""
     global _CONVERTER
     if _CONVERTER is None:
-        from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
-        from docling.datamodel.base_models import InputFormat
-        from docling.datamodel.pipeline_options import ConvertPipelineOptions
-        from docling.document_converter import DocumentConverter, HTMLFormatOption
-
-        cpu_accelerator = AcceleratorOptions(device=AcceleratorDevice.CPU)
-        html_options = ConvertPipelineOptions(accelerator_options=cpu_accelerator)
-        _CONVERTER = DocumentConverter(
-            format_options={InputFormat.HTML: HTMLFormatOption(pipeline_options=html_options)}
-        )
+        _CONVERTER = build_html_converter()
     return _CONVERTER
 
 

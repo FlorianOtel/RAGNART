@@ -24,6 +24,7 @@ from ragnart.chat_render import _parse_claude_chat
 from ragnart.endpoint_client import RegistryClient, RegistryError
 from ragnart.hashing import hash_file, hash_text
 from ragnart.schema import (
+    CURRENT_PIPELINE_VERSION,
     DEFAULT_RESUBMIT_BATCH_SIZE,
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
@@ -338,9 +339,9 @@ def test_zero_chunk_rows_do_not_hide_a_real_missing_row(state, registry):
 # ---------------------------------------------------------------------------
 
 def test_completed_present_row_with_an_older_registry_version_is_resubmitted(state, registry):
-    """With /v1/info at p2, an item the registry holds at p1 is set pending again."""
+    """With /v1/info at the current version, an item the registry holds at p1 is set pending again."""
     _completed(state, NAS_A)
-    registry.info.return_value = {"pipeline_version": "p2"}
+    registry.info.return_value = {"pipeline_version": CURRENT_PIPELINE_VERSION}
     registry.items.return_value = [_item(NAS_A, pipeline_version="p1")]
 
     counts = _reconcile(state, registry, present={NAS_A})
@@ -354,7 +355,7 @@ def test_version_resubmission_is_capped_by_the_batch_size_and_the_rest_is_deferr
     keys = [f"/srv/nas/owner-a/v-{index}.md" for index in range(5)]
     for key in keys:
         _completed(state, key)
-    registry.info.return_value = {"pipeline_version": "p2"}
+    registry.info.return_value = {"pipeline_version": CURRENT_PIPELINE_VERSION}
     registry.items.return_value = [_item(key, pipeline_version="p1") for key in keys]
 
     counts = _reconcile(state, registry, present=set(keys), resubmit_batch_size=2)
@@ -389,10 +390,10 @@ def test_equal_or_newer_or_unordered_versions_are_not_resubmitted(state, registr
     keys = [NAS_A, NAS_B, NAS_C]
     for key in keys:
         _completed(state, key)
-    registry.info.return_value = {"pipeline_version": "p2"}
+    registry.info.return_value = {"pipeline_version": CURRENT_PIPELINE_VERSION}
     registry.items.return_value = [
-        _item(NAS_A, pipeline_version="p2"),
-        _item(NAS_B, pipeline_version="p3"),
+        _item(NAS_A, pipeline_version=CURRENT_PIPELINE_VERSION),
+        _item(NAS_B, pipeline_version="p4"),
         _item(NAS_C, pipeline_version="weird"),
     ]
 
@@ -404,7 +405,7 @@ def test_equal_or_newer_or_unordered_versions_are_not_resubmitted(state, registr
 
 def test_a_point_with_no_version_is_older_and_resubmitted(state, registry):
     """A point written before the version field existed (None) counts as older, for a type the later versions changed."""
-    registry.info.return_value = {"pipeline_version": "p2"}
+    registry.info.return_value = {"pipeline_version": CURRENT_PIPELINE_VERSION}
     _completed(state, NAS_A)
     registry.items.return_value = [_item(NAS_A, pipeline_version=None)]
 
@@ -423,7 +424,7 @@ def test_a_negative_batch_size_is_refused_before_anything_is_read(state, registr
 def test_a_batch_size_of_zero_turns_version_resubmission_off_and_says_so_once(state, registry, caplog):
     """Zero is allowed: rule (c) sends nothing and the run logs 'version re-submission off' once for the source."""
     _completed(state, NAS_A)
-    registry.info.return_value = {"pipeline_version": "p2"}
+    registry.info.return_value = {"pipeline_version": CURRENT_PIPELINE_VERSION}
     registry.items.return_value = [_item(NAS_A, pipeline_version="p1")]
 
     with caplog.at_level(logging.INFO, logger="ragnart.sync_reconcile"):

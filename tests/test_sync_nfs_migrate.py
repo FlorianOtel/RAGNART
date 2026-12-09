@@ -1,5 +1,5 @@
 """
-Tests for utils/rag_sync_nfs.py --resubmit-older-only (the p1 -> p2 migration tick).
+Tests for utils/rag_sync_nfs.py --resubmit-older-only (the pipeline-version migration tick).
 
 What is covered here:
   - the tick runs no scan, and sends exactly the rows its reconcile rule (c) re-queued (not other pending rows);
@@ -22,7 +22,12 @@ import pytest
 from conftest import TEST_REGISTRY_NAME, copy_test_catalogue
 
 from ragnart.endpoint_client import RegistryClient
-from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
+from ragnart.schema import (
+    CURRENT_PIPELINE_VERSION,
+    SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
+    SOURCE_ID_NAS,
+    SOURCE_ID_OPENCODE_K11,
+)
 from ragnart.state import StateDB
 from ragnart.store import StoreDB
 
@@ -52,7 +57,7 @@ def store_db(tmp_path):
     db.close()
 
 
-def _registry(pipeline_version: str = "p2", items: list[dict] | None = None) -> MagicMock:
+def _registry(pipeline_version: str = CURRENT_PIPELINE_VERSION, items: list[dict] | None = None) -> MagicMock:
     client = MagicMock(spec=RegistryClient)
     client.info.return_value = {"pipeline_version": pipeline_version}
     client.items.return_value = items or []

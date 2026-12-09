@@ -28,6 +28,7 @@ import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
 from ragnart.config import load_config, store_db_path
 from ragnart.endpoint_client import RegistryClient, RegistryError
+from ragnart.schema import CURRENT_PIPELINE_VERSION
 from ragnart.store import StoreDB
 
 # The secrets of the seeded endpoint sources. The store stores only their SHA-256 hashes.
@@ -296,7 +297,7 @@ def test_info_gets_the_pipeline_and_limits(mbp, sent):
     info = mbp.info()
 
     assert (sent[-1].method, sent[-1].url.path) == ("GET", "/v1/info")
-    assert info["pipeline_version"] == "p2"
+    assert info["pipeline_version"] == CURRENT_PIPELINE_VERSION
     assert info["accepted_file_types"] == [".md", ".pdf"]
     assert info["admission"]["max_text_file_size_bytes"] == 1000
 
@@ -518,7 +519,7 @@ def test_secret_is_read_once_from_the_file(registry, tmp_path):
 
     secret_path.unlink()
 
-    assert client.info()["pipeline_version"] == "p2"
+    assert client.info()["pipeline_version"] == CURRENT_PIPELINE_VERSION
 
 
 def test_empty_secret_file_is_refused_without_naming_a_secret(registry, tmp_path):

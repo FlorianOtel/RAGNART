@@ -17,8 +17,13 @@ dependencies = [
 # Optional extras. The registry extra is the registry side: the ingestion API, the intake worker, docling,
 # embeddings and Qdrant. It replaces the former [hub] extra. Install with: pip install -e ".[registry]"
 [project.optional-dependencies]
+# The docling sub-packages are pinned exactly, next to docling itself, so every registry runs the same parsing
+# engines: pipeline output must not depend on what a host resolved at install time.
 registry = [
     "docling==2.89.0",
+    "docling-core==2.108.0",
+    "docling-ibm-models==3.15.0",
+    "docling-parse==5.11.0",
     "fastapi==0.135.1",
     "fastembed==0.8.0",
     "onnxruntime==1.24.4",

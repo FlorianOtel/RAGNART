@@ -21,6 +21,7 @@ from ragnart.schema import (
     PIPELINE_CHANGED_TYPES,
     PIPELINE_VERSION_P1,
     PIPELINE_VERSION_P2,
+    PIPELINE_VERSION_P3,
     file_type_of_key,
     item_needs_resubmission,
     needs_resubmission,
@@ -31,15 +32,22 @@ from ragnart.schema import (
 P2_TYPES = frozenset({"pdf", "docx", "pptx", "png", "jpg", "jpeg"})
 
 
-def test_p2_declares_the_document_and_image_types_it_changed():
+def test_p2_and_p3_declare_the_file_types_they_changed():
     assert PIPELINE_CHANGED_TYPES[PIPELINE_VERSION_P2] == P2_TYPES
+    assert PIPELINE_CHANGED_TYPES[PIPELINE_VERSION_P3] == frozenset({"html"})
     assert PIPELINE_VERSION_P1 not in PIPELINE_CHANGED_TYPES
-    assert CURRENT_PIPELINE_VERSION == PIPELINE_VERSION_P2
+    assert CURRENT_PIPELINE_VERSION == PIPELINE_VERSION_P3 == "p3"
 
 
 @pytest.mark.parametrize("file_type", ["pdf", "docx", "pptx", "png", "jpg", "jpeg"])
 def test_an_older_item_of_a_changed_type_needs_resubmission(file_type):
     assert needs_resubmission("p1", "p2", file_type) is True
+
+
+def test_a_p2_html_item_needs_resubmission_under_p3_and_a_p2_pdf_item_does_not():
+    assert needs_resubmission("p2", "p3", "html") is True
+    assert needs_resubmission("p2", "p3", "pdf") is False
+    assert needs_resubmission("p1", "p3", "png") is True
 
 
 @pytest.mark.parametrize("file_type", ["md", "txt", "yaml", "ipynb", "jsonl", "claude_chat", "csv"])
@@ -74,24 +82,29 @@ def test_resubmission_types_is_the_union_of_the_later_changes():
     assert resubmission_types("p1", "p2") == P2_TYPES
     assert resubmission_types(None, "p2") == P2_TYPES
     assert resubmission_types("p2", "p2") == frozenset()
+    assert resubmission_types("p2", "p3") == frozenset({"html"})
+    assert resubmission_types("p1", "p3") == P2_TYPES | {"html"}
 
 
 def test_a_later_version_that_changed_every_type_affects_every_older_type(monkeypatch):
-    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p3", CHANGES_ALL_FILE_TYPES)
+    # A hypothetical future version (p4): the real versions are p1, p2 and p3.
+    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p4", CHANGES_ALL_FILE_TYPES)
 
-    assert resubmission_types("p1", "p3") == CHANGES_ALL_FILE_TYPES
-    assert needs_resubmission("p2", "p3", "md") is True
-    assert needs_resubmission("p2", "p3", "jsonl") is True
-    assert needs_resubmission("p3", "p3", "md") is False
+    assert resubmission_types("p1", "p4") == CHANGES_ALL_FILE_TYPES
+    assert needs_resubmission("p2", "p4", "md") is True
+    assert needs_resubmission("p2", "p4", "jsonl") is True
+    assert needs_resubmission("p4", "p4", "md") is False
 
 
 def test_a_union_over_two_steps_covers_both_steps(monkeypatch):
-    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p3", frozenset({"md"}))
+    # A hypothetical future version (p4) on top of p2 and p3: the union covers all three steps.
+    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p4", frozenset({"md"}))
 
-    assert resubmission_types("p1", "p3") == P2_TYPES | {"md"}
-    assert needs_resubmission("p1", "p3", "md") is True
-    assert needs_resubmission("p2", "p3", "md") is True
-    assert needs_resubmission("p2", "p3", "pdf") is False
+    assert resubmission_types("p1", "p4") == P2_TYPES | {"html", "md"}
+    assert needs_resubmission("p1", "p4", "md") is True
+    assert needs_resubmission("p2", "p4", "md") is True
+    assert needs_resubmission("p2", "p4", "html") is True
+    assert needs_resubmission("p2", "p4", "pdf") is False
 
 
 def test_older_versions_lists_every_version_before_current():
@@ -176,15 +189,34 @@ def test_the_count_is_zero_when_there_is_no_older_version():
     client.count.assert_not_called()
 
 
+def test_the_p3_count_sums_the_p1_and_p2_points_of_the_types_each_step_changed():
+    # Real versions, no monkeypatch: p1 points of p2's and p3's types, p2 points of p3's type (html).
+    client = _counting_client([100, 7])
+
+    total = count_affected_older_points(client, "documents", CURRENT_PIPELINE_VERSION)
+
+    assert total == 107
+    assert client.count.call_count == 2
+    first, second = (call.kwargs["count_filter"] for call in client.count.call_args_list)
+    first_conditions = _conditions(first)
+    assert first_conditions[schema.FIELD_PIPELINE_VERSION] == "p1"
+    assert sorted(first_conditions[schema.FIELD_FILE_TYPE]) == sorted(P2_TYPES | {"html"})
+    assert _conditions(second) == {schema.FIELD_PIPELINE_VERSION: "p2", schema.FIELD_FILE_TYPE: ["html"]}
+
+
 def test_a_later_all_types_version_counts_every_point_of_the_older_version(monkeypatch):
-    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p3", CHANGES_ALL_FILE_TYPES)
-    client = _counting_client([10, 20])
+    # A hypothetical future version (p4) that changed every type: each older version (p1, p2, p3) is counted whole.
+    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p4", CHANGES_ALL_FILE_TYPES)
+    client = _counting_client([10, 20, 30])
 
-    total = count_affected_older_points(client, "documents", "p3")
+    total = count_affected_older_points(client, "documents", "p4")
 
-    assert total == 30
+    assert total == 60
     filters = [call.kwargs["count_filter"] for call in client.count.call_args_list]
-    # Both older versions are followed by p3, which changed every type: each filter is the version alone.
-    first, second = (_conditions(f) for f in filters)
-    assert first == {schema.FIELD_PIPELINE_VERSION: "p1"}
-    assert second == {schema.FIELD_PIPELINE_VERSION: "p2"}
+    # Every older version is followed by p4, which changed every type: each filter is the version alone.
+    versions = [_conditions(f) for f in filters]
+    assert versions == [
+        {schema.FIELD_PIPELINE_VERSION: "p1"},
+        {schema.FIELD_PIPELINE_VERSION: "p2"},
+        {schema.FIELD_PIPELINE_VERSION: "p3"},
+    ]

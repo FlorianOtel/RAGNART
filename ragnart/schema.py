@@ -188,8 +188,12 @@ PIPELINE_VERSION_P1 = "p1"
 # (and standalone image files, where a registry admits them) are described, OCR'd and indexed as their own chunks.
 PIPELINE_VERSION_P2 = "p2"
 
+# The pipeline version p3 = p2 + .html parsed by docling (the HTML converter, ragnart/capture.py build_html_converter).
+# Text chunks of every other file type are unchanged; .html is the only file type whose points change.
+PIPELINE_VERSION_P3 = "p3"
+
 # The version new ingestion writes. Every point, queue row and GET /v1/info reports this one.
-CURRENT_PIPELINE_VERSION = PIPELINE_VERSION_P2
+CURRENT_PIPELINE_VERSION = PIPELINE_VERSION_P3
 
 # The retrieval version a search answers with (GET /v1/info on the search side, design §2.4.3). It names the
 # retrieval behaviour of the search API, as the pipeline version names the ingestion behaviour. Purely informational.
@@ -202,6 +206,7 @@ RETRIEVAL_VERSION_R1 = "r1"
 PIPELINE_MODELS: dict[str, str] = {
     PIPELINE_VERSION_P1: "bge-m3",
     PIPELINE_VERSION_P2: "bge-m3",
+    PIPELINE_VERSION_P3: "bge-m3",
 }
 
 # The picture-description model p2 is built with (D50 amendment, design D85). It is pinned here with the prompt and
@@ -304,6 +309,7 @@ def pipeline_version_is_older(version: str | None, current: str) -> bool:
 CHANGES_ALL_FILE_TYPES = "*"
 PIPELINE_CHANGED_TYPES: dict[str, frozenset[str] | str] = {
     PIPELINE_VERSION_P2: frozenset({"pdf", "docx", "pptx", "png", "jpg", "jpeg"}),
+    PIPELINE_VERSION_P3: frozenset({"html"}),
 }
 
 

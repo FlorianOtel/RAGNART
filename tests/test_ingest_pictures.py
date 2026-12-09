@@ -307,7 +307,7 @@ def test_text_chunks_are_the_p1_chunks_of_the_p1_markdown(docx_with_picture, cla
         (child, parent, index) for index, (child, parent) in enumerate(expected_pairs)
     ]
     assert all(p.payload[FIELD_PAGE] == 0 for p in text_points)
-    assert all(p.payload[FIELD_PIPELINE_VERSION] == CURRENT_PIPELINE_VERSION == "p2" for p in _points(client))
+    assert all(p.payload[FIELD_PIPELINE_VERSION] == CURRENT_PIPELINE_VERSION for p in _points(client))
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +337,7 @@ def test_picture_chunk_has_kind_page_description_and_model(pptx_with_picture_on_
     assert payload[FIELD_DESCRIPTION_MODEL] == PICTURE_DESCRIPTION_MODEL == "granite-vision-5.0:4b-q4km"
     assert payload["text"] == f"{DESCRIPTION}\n\n{OCR_TEXT}"
     assert payload["text"] == payload["parent_text"]
-    assert payload[FIELD_PIPELINE_VERSION] == "p2"
+    assert payload[FIELD_PIPELINE_VERSION] == CURRENT_PIPELINE_VERSION
 
 
 def test_picture_chunks_follow_the_text_chunks_and_every_p2_point_has_a_kind(

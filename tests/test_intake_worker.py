@@ -22,7 +22,7 @@ from ragnart import ingest, intake_worker, store as store_module
 from ragnart.ingest import IngestResult
 from ragnart.lock import EXIT_LOCK_HELD
 from ragnart.store import StoreDB
-from ragnart.schema import FIELD_FILE_NAME, FIELD_SOURCE_PATH
+from ragnart.schema import CURRENT_PIPELINE_VERSION, FIELD_FILE_NAME, FIELD_SOURCE_PATH
 
 # A complete configuration for main(): the registry name, the lock and the Qdrant the writer checks.
 _INTAKE_TEST_CONFIG = {
@@ -120,7 +120,7 @@ class TestUpsert:
         assert row["status"] == "completed"
         assert row["chunk_count"] > 0
         assert row["content_hash"] == hashlib.md5(body).hexdigest()
-        assert row["pipeline_version"] == "p2"
+        assert row["pipeline_version"] == CURRENT_PIPELINE_VERSION
         assert row["admission_reason"] is None
         assert not Path(spool).exists()
 

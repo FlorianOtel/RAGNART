@@ -56,8 +56,8 @@ Usage (run from project root):
     python utils/rag_sync_nfs.py --rebuild-from-registry
     python utils/rag_sync_nfs.py --resubmit-older-only [--batch-size N]
 
---resubmit-older-only is the p1 -> p2 migration tick (ragnart/sync_reconcile.py resubmit_older_only). It runs reconcile
-rule (c) for each source and submits only the rows that rule re-queued: no scan, no poll, no other rule. Its cap is
+--resubmit-older-only is the pipeline-version migration tick: it moves items on an older pipeline version to the
+current one (ragnart/sync_reconcile.py resubmit_older_only). It runs reconcile rule (c) for each source and submits only the rows that rule re-queued: no scan, no poll, no other rule. Its cap is
 --batch-size, else rag.nas_ingest.resubmit_batch_size. A cap of 0 sends nothing. Its lines are prefixed [migrate].
 The wrapper scripts/ragnart-ingest-run.sh --resubmit-older-only takes the NAS lock for it and skips a busy lock.
 """

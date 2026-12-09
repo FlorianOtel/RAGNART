@@ -15,6 +15,8 @@ Parsing:
   - Structured formats (PDF, DOCX, PPTX): docling → markdown export, in one conversion that also yields
     the pictures (p2): each is filtered, OCR'd and described, and indexed as picture chunks.
     Standalone image files (PNG, JPG): one picture on page 0.
+  - HTML (p3): docling → markdown export, through the HTML converter capture uses (build_html_converter).
+    HTML pictures are pixel-less placeholders, so an HTML item has no pictures: none is extracted or described.
   - PPTX fallback: OLE2 detection → LibreOffice conversion → python-pptx when docling fails.
   - IPYNB: dedicated cell extractor (JSON parse → markdown + code cells).
   - Text formats (TXT, MD, YAML, CSV): direct UTF-8 read.
@@ -69,6 +71,7 @@ from qdrant_client.models import (
     SparseVector,
 )
 
+from .capture import build_html_converter
 from .collection import collection_has_sparse
 from .embeddings import embed_batch, embed_sparse
 from .hashing import hash_file, hash_text
@@ -169,8 +172,10 @@ _ALWAYS_FLAT_TYPES = {"pptx", "yaml", "yml", "csv"}
 # If total token count is below this threshold, use flat even for PDF/IPYNB/MD
 _SHORT_DOC_TOKENS = 600
 
-# Structured formats that go through docling; everything else is direct text read
-_DOCLING_TYPES = {"pdf", "docx", "pptx"}   # ipynb handled by _parse_ipynb()
+# Structured formats that go through docling; everything else is direct text read.
+# "html" is docling-parsed too (_html_markdown) but is deliberately NOT in this set: admission keys on this set, and an
+# .html file must stay text-like for admission (size cap, NUL sniff, U+FFFD check).
+_DOCLING_TYPES = {"pdf", "docx", "pptx"}   # ipynb handled by _parse_ipynb(); html handled by _html_markdown()
 
 # tiktoken cl100k_base — consistent encoding across ingest and search
 _enc = tiktoken.get_encoding("cl100k_base")
@@ -284,6 +289,13 @@ def _get_image_converter() -> DocumentConverter:
     if not hasattr(_thread_local, "image_converter"):
         _thread_local.image_converter = _build_image_converter()
     return _thread_local.image_converter
+
+
+def _get_html_converter() -> DocumentConverter:
+    """The HTML converter, one per OS thread: build_html_converter (shared with ragnart/capture.py), cached as above."""
+    if not hasattr(_thread_local, "html_converter"):
+        _thread_local.html_converter = build_html_converter()
+    return _thread_local.html_converter
 
 
 def _build_picture_classifier() -> Any:
@@ -447,11 +459,26 @@ def _docling_markdown(file_path: str, file_type: str) -> tuple[str, Any]:
         raise RuntimeError(f"docling failed: {exc}") from exc
 
 
+def _html_markdown(file_path: str) -> str:
+    """
+    Convert an .html file to Markdown with docling (p3). Raises RuntimeError when it cannot convert.
+
+    docling drops <script> and <style>; its images are placeholders without pixels, and no picture is taken from an
+    HTML file. There is no raw-read fallback: an HTML file that docling cannot convert is a failed item.
+    """
+    try:
+        result = _get_html_converter().convert(source=str(file_path))
+        return result.document.export_to_markdown(blocked_meta_names={"classification"})
+    except Exception as exc:
+        raise RuntimeError(f"docling failed: {exc}") from exc
+
+
 def _parse_to_text(file_path: str, file_type: str) -> str:
     """
     Extract full text from a document.
 
     Structured formats (pdf, docx, pptx) go through docling → Markdown.
+    HTML goes through docling → Markdown too (_html_markdown), with no picture.
     PPTX fallback: python-pptx when docling format detection fails.
     IPYNB: dedicated cell extractor (avoids docling which doesn't support it).
     Text formats (txt, md, yaml, csv): direct UTF-8 read.
@@ -468,6 +495,8 @@ def _parse_to_text(file_path: str, file_type: str) -> str:
         return text
     if file_type in _IMAGE_TYPES:
         return ""
+    if file_type == "html":
+        return _html_markdown(file_path)
     if file_type not in _DOCLING_TYPES:
         return path.read_text(encoding="utf-8", errors="replace")
     return _docling_markdown(file_path, file_type)[0]
@@ -767,6 +796,9 @@ def _parse_document(
     """
     if file_type in _IMAGE_TYPES:
         return ParsedDocument("", _image_file_pictures(file_path, image_description_url, where))
+    if file_type == "html":
+        # Pixel-less placeholders only (amendment A2): no picture is extracted, classified or described.
+        return ParsedDocument(_html_markdown(file_path), [])
     if file_type in _DOCLING_TYPES:
         markdown, doc = _docling_markdown(file_path, file_type)
         pictures = _document_pictures(doc, image_description_url, where) if doc is not None else []
@@ -779,6 +811,7 @@ def _is_text_like_type(raw_file_type: str) -> bool:
     True when a file of this declared type is read directly as UTF-8 text.
 
     The rule by type alone: docling types, image types and the ipynb and jsonl parsers are not text-like.
+    html is docling-parsed but stays text-like here (it is not in _DOCLING_TYPES, see there).
     is_text_like_path() adds the key-prefix rules on top of this, and ingest_content() uses it
     directly, because an endpoint upload's type comes from its request, not from a file name.
     """
