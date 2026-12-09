@@ -28,7 +28,9 @@ Reconcile rules, applied to each source in this order:
       it would loop forever. A NULL chunk_count is not zero (never recorded) and stays eligible.
 
   (c) OLDER VERSION. A completed, present row whose registry pipeline_version is older than GET /v1/info's
-      (ragnart/schema.py pipeline_version_is_older) is set pending again. At most `resubmit_batch_size`
+      (ragnart/schema.py pipeline_version_is_older) is set pending again, but only when its file type is one that a
+      later pipeline version changed (schema.py needs_resubmission). An older item of an unaffected type is left
+      alone and keeps its older version stamp. At most `resubmit_batch_size`
       rows are re-sent in one run (default 200), so a version change never spools the whole corpus at once.
       A `resubmit_batch_size` of 0 turns this rule off. resubmit_older_only() runs this rule alone, for the
       migration ticks of `utils/rag_sync_nfs.py --resubmit-older-only`.
@@ -95,6 +97,7 @@ from .schema import (
     DEFAULT_RESUBMIT_BATCH_SIZE,
     OPENCODE_KEY_PREFIX,
     RAGNART_KEY_PREFIX,
+    item_needs_resubmission,
     pipeline_version_is_older,
 )
 from .state import StateDB
@@ -223,23 +226,29 @@ def _resubmit_older_versions(
     batch_size: int,
     dry_run: bool,
     counts: Counter,
-) -> tuple[list[str], int]:
+) -> tuple[list[str], int, int]:
     """
-    Rule (c). At most batch_size completed, present rows with an older registry pipeline version go back to pending.
+    Rule (c). At most batch_size completed, present rows whose file type a later pipeline version changed go back
+    to pending.
 
-    Returns (the keys set pending, the number of rows on an older version). A batch_size of 0 turns the rule off:
-    nothing is counted or sent, and the run says so once.
+    An older item of a file type no later version changed (schema.py PIPELINE_CHANGED_TYPES) is left alone: it keeps its
+    older stamp, which is equivalent for it.
+
+    Returns (the keys set pending, the number of affected rows on an older version, the number of older rows
+    left alone as unaffected). A batch_size of 0 turns the rule off: nothing is counted or sent, and the run says so once.
     """
     if batch_size == 0:
         logger.info("%s: version re-submission off (rag.nas_ingest.resubmit_batch_size is 0)", source_id)
-        return [], 0
-    stale = [
+        return [], 0, 0
+    candidates = [
         key for key in sorted(registry)
         if key in local
         and local[key]["status"] == "completed"
         and key in present
         and pipeline_version_is_older(registry[key]["pipeline_version"], current_version)
     ]
+    stale = [key for key in candidates if item_needs_resubmission(registry[key], current_version)]
+    unaffected = len(candidates) - len(stale)
     # The rest waits for a later run, so each run stays within the batch size.
     batch, deferred = stale[:batch_size], stale[batch_size:]
     counts["version_deferred"] += len(deferred)
@@ -256,7 +265,7 @@ def _resubmit_older_versions(
             "%s: %d item(s) on an older pipeline version; %d resubmitted this run, %d deferred",
             source_id, len(stale), len(batch), len(deferred),
         )
-    return resubmitted, len(stale)
+    return resubmitted, len(stale), unaffected
 
 
 def _on_disk_for_migration(row: dict) -> bool:
@@ -410,12 +419,13 @@ def resubmit_older_only(
         if key in local and local[key]["status"] == "completed" and _on_disk_for_migration(local[key])
     }
     counts: Counter = Counter()
-    resubmitted, older = _resubmit_older_versions(
+    resubmitted, older, unaffected = _resubmit_older_versions(
         state_db, source_id, registry, local, present, current_version, batch_size, False, counts,
     )
     logger.info(
-        "[migrate] %s: %d item(s) still on an older pipeline version; %d resubmitted this tick, %d remaining",
-        source_id, older, len(resubmitted), older - len(resubmitted),
+        "[migrate] %s: %d item(s) still on an older pipeline version; %d resubmitted this tick, %d remaining; "
+        "%d unaffected by the change",
+        source_id, older, len(resubmitted), older - len(resubmitted), unaffected,
     )
     return resubmitted
 

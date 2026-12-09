@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.config import load_config, shared_owner  # noqa: E402
 
-from ragnart.collection import get_client
+from ragnart.collection import alias_name, get_client
 from ragnart.search import resolve_max_hits_per_source, search_rag
 
 

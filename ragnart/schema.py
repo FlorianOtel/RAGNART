@@ -297,6 +297,88 @@ def pipeline_version_is_older(version: str | None, current: str) -> bool:
         return False
     return int(registry_match.group(1)) < int(current_match.group(1))
 
+
+# The file types each pipeline version changed relative to the version before it (design D85). A version not listed
+# changed no file type (p1 is the first version, so it has no entry). The sentinel CHANGES_ALL_FILE_TYPES means the
+# version changed every file type (an embedding-model change, for example). No version uses it yet.
+CHANGES_ALL_FILE_TYPES = "*"
+PIPELINE_CHANGED_TYPES: dict[str, frozenset[str] | str] = {
+    PIPELINE_VERSION_P2: frozenset({"pdf", "docx", "pptx", "png", "jpg", "jpeg"}),
+}
+
+
+def resubmission_types(item_version: str | None, current: str) -> frozenset[str] | str:
+    """
+    The file types whose items must be submitted again when an item stamped `item_version` meets `current`.
+
+    The union of the changed types of every version after `item_version`, up to and including `current`. A None
+    version counts as before p1. Returns CHANGES_ALL_FILE_TYPES when any of those versions changed every type, and an
+    empty frozenset when none of them changed a type (or the versions cannot be ordered).
+    """
+    if not pipeline_version_is_older(item_version, current):
+        return frozenset()
+    current_number = int(_PIPELINE_VERSION_PATTERN.fullmatch(current).group(1))
+    item_number = 0 if item_version is None else int(_PIPELINE_VERSION_PATTERN.fullmatch(item_version).group(1))
+    types: set[str] = set()
+    for number in range(item_number + 1, current_number + 1):
+        changed = PIPELINE_CHANGED_TYPES.get(f"p{number}", frozenset())
+        if changed == CHANGES_ALL_FILE_TYPES:
+            return CHANGES_ALL_FILE_TYPES
+        types |= changed
+    return frozenset(types)
+
+
+def older_versions(current: str) -> list[str]:
+    """Every pipeline version before `current` that a point may carry (p1 up to the one before current). [] if unordered."""
+    current_match = _PIPELINE_VERSION_PATTERN.fullmatch(current)
+    if current_match is None:
+        return []
+    return [f"p{number}" for number in range(1, int(current_match.group(1)))]
+
+
+def file_type_of_key(key: str) -> str | None:
+    """
+    The file type a filesystem key implies: its name's suffix, lower-case, no dot. None when there is no suffix, or the
+    key is a session (claude-session:// or opencode://), which has no file suffix. Used only when the registry's
+    listing gives no file_type.
+    """
+    if key.startswith(CLAUDE_KEY_PREFIX) or key.startswith(OPENCODE_KEY_PREFIX):
+        return None
+    name = key.rsplit("/", 1)[-1]
+    if "." not in name:
+        return None
+    return name.rsplit(".", 1)[1].lower() or None
+
+
+def needs_resubmission(item_version: str | None, current_version: str, file_type: str | None) -> bool:
+    """
+    True only when an item stamped `item_version` is older than `current_version` AND its file type is one that a
+    version after it changed (resubmission_types).
+
+    An unknown or empty file type (None, '') is NOT affected: nothing is resubmitted on a guess. The file type is
+    compared without a leading dot and in lower case. Items that are older but unaffected keep their older stamp; for
+    them the older stamp is equivalent, because their points are the same as the current version would produce.
+    """
+    if not file_type:
+        return False
+    canonical = file_type.lstrip(".").lower()
+    if not canonical:
+        return False
+    types = resubmission_types(item_version, current_version)
+    if types == CHANGES_ALL_FILE_TYPES:
+        return True
+    return canonical in types
+
+
+def item_needs_resubmission(item: dict, current_version: str) -> bool:
+    """
+    needs_resubmission for one registry listing item (GET /v1/items). Its file_type comes from the points; when the
+    listing has none, the key's suffix is used.
+    """
+    file_type = item.get(FIELD_FILE_TYPE) or file_type_of_key(item["key"])
+    return needs_resubmission(item.get(FIELD_PIPELINE_VERSION), current_version, file_type)
+
+
 # Key prefixes of the non-filesystem sources. The key-to-source rule itself is in ragnart/catalogue.py
 # source_id_for_key(); a key with neither prefix is a filesystem path. OPENCODE_KEY_PREFIX is public because
 # the ingestion API checks the keys that an opencode source submits (ragnart/ingest_api.py).

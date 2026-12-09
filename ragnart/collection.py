@@ -184,6 +184,30 @@ class AliasError(RuntimeError):
     """The registry's alias is missing, or it points at a collection other than the configured one."""
 
 
+def count_affected_older_points(client: QdrantClient, collection_name: str, current_version: str) -> int:
+    """
+    The points still to be submitted again by the version change: for each older pipeline version, the points of that
+    version whose file type a later version changed (schema.py resubmission_types). Zero when the migration is done.
+
+    Points of an older version whose file type no later version changed are not counted, because they are left as
+    they are. Each version is counted with its own filter, so the sum has no point twice.
+    """
+    from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
+
+    from .schema import CHANGES_ALL_FILE_TYPES, FIELD_FILE_TYPE, FIELD_PIPELINE_VERSION, older_versions, resubmission_types
+
+    total = 0
+    for version in older_versions(current_version):
+        types = resubmission_types(version, current_version)
+        if types == frozenset():
+            continue
+        must = [FieldCondition(key=FIELD_PIPELINE_VERSION, match=MatchValue(value=version))]
+        if types != CHANGES_ALL_FILE_TYPES:
+            must.append(FieldCondition(key=FIELD_FILE_TYPE, match=MatchAny(any=sorted(types))))
+        total += client.count(collection_name, count_filter=Filter(must=must), exact=True).count
+    return total
+
+
 def alias_name(registry_name: str) -> str:
     """Return the alias for a registry: its name followed by '--documents', e.g. 'home--documents'."""
     return f"{registry_name}{_ALIAS_SUFFIX}"

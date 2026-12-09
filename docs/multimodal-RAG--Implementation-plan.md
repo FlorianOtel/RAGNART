@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation plan (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--14-08
+updated_at: 2026-12-09--15-42
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Operator parked CF-2 on 2026-12-08; this plan is the evaluation track for it.
 ---
@@ -86,6 +86,10 @@ Each session has a scope, a definition of done, and a rollback.
 - **Payload.** Every `p2` point carries `chunk_kind` (`text` or `picture`). Picture chunks also carry `generated` and
   `description_model`, and their `page` is real: the page for PDF, the slide for PPTX, 0 for DOCX and standalone
   images. No picture crop is stored and no image path is returned.
+- **File types of a version.** A pipeline version declares the file types it changed relative to the one before
+  (`PIPELINE_CHANGED_TYPES`, ragnart/schema.py). p2 changes pdf, docx, pptx, png, jpg and jpeg. Re-submission of an
+  older item touches only the changed types; an older item of another type keeps its older stamp, which is
+  equivalent for it.
 - **Configuration.** A registry requires `image_description.server_url`. A registry refuses an `image_description`
   section that names anything but that URL, because the model is pinned in code (D50, amended in §9).
 - **Definition of done.** Phase A tests pass on the branch (full suite, Reviewer PASS, commit). The live tests of
@@ -162,7 +166,7 @@ Ready to paste at merge (M) into `docs/RAGNART-design.md`. Nothing here is appli
 **Decisions table (§14), new row:**
 
 ```
-| D85 | S1, picture chunks (protocol p2 = p1 plus picture chunks). Pictures of PDF, DOCX and PPTX items, and standalone png, jpg and jpeg files where a registry's configuration admits them, are OCR'd and described; each kept picture is a chunk with `chunk_kind` picture, `generated`, `description_model` and its real page or slide. Text chunks are byte-identical to p1. The description model (granite-vision-5.0 4B, Q4_K_M) and its settings are pinned in code, and a registry refuses an `image_description` section that names anything but its server URL. This amends D50 for the description model | A description in words lets a search on what an image shows find it, with the OCR text indexed alongside. Pinning the model in code keeps it equal on every registry, as D50 does for the embedding model | A change of picture extraction or admission is a parsing change, applied per item as sources re-submit (D30). A change of description model is a new pipeline version. Points written as p2 stay on a rollback |
+| D85 | S1, picture chunks (protocol p2 = p1 plus picture chunks). Pictures of PDF, DOCX and PPTX items, and standalone png, jpg and jpeg files where a registry's configuration admits them, are OCR'd and described; each kept picture is a chunk with `chunk_kind` picture, `generated`, `description_model` and its real page or slide. Text chunks are byte-identical to p1. The description model (granite-vision-5.0 4B, Q4_K_M) and its settings are pinned in code, and a registry refuses an `image_description` section that names anything but its server URL. This amends D50 for the description model. A version declares the file types it changes, and re-submission touches only those; an older item of another type keeps its older stamp, which is equivalent for it | A description in words lets a search on what an image shows find it, with the OCR text indexed alongside. Pinning the model in code keeps it equal on every registry, as D50 does for the embedding model | A change of picture extraction or admission is a parsing change, applied per item as sources re-submit (D30). A change of description model is a new pipeline version. Points written as p2 stay on a rollback |
 ```
 
 **§13.3, answered:**

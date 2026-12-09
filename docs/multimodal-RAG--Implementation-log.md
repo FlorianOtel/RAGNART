@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--14-08
+updated_at: 2026-12-09--15-42
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -118,3 +118,11 @@ Home results only. The aws run is pending model approval.
   deployment (S1-home step 3).
 - Cost: PDF parse takes about 10 s with picture work, against 3 s for p1 on the aws host.
 - Not yet done: S1-aws and S1-home. No registry was changed by this step.
+
+- 2026-12-09 (Claude Haiku 5.5, Actor): finding on aws: the p1 to p2 bump re-submitted every p1 item (Claude sessions,
+  md, yaml and the rest), though p2 changes only pdf, docx, pptx and standalone png, jpg and jpeg. Fix: a version
+  declares the file types it changed (ragnart/schema.py `PIPELINE_CHANGED_TYPES`, `needs_resubmission`); rule (c), the
+  migration tick, the endpoint's re-submission and the watchdog's migration count use it. Finding on aws: standalone
+  images were not classified, so an 80 px app icon was described; they now pass the classifier and the skip filter
+  of document pictures (ragnart/ingest.py `_classify_image`). Open: items already written as p2 for standalone images
+  keep the unclassified result until re-ingested; a p3 declaring png, jpg and jpeg would re-submit them.

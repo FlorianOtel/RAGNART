@@ -258,7 +258,8 @@ def _build_image_converter() -> DocumentConverter:
     """
     The converter for one picture, or one standalone image file: RapidOCR over the full page, through docling's
     image pipeline. It is the same OCR engine and settings as the PDF pipeline. Neither classification nor
-    description runs here; a picture is classified by the document conversion and described by _describe_picture.
+    description runs here: a document's pictures are classified by the document conversion, a standalone image by
+    _classify_image, and every picture is described by _describe_picture.
     """
     cpu_accelerator = AcceleratorOptions(device=AcceleratorDevice.CPU)
     image_options = ThreadedPdfPipelineOptions(
@@ -283,6 +284,28 @@ def _get_image_converter() -> DocumentConverter:
     if not hasattr(_thread_local, "image_converter"):
         _thread_local.image_converter = _build_image_converter()
     return _thread_local.image_converter
+
+
+def _build_picture_classifier() -> Any:
+    """
+    docling's picture classifier (document_figure_classifier_v2), the same model and options the document pipelines use,
+    built on its own so that a standalone image is classified without a second document conversion.
+    """
+    from docling.datamodel.picture_classification_options import DocumentPictureClassifierOptions
+    from docling.models.stages.picture_classifier.document_picture_classifier import DocumentPictureClassifier
+
+    return DocumentPictureClassifier(
+        enabled=True,
+        artifacts_path=None,
+        options=DocumentPictureClassifierOptions.from_preset("document_figure_classifier_v2"),
+        accelerator_options=AcceleratorOptions(device=AcceleratorDevice.CPU),
+    )
+
+
+def _get_picture_classifier() -> Any:
+    if not hasattr(_thread_local, "picture_classifier"):
+        _thread_local.picture_classifier = _build_picture_classifier()
+    return _thread_local.picture_classifier
 
 
 # ---------------------------------------------------------------------------
@@ -696,14 +719,38 @@ def _document_pictures(doc: Any, image_url: str | None, where: str) -> list[Pict
     ]
 
 
+def _classify_image(pil: Any) -> str | None:
+    """
+    docling's top label for a whole image: the class with the highest confidence, as _picture_label reads it for a
+    picture of a document. None when the classifier returns no prediction. Raises on a classifier failure.
+    """
+    from docling.models.inference_engines.image_classification import ImageClassificationEngineInput
+
+    classifier = _get_picture_classifier()
+    output = classifier.engine.predict_batch([ImageClassificationEngineInput(image=pil.convert("RGB"))])[0]
+    if not output.label_ids:
+        return None
+    labels = classifier.engine.get_label_mapping()
+    best_id, _score = max(zip(output.label_ids, output.scores), key=lambda pair: pair[1])
+    return labels[best_id]
+
+
 def _image_file_pictures(file_path: str, image_url: str | None, where: str) -> list[PictureRecord]:
-    """A standalone image file is one picture, on page 0. Classification does not run for it."""
+    """
+    A standalone image file is one picture, on page 0. It passes the same filter as a picture of a document: the size
+    check, then docling's top classification against PICTURE_SKIP_CLASSES. A skipped image yields no picture, and the
+    item then has no text and no picture, which ingest_content records as a completed item with zero chunks.
+    """
     from PIL import Image
 
     with Image.open(file_path) as img:
         pil = img.convert("RGB")
-    if not _qualifies_picture(pil, None):
+    if min(pil.size) < PICTURE_MIN_DIMENSION_PX:
         logger.info("picture not indexed (%s): size %sx%s", where, pil.size[0], pil.size[1])
+        return []
+    label = _classify_image(pil)
+    if not _qualifies_picture(pil, label):
+        logger.info("picture not indexed (%s): size %sx%s, class %s", where, pil.size[0], pil.size[1], label)
         return []
     return [_picture_record(pil, 0, image_url, where, _DescriptionBreaker(), 0)]
 

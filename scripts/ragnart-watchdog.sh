@@ -94,29 +94,22 @@ fail() {
 trap 'fail "unexpected failure at line $LINENO"' ERR
 
 # The probe: Qdrant counts and the store's intake counts. One python call, so one start-up per tick.
-# Qdrant is read through the registry's alias (ragnart/collection.py alias_name). Older points are those whose
-# pipeline_version is not the current one. store.db is opened read only.
+# Qdrant is read through the registry's alias (ragnart/collection.py alias_name). Older points are those of an older
+# pipeline_version whose file type a later version changed (ragnart/collection.py count_affected_older_points), so the
+# count reaches 0 when the migration is done. store.db is opened read only.
 PROBE='
 import sqlite3
 import sys
 
-from qdrant_client.models import FieldCondition, Filter, MatchValue
-
-from ragnart.collection import alias_name, get_client
+from ragnart.collection import alias_name, count_affected_older_points, get_client
 from ragnart.config import load_config
-from ragnart.schema import CURRENT_PIPELINE_VERSION, FIELD_PIPELINE_VERSION
+from ragnart.schema import CURRENT_PIPELINE_VERSION
 
 config = load_config()
 client = get_client(config["rag"]["qdrant_url"])
 name = alias_name(config["registry"]["name"])
 points = client.count(name, exact=True).count
-older = client.count(
-    name,
-    count_filter=Filter(must_not=[FieldCondition(
-        key=FIELD_PIPELINE_VERSION, match=MatchValue(value=CURRENT_PIPELINE_VERSION),
-    )]),
-    exact=True,
-).count
+older = count_affected_older_points(client, name, CURRENT_PIPELINE_VERSION)
 conn = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
 try:
     by_status = dict(conn.execute("SELECT status, COUNT(*) FROM intake GROUP BY status").fetchall())

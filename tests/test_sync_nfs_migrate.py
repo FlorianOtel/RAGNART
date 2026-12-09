@@ -92,10 +92,10 @@ def _file(tmp_path: Path, name: str) -> str:
     return str(path)
 
 
-def _item(key: str, pipeline_version: str = "p1") -> dict:
+def _item(key: str, pipeline_version: str = "p1", file_type: str = "pdf") -> dict:
     return {
         "key": key, "chunk_count": 2, "content_hash": "h", "pipeline_version": pipeline_version,
-        "owner": "owner-a", "project_id": "global", "source_type": "file", "file_type": "md", "inconsistent": [],
+        "owner": "owner-a", "project_id": "global", "source_type": "file", "file_type": file_type, "inconsistent": [],
     }
 
 

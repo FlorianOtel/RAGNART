@@ -35,6 +35,7 @@ import ragnart.cli as cli
 import ragnart.endpoint as endpoint
 import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
+from ragnart.schema import CHANGES_ALL_FILE_TYPES, PIPELINE_CHANGED_TYPES
 from ragnart.config import load_config, store_db_path
 from ragnart.schema import CURRENT_PIPELINE_VERSION
 from ragnart.endpoint_client import RegistryClient, RegistryError
@@ -795,6 +796,7 @@ def test_completed_item_on_an_older_pipeline_is_submitted_again(ws, registry_con
     """/v1/info reports p3 while the points say p2: the completed item is sent again, and its row is pending."""
     key = settle_first_upload(ws, registry_config, qdrant)
     monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p3")
+    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p3", CHANGES_ALL_FILE_TYPES)
 
     assert run(ws, now=NOW) == 0
 
@@ -818,6 +820,7 @@ def test_older_pipeline_resubmission_is_capped_per_run(ws, registry_config, qdra
     qdrant.scroll.return_value = ([point(key) for key in keys], None)
     assert run(ws, now=NOW) == 0
     monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p3")
+    monkeypatch.setitem(PIPELINE_CHANGED_TYPES, "p3", CHANGES_ALL_FILE_TYPES)
 
     assert run(ws, now=NOW, resubmit_batch_size=2) == 0
     assert [len(upserts_for(registry_config, key)) for key in keys] == [2, 2, 1]

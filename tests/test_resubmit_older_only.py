@@ -46,10 +46,10 @@ def _file(tmp_path: Path, name: str) -> str:
     return str(path)
 
 
-def _item(key: str, *, owner="owner-a", pipeline_version="p1") -> dict:
+def _item(key: str, *, owner="owner-a", pipeline_version="p1", file_type="pdf") -> dict:
     return {
         "key": key, "chunk_count": 2, "content_hash": "h", "pipeline_version": pipeline_version,
-        "owner": owner, "project_id": "global", "source_type": "file", "file_type": "md", "inconsistent": [],
+        "owner": owner, "project_id": "global", "source_type": "file", "file_type": file_type, "inconsistent": [],
     }
 
 
@@ -103,7 +103,7 @@ def test_the_cap_limits_the_keys_and_the_log_gives_the_counts(state, registry, t
     statuses = _statuses(state)
     assert [statuses[key] for key in keys] == ["pending", "pending", "completed", "completed", "completed"]
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[migrate] ")]
-    assert f"[migrate] {SOURCE_ID_NAS}: 5 item(s) still on an older pipeline version; 2 resubmitted this tick, 3 remaining" in lines
+    assert f"[migrate] {SOURCE_ID_NAS}: 5 item(s) still on an older pipeline version; 2 resubmitted this tick, 3 remaining; 0 unaffected by the change" in lines
 
 
 def test_a_cap_of_zero_reads_nothing_and_resubmits_nothing(state, registry, tmp_path, caplog):

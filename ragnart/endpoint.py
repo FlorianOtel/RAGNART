@@ -19,7 +19,9 @@ One run goes through each configured source once, in this order:
   e) Reconcile: the registry's own listing of this source's items is compared with the state. A registry item
      with no local row is deleted; a completed row missing from the registry is submitted again; a completed
      row whose registry points were written by an older pipeline version is submitted again, at most
-     resubmit_batch_size a run (the same rule as the NAS side, ragnart/sync_reconcile.py).
+     resubmit_batch_size a run (the same rule as the NAS side, ragnart/sync_reconcile.py). Only the items whose
+     file type a later pipeline version changed are submitted again; an older item of an unaffected type is left
+     alone and keeps its older version stamp.
   f) Project markers: each `.ragnart/project.toml` under the root is offered to the registry. The registry
      refuses projects in B1, and the refusal is logged at WARNING.
 
@@ -56,7 +58,7 @@ from ragnart.moves import detect_moves
 from ragnart.projects import parse_project_toml
 from ragnart.ragignore import RagIgnoreMatcher
 from ragnart.scanner import claude_jsonl_key
-from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE, pipeline_version_is_older, validate_source_id
+from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE, item_needs_resubmission, validate_source_id
 
 logger = logging.getLogger("ragnart.endpoint")
 
@@ -669,6 +671,14 @@ def _iso_utc(mtime: float) -> str:
     return datetime.fromtimestamp(mtime, timezone.utc).isoformat()
 
 
+def stale_registry_keys(registry_items: list[dict], current_version: str) -> frozenset[str]:
+    """
+    The keys of the listed items that must be submitted again for the version change: an older pipeline version, and a
+    file type that a later version changed (ragnart/schema.py needs_resubmission). Other older items are left as they are.
+    """
+    return frozenset(item["key"] for item in registry_items if item_needs_resubmission(item, current_version))
+
+
 def plan_actions(
     found: dict[str, FoundFile],
     rows: dict[str, dict],
@@ -690,8 +700,8 @@ def plan_actions(
     registry_keys:  the keys the registry lists for this source.
     allow_moves: True for the filesystem connector. A claude_code session never moves: its key is its
                  uuid, so a vanished session is missing and then deleted, like any vanished item.
-    stale_keys:  the registry keys whose points were written by an older pipeline version (see
-                 ragnart/schema.py pipeline_version_is_older).
+    stale_keys:  the registry keys whose points were written by an older pipeline version, and whose file type a later
+                 version changed (see ragnart/schema.py pipeline_version_is_older and needs_resubmission).
     resubmit_limit: the most stale items submitted in one run. The rest wait for a later run.
 
     The actions come back in the order they must run.
@@ -1044,11 +1054,9 @@ def run_source(
 
     registry_items = client.items()
     registry_keys = {item["key"] for item in registry_items}
-    # The items whose points an older pipeline wrote. The current version is the one /v1/info reports.
-    stale_keys = frozenset(
-        item["key"] for item in registry_items
-        if pipeline_version_is_older(item["pipeline_version"], info["pipeline_version"])
-    )
+    # The items whose points an older pipeline wrote, and whose file type that later version changed (schema.py
+    # needs_resubmission). The current version is the one /v1/info reports. Older items of other types stay as they are.
+    stale_keys = stale_registry_keys(registry_items, info["pipeline_version"])
     actions = plan_actions(
         scan.found, rows, scan.complete, now, grace, registry_keys,
         allow_moves=source.connector == CONNECTOR_FILESYSTEM,

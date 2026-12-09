@@ -18,6 +18,7 @@ import logging
 import os
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -134,6 +135,8 @@ def classifier(monkeypatch) -> dict:
 
     monkeypatch.setattr(module.DocumentPictureClassifier, "__init__", init)
     monkeypatch.setattr(module.DocumentPictureClassifier, "__call__", call)
+    # A standalone image is classified by ingest._classify_image (the classifier's engine, run directly). The same label answers.
+    monkeypatch.setattr(ingest, "_classify_image", lambda pil: state["label"])
     return state
 
 
@@ -537,6 +540,71 @@ def test_standalone_image_below_the_minimum_size_is_empty(tmp_path, classifier, 
     assert result.status == "completed" and result.chunk_count == 0
     client.upsert.assert_not_called()
     assert vlm.payloads == []
+
+
+def test_a_standalone_image_of_a_skipped_class_yields_no_picture_and_completes_with_zero_chunks(
+    tmp_path, classifier, ocr, vlm,
+):
+    """An app icon: its class is in PICTURE_SKIP_CLASSES, so it is not described. The item has no text and no picture,
+    so it completes with zero chunks (the same outcome as an empty document), not as a failure."""
+    classifier["label"] = "icon"
+    icon = _write_png(tmp_path / "app-icon.png", (300, 300))
+
+    result, client = _ingest_spool(icon, "/srv/nas/app-icon.png", "png")
+
+    assert result.status == "completed" and result.chunk_count == 0
+    client.upsert.assert_not_called()
+    assert vlm.payloads == []
+
+
+def test_a_standalone_image_below_the_minimum_size_is_not_classified(tmp_path, classifier, ocr, vlm, monkeypatch):
+    def must_not_run(pil):
+        raise AssertionError("the size filter comes first: a tiny image is not classified")
+
+    monkeypatch.setattr(ingest, "_classify_image", must_not_run)
+    tiny = _write_png(tmp_path / "dot.png", (20, 20))
+
+    result, client = _ingest_spool(tiny, "/srv/nas/dot.png", "png")
+
+    assert result.status == "completed" and result.chunk_count == 0
+
+
+def test_a_standalone_image_is_labelled_by_the_top_class_of_the_classifier_engine(monkeypatch):
+    """_classify_image runs the classifier's engine on the whole image and returns the class with the highest score."""
+    seen = {}
+
+    class Engine:
+        def predict_batch(self, batch):
+            seen["count"] = len(batch)
+            seen["mode"] = batch[0].image.mode
+            return [SimpleNamespace(label_ids=[3, 1], scores=[0.2, 0.7])]
+
+        def get_label_mapping(self):
+            return {1: "logo", 3: "photograph"}
+
+    monkeypatch.setattr(ingest, "_get_picture_classifier", lambda: SimpleNamespace(engine=Engine()))
+
+    from PIL import Image
+
+    label = ingest._classify_image(Image.new("L", (120, 120)))
+
+    assert label == "logo"
+    assert seen == {"count": 1, "mode": "RGB"}
+
+
+def test_a_standalone_image_with_no_prediction_is_kept_as_unclassified(monkeypatch):
+    class Engine:
+        def predict_batch(self, batch):
+            return [SimpleNamespace(label_ids=[], scores=[])]
+
+        def get_label_mapping(self):
+            return {}
+
+    monkeypatch.setattr(ingest, "_get_picture_classifier", lambda: SimpleNamespace(engine=Engine()))
+
+    from PIL import Image
+
+    assert ingest._classify_image(Image.new("RGB", (120, 120))) is None
 
 
 # ---------------------------------------------------------------------------

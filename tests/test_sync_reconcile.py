@@ -69,7 +69,7 @@ def registry() -> MagicMock:
 
 
 def _item(key, *, owner="owner-a", project_id="global", pipeline_version="p1", content_hash="h",
-          chunk_count=2, source_type="file", file_type="md", inconsistent=()) -> dict:
+          chunk_count=2, source_type="file", file_type="pdf", inconsistent=()) -> dict:
     """One item as GET /v1/items returns it (ragnart/ingest_api.py group_points_by_key)."""
     return {
         "key": key, "chunk_count": chunk_count, "content_hash": content_hash,
@@ -403,7 +403,8 @@ def test_equal_or_newer_or_unordered_versions_are_not_resubmitted(state, registr
 
 
 def test_a_point_with_no_version_is_older_and_resubmitted(state, registry):
-    """A point written before the version field existed (None) counts as older."""
+    """A point written before the version field existed (None) counts as older, for a type the later versions changed."""
+    registry.info.return_value = {"pipeline_version": "p2"}
     _completed(state, NAS_A)
     registry.items.return_value = [_item(NAS_A, pipeline_version=None)]
 
