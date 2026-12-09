@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-08--23-15
+updated_at: 2026-12-09--05-02
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -14,24 +14,33 @@ context: >
 
 ### Models and runtime
 
-To fill at E0.9.
+Digests from the Ollama tag list on the home registry host, Ollama 0.40.18 (same version as the aws registry). Both
+registries run the same pinned models; the aws rows are filled when the aws run is recorded.
 
 | Model | Source | Ollama version | Digest | Host | GPU/CPU |
 |---|---|---|---|---|---|
-| qwen3-vl:4b | | | | | |
-| granite3.2-vision:2b | | | | | |
-| Qwen3-VL-Embedding-2B | | | | | |
+| qwen3-vl:4b | Ollama library | 0.40.18 | a1b29c246319cdcb1f3842f36d29f198f737c0cf516ba1bcba34b1b974e87980 | registry home | GPU (Ollama llamacpp runner, 100% GPU when loaded) |
+| granite3.2-vision:2b | Ollama library | 0.40.18 | 3be41a661804ad72cd08269816c5a145f1df6479ad07e2b3a7e29dba575d2669 | registry home | GPU (100% GPU when loaded) |
+| granite-vision-5.0:4b-q4km | vendor GGUF imported (IBM official GGUF Q4_K_M with mmproj-bf16, created as a local Ollama model) | 0.40.18 | 9c23903fea6dcb9ce1f65b95b0454da7281e2b8a48a45d89046a2d2dd953eb1c | registry home | GPU (100% GPU when loaded) |
+| bge-m3 (text embedder, shared by all variants) | Ollama library | 0.40.18 | 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab | registry home | GPU |
+| Qwen3-VL-Embedding-2B (image vector, variant imgvec-qwen3vlemb2b) | Hugging Face Qwen/Qwen3-VL-Embedding-2B, loaded through sentence-transformers | n/a (Transformers, not Ollama) | Hugging Face revision 9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda | registry home | CPU, fp32, 8 threads (Transformers 5.5.4, sentence-transformers 5.7.0, torch 2.15.0 CPU build) |
 
 ### Results
 
-To fill at E0.10.
+Home catalogue: 28 queries (19 image-content, 9 text-control), 137 pictures, k = 5, reranker on, in-memory Qdrant,
+run 2026-12-08 to 2026-12-09 on the home registry host. Figures in brackets are image-content and text-control. Page
+hit rate is not applicable on home (no page-labelled queries). s/image has two parts for the description variants:
+docling RapidOCR per picture, then the VLM call per picture. Peak RAM is the peak RSS of the harness process; the VLM
+runs in the Ollama process and is not counted. Empty = no message content returned; length = finish reason "length"
+(the 1000-token budget was used up, usually by reasoning in qwen3-vl).
 
-| Corpus | Variant | recall@5 | MRR | s/image | Peak RAM |
-|---|---|---|---|---|---|
-| home | ocr | | | | |
-| home | desc-qwen3vl4b | | | | |
-| home | desc-granite2b | | | | |
-| home | imgvec-qwen3vlemb2b | | | | |
+| Corpus | Variant | recall@5 | MRR | s/image | Peak RAM | Empty / errors / length stop (of 137) |
+|---|---|---|---|---|---|---|
+| home | ocr | 0.536 (IC 0.316, TC 1.000) | 0.412 (IC 0.213, TC 0.833) | 8.4 (OCR) | 4376 MiB | n/a |
+| home | desc-qwen3vl4b | 0.607 (IC 0.421, TC 1.000) | 0.482 (IC 0.315, TC 0.833) | 9.0 OCR + 5.0 VLM | 3759 MiB | 43 / 0 / 61 |
+| home | desc-granite2b | 0.500 (IC 0.263, TC 1.000) | 0.384 (IC 0.171, TC 0.833) | 9.2 OCR + 4.2 VLM | 3885 MiB | 0 / 0 / 77 |
+| home | desc-granite5-4b | 0.607 (IC 0.421, TC 1.000) | 0.483 (IC 0.317, TC 0.833) | 9.8 OCR + 1.4 VLM | 4715 MiB | 0 / 0 / 0 |
+| home | imgvec-qwen3vlemb2b | 0.536 (IC 0.316, TC 1.000) | 0.414 (IC 0.215, TC 0.833) | 5.6 OCR + 25.0 image embed (CPU fp32) | 22048 MiB | n/a (no VLM) |
 | aws | ocr | | | | |
 | aws | desc-qwen3vl4b | | | | |
 | aws | desc-granite2b | | | | |
@@ -39,10 +48,15 @@ To fill at E0.10.
 
 ### Decision
 
-To fill at E0.11.
+Home results only. The aws run is pending model approval.
 
-- R1 (description): to fill at E0.11.
-- R2 (image vector): to fill at E0.11.
+- R1 (description): met on home. desc-granite5-4b and desc-qwen3vl4b raise image-content recall@5 from 0.316 to 0.421 (MRR 0.213 to 0.317 and 0.315) with no loss on text controls (1.000 and 0.833, unchanged).
+  - Chosen model: granite-vision-5.0 4B (Q4_K_M with bf16 projector). 0 empty, 0 errors and 0 length stops of 137 pictures; 1.4 s per picture on the home GPU. Faithfulness spot-check: 1 faithful, 5 with minor numeric errors, 0 hallucinated of 6.
+  - qwen3-vl:4b: same recall, but 43 empty and 61 length stops (its reasoning consumes the token budget).
+  - granite3.2-vision:2b: dropped. Recall below the baseline; 6 of 6 spot-checked descriptions hallucinated.
+- R2 (image vector): not met on home. imgvec-qwen3vlemb2b, fused with RRF, gives image-content recall@5 0.316, equal to OCR only and 10.5 points below the best description variant. Peak RAM 22 GB and 25 s per picture on CPU fp32. Stage 2 is not built.
+- Caveats: 19 image-content queries, so the gain is 2 queries. No page-labelled queries on home. The aws run waits for model approval and will confirm or overturn R1 there.
+- Next: aws E0 run (granite-vision-5.0 and qwen3-vl only, after approval). Then S1 stage-1 core with granite-vision-5.0, with description requests issued directly so that errors and empty answers are counted (docling's picture-description enrichment hides them).
 
 ### Log entries
 
@@ -56,3 +70,29 @@ To fill at E0.11.
   - docling offers `PictureDescriptionApiOptions`, which calls an OpenAI-compatible endpoint, here Ollama.
 - The plan `docs/multimodal-RAG--Implementation-plan.md` was approved by the operator.
 - Approval for the first description model requested; reference recorded in the aws instance repository's private handover. Corporate and instance items tracked in private handovers with denylists (plan section 8).
+
+#### 2026-12-08 — home runs and runtime changes
+
+- Ollama on the home registry host upgraded 0.21.0 to 0.40.18, to match the aws registry. The registry was stopped for about 5 minutes; its health check passed afterwards. A drop-in sets `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_CONTEXT_LENGTH=2048`.
+- granite-vision-5.0-4b added as a third description model, `granite-vision-5.0:4b-q4km`. It is imported from IBM's official GGUF (Q4_K_M) with the bf16 projector, because the hub pull picked a signature file as the projector.
+- Harness (`utils/rag_mm_bench.py`):
+  - variant `desc-granite5-4b` added; default `--max-tokens` raised to 1000.
+  - every picture is described through one recorded request with docling's request body and the same prompt. Docling's picture-description enrichment is not used: it drops the reasoning field and turns request errors into empty text. The result keeps the message content only, the reasoning length when returned, the finish reason and any error; empty and error counts are in the summary.
+  - the harness describes all pictures while indexing and calls bge-m3 only after that, so the VLM and bge-m3 are not interleaved per picture.
+  - the first `ocr` run failed at embedding: one image text was 2157 tokens, over bge-m3's 2048-token batch. Image text is now split with the text chunker. All four home runs were repeated after the fix; the failed logs stay on the host.
+- Runs: sequential on the home registry host, one variant at a time, `--vlm-url` on the local Ollama. Result files are kept in a scratch directory outside the repository (not committed).
+- Not yet run: the aws run (pending model approval) and the image-vector variant (step 10 of the plan, separate). The decision rules are not applied (step 11).
+
+#### 2026-12-09 — image-vector variant (home)
+
+- Executor: Claude Haiku 5.5 (step 10 of the plan, variant `imgvec-qwen3vlemb2b` only).
+- Scratch environment on the registry host, separate from the registry's own Python environment: Transformers 5.5.4 (not 5.27, which conflicts with docling's huggingface-hub pin), sentence-transformers 5.7.0, torch 2.15.0 CPU build. The docling, docling-core, docling-ibm-models, docling-parse, numpy, pillow, pypdfium2 and opencv-headless versions match the registry's own environment, so the OCR text is identical to the `ocr` run (137 of 137 pictures, 367 chunks in both).
+- Harness fixes after the first run, per the model card's Sentence Transformers usage:
+  - the image input is a PIL image; a `file://` URI is rejected by the processor;
+  - the model is loaded with `dtype` (the `torch_dtype` name is deprecated in Transformers 5).
+- Model check: text-only encoding through sentence-transformers reproduces the card's printed example similarities (0.8158 and 0.5195, the card's 2048-dimension output).
+- The first full run was discarded: docling's layout model could not be found in the offline cache, so every picture's OCR text was empty (137 errors). The run was repeated after linking the two cached docling model repositories into the scratch cache. A second run was discarded when the OCR text differed from the `ocr` run (docling-core 2.110 instead of 2.73); the versions were then aligned and the run repeated. Only the final run is recorded.
+- Result: recall@5 0.536 overall, the same as the `ocr` variant; MRR 0.414 against 0.412. Image-content recall 0.316 (unchanged), MRR 0.215 against 0.213. Text-control unchanged at 1.000.
+- Reading: with reciprocal-rank fusion over the text and image lists, the image vector moves the ranking but not the file-level recall on this catalogue. The image vector alone was not measured, so this run does not show whether the image vector ranks the right pictures first.
+- Cost: image embedding took 3430 s for 137 pictures (25 s per picture, CPU fp32, 8 threads, with the registry in use). Peak RSS of the harness process 22048 MiB. The OCR timings differ between the `ocr` run (8.4 s per picture) and this run (5.6 s per picture) because the host load differed; the OCR text is identical.
+- Result file kept in the scratch directory, not committed.

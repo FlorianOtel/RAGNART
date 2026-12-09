@@ -258,9 +258,113 @@ def test_prompt_hash_is_stable_and_sensitive():
 
 
 def test_variant_names_and_vlm_models():
-    assert mm.VARIANTS == ("ocr", "desc-qwen3vl4b", "desc-granite2b", "imgvec-qwen3vlemb2b")
+    assert mm.VARIANTS == (
+        "ocr", "desc-qwen3vl4b", "desc-granite2b", "desc-granite5-4b", "imgvec-qwen3vlemb2b")
     assert mm.VARIANT_VLM_MODEL["desc-qwen3vl4b"] == "qwen3-vl:4b"
     assert mm.VARIANT_VLM_MODEL["desc-granite2b"] == "granite3.2-vision:2b"
+    assert mm.VARIANT_VLM_MODEL["desc-granite5-4b"] == "granite-vision-5.0:4b-q4km"
+    assert "imgvec-qwen3vlemb2b" not in mm.VARIANT_VLM_MODEL
+
+
+def test_default_max_tokens_is_1000():
+    assert mm.DEFAULT_MAX_TOKENS == 1000
+    assert mm._build_parser().parse_args(["--catalogue", "x", "--variant", "ocr"]).max_tokens == 1000
+
+
+def test_vlm_config_params_are_pinned():
+    cfg = mm.VlmConfig(url="http://127.0.0.1:11434/v1/chat/completions", model="m", seed=0, max_tokens=1000,
+                       prompt="p")
+    assert cfg.params() == {"model": "m", "seed": 0, "max_tokens": 1000, "temperature": 0}
+
+
+class _FakeResponse:
+    def __init__(self, status, body):
+        self.status_code = status
+        self.ok = status < 400
+        self._body = body
+        self.text = repr(body)
+
+    def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+def _fake_post(monkeypatch, response, seen=None):
+    import requests
+
+    def post(url, json=None, timeout=None):
+        if seen is not None:
+            seen.append({"url": url, "json": json, "timeout": timeout})
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+
+
+def _tiny_image():
+    from PIL import Image
+
+    return Image.new("RGB", (4, 4), (255, 255, 255))
+
+
+def test_describe_vlm_returns_content_reasoning_and_finish(monkeypatch):
+    seen = []
+    body = {"choices": [{"message": {"content": "  A bar chart.  ", "reasoning": "thinking text"},
+                         "finish_reason": "stop"}]}
+    _fake_post(monkeypatch, _FakeResponse(200, body), seen)
+    cfg = mm.VlmConfig(url="http://u/v1/chat/completions", model="m", seed=0, max_tokens=1000, prompt="p")
+    res = mm._describe_vlm(cfg, _tiny_image())
+    assert res.content == "A bar chart."
+    assert res.reasoning_chars == len("thinking text")
+    assert res.finish_reason == "stop" and res.error is None
+    sent = seen[0]["json"]
+    assert sent["max_tokens"] == 1000 and sent["temperature"] == 0 and sent["seed"] == 0
+    assert sent["messages"][0]["content"][1] == {"type": "text", "text": "p"}
+    assert sent["messages"][0]["content"][0]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_describe_vlm_empty_content_and_length_stop_is_visible(monkeypatch):
+    body = {"choices": [{"message": {"content": "", "reasoning": "x" * 50}, "finish_reason": "length"}]}
+    _fake_post(monkeypatch, _FakeResponse(200, body))
+    cfg = mm.VlmConfig(url="http://u", model="m", seed=0, max_tokens=10, prompt="p")
+    res = mm._describe_vlm(cfg, _tiny_image())
+    assert res.content == "" and res.error is None
+    assert res.finish_reason == "length" and res.reasoning_chars == 50
+
+
+def test_describe_vlm_errors_are_returned_not_raised(monkeypatch):
+    import requests
+
+    cfg = mm.VlmConfig(url="http://u", model="m", seed=0, max_tokens=10, prompt="p")
+    _fake_post(monkeypatch, _FakeResponse(500, {"error": "boom"}))
+    res = mm._describe_vlm(cfg, _tiny_image())
+    assert res.content == "" and res.error.startswith("HTTP 500")
+    _fake_post(monkeypatch, requests.ConnectionError("refused"))
+    res = mm._describe_vlm(cfg, _tiny_image())
+    assert res.content == "" and "request failed" in res.error
+    _fake_post(monkeypatch, _FakeResponse(200, ValueError("not json")))
+    res = mm._describe_vlm(cfg, _tiny_image())
+    assert res.content == "" and res.error.startswith("unparsable")
+
+
+def test_image_points_split_long_text_into_chunks():
+    long_text = "Revenue by region and month, with labelled bars. " * 400
+    pts = mm._image_points("a.png", 3, long_text, "desc+ocr", "desc", "/p/a.png")
+    assert len(pts) > 1
+    assert all(p["kind"] == "image" and p["file"] == "a.png" and p["page"] == 3 for p in pts)
+    assert all(p["description"] == "desc" and p["image_path"] == "/p/a.png" for p in pts)
+    assert all(len(p["text"]) < len(long_text) for p in pts)
+
+
+def test_image_points_empty_text_gives_one_point():
+    pts = mm._image_points("a.png", None, "   ", "ocr", None, "/p/a.png")
+    assert len(pts) == 1 and pts[0]["text"] == ""
+
+
+def test_describe_record_none_for_ocr_variant():
+    assert mm._describe_record(None, _tiny_image()) == (None, None, {})
 
 
 def test_help_runs():

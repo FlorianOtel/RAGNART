@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation plan (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-08--23-15
+updated_at: 2026-12-09--05-02
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Operator parked CF-2 on 2026-12-08; this plan is the evaluation track for it.
 ---
@@ -36,6 +36,7 @@ context: >
 | RapidOCR | OCR | docling, same engine on Linux and macOS | per engine | Baseline for every variant |
 
 1. The candidate list may change before the pulls. granite-vision-5.0-4b is under consideration.
+   As-is note: E0 on home selected granite-vision-5.0 for R1 (granite3.2-vision:2b dropped) and closed stage 2 (R2 not met).
 2. Pinned settings for every description model, recorded before the first run: model digest, Ollama version, seed, temperature 0, prompt, max tokens.
 3. Parity means the same model digest and the same settings on both registries. It does not mean byte-identical descriptions.
 4. Ollama has no multimodal embeddings (Ollama issue 5304). The image vector therefore runs through Transformers, not Ollama.

@@ -12,14 +12,23 @@ Variants:
   ocr                    text chunks + image chunks whose text is the RapidOCR text of each picture.
   desc-qwen3vl4b         as ocr, image chunk text = VLM description + "\\n\\n" + OCR text.
   desc-granite2b         as desc-qwen3vl4b with granite3.2-vision:2b.
+  desc-granite5-4b       as desc-qwen3vl4b with granite-vision-5.0:4b-q4km (vendor GGUF imported into Ollama).
   imgvec-qwen3vlemb2b    as ocr, plus each image embedded by Qwen3-VL-Embedding-2B and stored as the
                          named dense vector "image"; retrieval = RRF of bge-m3 dense, BM25 sparse, image.
+
+Order of work: every picture is OCRed and described (the VLM is called once per picture) while the catalogue is
+indexed; only after the last picture is bge-m3 called (document chunks, then queries). The VLM and bge-m3 are
+therefore never interleaved per image, which keeps Ollama from swapping models per picture.
+
+Description calls go through _describe_vlm for every picture (PDF, DOCX, standalone image): one request per picture
+with docling's request body and prompt, recording the content, the reasoning length when the server returns a
+separate reasoning field, the finish reason and any error. Empty and failed descriptions are counted in the summary.
 
 Usage (run from the repository root):
   ~/.python-3.12/bin/python utils/rag_mm_bench.py --help
   ~/.python-3.12/bin/python utils/rag_mm_bench.py --catalogue PATH/catalogue.yaml --variant ocr
   ~/.python-3.12/bin/python utils/rag_mm_bench.py --catalogue PATH/catalogue.yaml --variant desc-qwen3vl4b \\
-        --config PATH/ragnart.yaml --vlm-model qwen3-vl:4b --seed 0 --max-tokens 400
+        --config PATH/ragnart.yaml --vlm-url http://127.0.0.1:11434/v1/chat/completions --seed 0 --max-tokens 1000
   ~/.python-3.12/bin/python utils/rag_mm_bench.py --catalogue PATH/catalogue.yaml --variant imgvec-qwen3vlemb2b \\
         --root /abs/corpus/root --limit-files 5 --no-rerank
 
@@ -64,11 +73,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.config import ConfigError, load_config  # noqa: E402
 
-VARIANTS = ("ocr", "desc-qwen3vl4b", "desc-granite2b", "imgvec-qwen3vlemb2b")
+VARIANTS = ("ocr", "desc-qwen3vl4b", "desc-granite2b", "desc-granite5-4b", "imgvec-qwen3vlemb2b")
 VARIANT_VLM_MODEL = {
     "desc-qwen3vl4b": "qwen3-vl:4b",
     "desc-granite2b": "granite3.2-vision:2b",
+    "desc-granite5-4b": "granite-vision-5.0:4b-q4km",
 }
+DEFAULT_MAX_TOKENS = 1000   # qwen3-vl emits a separate reasoning field that counts against this budget
 KINDS = ("image", "docx", "pdf", "xlsx", "md")
 QUERY_TYPES = ("image-content", "text-control")
 DEFAULT_VLM_URL = "http://127.0.0.1:11434/v1/chat/completions"
@@ -336,29 +347,26 @@ def summarise(per_query: Sequence[dict], k: int) -> dict:
 # Docling helpers (lazy imports: --help and the tests do not load docling)
 # ---------------------------------------------------------------------------
 
-def _docling_converter(variant: str, vlm_url: str, vlm_model: str, seed: int, max_tokens: int, prompt: str):
+def _docling_converter():
     """
     Build the document converter and the standalone-image converter.
 
     PDF: RapidOCR (lang, backend, bitmap threshold as ragnart.ingest._build_converter pins them), picture images
-    generated at 2x scale. For desc-* variants the PDF pipeline also describes pictures through
-    PictureDescriptionApiOptions with enable_remote_services=True. DOCX: pictures come from the backend; the
-    DOCX SimplePipeline runs no enrichment, so DOCX pictures are described by the direct path below.
+    generated at 2x scale. Picture description is not run by docling: docling's enrichment path drops the
+    reasoning field and turns request errors into empty text, so every description goes through _describe_vlm.
+    DOCX: pictures come from the backend; the DOCX SimplePipeline runs no OCR or enrichment.
     Image: full-page RapidOCR through docling's image input (InputFormat.IMAGE).
     """
     from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import (
         ConvertPipelineOptions,
-        PictureDescriptionApiOptions,
         RapidOcrOptions,
         ThreadedPdfPipelineOptions,
     )
     from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption, WordFormatOption
 
     cpu = AcceleratorOptions(device=AcceleratorDevice.CPU)
-    describe = variant.startswith("desc-")
-    opts = _picture_description_options(vlm_url, vlm_model, seed, max_tokens, prompt)
 
     pdf_ocr = RapidOcrOptions(lang=["chinese"], backend="onnxruntime",
                               bitmap_area_threshold=0.05, force_full_page_ocr=False)
@@ -368,10 +376,7 @@ def _docling_converter(variant: str, vlm_url: str, vlm_model: str, seed: int, ma
         ocr_options=pdf_ocr,
         generate_picture_images=True,
         images_scale=2,
-        do_picture_description=describe,
-        picture_description_options=opts if describe else PictureDescriptionApiOptions(
-            url=vlm_url, params={}, prompt=prompt),
-        enable_remote_services=describe,
+        do_picture_description=False,
     )
     docx_options = ConvertPipelineOptions(accelerator_options=cpu)
     converter = DocumentConverter(
@@ -390,24 +395,21 @@ def _docling_converter(variant: str, vlm_url: str, vlm_model: str, seed: int, ma
     image_converter = DocumentConverter(
         format_options={InputFormat.IMAGE: ImageFormatOption(pipeline_options=image_options)}
     )
-    return converter, image_converter, opts
+    return converter, image_converter
 
 
-def _picture_description_options(vlm_url: str, vlm_model: str, seed: int, max_tokens: int, prompt: str):
-    """The one description configuration shared by every path: docling PDF pipeline and direct calls."""
-    from docling.datamodel.pipeline_options import PictureDescriptionApiOptions
+@dataclass(frozen=True)
+class VlmConfig:
+    """The one description configuration: endpoint, model, and the parameters pinned for every picture."""
+    url: str
+    model: str
+    seed: int
+    max_tokens: int
+    prompt: str
+    timeout: float = 120.0
 
-    return PictureDescriptionApiOptions(
-        url=vlm_url,
-        params={
-            "model": vlm_model,
-            "seed": seed,
-            "max_tokens": max_tokens,   # OpenAI-compatible chat completions field (Ollama accepts it)
-            "temperature": 0,
-        },
-        prompt=prompt,
-        timeout=120,
-    )
+    def params(self) -> dict:
+        return {"model": self.model, "seed": self.seed, "max_tokens": self.max_tokens, "temperature": 0}
 
 
 def _doc_text(doc: Any) -> str:
@@ -441,25 +443,55 @@ def _ocr_pil(image_converter: Any, pil_image: Any) -> str:
     return _doc_text(result.document)
 
 
-def _describe_direct(opts: Any, pil_rgb: Any) -> str:
-    """
-    Describe one image by calling the OpenAI-compatible endpoint with the same options object as the docling
-    pipeline. Used for DOCX pictures (docling's SimplePipeline runs no picture enrichment) and for
-    standalone images: docling's layout stage is not relied on to emit a picture for a full-page screenshot, so
-    every such image goes through this one path. The request body and the prompt are docling's own
-    (docling.utils.api_image_request). Returns "" on an endpoint or parse error (docling logs it).
-    """
-    from docling.utils.api_image_request import api_image_request
+@dataclass
+class VlmResult:
+    content: str                  # the description: message.content only, stripped ("" when empty)
+    reasoning_chars: int | None   # length of the separate reasoning field when the server returns one
+    finish_reason: str | None
+    error: str | None
+    seconds: float
 
-    text, _tokens, _stop = api_image_request(
-        image=pil_rgb,
-        prompt=opts.prompt,
-        url=opts.url,
-        timeout=opts.timeout,
-        headers=opts.headers,
-        **opts.params,
-    )
-    return text.strip()
+
+def _describe_vlm(cfg: VlmConfig, pil_rgb: Any) -> VlmResult:
+    """
+    One OpenAI-compatible chat completion per picture, with docling's request shape: the prompt and the image as
+    a data URI of an RGBA PNG (as docling's api_image_request sends it), plus the pinned parameters. Errors are
+    returned, not raised, so every picture is counted.
+    """
+    import base64
+    import io
+
+    import requests
+
+    t0 = time.perf_counter()
+    buf = io.BytesIO()
+    pil_rgb.convert("RGBA").save(buf, "PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    payload = {
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                {"type": "text", "text": cfg.prompt},
+            ],
+        }],
+        **cfg.params(),
+    }
+    try:
+        r = requests.post(cfg.url, json=payload, timeout=cfg.timeout)
+    except requests.RequestException as exc:
+        return VlmResult("", None, None, f"request failed: {exc}", time.perf_counter() - t0)
+    if not r.ok:
+        return VlmResult("", None, None, f"HTTP {r.status_code}: {r.text[:300]}", time.perf_counter() - t0)
+    try:
+        choice = r.json()["choices"][0]
+        message = choice.get("message") or {}
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        return VlmResult("", None, None, f"unparsable response: {exc}", time.perf_counter() - t0)
+    content = (message.get("content") or "").strip()
+    reasoning = message.get("reasoning")
+    reasoning_chars = len(reasoning) if isinstance(reasoning, str) else None
+    return VlmResult(content, reasoning_chars, choice.get("finish_reason"), None, time.perf_counter() - t0)
 
 
 def _picture_pil(doc: Any, pic: Any) -> Any | None:
@@ -489,9 +521,9 @@ def _load_qwen_embedder():
     Load Qwen3-VL-Embedding-2B through sentence-transformers, fp32 on CPU.
 
     Usage follows the model card (https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B, README "Sentence Transformers"):
-    SentenceTransformer(name).encode(inputs), where an image input is a dict {"image": "file:///abs/path"} and a
-    query is a plain string. Local-file images as file:// URIs follow the card's transformers example; this path is
-    UNVERIFIED on this host until the first run. Output is cut to QWEN_EMBED_DIM (MRL) and normalised by the caller.
+    SentenceTransformer(name).encode(inputs), where a query is a plain string and an image input is a dict
+    {"image": <PIL image>} (PIL, not a file:// URI, because the sentence-transformers path passes image strings
+    straight to the processor). Output is cut to QWEN_EMBED_DIM (MRL) and normalised by the caller.
     """
     if "model" in _qwen_cache:
         return _qwen_cache["model"]
@@ -504,7 +536,7 @@ def _load_qwen_embedder():
             "sentence-transformers and qwen-vl-utils (see the module docstring). Missing: "
             f"{exc.name or exc}"
         ) from exc
-    model = SentenceTransformer(QWEN_EMBED_MODEL, device="cpu", model_kwargs={"torch_dtype": "float32"})
+    model = SentenceTransformer(QWEN_EMBED_MODEL, device="cpu", model_kwargs={"dtype": "float32"})
     _qwen_cache["model"] = model
     return model
 
@@ -519,8 +551,15 @@ def _normalise_cut(vectors: Any) -> list[list[float]]:
 
 
 def _embed_images_qwen(paths: Sequence[Path]) -> list[list[float]]:
+    # The sentence-transformers path hands image strings to the processor unchanged (a file:// URI is rejected by
+    # transformers' load_image), so each file is opened here and passed as a PIL image.
+    from PIL import Image
+
     model = _load_qwen_embedder()
-    inputs = [{"image": "file://" + str(p.resolve())} for p in paths]
+    inputs = []
+    for p in paths:
+        with Image.open(p) as im:
+            inputs.append({"image": im.convert("RGB")})
     return _normalise_cut(model.encode(inputs, convert_to_numpy=True))
 
 
@@ -539,11 +578,13 @@ class ImageRecord:
     page: int | None
     image_path: Path | None
     ocr_text: str
-    description: str | None
-    desc_path: str | None
+    description: str | None       # message.content, None when empty or failed
     ocr_seconds: float
     desc_seconds: float | None
-    error: str | None = None
+    desc_error: str | None = None
+    desc_finish: str | None = None
+    reasoning_chars: int | None = None
+    error: str | None = None      # OCR error
 
 
 @dataclass
@@ -562,10 +603,10 @@ def _flat_chunks(text: str) -> list[str]:
 
 def _index_catalogue(cat: Catalogue, variant: str, args: argparse.Namespace, prompt: str,
                      work_dir: Path, limit_files: int | None) -> Index:
-    converter, image_converter, opts = _docling_converter(
-        variant, args.vlm_url, args.vlm_model or VARIANT_VLM_MODEL.get(variant, ""),
-        args.seed, args.max_tokens, prompt)
+    converter, image_converter = _docling_converter()
     describe = variant.startswith("desc-")
+    cfg = VlmConfig(url=args.vlm_url, model=args.vlm_model or VARIANT_VLM_MODEL.get(variant, ""),
+                    seed=args.seed, max_tokens=args.max_tokens, prompt=prompt) if describe else None
     index = Index()
     root = Path(cat.root)
     files = list(cat.files)[:limit_files] if limit_files else list(cat.files)
@@ -587,8 +628,7 @@ def _index_catalogue(cat: Catalogue, variant: str, args: argparse.Namespace, pro
             continue
 
         if entry.kind == "image":
-            index.images.append(_index_standalone_image(entry, full, image_converter, opts, describe, work_dir,
-                                                        index))
+            index.images.append(_index_standalone_image(entry, full, image_converter, cfg, work_dir, index))
             continue
 
         # pdf / docx: one conversion gives text and pictures.
@@ -607,12 +647,32 @@ def _index_catalogue(cat: Catalogue, variant: str, args: argparse.Namespace, pro
             if pil is None:
                 index.skipped.append({"file": entry.path, "reason": f"picture {n} has no image"})
                 continue
-            index.images.append(_index_picture(entry, n, page, pil, pic, opts, describe, image_converter,
-                                               work_dir, index))
+            index.images.append(_index_picture(entry, n, page, pil, pic, cfg, image_converter, work_dir, index))
     return index
 
 
-def _index_standalone_image(entry: FileEntry, full: Path, image_converter: Any, opts: Any, describe: bool,
+def _image_points(file: str, page: int | None, text: str, source: str, description: str | None,
+                  image_path: str) -> list[dict]:
+    """
+    Index points for one picture. The description + OCR text is split with the same flat chunker as the text
+    chunks, so no point exceeds the embedder's batch (a single long OCR text overflowed bge-m3's 2048-token batch
+    in the first home run). Every chunk carries the picture's file, page, description and image path.
+    """
+    chunks = _flat_chunks(text) if text.strip() else [""]
+    return [{"file": file, "page": page, "kind": "image", "source": source, "text": chunk,
+             "description": description, "image_path": image_path} for chunk in chunks]
+
+
+def _describe_record(cfg: VlmConfig | None, pil: Any) -> tuple[str | None, float | None, dict]:
+    """Describe one picture when the variant describes: (description or None, seconds or None, detail)."""
+    if cfg is None:
+        return None, None, {}
+    res = _describe_vlm(cfg, pil)
+    detail = {"desc_error": res.error, "desc_finish": res.finish_reason, "reasoning_chars": res.reasoning_chars}
+    return (res.content or None), res.seconds, detail
+
+
+def _index_standalone_image(entry: FileEntry, full: Path, image_converter: Any, cfg: VlmConfig | None,
                             work_dir: Path, index: Index) -> ImageRecord:
     from PIL import Image
 
@@ -624,21 +684,15 @@ def _index_standalone_image(entry: FileEntry, full: Path, image_converter: Any, 
     except Exception as exc:  # noqa: BLE001
         ocr_text, error = "", f"ocr failed: {exc}"
     ocr_seconds = time.perf_counter() - t0
-    description, desc_seconds, desc_path = None, None, None
-    if describe:
-        t1 = time.perf_counter()
-        description = _describe_direct(opts, pil) or None
-        desc_seconds = time.perf_counter() - t1
-        desc_path = "direct"
+    description, desc_seconds, detail = _describe_record(cfg, pil)
     text, source = build_image_text(description, ocr_text)
-    index.points.append({"file": entry.path, "page": None, "kind": "image", "source": source,
-                         "text": text, "description": description, "image_path": str(full)})
+    index.points.extend(_image_points(entry.path, None, text, source, description, str(full)))
     return ImageRecord(file=entry.path, page=None, image_path=full, ocr_text=ocr_text,
-                       description=description, desc_path=desc_path, ocr_seconds=ocr_seconds,
-                       desc_seconds=desc_seconds, error=error)
+                       description=description, ocr_seconds=ocr_seconds, desc_seconds=desc_seconds,
+                       error=error, **detail)
 
 
-def _index_picture(entry: FileEntry, n: int, page: int | None, pil: Any, pic: Any, opts: Any, describe: bool,
+def _index_picture(entry: FileEntry, n: int, page: int | None, pil: Any, pic: Any, cfg: VlmConfig | None,
                    image_converter: Any, work_dir: Path, index: Index) -> ImageRecord:
     stem = f"{hashlib.sha1(entry.path.encode('utf-8')).hexdigest()[:10]}-{n:03d}"
     image_path = work_dir / "images" / f"{stem}.png"
@@ -653,22 +707,12 @@ def _index_picture(entry: FileEntry, n: int, page: int | None, pil: Any, pic: An
         ocr_text, error = "", f"ocr failed: {exc}"
     ocr_seconds = time.perf_counter() - t0
 
-    description, desc_seconds, desc_path = None, None, None
-    if describe:
-        t1 = time.perf_counter()
-        pipeline_desc = pic.meta.description.text if (pic.meta and pic.meta.description) else None
-        if pipeline_desc and pipeline_desc.strip():
-            description, desc_path = pipeline_desc.strip(), "docling"
-        else:
-            description, desc_path = (_describe_direct(opts, pil) or None), "direct"
-        desc_seconds = time.perf_counter() - t1
-
+    description, desc_seconds, detail = _describe_record(cfg, pil)
     text, source = build_image_text(description, ocr_text)
-    index.points.append({"file": entry.path, "page": page, "kind": "image", "source": source,
-                         "text": text, "description": description, "image_path": str(image_path)})
+    index.points.extend(_image_points(entry.path, page, text, source, description, str(image_path)))
     return ImageRecord(file=entry.path, page=page, image_path=image_path, ocr_text=ocr_text,
-                       description=description, desc_path=desc_path, ocr_seconds=ocr_seconds,
-                       desc_seconds=desc_seconds, error=error)
+                       description=description, ocr_seconds=ocr_seconds, desc_seconds=desc_seconds,
+                       error=error, **detail)
 
 
 # ---------------------------------------------------------------------------
@@ -838,11 +882,25 @@ def _run(args: argparse.Namespace) -> int:
          "ocr_seconds": round(r.ocr_seconds, 3), "desc_seconds": (round(r.desc_seconds, 3)
                                                                   if r.desc_seconds is not None else None),
          "ocr_chars": len(r.ocr_text), "ocr_text": r.ocr_text, "description": r.description,
-         "desc_path": r.desc_path, "error": r.error}
+         "desc_chars": len(r.description) if r.description else 0,
+         "desc_finish": r.desc_finish, "reasoning_chars": r.reasoning_chars,
+         "desc_error": r.desc_error, "error": r.error}
         for r in index.images
     ]
     ocr_times = [r.ocr_seconds for r in index.images]
     desc_times = [r.desc_seconds for r in index.images if r.desc_seconds is not None]
+    reasoning = [r.reasoning_chars for r in index.images if r.reasoning_chars is not None]
+    described = [r for r in index.images if r.desc_seconds is not None]
+    desc_summary = None
+    if described:
+        desc_summary = {
+            "pictures": len(described),
+            "empty": sum(1 for r in described if not r.description and not r.desc_error),
+            "errors": sum(1 for r in described if r.desc_error),
+            "finish_length": sum(1 for r in described if r.desc_finish == "length"),
+            "reasoning_chars_mean": (sum(reasoning) / len(reasoning)) if reasoning else None,
+            "reasoning_returned": len(reasoning),
+        }
     timing = {
         "images": len(index.images),
         "ocr_seconds_per_image": (sum(ocr_times) / len(ocr_times)) if ocr_times else None,
@@ -870,6 +928,7 @@ def _run(args: argparse.Namespace) -> int:
             "python": sys.version.split()[0],
         },
         "summary": summary,
+        "descriptions": desc_summary,
         "timing": timing,
         "peak_rss_mib": round(peak_rss_mb(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, sys.platform), 1),
         "skipped_files": index.skipped,
@@ -882,8 +941,9 @@ def _run(args: argparse.Namespace) -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out_path = args.out_dir / f"{cat.corpus}-{args.variant}-{ts}.json"
     out_path.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({"written": str(out_path), "summary": summary, "timing": timing,
-                      "peak_rss_mib": out["peak_rss_mib"]}, indent=2))
+    print(json.dumps({"written": str(out_path), "summary": summary, "descriptions": desc_summary,
+                      "timing": timing, "peak_rss_mib": out["peak_rss_mib"],
+                      "skipped_files": len(index.skipped)}, indent=2))
     return 0
 
 
@@ -900,7 +960,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--vlm-url", default=DEFAULT_VLM_URL, help="OpenAI-compatible chat completions URL")
     p.add_argument("--vlm-model", default=None, help="override the variant's VLM model name")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--max-tokens", type=int, default=400)
+    p.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     p.add_argument("--prompt-file", default=None, help="prompt text; default is the constant in this file")
     p.add_argument("--k", type=int, default=5)
     p.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
