@@ -602,7 +602,7 @@ def test_info_echoes_config(api):
 
     assert response.status_code == 200
     assert response.json() == {
-        "pipeline_version": "p1",
+        "pipeline_version": "p2",
         "accepted_file_types": [".md", ".pdf"],
         "admission": {
             "max_text_file_size_bytes": TEXT_CAP_BYTES,

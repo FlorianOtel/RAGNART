@@ -34,6 +34,7 @@ import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
 from ragnart.config import load_config, store_db_path
 from ragnart.endpoint_client import RegistryClient
+from ragnart.schema import CURRENT_PIPELINE_VERSION
 from ragnart.chat_render import _parse_claude_chat
 from ragnart.endpoint_state import EndpointState
 from ragnart.hashing import hash_text
@@ -260,7 +261,7 @@ def settle(registry_config: dict, qdrant: MagicMock) -> None:
     for row in intake_rows(registry_config):
         latest_kind[row["key"]] = row["kind"]
     points = [
-        SimpleNamespace(payload={"source_path": key, "content_hash": "h", "pipeline_version": "p1"})
+        SimpleNamespace(payload={"source_path": key, "content_hash": "h", "pipeline_version": CURRENT_PIPELINE_VERSION})
         for key, kind in latest_kind.items() if kind == "upsert"
     ]
     qdrant.scroll.return_value = (points, None)
@@ -480,7 +481,7 @@ def test_registry_listing_of_an_unknown_session_gets_a_delete(ws, registry_confi
     settle(registry_config, qdrant)
     ghost = key_of("eeeeeeee-aaaa-4bbb-8ccc-00000000000e")
     qdrant.scroll.return_value = (
-        [SimpleNamespace(payload={"source_path": ghost, "content_hash": "h", "pipeline_version": "p1"})], None,
+        [SimpleNamespace(payload={"source_path": ghost, "content_hash": "h", "pipeline_version": CURRENT_PIPELINE_VERSION})], None,
     )
 
     assert run(ws, now=NOW) == 0
@@ -519,7 +520,7 @@ def _rendered_hash(path: Path) -> str:
 
 def _listed(key: str, content_hash: str) -> list[SimpleNamespace]:
     """Two Qdrant points of one session, as the registry lists it."""
-    payload = {"source_path": key, "content_hash": content_hash, "pipeline_version": "p1"}
+    payload = {"source_path": key, "content_hash": content_hash, "pipeline_version": CURRENT_PIPELINE_VERSION}
     return [SimpleNamespace(payload=payload), SimpleNamespace(payload=payload)]
 
 

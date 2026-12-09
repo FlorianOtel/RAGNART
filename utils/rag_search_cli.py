@@ -27,6 +27,20 @@ from ragnart.collection import get_client
 from ragnart.search import resolve_max_hits_per_source, search_rag
 
 
+def _display_name(r: dict, width: int = 38) -> str:
+    """
+    The File/Title column of one hit: the session title for a chat, else the file name. A picture hit ends in
+    ' [picture p<N>]', the page or slide the picture sits on, so the answering session knows where to open the file.
+    """
+    ftype = r.get("file_type", "")
+    stitle = r.get("session_title", "")
+    base = stitle if ftype in ("claude_chat", "opencode") and stitle else r.get("file_name", "")
+    if r.get("chunk_kind") == "picture":
+        marker = f" [picture p{r.get('page', 0)}]"
+        return base[: width - len(marker)] + marker
+    return base[:width]
+
+
 async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_cfg: dict, collection_name: str, file_types: list[str] | None = None, score_threshold: float = 0.0, rerank: bool | None = None, max_hits_per_source: int | None = None, shared_owner_id: str | None = None) -> None:
     qdrant_client = get_client(qdrant_url)
 
@@ -60,7 +74,7 @@ async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_
         for i, r in enumerate(results, 1):
             ftype  = r.get("file_type", "")
             stitle = r.get("session_title", "")
-            display = (stitle if ftype in ("claude_chat", "opencode") and stitle else r.get("file_name", ""))[:38]
+            display = _display_name(r)
             rr = r.get("rerank_score", 0.0)
             print(f"{i:<3}  {r['score']:>6.4f}  {rr:>+7.2f}  {display:<40}  {r['source_path']}")
     else:
@@ -69,7 +83,7 @@ async def run(query: str, user_id: str | None, top_k: int, qdrant_url: str, rag_
         for i, r in enumerate(results, 1):
             ftype  = r.get("file_type", "")
             stitle = r.get("session_title", "")
-            display = (stitle if ftype in ("claude_chat", "opencode") and stitle else r.get("file_name", ""))[:38]
+            display = _display_name(r)
             print(f"{i:<3}  {r['score']:>6.4f}  {display:<40}  {r['source_path']}")
 
     print()

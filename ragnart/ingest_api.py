@@ -62,7 +62,7 @@ from ragnart.schema import (
     FIELD_SOURCE_TYPE,
     GLOBAL_PROJECT_ID,
     OPENCODE_KEY_PREFIX,
-    PIPELINE_VERSION_P1,
+    CURRENT_PIPELINE_VERSION,
     RAGNART_KEY_PREFIX,
     project_name_is_valid,
 )
@@ -805,7 +805,7 @@ async def info(
     rag = request.app.state.config["rag"]
     admission = rag["admission"]
     return {
-        "pipeline_version": PIPELINE_VERSION_P1,
+        "pipeline_version": CURRENT_PIPELINE_VERSION,
         "accepted_file_types": list(rag["scanner"]["include_extensions"]),
         "admission": {
             "max_text_file_size_bytes": admission["max_text_file_size_bytes"],

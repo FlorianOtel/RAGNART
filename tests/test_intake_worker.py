@@ -120,7 +120,7 @@ class TestUpsert:
         assert row["status"] == "completed"
         assert row["chunk_count"] > 0
         assert row["content_hash"] == hashlib.md5(body).hexdigest()
-        assert row["pipeline_version"] == "p1"
+        assert row["pipeline_version"] == "p2"
         assert row["admission_reason"] is None
         assert not Path(spool).exists()
 

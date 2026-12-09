@@ -181,8 +181,15 @@ def project_name_is_valid(name: str) -> bool:
     """
     return "/" not in name and ":" not in name
 
-# The pipeline version every point and queue row carries from v0.3 on.
+# The pipeline version every point and queue row carried before pictures were indexed (multimodal-RAG S1).
 PIPELINE_VERSION_P1 = "p1"
+
+# The pipeline version p2 = p1 + picture chunks. Text chunks are unchanged; pictures inside indexed documents
+# (and standalone image files, where a registry admits them) are described, OCR'd and indexed as their own chunks.
+PIPELINE_VERSION_P2 = "p2"
+
+# The version new ingestion writes. Every point, queue row and GET /v1/info reports this one.
+CURRENT_PIPELINE_VERSION = PIPELINE_VERSION_P2
 
 # The retrieval version a search answers with (GET /v1/info on the search side, design §2.4.3). It names the
 # retrieval behaviour of the search API, as the pipeline version names the ingestion behaviour. Purely informational.
@@ -194,7 +201,44 @@ RETRIEVAL_VERSION_R1 = "r1"
 # A model's location (which URL serves it) is a deployment fact and stays in the configuration.
 PIPELINE_MODELS: dict[str, str] = {
     PIPELINE_VERSION_P1: "bge-m3",
+    PIPELINE_VERSION_P2: "bge-m3",
 }
+
+# The picture-description model p2 is built with (D50 amendment, design D85). It is pinned here with the prompt and
+# the sampling settings below: no configuration key can name another model or change these values. A registry
+# configuration supplies only the server that serves the model (image_description.server_url).
+PICTURE_DESCRIPTION_MODEL = "granite-vision-5.0:4b-q4km"
+PIPELINE_DESCRIPTION_MODELS: dict[str, str] = {
+    PIPELINE_VERSION_P2: PICTURE_DESCRIPTION_MODEL,
+}
+# The prompt of the E0 bench (utils/rag_mm_bench.py DEFAULT_PROMPT), verbatim.
+PICTURE_DESCRIPTION_PROMPT = (
+    "Describe what this image shows, factually and without speculation. For a chart or diagram, give the chart "
+    "type, the axes and their labels, the series or categories, the trends, the largest and the smallest values, "
+    "all visible labels, and the relations between boxes, arrows or shapes. Do not guess anything that is not "
+    "visible. Use at most 150 words."
+)
+PICTURE_DESCRIPTION_SEED = 0
+PICTURE_DESCRIPTION_TEMPERATURE = 0
+PICTURE_DESCRIPTION_MAX_TOKENS = 1000   # the reasoning field of some models counts against this budget
+PICTURE_DESCRIPTION_TIMEOUT_S = 120.0
+
+# The picture filter (p2). A picture whose shorter side is below this many pixels is decorative or a bullet, and is
+# not described. A picture whose top docling classification (document_figure_classifier_v2) is one of the labels
+# below is decorative and is not described. The labels are the v2 classifier's, as listed in docling_ibm_models
+# (document_figure_classifier_predictor.py); the other v2 labels (charts, tables, screenshots, photographs, maps)
+# carry content and are kept.
+PICTURE_MIN_DIMENSION_PX = 64
+PICTURE_SKIP_CLASSES = frozenset({"logo", "icon", "signature", "qr_code", "bar_code", "stamp"})
+
+# Payload fields of the picture chunks (p2). chunk_kind is on every p2 point: 'text' or 'picture'. generated and
+# description_model are written on picture chunks only: generated is False for an OCR-only picture chunk, and
+# description_model is then None.
+FIELD_CHUNK_KIND = "chunk_kind"
+FIELD_GENERATED = "generated"
+FIELD_DESCRIPTION_MODEL = "description_model"
+CHUNK_KIND_TEXT = "text"
+CHUNK_KIND_PICTURE = "picture"
 
 
 class PipelineModelError(RuntimeError):
@@ -203,17 +247,28 @@ class PipelineModelError(RuntimeError):
 
 def check_pipeline_model(config: dict) -> None:
     """
-    Refuse a configuration whose embedding model differs from the model of PIPELINE_VERSION_P1.
+    Refuse a configuration whose embedding model differs from the model of CURRENT_PIPELINE_VERSION.
 
     Reads rag.embedding_model from the loaded configuration. Raises PipelineModelError naming
     both models, so the operator can see which setting to correct.
+
+    The picture-description model is pinned in code (PICTURE_DESCRIPTION_MODEL), so image_description may
+    carry only server_url. Any other key there would name a model or a setting the pipeline does not allow, and
+    is refused here too.
     """
-    expected = PIPELINE_MODELS[PIPELINE_VERSION_P1]
+    expected = PIPELINE_MODELS[CURRENT_PIPELINE_VERSION]
     configured = config["rag"]["embedding_model"]
     if configured != expected:
         raise PipelineModelError(
-            f"pipeline {PIPELINE_VERSION_P1} is built with embedding model {expected!r}, "
+            f"pipeline {CURRENT_PIPELINE_VERSION} is built with embedding model {expected!r}, "
             f"but the configuration names {configured!r} (rag.embedding_model)"
+        )
+    described = config.get("image_description") or {}
+    extra = sorted(str(key) for key in described if key != "server_url")
+    if extra:
+        raise PipelineModelError(
+            f"pipeline {CURRENT_PIPELINE_VERSION} pins its picture-description model and settings in code: "
+            f"image_description may name only server_url, not {', '.join(extra)}"
         )
 
 # The most items one run sends again because their pipeline version is older (rule (c) of the NAS

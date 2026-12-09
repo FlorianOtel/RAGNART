@@ -63,6 +63,10 @@ _REQUIRED_KEYS: tuple[str, ...] = (
     "rag.embedding_model",
     "rag.ollama_url",
     "rag.rerank.server_url",
+    # The picture-description server (multimodal-RAG S1, p2). Required in every registry configuration: the
+    # model itself is pinned in code (ragnart/schema.py PICTURE_DESCRIPTION_MODEL). Client and endpoint configurations
+    # are read by other loaders (client.yaml, endpoint.yaml) and do not require it.
+    "image_description.server_url",
     "rag.ingest_lock",
     "rag.nas_ingest.lock",
     "rag.nas_ingest.registry_url",

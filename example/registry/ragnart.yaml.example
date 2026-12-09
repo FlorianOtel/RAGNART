@@ -82,6 +82,13 @@ rag:
     server_url: "http://YOUR_HOST:8000/v1/rerank"
     model: "bge-reranker-v2-m3"         # optional; the reranker's model key on that server
 
+# -- Picture description (pipeline p2) -------------------------------------------------
+# Pictures inside indexed documents are described at ingestion by a vision model. The model, its prompt and its
+# sampling settings are pinned in code (ragnart/schema.py); this block names only the server that serves it, an
+# OpenAI-compatible chat endpoint (for example an Ollama host's /v1/chat/completions).
+image_description:
+  server_url: "http://YOUR_HOST:11434/v1/chat/completions"
+
 # -- Sources: the catalogue of what this registry ingests -------------------------
 # One entry per source, keyed by the source id (letters, digits and hyphens; ids compare
 # case-insensitively). Each entry has three required keys:

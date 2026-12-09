@@ -12,7 +12,9 @@ Chunking strategy (RAG-strategy.md §3.1):
   - Flat 512-tok (PPTX, YAML, CSV, short docs): parent == child.
 
 Parsing:
-  - Structured formats (PDF, DOCX, PPTX): docling → markdown export.
+  - Structured formats (PDF, DOCX, PPTX): docling → markdown export, in one conversion that also yields
+    the pictures (p2): each is filtered, OCR'd and described, and indexed as picture chunks.
+    Standalone image files (PNG, JPG): one picture on page 0.
   - PPTX fallback: OLE2 detection → LibreOffice conversion → python-pptx when docling fails.
   - IPYNB: dedicated cell extractor (JSON parse → markdown + code cells).
   - Text formats (TXT, MD, YAML, CSV): direct UTF-8 read.
@@ -25,6 +27,8 @@ Parsing:
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 import logging
 import os
@@ -37,8 +41,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
+import httpx
 import tiktoken
 from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
 from docling.datamodel.base_models import InputFormat
@@ -49,6 +54,7 @@ from docling.datamodel.pipeline_options import (
 )
 from docling.document_converter import (
     DocumentConverter,
+    ImageFormatOption,
     PdfFormatOption,
     PowerpointFormatOption,
     WordFormatOption,
@@ -68,10 +74,16 @@ from .embeddings import embed_batch, embed_sparse
 from .hashing import hash_file, hash_text
 from .chat_render import _parse_claude_chat
 from .schema import (
+    CHUNK_KIND_PICTURE,
+    CHUNK_KIND_TEXT,
+    CURRENT_PIPELINE_VERSION,
     FIELD_CHUNK_INDEX,
+    FIELD_CHUNK_KIND,
     FIELD_CONTENT_HASH,
+    FIELD_DESCRIPTION_MODEL,
     FIELD_FILE_NAME,
     FIELD_FILE_TYPE,
+    FIELD_GENERATED,
     FIELD_INGESTED_AT,
     FIELD_MODIFIED_AT,
     FIELD_OWNER,
@@ -86,7 +98,14 @@ from .schema import (
     FIELD_TAG,
     FIELD_TEXT,
     GLOBAL_PROJECT_ID,
-    PIPELINE_VERSION_P1,
+    PICTURE_DESCRIPTION_MODEL,
+    PICTURE_DESCRIPTION_MAX_TOKENS,
+    PICTURE_DESCRIPTION_PROMPT,
+    PICTURE_DESCRIPTION_SEED,
+    PICTURE_DESCRIPTION_TEMPERATURE,
+    PICTURE_DESCRIPTION_TIMEOUT_S,
+    PICTURE_MIN_DIMENSION_PX,
+    PICTURE_SKIP_CLASSES,
     RAGNART_KEY_PREFIX,
     SPARSE_VECTOR_NAME,
 )
@@ -197,13 +216,28 @@ def _build_converter() -> DocumentConverter:
         bitmap_area_threshold=0.05,
         force_full_page_ocr=False,
     )
+    # Pictures (p2): the page crop of each picture is generated at 2x, and docling's classifier labels it. Docling
+    # never describes a picture: the description is made by _describe_picture, so the enrichment that would
+    # call docling's own vision model is off on every format.
     pdf_options = ThreadedPdfPipelineOptions(
         accelerator_options=cpu_accelerator,
         do_ocr=True,
         ocr_options=pdf_ocr,
+        generate_picture_images=True,
+        images_scale=2,
+        do_picture_classification=True,
+        do_picture_description=False,
     )
-    docx_options = ConvertPipelineOptions(accelerator_options=cpu_accelerator)
-    pptx_options = ConvertPipelineOptions(accelerator_options=cpu_accelerator)
+    docx_options = ConvertPipelineOptions(
+        accelerator_options=cpu_accelerator,
+        do_picture_classification=True,
+        do_picture_description=False,
+    )
+    pptx_options = ConvertPipelineOptions(
+        accelerator_options=cpu_accelerator,
+        do_picture_classification=True,
+        do_picture_description=False,
+    )
 
     return DocumentConverter(
         format_options={
@@ -218,6 +252,37 @@ def _get_converter() -> DocumentConverter:
     if not hasattr(_thread_local, "converter"):
         _thread_local.converter = _build_converter()
     return _thread_local.converter
+
+
+def _build_image_converter() -> DocumentConverter:
+    """
+    The converter for one picture, or one standalone image file: RapidOCR over the full page, through docling's
+    image pipeline. It is the same OCR engine and settings as the PDF pipeline. Neither classification nor
+    description runs here; a picture is classified by the document conversion and described by _describe_picture.
+    """
+    cpu_accelerator = AcceleratorOptions(device=AcceleratorDevice.CPU)
+    image_options = ThreadedPdfPipelineOptions(
+        accelerator_options=cpu_accelerator,
+        do_ocr=True,
+        ocr_options=RapidOcrOptions(
+            lang=["chinese"],
+            backend="onnxruntime",
+            bitmap_area_threshold=0.05,
+            force_full_page_ocr=True,
+        ),
+        generate_picture_images=False,
+        do_picture_classification=False,
+        do_picture_description=False,
+    )
+    return DocumentConverter(
+        format_options={InputFormat.IMAGE: ImageFormatOption(pipeline_options=image_options)}
+    )
+
+
+def _get_image_converter() -> DocumentConverter:
+    if not hasattr(_thread_local, "image_converter"):
+        _thread_local.image_converter = _build_image_converter()
+    return _thread_local.image_converter
 
 
 # ---------------------------------------------------------------------------
@@ -329,29 +394,21 @@ def _parse_pptx(path: Path) -> str:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def _parse_to_text(file_path: str, file_type: str) -> str:
+def _docling_markdown(file_path: str, file_type: str) -> tuple[str, Any]:
     """
-    Extract full text from a document.
+    Convert a docling type (pdf, docx, pptx) once: return (markdown, docling document).
 
-    Structured formats (pdf, docx, pptx) go through docling → Markdown.
-    PPTX fallback: python-pptx when docling format detection fails.
-    IPYNB: dedicated cell extractor (avoids docling which doesn't support it).
-    Text formats (txt, md, yaml, csv): direct UTF-8 read.
-
-    Synchronous and potentially slow for large PDFs; callers use asyncio.to_thread().
+    The markdown is exactly the p1 export. The document is None when the PPTX python-pptx fallback ran,
+    because there is then no docling document, and so no pictures.
+    Raises RuntimeError for a PDF or DOCX that docling cannot convert.
     """
     path = Path(file_path)
-    if file_type == "ipynb":
-        return _parse_ipynb(path)
-    if file_type == "jsonl":
-        text, _, _ = _parse_claude_chat(path)
-        return text
-    if file_type not in _DOCLING_TYPES:
-        return path.read_text(encoding="utf-8", errors="replace")
-
     try:
         result = _get_converter().convert(source=str(path))
-        return result.document.export_to_markdown()
+        # With docling's picture classification on, the markdown export prints each picture's predicted class as a
+        # line of text. Blocking that one meta field keeps the export byte-identical to p1 (checked by
+        # tests/test_ingest_pictures.py). The class is used by the picture filter, not written into the text.
+        return result.document.export_to_markdown(blocked_meta_names={"classification"}), result.document
     except Exception as exc:
         if file_type == "pptx":
             logger.warning(
@@ -360,22 +417,288 @@ def _parse_to_text(file_path: str, file_type: str) -> str:
             )
             # No raw-read fallback for binary PPTX: if _parse_pptx raises, let it
             # propagate, so the caller records the item as failed rather than embedding garbage.
-            return _parse_pptx(path)
+            return _parse_pptx(path), None
         # No raw-read fallback for PDF or DOCX. A raw UTF-8 read of a binary file
         # produces garbage text that then gets embedded. Raise instead: the caller records the
         # item as failed, and the retry path then ends it as ignored.
         raise RuntimeError(f"docling failed: {exc}") from exc
 
 
+def _parse_to_text(file_path: str, file_type: str) -> str:
+    """
+    Extract full text from a document.
+
+    Structured formats (pdf, docx, pptx) go through docling → Markdown.
+    PPTX fallback: python-pptx when docling format detection fails.
+    IPYNB: dedicated cell extractor (avoids docling which doesn't support it).
+    Text formats (txt, md, yaml, csv): direct UTF-8 read.
+    A standalone image has no text: its picture is described by _parse_document.
+
+    Text only, no pictures. The ingest path calls _parse_document, which returns the same text.
+    Synchronous and potentially slow for large PDFs; callers use asyncio.to_thread().
+    """
+    path = Path(file_path)
+    if file_type == "ipynb":
+        return _parse_ipynb(path)
+    if file_type == "jsonl":
+        text, _, _ = _parse_claude_chat(path)
+        return text
+    if file_type in _IMAGE_TYPES:
+        return ""
+    if file_type not in _DOCLING_TYPES:
+        return path.read_text(encoding="utf-8", errors="replace")
+    return _docling_markdown(file_path, file_type)[0]
+
+
+# ---------------------------------------------------------------------------
+# Pictures (p2)
+#
+# One docling conversion gives the document's markdown (the text chunks, unchanged from p1) and its pictures.
+# A picture is classified by docling (top label of document_figure_classifier_v2), filtered, OCR'd (RapidOCR over
+# the full picture), described by the pinned vision model, and joined into one text. That text is chunked flat and
+# indexed as picture chunks. Every description of an item runs before the item is embedded, so the vision model
+# and the embedder are not swapped per picture.
+#
+# Ported from the E0 harness (utils/rag_mm_bench.py): the same request shape, OCR and join. The harness is not
+# imported. The pinned values are in ragnart/schema.py.
+# ---------------------------------------------------------------------------
+
+# Standalone image files. A registry admits them through include_extensions; each is one picture, on page 0.
+_IMAGE_TYPES = frozenset({"png", "jpg", "jpeg"})
+
+
+@dataclass(frozen=True)
+class PictureRecord:
+    """
+    One picture of an item that qualified (passed the filter), before chunking.
+
+    page:      the page (PDF) or slide (PPTX) the picture sits on; 0 when docling gives none (DOCX, standalone image).
+    text:      the indexable text: the description, a blank line, then the OCR text, empty parts dropped.
+    generated: True when the vision model described the picture; False when the text is the OCR text alone.
+    """
+
+    page: int
+    text: str
+    generated: bool
+
+
+@dataclass(frozen=True)
+class ParsedDocument:
+    """What one item parses to: its markdown text (empty for a standalone image) and its qualifying pictures."""
+
+    text: str
+    pictures: list[PictureRecord]
+
+
+def _picture_pil(doc: Any, pic: Any) -> Any | None:
+    """The picture as RGB PIL: the page crop for a PDF picture, the embedded image for DOCX and PPTX. None if neither."""
+    img = None
+    try:
+        img = pic.get_image(doc)
+    except Exception:  # noqa: BLE001 - a picture without a page image falls through to the embedded image
+        img = None
+    if img is None and getattr(pic, "image", None) is not None:
+        try:
+            img = pic.image.pil_image
+        except Exception:  # noqa: BLE001
+            img = None
+    return img.convert("RGB") if img is not None else None
+
+
+def _picture_label(pic: Any) -> str | None:
+    """The docling classifier's top label for a picture, or None when the picture carries no classification."""
+    meta = getattr(pic, "meta", None)
+    classification = getattr(meta, "classification", None) if meta is not None else None
+    predictions = getattr(classification, "predictions", None) or []
+    if not predictions:
+        return None
+    return max(predictions, key=lambda prediction: prediction.confidence).class_name
+
+
+def _qualifies_picture(pil: Any, label: str | None) -> bool:
+    """
+    The picture filter (p2): False for a picture below PICTURE_MIN_DIMENSION_PX on its shorter side, and for a picture
+    whose top classification is one of PICTURE_SKIP_CLASSES (logos, icons, signatures, codes, stamps).
+    """
+    width, height = pil.size
+    if min(width, height) < PICTURE_MIN_DIMENSION_PX:
+        return False
+    return label not in PICTURE_SKIP_CLASSES
+
+
+def _ocr_document_text(doc: Any) -> str:
+    """The text of a converted image: text items and tables in reading order, pictures excluded."""
+    from docling_core.types.doc import TableItem, TextItem
+
+    parts: list[str] = []
+    for item, _level in doc.iterate_items():
+        if isinstance(item, TableItem):
+            md = item.export_to_markdown(doc=doc)
+            if md and md.strip():
+                parts.append(md)
+        elif isinstance(item, TextItem):
+            if item.text and item.text.strip():
+                parts.append(item.text)
+    return "\n\n".join(parts)
+
+
+def _ocr_picture(pil: Any) -> str:
+    """OCR one picture through docling's image pipeline (RapidOCR, full page). Raises on failure; the caller decides."""
+    from docling.datamodel.base_models import DocumentStream
+
+    buf = io.BytesIO()
+    pil.save(buf, format="PNG")
+    buf.seek(0)
+    result = _get_image_converter().convert(DocumentStream(name="picture.png", stream=buf))
+    return _ocr_document_text(result.document)
+
+
+def _vlm_describe(url: str, pil: Any) -> tuple[str, str | None]:
+    """
+    One OpenAI-compatible chat request for one picture: the prompt and the picture as an RGBA PNG data URI, with the
+    pinned model and sampling settings. Returns (content, error); error is None when the server answered.
+    Never raises for a request or response problem.
+    """
+    buf = io.BytesIO()
+    pil.convert("RGBA").save(buf, "PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    payload = {
+        "model": PICTURE_DESCRIPTION_MODEL,
+        "seed": PICTURE_DESCRIPTION_SEED,
+        "temperature": PICTURE_DESCRIPTION_TEMPERATURE,
+        "max_tokens": PICTURE_DESCRIPTION_MAX_TOKENS,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                {"type": "text", "text": PICTURE_DESCRIPTION_PROMPT},
+            ],
+        }],
+    }
+    try:
+        response = _vlm_post(url, payload)
+    except httpx.HTTPError as exc:
+        return "", f"request failed: {exc}"
+    if not response.is_success:
+        return "", f"HTTP {response.status_code}: {response.text[:300]}"
+    try:
+        message = response.json()["choices"][0].get("message") or {}
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        return "", f"unparsable response: {exc}"
+    return (message.get("content") or "").strip(), None
+
+
+def _vlm_post(url: str, payload: dict) -> httpx.Response:
+    """The HTTP call of _vlm_describe, on its own so that a test can replace the server."""
+    return httpx.post(url, json=payload, timeout=PICTURE_DESCRIPTION_TIMEOUT_S)
+
+
+def _describe_picture(url: str | None, pil: Any, where: str) -> str | None:
+    """
+    The vision model's description of one picture, or None when it failed. Never raises.
+
+    A failure (no server configured, a request or HTTP error, an unparsable or empty answer) writes one warning line
+    that begins 'picture description failed:', which the watchdog counts. The item is still indexed, with the
+    picture's OCR text alone. `where` names the item and the picture in that line.
+    """
+    content, error = "", None
+    if not url:
+        error = "no image_description.server_url configured"
+    else:
+        try:
+            content, error = _vlm_describe(url, pil)
+        except Exception as exc:  # noqa: BLE001 - one picture must not stop the item
+            error = f"unexpected error: {exc}"
+    if error is None and not content:
+        error = "empty description"
+    if error is not None:
+        logger.warning("picture description failed: %s (%s)", error, where)
+        return None
+    return content
+
+
+def _join_picture_text(description: str | None, ocr_text: str) -> str:
+    """The picture's text: description, a blank line, OCR text. Empty parts are dropped."""
+    parts = [part.strip() for part in (description or "", ocr_text or "") if part and part.strip()]
+    return "\n\n".join(parts)
+
+
+def _picture_record(pil: Any, page: int, label: str | None, image_url: str | None, where: str) -> PictureRecord | None:
+    """
+    Filter, OCR and describe one picture. Returns None when the picture does not qualify (no OCR, no description).
+
+    An OCR failure is logged and leaves the description to stand alone. A description failure is logged by
+    _describe_picture and leaves the OCR text alone, so the item is still indexed.
+    """
+    if not _qualifies_picture(pil, label):
+        logger.info("picture not indexed (%s): size %sx%s, class %s", where, pil.size[0], pil.size[1], label)
+        return None
+    try:
+        ocr_text = _ocr_picture(pil)
+    except Exception as exc:  # noqa: BLE001 - OCR failure is logged, the picture is still described
+        logger.warning("picture OCR failed: %s (%s)", exc, where)
+        ocr_text = ""
+    description = _describe_picture(image_url, pil, where)
+    return PictureRecord(page=page, text=_join_picture_text(description, ocr_text), generated=description is not None)
+
+
+def _document_pictures(doc: Any, image_url: str | None, where: str) -> list[PictureRecord]:
+    """The qualifying pictures of a converted document, in document order. Page from the picture's provenance."""
+    records: list[PictureRecord] = []
+    for n, pic in enumerate(doc.pictures):
+        pil = _picture_pil(doc, pic)
+        if pil is None:
+            logger.info("picture without an image skipped (%s picture %d)", where, n)
+            continue
+        page = pic.prov[0].page_no if pic.prov else 0
+        record = _picture_record(pil, page, _picture_label(pic), image_url, f"{where} picture {n}")
+        if record is not None:
+            records.append(record)
+    return records
+
+
+def _image_file_pictures(file_path: str, image_url: str | None, where: str) -> list[PictureRecord]:
+    """A standalone image file is one picture, on page 0. Classification does not run for it."""
+    from PIL import Image
+
+    with Image.open(file_path) as img:
+        pil = img.convert("RGB")
+    record = _picture_record(pil, 0, None, image_url, where)
+    return [record] if record is not None else []
+
+
+def _parse_document(
+    file_path: str, file_type: str, image_description_url: str | None = None, where: str = "item",
+) -> ParsedDocument:
+    """
+    Parse one item into its text and its qualifying pictures. Synchronous; callers use asyncio.to_thread().
+
+    A docling type takes ONE conversion for both: the markdown is the p1 export, unchanged, and the pictures come
+    from the same document. A standalone image is one picture. Every other type is text only.
+    `where` names the item in the warning lines.
+    """
+    if file_type in _IMAGE_TYPES:
+        return ParsedDocument("", _image_file_pictures(file_path, image_description_url, where))
+    if file_type in _DOCLING_TYPES:
+        markdown, doc = _docling_markdown(file_path, file_type)
+        pictures = _document_pictures(doc, image_description_url, where) if doc is not None else []
+        return ParsedDocument(markdown, pictures)
+    return ParsedDocument(_parse_to_text(file_path, file_type), [])
+
+
 def _is_text_like_type(raw_file_type: str) -> bool:
     """
     True when a file of this declared type is read directly as UTF-8 text.
 
-    The rule by type alone: docling types and the ipynb and jsonl parsers are not text-like.
+    The rule by type alone: docling types, image types and the ipynb and jsonl parsers are not text-like.
     is_text_like_path() adds the key-prefix rules on top of this, and ingest_content() uses it
     directly, because an endpoint upload's type comes from its request, not from a file name.
     """
-    return raw_file_type not in _DOCLING_TYPES and raw_file_type not in {"ipynb", "jsonl"}
+    return (
+        raw_file_type not in _DOCLING_TYPES
+        and raw_file_type not in _IMAGE_TYPES
+        and raw_file_type not in {"ipynb", "jsonl"}
+    )
 
 
 def is_text_like_path(file_path: str) -> bool:
@@ -588,11 +911,13 @@ def _declared_file_type(file_type: str) -> str:
     return raw_file_type
 
 
-async def _parse_spool(spool_path: str, raw_file_type: str) -> str:
+async def _parse_spool(
+    spool_path: str, raw_file_type: str, image_description_url: str | None = None, where: str = "item",
+) -> ParsedDocument:
     """
     Parse a spool file by its declared file type, not by a file name.
 
-    _parse_to_text() and docling choose a format from the file name, and a spool file has none.
+    _parse_document() and docling choose a format from the file name, and a spool file has none.
     So the spool file is linked, inside a temporary directory, to a name whose suffix is the
     declared type, and the parse runs on that link. The spool file itself is not moved or renamed.
     The temporary directory is removed when the parse ends, whether or not it succeeded.
@@ -603,7 +928,9 @@ async def _parse_spool(spool_path: str, raw_file_type: str) -> str:
     with tempfile.TemporaryDirectory(prefix="ragnart-parse-") as link_dir:
         link_path = Path(link_dir) / f"document.{raw_file_type}"
         os.symlink(target, link_path)
-        return await asyncio.to_thread(_parse_to_text, str(link_path), raw_file_type)
+        return await asyncio.to_thread(
+            _parse_document, str(link_path), raw_file_type, image_description_url, where,
+        )
 
 
 async def _admit_and_parse_spool(
@@ -611,12 +938,14 @@ async def _admit_and_parse_spool(
     raw_file_type: str,
     max_text_bytes: int,
     fffd_threshold: float,
-) -> tuple[str | None, str | None]:
+    image_description_url: str | None = None,
+    where: str = "item",
+) -> tuple[ParsedDocument | None, str | None]:
     """
     Run the bytes admission checks, and parse the spool file.
 
     Order: size cap, NUL sniff (text-like files only, before any parse), parse, then the
-    replacement-character check (text-like files only). Returns (text, None) when the item
+    replacement-character check (text-like files only). Returns (parsed, None) when the item
     passes, or (None, reason) when it is ignored.
     """
     text_like = _is_text_like_type(raw_file_type)
@@ -628,13 +957,13 @@ async def _admit_and_parse_spool(
         if nul_reason is not None:
             return None, nul_reason
 
-    text = await _parse_spool(spool_path, raw_file_type)
+    parsed = await _parse_spool(spool_path, raw_file_type, image_description_url, where)
 
     if text_like:
-        replacement_reason = _replacement_reason(text, fffd_threshold)
+        replacement_reason = _replacement_reason(parsed.text, fffd_threshold)
         if replacement_reason is not None:
             return None, replacement_reason
-    return text, None
+    return parsed, None
 
 
 # The connector names, as ragnart/ingest_api.py CONNECTOR_* and the sources table spell them.
@@ -677,9 +1006,15 @@ async def ingest_content(
     modified_at: str | None = None,
     tag: str = "",
     project_id: str = GLOBAL_PROJECT_ID,
+    image_description_url: str | None = None,
 ) -> IngestResult:
     """
     Parse, chunk, embed and upsert one endpoint item, replacing its earlier points.
+
+    Pictures (p2): a document's pictures are classified, filtered, OCR'd and described before the item is embedded,
+    and indexed as picture chunks after its text chunks. image_description_url is the picture-description server
+    (image_description.server_url of the registry configuration). None means no server is configured, so every
+    picture is indexed from its OCR text alone and each one logs a picture-description failure.
 
     The connector of the source says what the item is, and which content form it takes:
       filesystem  spool_path + file_type: uploaded bytes. The file type is the one the request
@@ -778,44 +1113,56 @@ async def ingest_content(
     # Admission and parse
     # ------------------------------------------------------------------
     if spool_path is not None:
-        item_text, reason = await _admit_and_parse_spool(
+        parsed, reason = await _admit_and_parse_spool(
             spool_path, raw_file_type, max_text_bytes, fffd_threshold,
+            image_description_url=image_description_url, where=key,
         )
     else:
-        # Rendered text is not parsed and has no size cap, NUL sniff or replacement check.
-        item_text, reason = text, None
+        # Rendered text is not parsed and has no size cap, NUL sniff or replacement check. It has no pictures.
+        parsed, reason = ParsedDocument(text, []), None
     if reason is not None:
         logger.warning("Skipping %s — %s", key, reason)
-        return IngestResult("ignored", reason, 0, None, PIPELINE_VERSION_P1)
+        return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
 
+    item_text = parsed.text
     # The file name shown on hits: the last part of the key, or the session title for chats.
     # The key is split as a string. It is not a path.
     file_name = key.rsplit("/", 1)[-1]
     if chat_fields.get(FIELD_SESSION_TITLE):
         file_name = chat_fields[FIELD_SESSION_TITLE]
 
-    if not item_text.strip():
+    # A standalone image has no text, but its picture is content: the item is empty only when it has neither.
+    if not item_text.strip() and not parsed.pictures:
         logger.warning("Empty document, skipping: %s", key)
-        return IngestResult("completed", None, 0, None, PIPELINE_VERSION_P1)
+        return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
 
-    reason = _printable_reason(item_text)
-    if reason is not None:
-        logger.warning("Skipping %s — %s (binary/corrupt content)", key, reason)
-        return IngestResult("ignored", reason, 0, None, PIPELINE_VERSION_P1)
+    if item_text.strip():
+        reason = _printable_reason(item_text)
+        if reason is not None:
+            logger.warning("Skipping %s — %s (binary/corrupt content)", key, reason)
+            return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
 
     # ------------------------------------------------------------------
-    # Chunk
+    # Chunk: the text chunks (p1, unchanged), then the picture chunks of the item's qualifying pictures.
+    # Each entry is (child text, parent text, the picture it came from or None for a text chunk).
     # ------------------------------------------------------------------
     pairs, strategy = _select_chunks(item_text, stored_file_type)
-    n = len(pairs)
+    entries: list[tuple[str, str, PictureRecord | None]] = [(child, parent, None) for child, parent in pairs]
+    for record in parsed.pictures:
+        if record.text.strip():
+            entries.extend((child, parent, record) for child, parent in _chunk_flat(record.text))
+    n = len(entries)
     reason = _chunk_cap_reason(n, max_chunks)
     if reason is not None:
         logger.warning("Skipping %s — %s", file_name, reason)
-        return IngestResult("ignored", reason, 0, None, PIPELINE_VERSION_P1)
-    logger.info("Chunked %s → %d chunks  strategy=%s  file_type=%s", file_name, n, strategy, stored_file_type)
-    if not pairs:
+        return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
+    logger.info(
+        "Chunked %s → %d chunks (%d picture)  strategy=%s  file_type=%s",
+        file_name, n, n - len(pairs), strategy, stored_file_type,
+    )
+    if not entries:
         logger.warning("No chunks produced, skipping: %s", key)
-        return IngestResult("completed", None, 0, None, PIPELINE_VERSION_P1)
+        return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
 
     # ------------------------------------------------------------------
     # Hash, taken before embedding and before the points are built:
@@ -833,7 +1180,7 @@ async def ingest_content(
     # ------------------------------------------------------------------
     # Embed the child texts
     # ------------------------------------------------------------------
-    child_texts = [child for child, _ in pairs]
+    child_texts = [child for child, _parent, _record in entries]
     vectors = await embed_batch(
         child_texts, model=model, ollama_url=ollama_url, concurrency=embed_concurrency,
     )
@@ -844,7 +1191,7 @@ async def ingest_content(
     now_iso = datetime.now(timezone.utc).isoformat()
     sparse_ready = _is_sparse_ready(qdrant_client, collection_name)
     points = []
-    for chunk_idx, ((child_text, parent_text), vector) in enumerate(zip(pairs, vectors)):
+    for chunk_idx, ((child_text, parent_text, record), vector) in enumerate(zip(entries, vectors)):
         if sparse_ready:
             sparse_indices, sparse_values = embed_sparse(child_text)
             point_vector = {
@@ -854,31 +1201,37 @@ async def ingest_content(
         else:
             point_vector = vector  # dense-only until migration is complete
 
+        payload = {
+            # The chat fields come first, so the identity and freshness fields written
+            # after them always win. source_id is the one passed in, never one from the key.
+            **chat_fields,
+            FIELD_TEXT:        child_text,
+            FIELD_PARENT_TEXT: parent_text,
+            FIELD_OWNER:       owner,
+            FIELD_SOURCE_PATH: key,
+            FIELD_FILE_NAME:   file_name,
+            FIELD_FILE_TYPE:   stored_file_type,
+            FIELD_PAGE:        0 if record is None else record.page,   # a text chunk keeps p1's 0
+            FIELD_CHUNK_INDEX: chunk_idx,
+            FIELD_TAG:         tag,
+            FIELD_SOURCE_ID:   source_id,
+            FIELD_PIPELINE_VERSION: CURRENT_PIPELINE_VERSION,
+            FIELD_CHUNK_KIND:  CHUNK_KIND_TEXT if record is None else CHUNK_KIND_PICTURE,
+            FIELD_PROJECT_ID:  project_id,
+            FIELD_SOURCE_TYPE: source_type,
+            FIELD_MODIFIED_AT: modified_at,
+            FIELD_INGESTED_AT: now_iso,
+            FIELD_CONTENT_HASH: content_hash,
+        }
+        if record is not None:
+            # Picture chunks only: whether the vision model described the picture, and with which model.
+            payload[FIELD_GENERATED] = record.generated
+            payload[FIELD_DESCRIPTION_MODEL] = PICTURE_DESCRIPTION_MODEL if record.generated else None
         points.append(
             PointStruct(
                 id=str(uuid.uuid4()),
                 vector=point_vector,
-                payload={
-                    # The chat fields come first, so the identity and freshness fields written
-                    # after them always win. source_id is the one passed in, never one from the key.
-                    **chat_fields,
-                    FIELD_TEXT:        child_text,
-                    FIELD_PARENT_TEXT: parent_text,
-                    FIELD_OWNER:       owner,
-                    FIELD_SOURCE_PATH: key,
-                    FIELD_FILE_NAME:   file_name,
-                    FIELD_FILE_TYPE:   stored_file_type,
-                    FIELD_PAGE:        0,   # page-level tracking: future enhancement
-                    FIELD_CHUNK_INDEX: chunk_idx,
-                    FIELD_TAG:         tag,
-                    FIELD_SOURCE_ID:   source_id,
-                    FIELD_PIPELINE_VERSION: PIPELINE_VERSION_P1,
-                    FIELD_PROJECT_ID:  project_id,
-                    FIELD_SOURCE_TYPE: source_type,
-                    FIELD_MODIFIED_AT: modified_at,
-                    FIELD_INGESTED_AT: now_iso,
-                    FIELD_CONTENT_HASH: content_hash,
-                },
+                payload=payload,
             )
         )
 
@@ -894,4 +1247,4 @@ async def ingest_content(
     logger.info(
         "Ingested %s: %d points  source=%s owner=%s", file_name, len(points), source_id, owner,
     )
-    return IngestResult("completed", None, len(points), content_hash, PIPELINE_VERSION_P1)
+    return IngestResult("completed", None, len(points), content_hash, CURRENT_PIPELINE_VERSION)

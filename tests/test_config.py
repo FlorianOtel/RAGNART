@@ -45,6 +45,7 @@ def _complete_config() -> dict:
             },
         },
         "auth": {"mode": "shared-secret"},
+        "image_description": {"server_url": "http://models.example.invalid:11434/v1/chat/completions"},
         "sources": {
             "example-source": {"connector": "filesystem", "projects": False, "owner_binding": "example owner text"},
         },

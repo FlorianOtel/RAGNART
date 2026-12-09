@@ -29,7 +29,7 @@ from ragnart.schema import (
     FIELD_PROJECT_ID,
     FIELD_SOURCE_PATH,
     GLOBAL_PROJECT_ID,
-    PIPELINE_VERSION_P1,
+    CURRENT_PIPELINE_VERSION,
     RETRIEVAL_VERSION_R1,
 )
 from ragnart.scope import ScopeError, resolve_scope
@@ -399,7 +399,7 @@ async def info(caller: Caller = Depends(authenticated_caller)):
     rerank_cfg = app.state.rag_cfg.get("rerank", {})
     return {
         "registry": _config["registry"]["name"],
-        "pipeline_version": PIPELINE_VERSION_P1,
+        "pipeline_version": CURRENT_PIPELINE_VERSION,
         "embedding_model": app.state.rag_cfg["embedding_model"],
         "reranker_model": rerank_cfg.get("model"),
         "retrieval_version": RETRIEVAL_VERSION_R1,

@@ -205,7 +205,7 @@ def test_summarise_splits_by_type_and_reports_page_hit():
         ("a/._photo.png", True),
         ("a/photo.png", False),
         ("a/eaDir/photo.png", False),
-        ("a/notes@SynoEAStream.txt", False),
+        ("a/notes@SynoEAStream-txt", False),
         ("a/.hidden.png", False),
         ("a/b.png._x", False),
     ],

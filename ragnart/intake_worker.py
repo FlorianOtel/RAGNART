@@ -80,6 +80,7 @@ CHANGEABLE_FIELDS = frozenset({FIELD_OWNER, FIELD_PROJECT_ID})
 
 async def _apply_upsert(
     row: dict, source: dict, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+    image_description_url: str | None = None,
 ) -> dict:
     """
     Ingest one upsert request. Returns the intake fields to record.
@@ -106,6 +107,7 @@ async def _apply_upsert(
         project_id=row["project_id"] or GLOBAL_PROJECT_ID,
         chat_meta=row["metadata"],
         modified_at=row["modified_at"],
+        image_description_url=image_description_url,
     )
     if row["spool_path"] is not None:
         result = await ingest_content(
@@ -204,6 +206,7 @@ def _outcome_text(fields: dict) -> str:
 
 async def _process_row(
     row: dict, store: StoreDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+    image_description_url: str | None = None,
 ) -> str:
     """
     Apply one claimed request and record its outcome. Returns the outcome text for the log.
@@ -222,7 +225,7 @@ async def _process_row(
     kind = row["kind"]
     try:
         if kind == "upsert":
-            fields = await _apply_upsert(row, source, rag_cfg, qdrant_client, collection_name)
+            fields = await _apply_upsert(row, source, rag_cfg, qdrant_client, collection_name, image_description_url)
         elif kind == "delete":
             fields = _apply_delete(row, source, qdrant_client, collection_name)
         elif kind == "change_key":
@@ -257,6 +260,7 @@ async def _process_row(
 
 async def _drain_worker(
     store: StoreDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
+    image_description_url: str | None = None,
 ) -> int:
     """
     One worker of the pool: claim and apply requests until next_intake() finds none. Returns its count.
@@ -268,7 +272,7 @@ async def _drain_worker(
     """
     processed = 0
     while (row := store.next_intake()) is not None:
-        await _process_row(row, store, rag_cfg, qdrant_client, collection_name)
+        await _process_row(row, store, rag_cfg, qdrant_client, collection_name, image_description_url)
         processed += 1
     return processed
 
@@ -279,6 +283,7 @@ async def drain_intake(
     qdrant_client: QdrantClient,
     collection_name: str,
     workers: int = DEFAULT_WORKERS,
+    image_description_url: str | None = None,
 ) -> int:
     """
     Process every waiting request with a pool of `workers` workers. Returns how many were processed.
@@ -295,7 +300,7 @@ async def drain_intake(
         raise ValueError(f"the worker pool needs at least one worker, not {workers}")
     async with asyncio.TaskGroup() as group:
         tasks = [
-            group.create_task(_drain_worker(store, rag_cfg, qdrant_client, collection_name))
+            group.create_task(_drain_worker(store, rag_cfg, qdrant_client, collection_name, image_description_url))
             for _ in range(workers)
         ]
     return sum(task.result() for task in tasks)
@@ -350,7 +355,10 @@ def main(argv: list[str] | None = None) -> int:
         # Refuse a reachable Qdrant that lacks this registry's alias. Nothing creates it here.
         check_alias(qdrant_client, collection_name, rag_cfg["qdrant_collection"])
         processed = asyncio.run(
-            drain_intake(store, rag_cfg, qdrant_client, collection_name, workers=args.workers)
+            drain_intake(
+                store, rag_cfg, qdrant_client, collection_name, workers=args.workers,
+                image_description_url=(config.get("image_description") or {}).get("server_url"),
+            )
         )
     finally:
         store.close()

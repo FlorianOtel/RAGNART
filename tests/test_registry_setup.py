@@ -188,6 +188,7 @@ def test_main_runs_the_setup_against_the_configured_qdrant(setup_tool, monkeypat
             },
         },
         "auth": {"mode": "shared-secret"},
+        "image_description": {"server_url": "http://models.example.invalid:11434/v1/chat/completions"},
         "sources": {"example-source": {"connector": "filesystem", "projects": False, "owner_binding": "example owner text"}},
     }
     config_path = tmp_path / "ragnart.yaml"
@@ -287,6 +288,7 @@ def _write_config(tmp_path, registry_name):
             },
         },
         "auth": {"mode": "shared-secret"},
+        "image_description": {"server_url": "http://models.example.invalid:11434/v1/chat/completions"},
         "sources": {"example-source": {"connector": "filesystem", "projects": False, "owner_binding": "example owner text"}},
     }
     config_path = tmp_path / "ragnart.yaml"

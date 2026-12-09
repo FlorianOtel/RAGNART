@@ -17,7 +17,7 @@ import pytest
 from conftest import TEST_REGISTRY_NAME, answer_alias, authed_client, write_test_config
 import ragnart.service as service
 from ragnart.schema import (
-    PIPELINE_VERSION_P1,
+    CURRENT_PIPELINE_VERSION,
     RETRIEVAL_VERSION_R1,
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
@@ -53,7 +53,7 @@ def test_info_answers_the_registry_pipeline_and_retrieval_fields(served):
         "retrieval_version", "min_relevance", "sources",
     }
     assert body["registry"] == TEST_REGISTRY_NAME
-    assert body["pipeline_version"] == PIPELINE_VERSION_P1
+    assert body["pipeline_version"] == CURRENT_PIPELINE_VERSION
     assert body["embedding_model"] == "bge-m3"
     assert body["retrieval_version"] == RETRIEVAL_VERSION_R1 == "r1"
 

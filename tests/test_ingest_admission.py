@@ -157,7 +157,7 @@ class TestAdmissionOrder:
 
         result, client = _upload(_cfg(max_text_file_size_bytes=10), spool, "/srv/nas/big.txt", "txt")
 
-        assert result == IngestResult("ignored", "too large: 100 bytes > 10 byte cap", 0, None, "p1")
+        assert result == IngestResult("ignored", "too large: 100 bytes > 10 byte cap", 0, None, "p2")
         parse.assert_not_called()
         _no_live_services.assert_not_awaited()
         client.upsert.assert_not_called()
@@ -203,7 +203,7 @@ class TestAdmissionOrder:
         result, _client = _upload(None, spool, "/srv/nas/almost-clean.txt", "txt")
 
         select.assert_called_once()
-        assert result == IngestResult("completed", None, 0, None, "p1")
+        assert result == IngestResult("completed", None, 0, None, "p2")
 
     def test_printable_gate_refuses_before_chunking(self, monkeypatch):
         # Rendered session text is not parsed, but it passes through the printable gate before it is chunked.
@@ -226,7 +226,7 @@ class TestAdmissionOrder:
 
         result, client = _upload(_cfg(max_chunks_per_item=1), spool, "/srv/nas/many.txt", "txt")
 
-        assert result == IngestResult("ignored", "too large: 3 chunks > 1 chunk cap", 0, None, "p1")
+        assert result == IngestResult("ignored", "too large: 3 chunks > 1 chunk cap", 0, None, "p2")
         _no_live_services.assert_not_awaited()
         client.upsert.assert_not_called()
 
@@ -241,7 +241,7 @@ class TestAdmissionOrder:
 
         result, _client = _upload(_cfg(max_chunks_per_item=2), spool, "/srv/nas/report.docx", "docx")
 
-        assert result == IngestResult("ignored", "too large: 3 chunks > 2 chunk cap", 0, None, "p1")
+        assert result == IngestResult("ignored", "too large: 3 chunks > 2 chunk cap", 0, None, "p2")
         _no_live_services.assert_not_awaited()
 
 
@@ -278,7 +278,7 @@ class TestSessionText:
         result, client = _ingest(connector="claude_code", source_id=SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
                                  key="claude-session://abc", owner="tester", text="")
 
-        assert result == IngestResult("completed", None, 0, None, "p1")
+        assert result == IngestResult("completed", None, 0, None, "p2")
         _no_live_services.assert_not_awaited()
         client.upsert.assert_not_called()
 
@@ -291,7 +291,7 @@ class TestSessionText:
         assert points
         for point in points:
             assert point.payload[FIELD_SOURCE_ID] == SOURCE_ID_CLAUDE_LINUX_SHARED_NFS
-            assert point.payload[FIELD_PIPELINE_VERSION] == "p1"
+            assert point.payload[FIELD_PIPELINE_VERSION] == "p2"
             assert point.payload[FIELD_SOURCE_TYPE] == "claude_session"
             assert point.payload[FIELD_CONTENT_HASH] == hashlib.md5(text.encode("utf-8")).hexdigest()
         assert result.content_hash == hashlib.md5(text.encode("utf-8")).hexdigest()
@@ -317,7 +317,7 @@ class TestUploadPoints:
             assert point.payload[FIELD_SOURCE_TYPE] == "file"
             assert point.payload[FIELD_SOURCE_ID] == SOURCE_ID_NAS
             assert point.payload[FIELD_SOURCE_PATH] == "/srv/nas/notes.md"
-            assert point.payload[FIELD_PIPELINE_VERSION] == "p1"
+            assert point.payload[FIELD_PIPELINE_VERSION] == "p2"
             assert point.payload[FIELD_CONTENT_HASH] == hashlib.md5(body).hexdigest()
             assert point.payload[FIELD_MODIFIED_AT] == MODIFIED_AT
             # ingested_at is written at upsert time: present, and a non-empty ISO-8601 string.
@@ -399,4 +399,4 @@ class TestSourceFields:
         points = _points(client)
         assert points
         assert all(point.payload[FIELD_SOURCE_ID] == SOURCE_ID_NAS for point in points)
-        assert all(point.payload[FIELD_PIPELINE_VERSION] == "p1" for point in points)
+        assert all(point.payload[FIELD_PIPELINE_VERSION] == "p2" for point in points)

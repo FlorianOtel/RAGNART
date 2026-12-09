@@ -26,14 +26,19 @@ from .embeddings import embed_sparse, embed_text
 from .moves import EMPTY_FILE_MD5
 from .rerank import rerank as _rerank_candidates
 from .schema import (
+    CHUNK_KIND_TEXT,
+    FIELD_CHUNK_KIND,
     FIELD_CONTENT_HASH,
+    FIELD_DESCRIPTION_MODEL,
     FIELD_FILE_NAME,
     FIELD_FILE_TYPE,
+    FIELD_GENERATED,
     FIELD_LABEL,
     FIELD_OWNER,
     FIELD_ORIGIN_AT,
     FIELD_ORIGIN_TITLE,
     FIELD_ORIGIN_URI,
+    FIELD_PAGE,
     FIELD_PARENT_TEXT,
     FIELD_SESSION_TITLE,
     FIELD_SOURCE_ID,
@@ -367,6 +372,13 @@ async def search_rag(
             "origin_title":  (hit.payload or {}).get(FIELD_ORIGIN_TITLE, ""),
             "origin_at":     (hit.payload or {}).get(FIELD_ORIGIN_AT, ""),
             "content_hash":  (hit.payload or {}).get(FIELD_CONTENT_HASH),
+            # Picture fields (p2). page is the PDF page or PPTX slide of a picture chunk, 0 when unknown. chunk_kind is
+            # 'text' or 'picture'; points written before p2 have no chunk_kind and are text. generated and
+            # description_model are set on picture chunks only, so they are None for text.
+            "page":          (hit.payload or {}).get(FIELD_PAGE, 0),
+            "chunk_kind":    (hit.payload or {}).get(FIELD_CHUNK_KIND, CHUNK_KIND_TEXT),
+            "generated":     (hit.payload or {}).get(FIELD_GENERATED),
+            "description_model": (hit.payload or {}).get(FIELD_DESCRIPTION_MODEL),
             FIELD_TEXT:      (hit.payload or {}).get(FIELD_TEXT, ""),
         }
         for hit in result.points

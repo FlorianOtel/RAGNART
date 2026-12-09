@@ -22,7 +22,7 @@ import pytest
 from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL
 
 from ragnart import ingest
-from ragnart.ingest import IngestResult, ingest_content
+from ragnart.ingest import IngestResult, ParsedDocument, ingest_content
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
     FIELD_FILE_NAME,
@@ -38,7 +38,7 @@ from ragnart.schema import (
     FIELD_SOURCE_TYPE,
     FIELD_TAG,
     GLOBAL_PROJECT_ID,
-    PIPELINE_VERSION_P1,
+    CURRENT_PIPELINE_VERSION,
 )
 
 RAG_CFG = {
@@ -108,7 +108,7 @@ class TestTextUpsert:
 
         assert result.status == "completed"
         assert result.reason is None
-        assert result.pipeline_version == PIPELINE_VERSION_P1
+        assert result.pipeline_version == CURRENT_PIPELINE_VERSION
         assert result.content_hash == hashlib.md5(text.encode("utf-8")).hexdigest()
 
         points = _points(client)
@@ -124,7 +124,7 @@ class TestTextUpsert:
             assert payload[FIELD_FILE_NAME] == "Planning chat"
             assert payload["owner"] == "owner-a"
             assert payload[FIELD_PROJECT_ID] == GLOBAL_PROJECT_ID
-            assert payload[FIELD_PIPELINE_VERSION] == PIPELINE_VERSION_P1
+            assert payload[FIELD_PIPELINE_VERSION] == CURRENT_PIPELINE_VERSION
             assert payload[FIELD_CONTENT_HASH] == result.content_hash
             # The chat metadata is spread into every point.
             assert payload["session_id"] == "abc-123"
@@ -198,7 +198,7 @@ class TestBytesUpsert:
             assert payload[FIELD_FILE_NAME] == "todo.md"
             assert payload["owner"] == "owner-a"
             assert payload[FIELD_PROJECT_ID] == GLOBAL_PROJECT_ID
-            assert payload[FIELD_PIPELINE_VERSION] == PIPELINE_VERSION_P1
+            assert payload[FIELD_PIPELINE_VERSION] == CURRENT_PIPELINE_VERSION
             # No session fields on a file.
             for session_field in ("session_id", "session_title", "project"):
                 assert session_field not in payload
@@ -228,14 +228,14 @@ class TestParsingByDeclaredType:
         spool = _spool(tmp_path, b"%PDF-1.4 fake body")
         seen = {}
 
-        def fake_parse(file_path: str, file_type: str) -> str:
+        def fake_parse(file_path: str, file_type: str, *_args, **_kwargs) -> ParsedDocument:
             seen["path"] = file_path
             seen["file_type"] = file_type
             seen["link_exists_during_parse"] = os.path.exists(file_path)
             seen["link_target"] = os.path.realpath(file_path)
-            return "parsed body text for the declared pdf " * 10
+            return ParsedDocument("parsed body text for the declared pdf " * 10, [])
 
-        monkeypatch.setattr(ingest, "_parse_to_text", fake_parse)
+        monkeypatch.setattr(ingest, "_parse_document", fake_parse)
 
         result, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/paper.pdf", owner="owner-a",
                                  spool_path=spool, file_type="pdf")
@@ -262,7 +262,7 @@ class TestAdmission:
         result, client = _ingest(rag_cfg=cfg, source_id="MBP", key="/Users/owner-a/src-a/big.txt",
                                  owner="owner-a", spool_path=spool, file_type="txt")
 
-        assert result == IngestResult("ignored", "too large: 100 bytes > 10 byte cap", 0, None, PIPELINE_VERSION_P1)
+        assert result == IngestResult("ignored", "too large: 100 bytes > 10 byte cap", 0, None, CURRENT_PIPELINE_VERSION)
         _no_live_services.assert_not_called()
         client.upsert.assert_not_called()
         # The stale points are still deleted first.
@@ -313,7 +313,7 @@ class TestAdmission:
     def test_docling_type_skips_text_like_checks(self, tmp_path, monkeypatch):
         # A PDF is not text-like, so a NUL byte is not a reason to refuse it here; the parser decides.
         spool = _spool(tmp_path, b"\x00\x01binary body")
-        monkeypatch.setattr(ingest, "_parse_to_text", lambda _p, _t: "parsed pdf text " * 10)
+        monkeypatch.setattr(ingest, "_parse_document", lambda *_a, **_k: ParsedDocument("parsed pdf text " * 10, []))
 
         result, _ = _ingest(source_id="MBP", key="/Users/owner-a/src-a/paper.pdf", owner="owner-a",
                             spool_path=spool, file_type="pdf")
@@ -330,7 +330,7 @@ class TestEmptyItems:
     def test_blank_text_completes_with_no_chunks_and_deletes_stale_points(self, text):
         result, client = _ingest(connector="claude_code", source_id="claude-MBP", key="claude-session://blank", owner="owner-a", text=text)
 
-        assert result == IngestResult("completed", None, 0, None, PIPELINE_VERSION_P1)
+        assert result == IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
         client.upsert.assert_not_called()
         assert _delete_filter_values(client) == {FIELD_SOURCE_ID: "claude-MBP", FIELD_SOURCE_PATH: "claude-session://blank"}
 
@@ -340,7 +340,7 @@ class TestEmptyItems:
         result, client = _ingest(source_id="MBP", key="/Users/owner-a/src-a/empty.md", owner="owner-a",
                                  spool_path=spool, file_type="md")
 
-        assert result == IngestResult("completed", None, 0, None, PIPELINE_VERSION_P1)
+        assert result == IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
         client.upsert.assert_not_called()
         client.delete.assert_called_once()
 

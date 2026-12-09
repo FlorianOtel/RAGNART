@@ -296,7 +296,7 @@ def test_info_gets_the_pipeline_and_limits(mbp, sent):
     info = mbp.info()
 
     assert (sent[-1].method, sent[-1].url.path) == ("GET", "/v1/info")
-    assert info["pipeline_version"] == "p1"
+    assert info["pipeline_version"] == "p2"
     assert info["accepted_file_types"] == [".md", ".pdf"]
     assert info["admission"]["max_text_file_size_bytes"] == 1000
 
@@ -518,7 +518,7 @@ def test_secret_is_read_once_from_the_file(registry, tmp_path):
 
     secret_path.unlink()
 
-    assert client.info()["pipeline_version"] == "p1"
+    assert client.info()["pipeline_version"] == "p2"
 
 
 def test_empty_secret_file_is_refused_without_naming_a_secret(registry, tmp_path):

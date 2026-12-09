@@ -36,6 +36,7 @@ import ragnart.endpoint as endpoint
 import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
 from ragnart.config import load_config, store_db_path
+from ragnart.schema import CURRENT_PIPELINE_VERSION
 from ragnart.endpoint_client import RegistryClient, RegistryError
 from ragnart.endpoint_state import EndpointState
 from ragnart.store import StoreDB
@@ -216,12 +217,12 @@ def state_rows(ws: SimpleNamespace) -> dict[str, dict]:
 
 def point(key: str) -> SimpleNamespace:
     """A Qdrant point of the MBP source, as GET /v1/items reads it (payload only)."""
-    return SimpleNamespace(payload={"source_path": key, "content_hash": "h", "pipeline_version": "p1"})
+    return SimpleNamespace(payload={"source_path": key, "content_hash": "h", "pipeline_version": CURRENT_PIPELINE_VERSION})
 
 
 def registry_point(key: str, content_hash: str) -> SimpleNamespace:
     """Two Qdrant points of one item, as the registry lists it: the same hash and pipeline version on both."""
-    payload = {"source_path": key, "content_hash": content_hash, "pipeline_version": "p1"}
+    payload = {"source_path": key, "content_hash": content_hash, "pipeline_version": CURRENT_PIPELINE_VERSION}
     return [SimpleNamespace(payload=payload), SimpleNamespace(payload=payload)]
 
 
@@ -791,9 +792,9 @@ def test_422_on_an_edited_file_deletes_nothing_and_keeps_the_old_row(ws, registr
 # ---------------------------------------------------------------------------
 
 def test_completed_item_on_an_older_pipeline_is_submitted_again(ws, registry_config, qdrant, monkeypatch):
-    """/v1/info reports p2 while the points say p1: the completed item is sent again, and its row is pending."""
+    """/v1/info reports p3 while the points say p2: the completed item is sent again, and its row is pending."""
     key = settle_first_upload(ws, registry_config, qdrant)
-    monkeypatch.setattr(ingest_api, "PIPELINE_VERSION_P1", "p2")
+    monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p3")
 
     assert run(ws, now=NOW) == 0
 
@@ -802,7 +803,7 @@ def test_completed_item_on_an_older_pipeline_is_submitted_again(ws, registry_con
 
 
 def test_older_pipeline_resubmission_is_capped_per_run(ws, registry_config, qdrant, monkeypatch):
-    """Three items on p1 with /v1/info at p2 and a batch of two: two are sent in the first run, the third in the next."""
+    """Three items on p2 with /v1/info at p3 and a batch of two: two are sent in the first run, the third in the next."""
     names = ["a.md", "b.md", "c.md"]
     keys = [str(ws.root / name) for name in names]
     for name in names:
@@ -816,7 +817,7 @@ def test_older_pipeline_resubmission_is_capped_per_run(ws, registry_config, qdra
         store.close()
     qdrant.scroll.return_value = ([point(key) for key in keys], None)
     assert run(ws, now=NOW) == 0
-    monkeypatch.setattr(ingest_api, "PIPELINE_VERSION_P1", "p2")
+    monkeypatch.setattr(ingest_api, "CURRENT_PIPELINE_VERSION", "p3")
 
     assert run(ws, now=NOW, resubmit_batch_size=2) == 0
     assert [len(upserts_for(registry_config, key)) for key in keys] == [2, 2, 1]

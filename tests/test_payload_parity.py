@@ -81,7 +81,7 @@ RAG_CFG = {
 FILE_PAYLOAD_KEYS = frozenset({
     "text", "parent_text", "owner", "source_path", "file_name", "file_type", "page", "chunk_index",
     "tag", "source_id", "pipeline_version", "project_id", "source_type", "modified_at", "ingested_at",
-    "content_hash",
+    "content_hash", "chunk_kind",
 })
 
 # Each case's known difference from the stored payloads, by payload key. An empty set means the payloads
@@ -91,13 +91,14 @@ FILE_PAYLOAD_KEYS = frozenset({
 # claude_session, content_hash: the stored point carries the .jsonl file's MD5 (what ingest_file hashed).
 # ingest_content hashes the rendered text, because the registry stores the hash of what it received (operator
 # decision, 2026-11-19). Session points stored before B2 keep the file's MD5 until they are re-submitted.
+# pipeline_version, every case: the stored points are p1, the live ones are p2 (multimodal-RAG S1).
 EXPECTED_DIFFERENCES: dict[str, frozenset[str]] = {
-    "plain_md": frozenset(),
-    "plain_txt": frozenset(),
-    "claude_session": frozenset({"content_hash"}),
-    "opencode_session": frozenset(),
-    "project_attached": frozenset(),
-    "tagged": frozenset(),
+    "plain_md": frozenset({"pipeline_version"}),
+    "plain_txt": frozenset({"pipeline_version"}),
+    "claude_session": frozenset({"content_hash", "pipeline_version"}),
+    "opencode_session": frozenset({"pipeline_version"}),
+    "project_attached": frozenset({"pipeline_version"}),
+    "tagged": frozenset({"pipeline_version"}),
 }
 
 CASES = tuple(EXPECTED_DIFFERENCES)
@@ -350,8 +351,11 @@ def _compare_with_stored(name: str, tmp_path: Path, points: list[dict], vectors:
     for index, (stored_payload, payload) in enumerate(zip(stored["points"], points)):
         # ingested_at is the time of the write. The stored points have it removed, and the live point must still carry it.
         assert "ingested_at" in payload, name
+        # chunk_kind is new in p2 (every point is 'text' here, since no picture is in these fixtures). It is checked
+        # by its value and left out of the key comparison, which is between the stored p1 points and the live ones.
+        assert payload.get("chunk_kind") == "text", name
         stored_compare = dict(stored_payload)
-        compare = {k: v for k, v in payload.items() if k != "ingested_at"}
+        compare = {k: v for k, v in payload.items() if k not in ("ingested_at", "chunk_kind")}
         assert set(stored_compare) == set(compare), (
             f"{name} point {index}: keys differ: "
             f"only in the stored payload {sorted(set(stored_compare) - set(compare))}, "

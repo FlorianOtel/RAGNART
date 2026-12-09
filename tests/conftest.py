@@ -101,6 +101,7 @@ def complete_test_config(db_base: Path) -> dict:
             },
         },
         "auth": {"mode": "shared-secret"},
+        "image_description": {"server_url": "http://127.0.0.1:9/v1/chat/completions"},
         "sources": copy_test_catalogue(),
     }
 
