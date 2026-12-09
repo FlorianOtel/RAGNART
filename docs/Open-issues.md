@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added); Claude Code (Claude Opus 5.5, 2026-12-08 -- new item: ask for a notebook from a session outside it); Claude Code (Claude Opus 5.5, 2026-12-08 -- ask-from-outside item tracked as NB-22, NB-B10); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask-from-outside item closed; CF-7 backfill and D80 deferral items added; collateral format item as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- Drafts item, rename label clause as-is (D81 built); badge line without a References line (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 and D83 entry); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- four items closed, the NB-21 item added, CF-8 text as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 as-is wording: normalised text ignores capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 review fix: empty normalised text is no text identity; D84 limitation on capture-only front matter; page-URL open item closed by CF-8 and ls-files --links); Claude Code (Claude Opus 5.5, 2026-12-08 -- CF-2 to CF-5 parked as items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9)
-updated_at: 2026-12-09--22-58
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added); Claude Code (Claude Opus 5.5, 2026-12-08 -- new item: ask for a notebook from a session outside it); Claude Code (Claude Opus 5.5, 2026-12-08 -- ask-from-outside item tracked as NB-22, NB-B10); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask-from-outside item closed; CF-7 backfill and D80 deferral items added; collateral format item as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- Drafts item, rename label clause as-is (D81 built); badge line without a References line (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 and D83 entry); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- four items closed, the NB-21 item added, CF-8 text as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 as-is wording: normalised text ignores capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 review fix: empty normalised text is no text identity; D84 limitation on capture-only front matter; page-URL open item closed by CF-8 and ls-files --links); Claude Code (Claude Opus 5.5, 2026-12-08 -- CF-2 to CF-5 parked as items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
+updated_at: 2026-12-09--23-59
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -92,6 +92,95 @@ the answer.
 
 ## 3. Future / to decide
 
+### 2026-12-09 -- Images inside HTML and in mail bodies are not described
+
+**What it is:** The `.html` parser (p3, D87) keeps the text of a page and takes no picture from it. An image inside an HTML
+file, or inside a mail body, is therefore neither OCR'd nor described; its placeholder stays as `<!-- image -->`. The
+picture chunks of D86 cover PDF, DOCX, PPTX and standalone images only.
+
+**Area:** ingestion, pipeline version
+
+**Concern:** Core functionality (CF thread, CF-2)
+
+**Discovered:** 2026-12-09, p3 (`.html` through docling)
+
+**Trigger:** a notebook whose material is mostly HTML or mail, with images that carry meaning
+
+**Status:** open
+
+**Tracked:** this register; `docs/multimodal-RAG--Implementation-plan.md` §6 p3 and §9 (D87).
+
+### 2026-12-09 -- WebFetch capture saves a model summary, not the page text
+
+**What it is:** A page captured from a WebFetch result is saved as the model's summary of the page, not as the page text, so
+a search finds the summary. The capture hook on WebFetch (`skills/ragnart/hooks/capture-hook.sh`) may also miss a WebFetch
+whose answer came through a redirect. Reported by a notebook session.
+
+**Area:** capture
+
+**Concern:** CF-9 / NB-B7
+
+**Discovered:** 2026-12-09, a notebook session's report (capture of a page)
+
+**Trigger:** a captured page found to hold a summary rather than its text in real use
+
+**Status:** open
+
+**Tracked:** this register; `docs/Implementation-plan.md` CF-9.
+
+### 2026-12-09 -- Strict search is phrasing-sensitive on long pages
+
+**What it is:** On a long page, a strict search finds the page only when the query's phrasing is close to the page's text. A
+query that paraphrases the same content can miss it. This is a watch item; no change is planned.
+
+**Area:** search
+
+**Concern:** Retrieval (CF-2 p3 rollout)
+
+**Discovered:** 2026-12-09, multimodal-RAG p3 (watch item)
+
+**Trigger:** a search for a page's content that misses the page in real use
+
+**Status:** watching
+
+**Tracked:** this register.
+
+### 2026-12-09 -- Documents migrated to p2 on home before its docling stack was level keep the older text
+
+**What it is:** On the home registry, 211 documents migrated to p2 before its docling packages were brought level with aws
+(docling-core, docling-ibm-models, docling-parse). Their points are valid p2 points, but their text comes from the older
+stack. A re-ingest brings a document to the current stack; it is optional. The list is kept outside this repository.
+
+**Area:** ingestion, pipeline version
+
+**Concern:** CF-2 (p2 migration on home)
+
+**Discovered:** 2026-12-09, home's docling stack brought level (multimodal-RAG log, S1-home)
+
+**Trigger:** a search difference traced to the older text, or the operator's choice to re-ingest
+
+**Status:** open; re-ingest optional
+
+**Tracked:** this register; `docs/multimodal-RAG--Implementation-log.md`, S1-home entries.
+
+### 2026-12-09 -- A registry upgrades its docling packages by pip when the pin changes
+
+**What it is:** The docling stack is pinned exactly in `pyproject.toml`: docling, docling-core, docling-ibm-models and
+docling-parse (D87). A registry's venv does not follow a pin change by itself; it is upgraded by pip, and its search and
+ingestion processes restarted. Without the pin, two registries can resolve different versions at install time.
+
+**Area:** install, pipeline version
+
+**Concern:** CF-2 (operational note)
+
+**Discovered:** 2026-12-09, the home registry's docling stack
+
+**Trigger:** a change of the docling pin in `pyproject.toml`
+
+**Status:** operational note; to be folded into the runbook of each registry
+
+**Tracked:** this register; `docs/RAGNART-design.md` §14 D87.
+
 ### 2026-12-09 -- capture takes a sign-in page for the page
 
 **What it is:** `ragnart capture` follows redirects and keeps any 200 answer, so a sign-in wall is captured as if it were
@@ -108,28 +197,6 @@ the page. The skill judges it by reading the captured file. No detection is buil
 **Status:** open
 
 **Tracked:** this register; `docs/Implementation-plan.md` CF-9.
-
-### 2026-12-08 -- OCR and image description (CF-2) are parked
-
-**What it is:** CF-2 (`docs/Implementation-plan.md`, CF-2) adds OCR for image files and for images inside PDF, DOCX and
-PPTX, and a description in words of each image by a local vision-language model, indexed with its OCR text and marked
-as generated, the same engine, model and settings on every registry, with no external service. Today only PDF, DOCX
-and PPTX go through docling, and the text of their images is not extracted. To decide at its kickoff: the OCR engine
-that behaves identically on Linux and macOS, the description model and where it runs within the hosts' memory, how a
-description is stored, and the pipeline-version rule for a new file type (D30, D50); the bench gate applies if existing
-points change. Deck collateral with a primary copy (D80) waits for it.
-
-**Area:** ingestion, pipeline version, search
-
-**Concern:** Core functionality (CF thread)
-
-**Discovered:** 2026-11-27, v0.4b planning (image description a must-have, operator)
-
-**Trigger:** the operator's go-ahead; notebooks whose material is mostly images, scans or slide decks
-
-**Status:** parked by the operator (2026-12-08)
-
-**Tracked:** this register; `docs/Implementation-plan.md` CF-2; `docs/RAGNART-design.md` §2.4.5, §13.3, D50, D80.
 
 ### 2026-12-08 -- Symlink hygiene report (CF-3) is parked
 

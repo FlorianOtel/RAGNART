@@ -209,7 +209,7 @@ PIPELINE_MODELS: dict[str, str] = {
     PIPELINE_VERSION_P3: "bge-m3",
 }
 
-# The picture-description model p2 is built with (D50 amendment, design D85). It is pinned here with the prompt and
+# The picture-description model p2 is built with (D50 amendment, design D86). It is pinned here with the prompt and
 # the sampling settings below: no configuration key can name another model or change these values. A registry
 # configuration supplies only the server that serves the model (image_description.server_url).
 PICTURE_DESCRIPTION_MODEL = "granite-vision-5.0:4b-q4km"
@@ -303,7 +303,7 @@ def pipeline_version_is_older(version: str | None, current: str) -> bool:
     return int(registry_match.group(1)) < int(current_match.group(1))
 
 
-# The file types each pipeline version changed relative to the version before it (design D85). A version not listed
+# The file types each pipeline version changed relative to the version before it (design D86). A version not listed
 # changed no file type (p1 is the first version, so it has no entry). The sentinel CHANGES_ALL_FILE_TYPES means the
 # version changed every file type (an embedding-model change, for example). No version uses it yet.
 CHANGES_ALL_FILE_TYPES = "*"

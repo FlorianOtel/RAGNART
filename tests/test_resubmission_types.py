@@ -1,5 +1,5 @@
 """
-Tests for the file-type scope of a pipeline version change (design D85): ragnart/schema.py needs_resubmission and its
+Tests for the file-type scope of a pipeline version change (design D86): ragnart/schema.py needs_resubmission and its
 helpers, and the watchdog's migration count, ragnart/collection.py count_affected_older_points().
 
 A version declares the file types it changed relative to the version before it (PIPELINE_CHANGED_TYPES). An item stamped

@@ -1,5 +1,5 @@
 """
-Re-submission of older pipeline versions is scoped to the file types that the version changed (design D85).
+Re-submission of older pipeline versions is scoped to the file types that the version changed (design D86).
 
 Covered: reconcile rule (c) in a normal run (ragnart/sync_reconcile.py reconcile_source) and in the migration tick
 (resubmit_older_only), with its [migrate] line; and the endpoint's selection of stale items (ragnart/endpoint.py

@@ -2,8 +2,8 @@
 title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Opus 5.5)
-updated_at: 2026-12-09--22-56
+updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
+updated_at: 2026-12-09--23-59
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -193,7 +193,7 @@ Home results only. The aws run is pending model approval.
 ## p3 — 2026-12-09
 
 - Executor: Claude Opus 5.5 (Brain); Haiku 5.5 (Actor), Sonnet 5 (Planner, Reviewer).
-- Decisions (plan §6, "p3 — `.html` through docling"; merge text D86 in plan §9):
+- Decisions (plan §6, "p3 — `.html` through docling"; merge text D87 in plan §9):
   - Protocol p3 is p2 plus `.html` parsed by docling's HTML converter. The converter is `build_html_converter()` in
     ragnart/capture.py, the builder web capture uses too; ragnart/ingest.py uses it through `_html_markdown`.
   - The markdown is exported with `blocked_meta_names={"classification"}`. No picture is taken from HTML: its images are
@@ -219,3 +219,15 @@ Home results only. The aws run is pending model approval.
   - Result: `.html` points 2,147 → 123, all `p3`; no chunk holds markup tags; the page text is kept. A live query on a
     page's content returns HTML pages as the top 5 results.
 - Rollout, home registry: after its p1→p2 migration (plan §6, p3, second registry).
+
+#### 2026-12-10 — p3 on home; CF-9 integrated; merge into main
+
+- p3 deployed on home at 23:11 (the branch fast-forwarded to the p3 line, search and the ingestion API restarted,
+  `/v1/info` reports p3). One migrate job now covers both versions: 2,068 items found (1,545 of p2's types, 523 HTML).
+  First ticks: 0 description, intake or HTML failures; three HTML items went from 27 raw points to 10.
+- CF-9 (on main, 86875f5) merged into the branch without conflicts; full suite 3,229 passed.
+- Merged into main: the design rows D86 (p2) and D87 (p3), the §13.3 answer and the payload fields are in
+  `docs/RAGNART-design.md`; `docs/Open-issues.md` drops the CF-2 item (built) and gains five items found on 2026-12-09.
+  Scrub gate: the guard with both private denylists passed; the branch history's added lines carry no denylist, host
+  or user pattern.
+
