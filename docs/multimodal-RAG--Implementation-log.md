@@ -191,4 +191,12 @@ Home results only. The aws run is pending model approval.
   - New tests in `tests/test_ingest_html.py`.
 - Code commit: `7e30e14` (branch multimodal-RAG-p3). Review: PASS; the reviewer re-ran the suite and traced the
   bytes-upload path (notebook resources) for `.html` to the docling parse.
-- Rollout, aws registry: pending.
+- Rollout, aws registry (2026-12-09, `b7fd059` detached; rollback target `2ca4df4`):
+  - Snapshot pair taken first. `ragnart-search` and `ragnart-ingest-api` restarted; `/v1/info` on both reports `p3`.
+    No package installed: the venv already held the pinned docling set.
+  - One NAS run re-submitted the 2 local `.html` files (`version_resubmitted=2`) and nothing of p2's types.
+  - Notebook resources, by the manual procedure (plan §6): 9 in one notebook, 1 in the other; `commit` returned all
+    10 indexed, 0 failed, with no confirm step needed.
+  - Result: `.html` points 2,147 → 123, all `p3`; no chunk holds markup tags; the page text is kept. A live query on a
+    page's content returns HTML pages as the top 5 results.
+- Rollout, home registry: after its p1→p2 migration (plan §6, p3, second registry).
