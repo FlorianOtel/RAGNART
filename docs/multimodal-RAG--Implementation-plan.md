@@ -2,8 +2,8 @@
 title: "Multimodal RAG: implementation plan (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--17-24
+updated_by: Claude Code (Claude Opus 5.5)
+updated_at: 2026-12-09--22-29
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Operator parked CF-2 on 2026-12-08; this plan is the evaluation track for it.
 ---
@@ -159,6 +159,33 @@ Each session has a scope, a definition of done, and a rollback.
 1. A p2 standalone image ingested before the classifier fix keeps its unclassified result until it is re-ingested
    (aws only, a few icons).
 
+### p3 — `.html` through docling
+
+- **Scope.** Protocol `p3` is `p2` plus `.html` parsed by docling's HTML converter (`_html_markdown`, ragnart/ingest.py).
+  The converter is `build_html_converter()` in ragnart/capture.py, the builder web capture uses too, so a captured page
+  and an ingested `.html` file of the same content parse the same way. Changed file types: `html` only
+  (`PIPELINE_CHANGED_TYPES`). Text chunks of every other type are unchanged, and the model stays bge-m3. No picture is
+  extracted, classified or described from an HTML file: its images are pixel-less placeholders, and `<!-- image -->`
+  lines stay in the text, as in capture. `.html` keeps the text-like admission checks (size cap on the raw bytes, NUL
+  sniff, U+FFFD ratio), so it stays outside the docling set that admission keys on. A docling failure fails the item;
+  there is no raw fallback.
+- **Docling pins.** `pyproject.toml` pins the docling sub-packages exactly, next to docling 2.89.0: docling-core 2.108.0,
+  docling-ibm-models 3.15.0 and docling-parse 5.11.0. Unpinned sub-packages resolve to whatever version a host installs,
+  so registries installed at different times can parse the same file differently. Parsing output must not depend on
+  install time, so every registry runs the same parsing engines. A change of pin is a change of parsing and is recorded
+  as one.
+- **Definition of done.** The suite is green (3182 passed, 3 skipped, on the branch). On each registry: `GET /v1/info`
+  reports `p3`; the `.html` points re-made at `p3` contain no markup; a live query finds the text of an HTML page.
+- **Rollout, first registry (aws registry).** In order: (1) snapshot (`scripts/sqlite-qdrant-snapshot.sh`); (2) deploy
+  the p3 commit to the aws checkout, detached, recording the prior commit; (3) restart search and ingest-api; (4) one NAS
+  run re-submits the `.html` items; (5) for each notebook `.html` resource, the procedure in "Migrating notebook resources
+  to a new pipeline version"; (6) live test.
+- **Rollout, second registry (home registry).** Starts after its p1 to p2 migration ends: the last migrate line reports 0
+  remaining, the older-points count is 0, and the final p2 bench is done. Then: fast-forward its branch to the p3 tip;
+  restart search and ingest-api; the same migrate job and watchdog re-submit only the `.html` items; live test as above.
+- **Rollback.** Redeploy the previous commit and restart. Points already written as `p3` stay valid (D30). Deploying p3
+  again runs the `.html` re-submission under the same rule.
+
 ### S2 — second named dense vector, RRF
 
 - **Scope.** A second named dense vector for images, fused with the text vector by RRF.
@@ -194,6 +221,7 @@ Ready to paste at merge (M) into `docs/RAGNART-design.md`. Nothing here is appli
 
 ```
 | D85 | S1, picture chunks (protocol p2 = p1 plus picture chunks). Pictures of PDF, DOCX and PPTX items, and standalone png, jpg and jpeg files where a registry's configuration admits them, are OCR'd and described; each kept picture is a chunk with `chunk_kind` picture, `generated`, `description_model` and its real page or slide. Text chunks are byte-identical to p1. The description model (granite-vision-5.0 4B, Q4_K_M) and its settings are pinned in code, and a registry refuses an `image_description` section that names anything but its server URL. This amends D50 for the description model. A version declares the file types it changes, and re-submission touches only those; an older item of another type keeps its older stamp, which is equivalent for it | A description in words lets a search on what an image shows find it, with the OCR text indexed alongside. Pinning the model in code keeps it equal on every registry, as D50 does for the embedding model | A change of picture extraction or admission is a parsing change, applied per item as sources re-submit (D30). A change of description model is a new pipeline version. Points written as p2 stay on a rollback. Notebook resources follow D30 through the manual procedure in plan §6 ("Migrating notebook resources to a new pipeline version") |
+| D86 | p3, `.html` through docling (protocol p3 = p2 plus `.html` parsed by docling's HTML converter). The converter is built by one builder, `build_html_converter()`, shared with web capture, so a captured page and an ingested `.html` file of the same content parse the same way. Changed file types: `html` only. No picture is extracted, classified or described from HTML. The model is bge-m3, unchanged. `.html` keeps the text-like admission checks (size cap on the raw bytes, NUL sniff, U+FFFD ratio); a docling failure fails the file, with no raw read. The docling sub-packages (docling-core, docling-ibm-models, docling-parse) are pinned exactly next to docling, so every registry runs the same parsing engines | One parser for HTML on every path, so a captured page and an ingested file agree. Pinning the engines keeps parsing output independent of install time, as D85 pins its description model | A change of HTML parsing is a parsing change, applied per item as sources re-submit (D30). Points written as p2 for `.html` stay on a rollback. Notebook resources follow the manual procedure in plan §6 ("Migrating notebook resources to a new pipeline version") |
 ```
 
 **§13.3, answered:**

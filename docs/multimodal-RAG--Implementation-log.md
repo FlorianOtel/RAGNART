@@ -2,8 +2,8 @@
 title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--19-12
+updated_by: Claude Code (Claude Opus 5.5)
+updated_at: 2026-12-09--22-29
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -170,3 +170,25 @@ Home results only. The aws run is pending model approval.
   +25k to +40k estimate.
 - Operating note: while the home registry runs from the worktree, an edit to its code reaches the home intake at its
   next run. Larger code changes go to a separate worktree and reach home by commit.
+
+## p3 — 2026-12-09
+
+- Executor: Claude Opus 5.5 (Brain); Haiku 5.5 (Actor), Sonnet 5 (Planner, Reviewer).
+- Decisions (plan §6, "p3 — `.html` through docling"; merge text D86 in plan §9):
+  - Protocol p3 is p2 plus `.html` parsed by docling's HTML converter. The converter is `build_html_converter()` in
+    ragnart/capture.py, the builder web capture uses too; ragnart/ingest.py uses it through `_html_markdown`.
+  - The markdown is exported with `blocked_meta_names={"classification"}`. No picture is taken from HTML: its images are
+    pixel-less placeholders, so none is extracted, classified or described. `<!-- image -->` lines stay.
+  - `.html` stays outside `_DOCLING_TYPES`, so it keeps the text-like admission checks (size cap on the raw bytes, NUL
+    sniff, U+FFFD ratio). A docling failure fails the item; there is no raw fallback.
+  - `PIPELINE_CHANGED_TYPES` for p3 is `{html}`. The model stays bge-m3.
+  - pyproject.toml pins the docling sub-packages exactly next to docling 2.89.0: docling-core 2.108.0,
+    docling-ibm-models 3.15.0, docling-parse 5.11.0. Two registries had resolved different versions at install time.
+- Test result: full suite 3182 passed, 3 skipped.
+- Test changes:
+  - Tests that monkeypatched a hypothetical future version as `p3` now use `p4`, because `p3` is the current version.
+  - `"p2"` literals that mean the current version now use `CURRENT_PIPELINE_VERSION`. Literals that name p2 itself stay.
+  - New tests in `tests/test_ingest_html.py`.
+- Code commit: `7e30e14` (branch multimodal-RAG-p3). Review: PASS; the reviewer re-ran the suite and traced the
+  bytes-upload path (notebook resources) for `.html` to the docling parse.
+- Rollout, aws registry: pending.
