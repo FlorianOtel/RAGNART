@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--15-42
+updated_at: 2026-12-09--17-18
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -126,3 +126,18 @@ Home results only. The aws run is pending model approval.
   images were not classified, so an 80 px app icon was described; they now pass the classifier and the skip filter
   of document pictures (ragnart/ingest.py `_classify_image`). Open: items already written as p2 for standalone images
   keep the unclassified result until re-ingested; a p3 declaring png, jpg and jpeg would re-submit them.
+
+#### 2026-12-09 — S1-aws
+
+- Executor: Claude Haiku 5.5 (Actor).
+- Deployed to the aws checkout, detached: 1d47fc4, then 37852c7.
+- The first NAS run re-submitted every p1 item, including Claude sessions. Fix: the file-type rule in 37852c7
+  (`PIPELINE_CHANGED_TYPES`, `needs_resubmission`).
+- Notebook resources were migrated by the manual procedure (plan §6, "Migrating notebook resources to a new pipeline
+  version"): 2 notebooks, 9 resources.
+- Result: 57 picture chunks (29 png, 21 pptx, 5 pdf, 2 docx). All descriptions returned, 0 failures. PPTX slide and
+  PDF page numbers are present.
+- Live queries: a query on what a slide or chart shows ranks the picture chunk first (three slide or chart queries and
+  one PDF chart query).
+- Fixed: the import in `utils/rag_search_cli.py` (also broken on main).
+- S1-aws definition of done met (plan §6, S1-aws). Open items for S1 are in plan §6, "S1 — open items".

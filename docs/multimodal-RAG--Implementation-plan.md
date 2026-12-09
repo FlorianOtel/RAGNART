@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation plan (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--15-42
+updated_at: 2026-12-09--17-18
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Operator parked CF-2 on 2026-12-08; this plan is the evaluation track for it.
 ---
@@ -132,6 +132,31 @@ Each session has a scope, a definition of done, and a rollback.
 - **Handover.** The check commands, healthy ranges and alert actions are in the home instance repository's rollout
   handover, so any session can run a checkpoint.
 
+### Migrating notebook resources to a new pipeline version
+
+- **Why it is manual.** The NAS reconcile never re-submits `ragnart://` keys (R15). `commit` re-submits a resource only
+  when its content hash changes. Notebook resources therefore do not move to a new pipeline version by themselves.
+- **Scope.** One notebook at a time, run on the notebook's host. Rare, and manual by decision (operator, 2026-12-09).
+  A script is a one-off kept out of the repository.
+- **Procedure.**
+  1. List the notebook's items whose registry pipeline version is older and whose file type the current version
+     changed (`needs_resubmission`, ragnart/schema.py).
+  2. Back up `.ragnart/index.json`.
+  3. Under the notebook's commit lock, set those items' outcome to `pending`.
+  4. Run `ragnart commit`. It re-submits them through the normal path.
+  5. An item still processing after commit's 90 s wait stays `pending`. Once the registry's intake has finished,
+     confirm it `indexed` when the registry holds it at the current version with the same content hash. Do not run
+     `commit` again for it: commit re-submits a `pending` item.
+- **Checks.** `ragnart status` before (no uncommitted changes) and after (0 pending).
+
+### S1 — open items
+
+1. `commit` re-submits a `pending` item instead of polling its recorded request. With p2, a large PDF or deck can
+   exceed the client's fixed 90 s wait (`ragnart/endpoint_client.py`, `wait`), so each commit re-sends it. Fix before
+   home, or accept.
+2. A p2 standalone image ingested before the classifier fix keeps its unclassified result until it is re-ingested
+   (aws only, a few icons).
+
 ### S2 — second named dense vector, RRF
 
 - **Scope.** A second named dense vector for images, fused with the text vector by RRF.
@@ -166,7 +191,7 @@ Ready to paste at merge (M) into `docs/RAGNART-design.md`. Nothing here is appli
 **Decisions table (§14), new row:**
 
 ```
-| D85 | S1, picture chunks (protocol p2 = p1 plus picture chunks). Pictures of PDF, DOCX and PPTX items, and standalone png, jpg and jpeg files where a registry's configuration admits them, are OCR'd and described; each kept picture is a chunk with `chunk_kind` picture, `generated`, `description_model` and its real page or slide. Text chunks are byte-identical to p1. The description model (granite-vision-5.0 4B, Q4_K_M) and its settings are pinned in code, and a registry refuses an `image_description` section that names anything but its server URL. This amends D50 for the description model. A version declares the file types it changes, and re-submission touches only those; an older item of another type keeps its older stamp, which is equivalent for it | A description in words lets a search on what an image shows find it, with the OCR text indexed alongside. Pinning the model in code keeps it equal on every registry, as D50 does for the embedding model | A change of picture extraction or admission is a parsing change, applied per item as sources re-submit (D30). A change of description model is a new pipeline version. Points written as p2 stay on a rollback |
+| D85 | S1, picture chunks (protocol p2 = p1 plus picture chunks). Pictures of PDF, DOCX and PPTX items, and standalone png, jpg and jpeg files where a registry's configuration admits them, are OCR'd and described; each kept picture is a chunk with `chunk_kind` picture, `generated`, `description_model` and its real page or slide. Text chunks are byte-identical to p1. The description model (granite-vision-5.0 4B, Q4_K_M) and its settings are pinned in code, and a registry refuses an `image_description` section that names anything but its server URL. This amends D50 for the description model. A version declares the file types it changes, and re-submission touches only those; an older item of another type keeps its older stamp, which is equivalent for it | A description in words lets a search on what an image shows find it, with the OCR text indexed alongside. Pinning the model in code keeps it equal on every registry, as D50 does for the embedding model | A change of picture extraction or admission is a parsing change, applied per item as sources re-submit (D30). A change of description model is a new pipeline version. Points written as p2 stay on a rollback. Notebook resources follow D30 through the manual procedure in plan §6 ("Migrating notebook resources to a new pipeline version") |
 ```
 
 **§13.3, answered:**
