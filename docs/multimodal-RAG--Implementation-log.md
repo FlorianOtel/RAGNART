@@ -2,8 +2,8 @@
 title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: big-file intake entry, measurement findings, two Open-issues items closed)
-updated_at: 2026-12-10--19-16
+updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: big-file intake entry, measurement findings, two Open-issues items closed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality)
+updated_at: 2026-12-10--19-36
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -280,7 +280,6 @@ Home results only. The aws run is pending model approval.
     budget. Host memory is bounded by D88, whatever the device.
 - Tests: targeted suites per phase passed (conversion child, slot, supervisor, halving, delete-after-final, intake
   worker, store migrations, settings, sender finality); the full suite is the review step.
-- Not covered: a notebook commit submits a file whose last outcome was failed again on every commit. The finality of
-  an unprocessable item covers the endpoint and NAS senders only.
+- Not covered: the finality of an unprocessable item covers the endpoint and NAS senders only.
 - Commits on the branch: a51ca83 (step 3), cb8ed47 (step 4), 4ab2442 (step 5), 9ec43a4 (phase B), 3192fe8 (phase C),
   4d1949d (phases D and E), bb3e53d (phase F), and the docs commit for this entry.
