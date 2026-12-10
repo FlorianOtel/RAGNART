@@ -27,7 +27,7 @@ registry has accepted the request the change depends on:
 5. Purge. delete is sent for each row whose grace period is over. The row is removed only after the registry
    accepts the delete. A delete the registry accepts but later loses is repaired by reconciliation, which
    deletes a registry item with no local row.
-6. Stale rows: local only (they have no points).
+6. Stale rows: local only. Any registry points they still have are removed by the orphan rule on the next run.
 7. Attachment. change_metadata(project_id) is sent. The row's project_id is set after acceptance.
 8. Upserts. Every pending row is submitted last, so each project it names exists (step 1) and each
    move has happened first (step 2). A file is uploaded as bytes. A claude or opencode session is

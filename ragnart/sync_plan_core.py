@@ -66,8 +66,9 @@ class SyncPlan:
                         POST /v1/projects/missing, which starts the grace period (docs/RAGNART-design.md §4.5).
     project_removals:   project ids whose marker has been missing since missing_since, at least DEFAULT_GRACE_HOURS
                         ago. Their removal is submitted.
-    stale_rows:         non-completed rows whose source is gone. They have no points, so
-                        their queue row is removed at once.
+    stale_rows:         non-completed rows whose source is gone. Their queue row is removed at once.
+                        A stale row may still have registry points (a failed item keeps its previous
+                        points, D88); the orphan rule of reconciliation removes those on the next run.
     reasons:            path -> why it is gone, for newly_missing and stale_rows.
     skipped:            a root could not be scanned. No moves, tombstones or removals this run.
     guard_tripped:      the mass-delete guard refused the tombstones this run.
@@ -414,7 +415,7 @@ def format_plan(plan: SyncPlan) -> str:
     lines += _section("reappeared (tombstone cleared)", plan.reappeared)
     lines += _section("purge (grace period over: points and row removed)", plan.purge_ready)
     lines += _section(
-        "stale queue rows removed (no points)",
+        "stale queue rows removed (any registry points: orphan rule on the next run)",
         [f"{p}  ({plan.reasons.get(p, 'gone')})" for p in plan.stale_rows],
     )
     lines += _section(
