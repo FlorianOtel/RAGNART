@@ -118,6 +118,29 @@ def test_external_budget_kill_from_another_thread_is_a_budget_failure(make_slot)
     assert slot.pid is not None and slot.pid != pid
 
 
+def test_budget_kill_between_child_lookup_and_reset_is_still_a_budget_failure(make_slot):
+    # Deterministic version of the gap: the kill runs right after run_job obtained its child, before run_job clears
+    # the recorded kill state. The reason belongs to that child, so the death must be reported as "budget".
+    slot = make_slot()
+    slot.run_job(_job("ok"), TIMEOUT_S)
+    original = slot._current_child
+
+    def kill_right_after_lookup():
+        child = original()
+        slot.kill("budget")
+        return child
+
+    slot._current_child = kill_right_after_lookup
+    with pytest.raises(ResourceFailure) as info:
+        slot.run_job(_job("ok"), TIMEOUT_S)
+    assert info.value.kind == "budget"
+    assert slot.pid is None
+
+    slot._current_child = original
+    slot.run_job(_job("ok"), TIMEOUT_S)
+    assert slot.pid is not None
+
+
 def test_window_job_replaces_the_child_afterwards(make_slot):
     slot = make_slot()
     result = slot.run_job(_job("ok", page_range=(1, 2)), TIMEOUT_S)

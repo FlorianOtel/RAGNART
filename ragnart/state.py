@@ -318,9 +318,10 @@ class StateDB:
         - Modified:    disk mtime > stored mtime → reset to 'pending' (any status,
                        including 'ignored' — the file was replaced on disk).
         - Failed:      status = 'failed' (mtime unchanged) → reset to 'pending'
-                       with retry_count = 0, so it gets a fresh set of retries. Failed files have no Qdrant points (step 0 of the
-                       worker loop deleted them before the failure), so no Qdrant
-                       cleanup is needed.
+                       with retry_count = 0, so it gets a fresh set of retries. Under D88 a registry deletes an
+                       item's old points only on a final outcome, so a failed item may still have its previous
+                       points, which stay searchable until the item reaches a final outcome. Resetting the row to
+                       pending needs no Qdrant cleanup on the sender side.
         - Ignored:     status = 'ignored' (mtime unchanged) → no-op. The file is
                        permanently skipped until it changes on disk.
         - Everything else (pending / processing / completed, mtime unchanged): no-op.

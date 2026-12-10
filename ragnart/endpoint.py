@@ -845,7 +845,7 @@ def _submit_upsert(
     413 (too large, an admission decision): the item is recorded ignored with the registry's reason. Before that,
     its old points are deleted when it had any. An item had points when its row was completed with chunks,
     or when the registry lists its key. This is the same rule as the registry's own path, where an item that becomes
-    ignored loses its old points (ragnart/ingest.py deletes before admission). Without the delete, the file's
+    ignored loses its old points (ragnart/ingest.py deletes them on the ignored outcome, D88). Without the delete, the file's
     old text would stay searchable.
 
     422 (a bad request): nothing is deleted and the row is left as it was, so the next run plans the same

@@ -284,7 +284,8 @@ class ChildSlot:
         self._lock = threading.Lock()  # guards the state below; never held across a blocking wait
         self._job_lock = threading.Lock()  # one run_job at a time
         self._child: _Child | None = None
-        self._kill_reason: str | None = None
+        # (child, reason) of the last kill. The reason belongs to the child that was killed; None child means no child.
+        self._kill: tuple[_Child | None, str] | None = None
         self._warm_bytes: int | None = None
 
     @property
@@ -309,7 +310,7 @@ class ChildSlot:
             raise ValueError(f"kill reason must be one of {_KILL_REASONS}, got {reason!r}")
         with self._lock:
             child = self._child
-            self._kill_reason = reason
+            self._kill = (child, reason)
             self._child = None
             self._warm_bytes = None
         if child is not None:
@@ -323,7 +324,10 @@ class ChildSlot:
         with self._job_lock:
             child = self._current_child()
             with self._lock:
-                self._kill_reason = None
+                # A kill recorded for any other child (or for no child) is stale. A kill of this child, landing
+                # between _current_child() and here, is kept so that _death reports it.
+                if self._kill is not None and self._kill[0] is not child:
+                    self._kill = None
             window = job.page_range is not None
             try:
                 reply = self._await_reply(child, job, timeout_s)
@@ -397,8 +401,10 @@ class ChildSlot:
     def _death(self, child: _Child) -> ResourceFailure:
         """The child is gone without a reply: budget or timeout if it was killed for that, else crashed."""
         with self._lock:
-            reason = self._kill_reason
-        return ResourceFailure(reason or "crashed")
+            kill = self._kill
+        if kill is not None and kill[0] is child:
+            return ResourceFailure(kill[1])
+        return ResourceFailure("crashed")
 
     def _after_job(self, child: _Child, *, completed: bool, window: bool, failed: bool) -> None:
         rss = _child_rss(child)

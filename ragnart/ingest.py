@@ -169,7 +169,7 @@ _FLAT_CHUNK_OVERLAP   = 50
 # Large files (textbooks, big CSVs) can produce thousands of points whose combined
 # parent_text fields push well past that limit. Splitting into smaller batches keeps
 # each request well under the threshold while preserving all-or-nothing semantics
-# at the file level (step 0 already deleted stale points before we get here).
+# at the file level (the item's old points are deleted only once its outcome is final, D88).
 _UPSERT_BATCH_SIZE = 256   # points per qdrant_client.upsert() call
 
 # Always use flat chunking for these types (compact; parent-child overhead not worth it)
