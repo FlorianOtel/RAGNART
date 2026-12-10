@@ -190,15 +190,23 @@ def _build_converter() -> DocumentConverter:
     Build a DocumentConverter with an explicit CPU accelerator for every docling type we use.
 
     Docling picks its inference device automatically when none is given (DOCLING_DEVICE or
-    "auto", which would use CUDA if it were visible). This host is CPU-only, and the choice
-    should be written in code rather than inherited from the environment, so it is set here.
+    "auto", which uses CUDA wherever it is visible). The CPU is a choice, made in code rather
+    than inherited from the environment, and it holds on a host with a GPU too: a registry's
+    GPU is shared with Ollama, the reranker and any chat model, and a converter per worker on
+    that GPU once ran it out of memory. Every registry also parses with the same device, so
+    the same file gives the same text everywhere. A configurable device is a planned
+    improvement (docs/Implementation-plan.md, "Configurable docling device").
 
-    Where the accelerator is actually used (docling 2.89.0):
-      - PDF: StandardPdfPipeline runs layout, table and OCR models on the accelerator.
-        This is the only pipeline that loads ML models, so it is the one that matters.
-      - DOCX and PPTX: SimplePipeline builds the document from the declarative backend
-        and loads no models by default. The CPU setting is passed anyway, so every docling
-        type we handle reports the same explicit device, and it costs nothing.
+    Where the accelerator is actually used:
+      - PDF: StandardPdfPipeline runs layout, table, OCR and picture-classification models
+        on the accelerator.
+      - DOCX and PPTX: SimplePipeline builds the document from the declarative backend; its
+        only model is docling's picture classifier.
+
+    Host memory, not the device, bounds a conversion: each worker thread holds its own
+    converter, and a PDF renders its page images at images_scale=2. A few large PDFs or
+    decks converted at once can take most of a host's memory, so a registry's intake unit
+    should carry a memory cap.
 
     Thread count is left at docling's default. Only the device is pinned here.
 
