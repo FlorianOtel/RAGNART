@@ -393,6 +393,20 @@ OPENCODE_KEY_PREFIX = "opencode://"
 
 
 # ---------------------------------------------------------------------------
+# Unprocessable requests (D88). The registry records a request that cannot be converted within its memory budget
+# as 'failed', with an error that starts with this prefix. The senders (the Mac endpoint, ragnart/endpoint.py, and the
+# NAS poll, ragnart/sync_poll.py) read that prefix: such a request is final until the file's content changes.
+# ---------------------------------------------------------------------------
+
+UNPROCESSABLE_PREFIX = "unprocessable:"
+
+
+def is_unprocessable(error: str | None) -> bool:
+    """True when a registry error (or a recorded failure reason) names an unprocessable request (D88)."""
+    return error is not None and error.startswith(UNPROCESSABLE_PREFIX)
+
+
+# ---------------------------------------------------------------------------
 # Owner derivation
 # ---------------------------------------------------------------------------
 

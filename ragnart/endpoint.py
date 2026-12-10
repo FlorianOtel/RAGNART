@@ -58,7 +58,7 @@ from ragnart.moves import detect_moves
 from ragnart.projects import parse_project_toml
 from ragnart.ragignore import RagIgnoreMatcher
 from ragnart.scanner import claude_jsonl_key
-from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE, item_needs_resubmission, validate_source_id
+from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE, is_unprocessable, item_needs_resubmission, validate_source_id
 
 logger = logging.getLogger("ragnart.endpoint")
 
@@ -726,14 +726,16 @@ def plan_actions(
         actions.append(Action("move", old, found=found[new], new_key=new, row=rows[old]))
 
     # 2. Files on disk. A new file, a file whose content changed, and a failed file are submitted.
-    # An unchanged file whose stored size, mtime or missing mark is out of date is observed (state only).
-    # Anything else (unchanged, and completed, ignored or pending) needs nothing.
+    # A failed file is submitted again, except one the registry failed as unprocessable (D88): that answer is final
+    # until the file's content changes. An unchanged file whose stored size, mtime or missing mark is out of date is
+    # observed (state only). Anything else (unchanged, and completed, ignored or pending) needs nothing.
     upserted: set[str] = set()
     for key, f in found.items():
         if key in moved_new:
             continue
         row = rows.get(key)
-        if row is None or row["content_hash"] != f.content_hash or row["status"] == "failed":
+        retry_failed = row is not None and row["status"] == "failed" and not is_unprocessable(row["reason"])
+        if row is None or row["content_hash"] != f.content_hash or retry_failed:
             actions.append(Action("upsert", key, found=f, row=row))
             upserted.add(key)
         elif (row["size"], row["mtime"], row["missing_since"]) != (f.size, f.mtime, None):

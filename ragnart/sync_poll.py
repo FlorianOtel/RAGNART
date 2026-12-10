@@ -38,6 +38,7 @@ import httpx
 
 from .catalogue import source_id_for_key
 from .endpoint_client import RegistryClient, RegistryError
+from .schema import is_unprocessable
 from .state import StateDB
 
 logger = logging.getLogger(__name__)
@@ -105,9 +106,15 @@ def poll_outstanding(state_db: StateDB, clients: dict[str, RegistryClient], cata
             logger.info("%s: ignored by the registry: %s", key, reason)
         elif status == "failed":
             reason = answer.get("error") or "failed at the registry"
-            state_db.mark_failed(key, reason)
-            counts["failed"] += 1
-            logger.warning("%s: failed at the registry: %s", key, reason)
+            if is_unprocessable(reason):
+                # D88: final until the file changes. Ignored rows return to pending when the file's mtime moves on.
+                state_db.mark_ignored(key, reason)
+                counts["unprocessable"] += 1
+                logger.error("%s: unprocessable at the registry, ignored until the file changes: %s", key, reason)
+            else:
+                state_db.mark_failed(key, reason)
+                counts["failed"] += 1
+                logger.warning("%s: failed at the registry: %s", key, reason)
         else:
             # A status the poll does not know is left alone, so an unexpected registry version does not corrupt rows.
             counts["unknown_status"] += 1

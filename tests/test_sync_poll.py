@@ -269,3 +269,45 @@ def test_a_poll_with_nothing_outstanding_returns_no_counts(state, clients):
     """An empty queue makes no request and returns no counts."""
     assert poll_outstanding(state, clients) == {}
     clients[SOURCE_ID_NAS].status.assert_not_called()
+
+
+def test_unprocessable_is_ignored_with_its_reason_and_counted_apart(state, clients):
+    """An unprocessable failure is final: the row is ignored with the registry's reason, and never counted as failed."""
+    _submitted(state, NAS_FILE, "req-u")
+    _status(clients, {"status": "failed", "error": "unprocessable: the windows reached the floor of 10 pages"})
+
+    counts = poll_outstanding(state, clients)
+
+    row = _row(state, NAS_FILE)
+    assert row["status"] == "ignored"
+    assert row["skip_reason"] == "unprocessable: the windows reached the floor of 10 pages"
+    assert counts["unprocessable"] == 1
+    assert counts["failed"] == 0
+
+
+def test_an_unprocessable_row_returns_to_pending_when_the_file_changes_on_disk(state, clients):
+    """The ignored row is re-queued by a newer mtime (a changed file), and stays ignored while the mtime is unchanged."""
+    _submitted(state, NAS_FILE, "req-u2")
+    _status(clients, {"status": "failed", "error": "unprocessable: docling needs more memory than the budget"})
+    poll_outstanding(state, clients)
+    assert _row(state, NAS_FILE)["status"] == "ignored"
+
+    state.discover_or_update(NAS_FILE, "owner-a", MTIME, origin_path=NAS_FILE, source_type="file",
+                             file_type="md", source_id=SOURCE_ID_NAS)
+    assert _row(state, NAS_FILE)["status"] == "ignored"
+
+    state.discover_or_update(NAS_FILE, "owner-a", MTIME + 60, origin_path=NAS_FILE, source_type="file",
+                             file_type="md", source_id=SOURCE_ID_NAS)
+    assert _row(state, NAS_FILE)["status"] == "pending"
+
+
+def test_an_ordinary_failure_is_still_failed_not_unprocessable(state, clients):
+    """A failure whose error does not start with the unprocessable prefix keeps the failed path."""
+    _submitted(state, NAS_FILE, "req-o")
+    _status(clients, {"status": "failed", "error": "docling failed: unprocessable by the parser"})
+
+    counts = poll_outstanding(state, clients)
+
+    assert _row(state, NAS_FILE)["status"] == "pending"
+    assert counts["failed"] == 1
+    assert counts["unprocessable"] == 0

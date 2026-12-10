@@ -47,6 +47,7 @@ from .schema import (
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
     SOURCE_ID_OPENCODE_K11,
+    UNPROCESSABLE_PREFIX,
     validate_source_id,
 )
 
@@ -827,9 +828,9 @@ class StoreDB:
                 (now,),
             )
             unprocessable = self._conn.execute(
-                "UPDATE intake SET status = 'failed', error = 'unprocessable: interrupted twice', updated_at = ? "
+                "UPDATE intake SET status = 'failed', error = ?, updated_at = ? "
                 "WHERE status = 'processing' AND interrupted_count >= 2",
-                (now,),
+                (f"{UNPROCESSABLE_PREFIX} interrupted twice", now),
             ).rowcount
             reset = self._conn.execute(
                 "UPDATE intake SET status = 'received', updated_at = ? WHERE status = 'processing'",

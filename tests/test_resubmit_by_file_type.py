@@ -231,3 +231,42 @@ def test_the_endpoint_plan_respects_the_resubmit_limit_over_the_affected_items_o
     )
 
     assert [action.key for action in actions if action.kind == "upsert"] == ["/srv/nas/a.pdf"]
+
+
+# ---------------------------------------------------------------------------
+# D88: a failed row whose registry reason is unprocessable is final until the file's content changes.
+# ---------------------------------------------------------------------------
+
+UNPROCESSABLE_KEY = "/srv/nas/big.pdf"
+UNPROCESSABLE_REASON = "unprocessable: the windows reached the floor of 10 pages"
+
+
+def _failed_row(reason: str, key: str = UNPROCESSABLE_KEY) -> dict:
+    """A failed local row, as the endpoint records it after the registry's answer (reason from the registry's error)."""
+    return {**_row(key), "status": "failed", "chunk_count": None, "reason": reason}
+
+
+def _plan_failed(row: dict, scanned_hash: str) -> list:
+    """plan_actions for one file on disk with `scanned_hash`, and its failed row."""
+    found = {UNPROCESSABLE_KEY: FoundFile(key=UNPROCESSABLE_KEY, file_type="pdf", size=1, mtime=0.0,
+                                          content_hash=scanned_hash, path=UNPROCESSABLE_KEY)}
+    return plan_actions(found, {UNPROCESSABLE_KEY: row}, True, NOW, timedelta(hours=1),
+                        {UNPROCESSABLE_KEY}, allow_moves=True)
+
+
+def test_an_unprocessable_failed_row_with_the_same_hash_is_not_sent_again():
+    actions = _plan_failed(_failed_row(UNPROCESSABLE_REASON), scanned_hash="h")
+
+    assert [action.kind for action in actions] == []
+
+
+def test_an_unprocessable_failed_row_is_sent_again_when_the_hash_changed():
+    actions = _plan_failed(_failed_row(UNPROCESSABLE_REASON), scanned_hash="h-new")
+
+    assert [(action.kind, action.key) for action in actions] == [("upsert", UNPROCESSABLE_KEY)]
+
+
+def test_an_ordinary_failed_row_with_the_same_hash_is_still_sent_again():
+    actions = _plan_failed(_failed_row("embedding timed out"), scanned_hash="h")
+
+    assert [(action.kind, action.key) for action in actions] == [("upsert", UNPROCESSABLE_KEY)]

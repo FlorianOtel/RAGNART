@@ -30,6 +30,8 @@ from typing import TYPE_CHECKING, Any
 import psutil
 from docling_core.types.doc import DoclingDocument
 
+from .schema import UNPROCESSABLE_PREFIX
+
 if TYPE_CHECKING:
     from .ingest import PictureRecord
 
@@ -608,7 +610,7 @@ class UnprocessableError(Exception):
         self.attempts = list(attempts)
 
     def __str__(self) -> str:
-        return f"unprocessable: {self.reason}"
+        return f"{UNPROCESSABLE_PREFIX} {self.reason}"
 
     def log_line(self) -> str:
         pages = "unknown" if self.page_count is None else str(self.page_count)
