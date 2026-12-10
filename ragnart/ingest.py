@@ -213,10 +213,8 @@ def _build_converter() -> DocumentConverter:
       - DOCX and PPTX: SimplePipeline builds the document from the declarative backend; its
         only model is docling's picture classifier.
 
-    Host memory, not the device, bounds a conversion: each worker thread holds its own
-    converter, and a PDF renders its page images at images_scale=2. A few large PDFs or
-    decks converted at once can take most of a host's memory, so a registry's intake unit
-    should carry a memory cap.
+    Host memory, not the device, bounds a conversion. Conversions run in supervised child processes under a memory
+    budget, and a large PDF or deck that does not fit is split into page windows (D88; see ragnart/conversion.py).
 
     Thread count is left at docling's default. Only the device is pinned here.
 

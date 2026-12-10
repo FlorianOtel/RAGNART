@@ -2,8 +2,8 @@
 title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--23-59
+updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: big-file intake entry, measurement findings, two Open-issues items closed)
+updated_at: 2026-12-10--19-16
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -231,3 +231,56 @@ Home results only. The aws run is pending model approval.
   Scrub gate: the guard with both private denylists passed; the branch history's added lines carry no denylist, host
   or user pattern.
 
+
+## D88 built: big-file intake — 2026-12-10
+
+- Executor: Claude Opus 5.5 (Brain); Haiku 5.5 (Actor). Built on branch worktree-big-files.
+- Decision (design §14, D88): a workflow inside pipeline p3. No new pipeline version, no changed file types, no
+  re-submission. Every docling conversion runs in a supervised child process under a memory budget; a large pdf or
+  pptx that does not fit is split into page windows by sequential halving; an item that still fails is unprocessable
+  and final until its file changes.
+- Measurement before code: six pdf files and one pptx file, page slices of several sizes, each in a fresh process, with
+  picture images on and off, a seam check and a whole-deck peak. The results were reviewed with the operator at the
+  checkpoint, before any code was written.
+  - Peak memory of one conversion is a model baseline of about 2.3 to 4.9 GB plus about 12 to 30 MB per page for the
+    p3 pdf options. Run-to-run noise on identical input reaches about 1.7 GB, so the page count predicts a whole
+    conversion only loosely. This is why D88 tries the whole document and adapts by halving, instead of predicting.
+  - Picture images on and off were not separable from that noise at 75 to 150 pages. D88 does not depend on it.
+  - Seam effect: a paragraph across a window boundary is split in two (one blank line added). Everything else,
+    pictures included, is identical. Accepted as p3.
+  - Within one process, memory after a conversion stays above its starting size (about +440 MB after one conversion,
+    about +870 MB after two, growing). This is why a child is recycled after a job above its threshold.
+  - A 75-slide, 25 MB deck peaked at about 1.8 GB converted whole.
+  - The 10-page split floor costs about 0.3 GB above the baseline, so the floor is reached only by a pathological
+    page, not by ordinary growth.
+- Built:
+  - `ragnart/conversion.py` (new): the child job (`run_conversion_job`), the window join (`join_windows`), `ChildSlot`
+    (one spawned child per worker, recycled by the rule: after a window job, after a resource failure, or above
+    min(25% of the budget, 2 x its warm size)), `ConversionSupervisor` (a sampler thread, one second, that kills the
+    largest child above the budget), `page_count` (pypdfium2, python-pptx, counted in the parent), `convert_item`
+    (whole first, then halving; breaker state and picture numbering carried across windows), `UnprocessableError` with
+    its attempt log, and `conversion_settings`.
+  - `ragnart/ingest.py`: every docling type goes through `convert_item` when a `ConversionContext` is given; text-like
+    types stay in process. Old points are deleted only on a final outcome (`_delete_item_points` with the new ids kept
+    on success). The former delete before the write is removed.
+  - `ragnart/intake_worker.py`: owns the supervisor (started after the lock, stopped in a `finally`), one child slot per
+    drain worker, logs an unprocessable request at ERROR with its attempts, and ends the run with a summary line
+    (completed, ignored, failed, unprocessable) and one line per unprocessable item.
+  - Store migration 10: `intake.interrupted_count`. `reset_processing_intake` returns (reset, unprocessable); a request
+    interrupted twice becomes `failed` with `unprocessable: interrupted twice`.
+  - `ragnart/schema.py`: `UNPROCESSABLE_PREFIX` and `is_unprocessable`. The endpoint's `plan_actions` re-sends an
+    unprocessable failed row only on a content-hash change. The NAS poll (`ragnart/sync_poll.py`) marks an
+    unprocessable failed answer `ignored`, so an mtime change re-pends it, and counts it apart.
+  - Configuration: `rag.conversion.memory_fraction` (0.8), `timeout_s` (3600), `split_min_pages` (10), read like
+    `rag.admission`, documented in `example/registry/ragnart.yaml.example`. `psutil` is declared in the registry extra.
+- Open issues closed (`docs/Open-issues.md`, §1 and §2, by title):
+  - "A request that kills the intake worker is retried on every run, without limit": closed by the interrupted-run
+    counter (store migration 10) and the unprocessable outcome.
+  - "Intake memory: how many workers and what cap a registry host needs": closed by the supervised children and the
+    budget. Host memory is bounded by D88, whatever the device.
+- Tests: targeted suites per phase passed (conversion child, slot, supervisor, halving, delete-after-final, intake
+  worker, store migrations, settings, sender finality); the full suite is the review step.
+- Not covered: a notebook commit submits a file whose last outcome was failed again on every commit. The finality of
+  an unprocessable item covers the endpoint and NAS senders only.
+- Commits on the branch: a51ca83 (step 3), cb8ed47 (step 4), 4ab2442 (step 5), 9ec43a4 (phase B), 3192fe8 (phase C),
+  4d1949d (phases D and E), bb3e53d (phase F), and the docs commit for this entry.
