@@ -137,9 +137,9 @@ class TestTextUpsert:
 
         assert _delete_filter_values(client) == {FIELD_SOURCE_ID: "claude-MBP", FIELD_SOURCE_PATH: "claude-session://abc"}
         client.delete.assert_called_once()
-        # The delete comes before the first upsert.
+        # The delete comes after the upsert (D88: old points go only once the new ones are written).
         call_names = [name for name, _args, _kwargs in client.mock_calls]
-        assert call_names.index("delete") < call_names.index("upsert")
+        assert call_names.index("upsert") < call_names.index("delete")
 
     def test_chat_metadata_cannot_override_identity_fields(self):
         # Defence in depth: the API already refuses these names, but the core must not let them win.
@@ -265,7 +265,7 @@ class TestAdmission:
         assert result == IngestResult("ignored", "too large: 100 bytes > 10 byte cap", 0, None, CURRENT_PIPELINE_VERSION)
         _no_live_services.assert_not_called()
         client.upsert.assert_not_called()
-        # The stale points are still deleted first.
+        # An ignored item is a final outcome: its stale points are deleted, and nothing is upserted.
         client.delete.assert_called_once()
 
     def test_nul_byte_in_text_like_upload_is_ignored(self, tmp_path, _no_live_services):

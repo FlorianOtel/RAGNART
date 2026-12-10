@@ -43,7 +43,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import tiktoken
@@ -66,6 +66,7 @@ from qdrant_client.models import (
     FieldCondition,
     Filter,
     FilterSelector,
+    HasIdCondition,
     MatchValue,
     PointStruct,
     SparseVector,
@@ -113,6 +114,11 @@ from .schema import (
     SPARSE_VECTOR_NAME,
 )
 from .textquality import GATE_THRESHOLD, printable_ratio, sniff_binary_text
+
+if TYPE_CHECKING:
+    # ragnart.conversion imports psutil, a registry-only dependency: the ingestion side imports it lazily, only when
+    # a ConversionContext is given (see _parse_spool and ingest_content).
+    from .conversion import ConversionContext
 
 logger = logging.getLogger(__name__)
 
@@ -1092,8 +1098,47 @@ def _declared_file_type(file_type: str) -> str:
     return raw_file_type
 
 
+def _is_supervised_type(raw_file_type: str) -> bool:
+    """
+    True when the parse of this declared type uses docling (or the picture pipeline of an image), so that a caller
+    with a ConversionContext runs it in a supervised child (D88): pdf, docx, pptx, the image types and html. Every
+    other type is parsed in process.
+    """
+    return raw_file_type in _DOCLING_TYPES or raw_file_type in _IMAGE_TYPES or raw_file_type == "html"
+
+
+def _delete_item_points(
+    qdrant_client: QdrantClient,
+    collection_name: str,
+    source_id: str,
+    key: str,
+    keep_ids: list[str] | None = None,
+) -> None:
+    """
+    Delete the points of one item (item_filter), except those whose ids are in keep_ids.
+
+    With keep_ids None or empty, every point of the item goes. With keep_ids, the filter adds a must_not HasId
+    condition, so the points just written survive. Called only on a final outcome (D88): an ignored or unprocessable
+    item, a completed item (after its upsert, with the ids it wrote, or with no ids when it has no chunks). Any other
+    failure deletes nothing, so the item keeps its old points. Search can briefly see old and new points together
+    during the swap, between the upserts and this delete.
+    """
+    item = item_filter(source_id, key)
+    flt = Filter(must=item.must, must_not=[HasIdCondition(has_id=list(keep_ids))]) if keep_ids else item
+    qdrant_client.delete(
+        collection_name=collection_name,
+        points_selector=FilterSelector(filter=flt),
+        wait=True,
+    )
+
+
 async def _parse_spool(
-    spool_path: str, raw_file_type: str, image_description_url: str | None = None, where: str = "item",
+    spool_path: str,
+    raw_file_type: str,
+    image_description_url: str | None = None,
+    where: str = "item",
+    *,
+    conversion: "ConversionContext | None" = None,
 ) -> ParsedDocument:
     """
     Parse a spool file by its declared file type, not by a file name.
@@ -1102,6 +1147,12 @@ async def _parse_spool(
     So the spool file is linked, inside a temporary directory, to a name whose suffix is the
     declared type, and the parse runs on that link. The spool file itself is not moved or renamed.
     The temporary directory is removed when the parse ends, whether or not it succeeded.
+
+    With conversion None, every type is parsed in process by _parse_document (the tests and the tools). With a
+    ConversionContext (D88), a type that uses docling (_is_supervised_type) is converted by
+    ragnart.conversion.convert_item in a supervised child, and a text-like type is still parsed in process. The
+    child's ordinary errors propagate as ConversionError with the child's message, and convert_item raises
+    UnprocessableError when the item cannot be converted within the budget.
     """
     # A symlink target is resolved from the link's own directory when it is relative, so the target
     # is made absolute first.
@@ -1109,8 +1160,24 @@ async def _parse_spool(
     with tempfile.TemporaryDirectory(prefix="ragnart-parse-") as link_dir:
         link_path = Path(link_dir) / f"document.{raw_file_type}"
         os.symlink(target, link_path)
+        if conversion is None or not _is_supervised_type(raw_file_type):
+            return await asyncio.to_thread(
+                _parse_document, str(link_path), raw_file_type, image_description_url, where,
+            )
+        # Imported here: ragnart.conversion needs psutil, which the ingestion side does not install.
+        from . import conversion as conversion_module
+
         return await asyncio.to_thread(
-            _parse_document, str(link_path), raw_file_type, image_description_url, where,
+            conversion_module.convert_item,
+            conversion.supervisor,
+            conversion.slot_index,
+            file_path=str(link_path),
+            file_type=raw_file_type,
+            key=where,
+            size_bytes=target.stat().st_size,
+            image_description_url=image_description_url,
+            where=where,
+            split_min_pages=conversion.split_min_pages,
         )
 
 
@@ -1121,13 +1188,15 @@ async def _admit_and_parse_spool(
     fffd_threshold: float,
     image_description_url: str | None = None,
     where: str = "item",
+    *,
+    conversion: "ConversionContext | None" = None,
 ) -> tuple[ParsedDocument | None, str | None]:
     """
     Run the bytes admission checks, and parse the spool file.
 
     Order: size cap, NUL sniff (text-like files only, before any parse), parse, then the
     replacement-character check (text-like files only). Returns (parsed, None) when the item
-    passes, or (None, reason) when it is ignored.
+    passes, or (None, reason) when it is ignored. conversion is passed to _parse_spool.
     """
     text_like = _is_text_like_type(raw_file_type)
     if text_like:
@@ -1138,7 +1207,9 @@ async def _admit_and_parse_spool(
         if nul_reason is not None:
             return None, nul_reason
 
-    parsed = await _parse_spool(spool_path, raw_file_type, image_description_url, where)
+    parsed = await _parse_spool(
+        spool_path, raw_file_type, image_description_url, where, conversion=conversion,
+    )
 
     if text_like:
         replacement_reason = _replacement_reason(parsed.text, fffd_threshold)
@@ -1188,14 +1259,30 @@ async def ingest_content(
     tag: str = "",
     project_id: str = GLOBAL_PROJECT_ID,
     image_description_url: str | None = None,
+    conversion: ConversionContext | None = None,
 ) -> IngestResult:
     """
     Parse, chunk, embed and upsert one endpoint item, replacing its earlier points.
+
+    Old points are removed only on a final outcome (D88), so a failure never takes an item out of search:
+      completed, with chunks: the new points are upserted, then the item's other points are deleted.
+      completed, with no chunks, or ignored: the item's points are deleted.
+      unprocessable (UnprocessableError): the item's points are deleted, and the error propagates unchanged.
+      any other exception (a parse, embedding or Qdrant error): nothing is deleted.
+    Search can briefly see old and new points together, between the upserts and the delete that removes the old ones.
 
     Pictures (p2): a document's pictures are classified, filtered, OCR'd and described before the item is embedded,
     and indexed as picture chunks after its text chunks. image_description_url is the picture-description server
     (image_description.server_url of the registry configuration). None means no server is configured, so every
     picture is indexed from its OCR text alone and each one logs a picture-description failure.
+
+    Conversion (D88): with conversion None, every type is parsed in process (the tests and the tools). With a
+    ConversionContext, every type that uses docling (pdf, docx, pptx, the image types, html) is converted in a
+    supervised child process under the memory budget, by ragnart.conversion.convert_item, and the text-like types
+    are still parsed in process. A child's ordinary error propagates with the child's message. A docling process
+    does not give its memory back between documents, so the parent holds no docling memory: a child is recycled after
+    a job above a threshold, and always after a split window or a resource failure, and the budget measures the
+    children.
 
     The connector of the source says what the item is, and which content form it takes:
       filesystem  spool_path + file_type: uploaded bytes. The file type is the one the request
@@ -1280,28 +1367,32 @@ async def ingest_content(
         stored_file_type = "claude_chat"
         source_type = "claude_session"
 
-    # ------------------------------------------------------------------
-    # Step 0: delete stale points of this item (delete-before-insert). It runs
-    # before admission, so an item that is now ignored loses its old points too.
-    # ------------------------------------------------------------------
     # The collection is not created here: its alias is checked at writer start (see ragnart/collection.py).
-    qdrant_client.delete(
-        collection_name=collection_name,
-        points_selector=FilterSelector(filter=item_filter(source_id, key)),
-    )
+    # The old points of the item are not touched until the outcome is final (see the docstring): nothing is deleted
+    # before the parse, so a failing parse keeps them.
 
     # ------------------------------------------------------------------
     # Admission and parse
     # ------------------------------------------------------------------
     if spool_path is not None:
-        parsed, reason = await _admit_and_parse_spool(
-            spool_path, raw_file_type, max_text_bytes, fffd_threshold,
-            image_description_url=image_description_url, where=key,
-        )
+        try:
+            parsed, reason = await _admit_and_parse_spool(
+                spool_path, raw_file_type, max_text_bytes, fffd_threshold,
+                image_description_url=image_description_url, where=key, conversion=conversion,
+            )
+        except Exception as exc:
+            if conversion is not None:
+                # Imported here: ragnart.conversion needs psutil, which the ingestion side does not install.
+                from .conversion import UnprocessableError
+
+                if isinstance(exc, UnprocessableError):
+                    _delete_item_points(qdrant_client, collection_name, source_id, key)
+            raise
     else:
         # Rendered text is not parsed and has no size cap, NUL sniff or replacement check. It has no pictures.
         parsed, reason = ParsedDocument(text, []), None
     if reason is not None:
+        _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("Skipping %s — %s", key, reason)
         return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
 
@@ -1314,12 +1405,14 @@ async def ingest_content(
 
     # A standalone image has no text, but its picture is content: the item is empty only when it has neither.
     if not item_text.strip() and not parsed.pictures:
+        _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("Empty document, skipping: %s", key)
         return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
 
     if item_text.strip():
         reason = _printable_reason(item_text)
         if reason is not None:
+            _delete_item_points(qdrant_client, collection_name, source_id, key)
             logger.warning("Skipping %s — %s (binary/corrupt content)", key, reason)
             return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
 
@@ -1335,6 +1428,7 @@ async def ingest_content(
     n = len(entries)
     reason = _chunk_cap_reason(n, max_chunks)
     if reason is not None:
+        _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("Skipping %s — %s", file_name, reason)
         return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
     logger.info(
@@ -1342,6 +1436,7 @@ async def ingest_content(
         file_name, n, n - len(pairs), strategy, stored_file_type,
     )
     if not entries:
+        _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("No chunks produced, skipping: %s", key)
         return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
 
@@ -1424,6 +1519,13 @@ async def ingest_content(
             collection_name=collection_name,
             points=points[batch_start : batch_start + _UPSERT_BATCH_SIZE],
         )
+
+    # ------------------------------------------------------------------
+    # The outcome is final: the item's old points go, the points just written stay.
+    # ------------------------------------------------------------------
+    _delete_item_points(
+        qdrant_client, collection_name, source_id, key, keep_ids=[point.id for point in points],
+    )
 
     logger.info(
         "Ingested %s: %d points  source=%s owner=%s", file_name, len(points), source_id, owner,

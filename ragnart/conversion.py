@@ -711,3 +711,17 @@ def convert_item(
     pictures = [picture for window_result in windows for picture in window_result.pictures]
     logger.info("split %s: %d windows, %d attempts", key, len(windows), len(attempts))
     return ParsedDocument(text, pictures)
+
+
+@dataclass(frozen=True)
+class ConversionContext:
+    """
+    The conversion wiring that ingest_content takes (D88). supervisor runs the conversion children under the memory
+    budget; slot_index is the child slot this worker uses (one worker, one slot); split_min_pages is the floor of a page
+    window below which a pdf or pptx is unprocessable. ingest_content converts every docling type through convert_item
+    with this context, and parses text-like types in process.
+    """
+
+    supervisor: ConversionSupervisor
+    slot_index: int
+    split_min_pages: int
