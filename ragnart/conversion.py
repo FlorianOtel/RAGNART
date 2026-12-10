@@ -5,25 +5,35 @@ What runs where: a conversion job is one unit of work for the ingest pipeline. A
 and its result is the Markdown text and the pictures, exactly as ingest._parse_document gives them. A big pdf or pptx
 is split into page windows; each window is one job, and its result is an image-free DoclingDocument serialised as
 JSON, with its pictures. The windows are joined in the parent by join_windows, which exports the joined document to
-Markdown once. This module holds the job, the result and the join. It does not start processes and does not decide
-which items are big: the supervisor and the wiring into ingest_content come in later steps of D88. The child that runs
-these jobs must be able to import ragnart.ingest, and ragnart.ingest imports this module only from its own functions
-(lazily), so that neither import is circular.
+Markdown once. This module holds the job, the result, the join and the child slot that runs jobs in a spawned child process
+(ChildSlot). A conversion never runs in the parent: docling keeps its memory after a document, so the parent holds no
+docling memory and a child is recycled after a job above a threshold, and always after a split window or a resource
+failure. The slot does not decide which items are big: the supervisor and the wiring into ingest_content come in later
+steps of D88. The child that runs these jobs must be able to import ragnart.ingest, and ragnart.ingest imports this
+module only from its own functions (lazily), so that neither import is circular.
 
 Both the job and the result are plain frozen dataclasses so that they can cross a process boundary.
 """
 
 from __future__ import annotations
 
+import importlib
+import logging
+import multiprocessing
 import resource
 import sys
+import threading
+import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+import psutil
 from docling_core.types.doc import DoclingDocument
 
 if TYPE_CHECKING:
     from .ingest import PictureRecord
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -117,3 +127,317 @@ def join_windows(doc_jsons: list[str]) -> str:
     docs = [DoclingDocument.model_validate_json(doc_json) for doc_json in doc_jsons]
     joined = DoclingDocument.concatenate(docs)
     return joined.export_to_markdown(blocked_meta_names=set(DOCLING_MARKDOWN_BLOCKED_META))
+
+
+class ResourceFailure(Exception):
+    """
+    A conversion child was stopped or lost before it returned an ordinary result. kind is "budget" (the supervisor
+    killed it for the memory budget), "timeout" (the attempt ran past its deadline), "memory" (the job raised
+    MemoryError) or "crashed" (the process died without a reply). peak_mb is the child's peak resident memory in MiB
+    when the child reported it, else None.
+    """
+
+    def __init__(self, kind: str, peak_mb: float | None = None) -> None:
+        super().__init__(f"conversion child failed: {kind}")
+        self.kind = kind
+        self.peak_mb = peak_mb
+
+    def __reduce__(self):
+        return (ResourceFailure, (self.kind, self.peak_mb))
+
+
+class ConversionError(Exception):
+    """
+    An ordinary exception raised inside the child. str(error) is the child's original str(exc); type_name is the
+    child's exception class name.
+    """
+
+    def __init__(self, type_name: str, message: str) -> None:
+        super().__init__(message)
+        self.type_name = type_name
+        self.message = message
+
+    def __reduce__(self):
+        return (ConversionError, (self.type_name, self.message))
+
+
+DEFAULT_RUNNER = "ragnart.conversion:run_conversion_job"
+_KILL_REASONS = ("budget", "timeout")
+_CHILD_JOIN_S = 5.0
+_MIB = 1024 * 1024
+
+
+def _load_runner(runner_path: str):
+    """Import the runner from a 'module:function' path."""
+    module_name, separator, function_name = runner_path.partition(":")
+    if not separator or not module_name or not function_name:
+        raise ValueError(f"runner path must be 'module:function', got {runner_path!r}")
+    return getattr(importlib.import_module(module_name), function_name)
+
+
+def _child_main(conn, runner_path: str) -> None:
+    """
+    The child's loop: receive a job, run it, reply. None means exit. A reply is ("ok", result, peak), or
+    ("error", type_name, message, is_memory_error, peak); the exception object itself is never sent.
+    """
+    runner = _load_runner(runner_path)
+    while True:
+        try:
+            job = conn.recv()
+        except EOFError:
+            return
+        if job is None:
+            return
+        try:
+            result = runner(job)
+        except MemoryError as exc:
+            conn.send(("error", type(exc).__name__, str(exc), True, peak_rss_bytes()))
+        except Exception as exc:
+            conn.send(("error", type(exc).__name__, str(exc), False, peak_rss_bytes()))
+        else:
+            conn.send(("ok", result, peak_rss_bytes()))
+
+
+def _tree_rss_bytes(pid: int | None) -> int:
+    """The resident set size of the process and its descendants, 0 when it is not running."""
+    if pid is None:
+        return 0
+    try:
+        root = psutil.Process(pid)
+        processes = [root, *root.children(recursive=True)]
+    except psutil.Error:
+        return 0
+    total = 0
+    for process in processes:
+        try:
+            total += process.memory_info().rss
+        except psutil.Error:
+            continue
+    return total
+
+
+def _kill_tree(proc) -> None:
+    """SIGKILL a child process and its descendants, then join it briefly."""
+    if proc.pid is None or not proc.is_alive():
+        return
+    try:
+        descendants = psutil.Process(proc.pid).children(recursive=True)
+    except psutil.Error:
+        descendants = []
+    for descendant in descendants:
+        try:
+            descendant.kill()
+        except psutil.Error:
+            continue
+    proc.kill()
+    proc.join(_CHILD_JOIN_S)
+
+
+def _close_quietly(child: _Child) -> None:
+    try:
+        child.conn.close()
+    except OSError:
+        pass
+
+
+def _mib(nbytes: int | None) -> float | None:
+    return None if nbytes is None else nbytes / _MIB
+
+
+@dataclass
+class _Child:
+    proc: Any
+    conn: Any
+
+
+def _child_rss(child: _Child) -> int:
+    if not child.proc.is_alive():
+        return 0
+    return _tree_rss_bytes(child.proc.pid)
+
+
+class ChildSlot:
+    """
+    One long-lived conversion child for one worker, started lazily in a spawn context and replaced when it is killed,
+    crashes or is recycled. run_job blocks; an async caller runs it with asyncio.to_thread. kill may be called from
+    any thread (the budget sampler).
+
+    Recycle rule, applied after every job: the child is replaced when the job is a window job (page_range set), after
+    any ResourceFailure, or when its resident memory exceeds min(2 x warm_bytes, 25% of budget_bytes). warm_bytes is
+    the child's resident memory after its first completed job. budget_bytes None leaves only the 2 x warm part.
+    """
+
+    def __init__(
+        self,
+        index: int,
+        runner_path: str = DEFAULT_RUNNER,
+        poll_interval_s: float = 0.2,
+        budget_bytes: int | None = None,
+    ) -> None:
+        self.index = index
+        self._runner_path = runner_path
+        self._poll_interval_s = poll_interval_s
+        self._budget_bytes = budget_bytes
+        self._ctx = multiprocessing.get_context("spawn")
+        self._lock = threading.Lock()  # guards the state below; never held across a blocking wait
+        self._job_lock = threading.Lock()  # one run_job at a time
+        self._child: _Child | None = None
+        self._kill_reason: str | None = None
+        self._warm_bytes: int | None = None
+
+    @property
+    def pid(self) -> int | None:
+        with self._lock:
+            child = self._child
+        if child is None or not child.proc.is_alive():
+            return None
+        return child.proc.pid
+
+    def rss_bytes(self) -> int:
+        with self._lock:
+            child = self._child
+        return 0 if child is None else _child_rss(child)
+
+    def ensure_started(self) -> None:
+        self._current_child()
+
+    def kill(self, reason: str) -> None:
+        """Record the reason and SIGKILL the child; the next ensure_started spawns a fresh one. Thread-safe."""
+        if reason not in _KILL_REASONS:
+            raise ValueError(f"kill reason must be one of {_KILL_REASONS}, got {reason!r}")
+        with self._lock:
+            child = self._child
+            self._kill_reason = reason
+            self._child = None
+            self._warm_bytes = None
+        if child is not None:
+            _kill_tree(child.proc)
+
+    def run_job(self, job: ConversionJob, timeout_s: float) -> ConversionResult:
+        """
+        Run one job in the child and return its result. Raises ResourceFailure for a timeout, a budget kill, a crash or
+        a MemoryError, and ConversionError for an ordinary exception inside the child.
+        """
+        with self._job_lock:
+            child = self._current_child()
+            with self._lock:
+                self._kill_reason = None
+            window = job.page_range is not None
+            try:
+                reply = self._await_reply(child, job, timeout_s)
+            except ResourceFailure as failure:
+                self._retire(child, reason=failure.kind, graceful=False)
+                raise
+            if reply[0] == "ok":
+                self._after_job(child, completed=True, window=window, failed=False)
+                return reply[1]
+            _, type_name, message, is_memory, peak = reply
+            if is_memory:
+                self._after_job(child, completed=False, window=window, failed=True)
+                raise ResourceFailure("memory", peak_mb=_mib(peak))
+            self._after_job(child, completed=True, window=window, failed=False)
+            raise ConversionError(type_name, message)
+
+    def close(self) -> None:
+        with self._lock:
+            child = self._child
+        if child is not None:
+            self._retire(child, reason="close", graceful=True)
+
+    def _current_child(self) -> _Child:
+        with self._lock:
+            child = self._child
+            if child is not None and child.proc.is_alive():
+                return child
+            if child is not None:
+                self._child = None
+                _close_quietly(child)
+            child = self._spawn()
+            self._child = child
+            self._warm_bytes = None
+            return child
+
+    def _spawn(self) -> _Child:
+        parent_conn, child_conn = self._ctx.Pipe()
+        proc = self._ctx.Process(
+            target=_child_main,
+            args=(child_conn, self._runner_path),
+            daemon=True,
+            name=f"conversion-child-{self.index}",
+        )
+        proc.start()
+        child_conn.close()  # the child holds its own copy now
+        return _Child(proc=proc, conn=parent_conn)
+
+    def _await_reply(self, child: _Child, job: ConversionJob, timeout_s: float) -> tuple:
+        try:
+            child.conn.send(job)
+        except (OSError, EOFError):
+            raise self._death(child)
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                if child.conn.poll(self._poll_interval_s):
+                    return child.conn.recv()
+            except (EOFError, OSError):
+                raise self._death(child)
+            if not child.proc.is_alive():
+                try:
+                    if child.conn.poll(0):
+                        return child.conn.recv()
+                except (EOFError, OSError):
+                    pass
+                raise self._death(child)
+            if time.monotonic() >= deadline:
+                self.kill("timeout")
+                raise ResourceFailure("timeout")
+
+    def _death(self, child: _Child) -> ResourceFailure:
+        """The child is gone without a reply: budget or timeout if it was killed for that, else crashed."""
+        with self._lock:
+            reason = self._kill_reason
+        return ResourceFailure(reason or "crashed")
+
+    def _after_job(self, child: _Child, *, completed: bool, window: bool, failed: bool) -> None:
+        rss = _child_rss(child)
+        with self._lock:
+            if self._child is not child:
+                return  # already replaced by kill()
+            if completed and self._warm_bytes is None:
+                self._warm_bytes = rss
+            warm = self._warm_bytes
+        if failed:
+            reason = "resource failure"
+        elif window:
+            reason = "window job"
+        elif warm is not None and rss > self._recycle_limit(warm):
+            reason = "resident memory above threshold"
+        else:
+            return
+        self._retire(child, reason=reason, graceful=True, rss=rss)
+
+    def _recycle_limit(self, warm: int) -> float:
+        limit = 2 * warm
+        if self._budget_bytes is not None:
+            limit = min(limit, 0.25 * self._budget_bytes)
+        return limit
+
+    def _retire(self, child: _Child, *, reason: str, graceful: bool, rss: int | None = None) -> None:
+        """Take a child out of service. graceful asks it to exit first; either way it ends killed or joined."""
+        if rss is None:
+            rss = _child_rss(child)
+        logger.info(
+            "conversion slot %d: recycling child (rss %.0f MB, reason: %s)", self.index, rss / _MIB, reason,
+        )
+        with self._lock:
+            if self._child is child:
+                self._child = None
+                self._warm_bytes = None
+        if graceful and child.proc.is_alive():
+            try:
+                child.conn.send(None)
+            except (OSError, EOFError):
+                pass
+            child.proc.join(_CHILD_JOIN_S)
+        _kill_tree(child.proc)
+        _close_quietly(child)
