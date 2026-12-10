@@ -538,3 +538,176 @@ class ConversionSupervisor:
             index, rss[index] / _MIB, total / _MIB, self._budget_bytes / _MIB,
         )
         self.slots[index].kill("budget")
+
+
+SPLITTABLE_TYPES = frozenset({"pdf", "pptx"})
+
+
+def page_count(file_path: str, file_type: str) -> int | None:
+    """
+    The number of pages (pdf) or slides (pptx) of a file, counted in the parent without docling. None for a type with no
+    splitter, and for any file that cannot be counted (the item is then treated as having no splitter).
+    """
+    if file_type not in SPLITTABLE_TYPES:
+        return None
+    try:
+        if file_type == "pdf":
+            import pypdfium2
+
+            document = pypdfium2.PdfDocument(file_path)
+            try:
+                return len(document)
+            finally:
+                document.close()
+        from pptx import Presentation
+
+        return len(Presentation(file_path).slides)
+    except Exception:
+        return None
+
+
+@dataclass(frozen=True)
+class ConversionAttempt:
+    """
+    One attempt at an item: a whole-document attempt has page_range None. outcome is "ok" or a ResourceFailure kind;
+    peak_mb is the child's peak resident memory in MiB when it was reported, else None.
+    """
+
+    page_range: tuple[int, int] | None
+    outcome: str
+    peak_mb: float | None
+
+
+def _attempt_text(attempt: ConversionAttempt) -> str:
+    where = "whole" if attempt.page_range is None else f"{attempt.page_range[0]}-{attempt.page_range[1]}"
+    peak = "unknown" if attempt.peak_mb is None else f"{attempt.peak_mb:.0f}MB"
+    return f"range={where} {attempt.outcome} peak={peak}"
+
+
+class UnprocessableError(Exception):
+    """
+    An item that cannot be converted within the budget: the whole attempt and every window attempt failed on resources,
+    or the type has no splitter, or the windows reached the floor. The attempts list records every try, in order.
+    """
+
+    def __init__(
+        self,
+        reason: str,
+        key: str,
+        file_type: str,
+        size_bytes: int,
+        page_count: int | None,
+        attempts: list[ConversionAttempt],
+    ) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.key = key
+        self.file_type = file_type
+        self.size_bytes = size_bytes
+        self.page_count = page_count
+        self.attempts = list(attempts)
+
+    def __str__(self) -> str:
+        return f"unprocessable: {self.reason}"
+
+    def log_line(self) -> str:
+        pages = "unknown" if self.page_count is None else str(self.page_count)
+        attempts = "; ".join(_attempt_text(attempt) for attempt in self.attempts)
+        return (
+            f"key={self.key} type={self.file_type} size={self.size_bytes} pages={pages} reason={self.reason} "
+            f"attempts: {attempts}"
+        )
+
+
+def convert_item(
+    supervisor: ConversionSupervisor,
+    slot_index: int,
+    *,
+    file_path: str,
+    file_type: str,
+    key: str,
+    size_bytes: int,
+    image_description_url: str | None,
+    where: str,
+    split_min_pages: int,
+):
+    """
+    Convert one item under the budget (D88). The whole document is tried first. A resource failure on the whole
+    document is retried, for a pdf or pptx only, by sequential halving of page windows: the window size starts at half
+    the page count, halves on each resource failure, never grows back, and the item is unprocessable below
+    split_min_pages. An ordinary ConversionError propagates unchanged and is not split.
+
+    Breaker state and the picture numbering carry from window to window of the item. Returns a ParsedDocument.
+    """
+    from .ingest import ParsedDocument
+
+    attempts: list[ConversionAttempt] = []
+    whole = ConversionJob(
+        file_path=file_path, file_type=file_type, image_description_url=image_description_url, where=where,
+    )
+    try:
+        result = supervisor.run_job(slot_index, whole)
+    except ResourceFailure as failure:
+        attempts.append(ConversionAttempt(None, failure.kind, failure.peak_mb))
+    else:
+        return ParsedDocument(result.text, list(result.pictures))
+
+    kind = attempts[0].outcome
+    count = page_count(file_path, file_type)
+    if file_type not in SPLITTABLE_TYPES:
+        raise UnprocessableError(
+            reason=f"{kind} on the whole document; no splitter for {file_type}",
+            key=key, file_type=file_type, size_bytes=size_bytes, page_count=count, attempts=attempts,
+        )
+    if count is None:
+        raise UnprocessableError(
+            reason=f"{kind} on the whole document; no splitter for {file_type} (page count unavailable)",
+            key=key, file_type=file_type, size_bytes=size_bytes, page_count=count, attempts=attempts,
+        )
+    if count <= split_min_pages:
+        raise UnprocessableError(
+            reason=f"{kind} on the whole document; too few pages to split",
+            key=key, file_type=file_type, size_bytes=size_bytes, page_count=count, attempts=attempts,
+        )
+
+    total = count
+    window = total // 2
+    pos = 1
+    breaker_tripped = False
+    offset = 0
+    windows: list[ConversionResult] = []
+    while pos <= total:
+        if window < split_min_pages:
+            raise UnprocessableError(
+                reason=f"no window fits under the conversion budget (floor {split_min_pages} pages)",
+                key=key, file_type=file_type, size_bytes=size_bytes, page_count=count, attempts=attempts,
+            )
+        end = min(pos + window - 1, total)
+        job = ConversionJob(
+            file_path=file_path,
+            file_type=file_type,
+            image_description_url=image_description_url,
+            where=where,
+            page_range=(pos, end),
+            breaker_tripped=breaker_tripped,
+            picture_offset=offset,
+        )
+        try:
+            result = supervisor.run_job(slot_index, job)
+        except ResourceFailure as failure:
+            attempts.append(ConversionAttempt((pos, end), failure.kind, failure.peak_mb))
+            window //= 2
+            logger.info("split %s: pages %d-%d %s; window now %d pages", key, pos, end, failure.kind, window)
+            continue
+        peak_mb = _mib(result.peak_rss_bytes)
+        attempts.append(ConversionAttempt((pos, end), "ok", peak_mb))
+        windows.append(result)
+        breaker_tripped = result.breaker_tripped
+        offset += result.picture_count
+        logger.info("split %s: pages %d-%d ok (peak %.0f MB)", key, pos, end, peak_mb)
+        pos = end + 1
+
+    text = join_windows([window_result.doc_json for window_result in windows])
+    pictures = [picture for window_result in windows for picture in window_result.pictures]
+    logger.info("split %s: %d windows, %d attempts", key, len(windows), len(attempts))
+    return ParsedDocument(text, pictures)
