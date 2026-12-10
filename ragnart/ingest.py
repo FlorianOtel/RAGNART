@@ -177,6 +177,10 @@ _SHORT_DOC_TOKENS = 600
 # .html file must stay text-like for admission (size cap, NUL sniff, U+FFFD check).
 _DOCLING_TYPES = {"pdf", "docx", "pptx"}   # ipynb handled by _parse_ipynb(); html handled by _html_markdown()
 
+# The docling meta fields the markdown export leaves out. The picture classification is one of them: it is used by
+# the picture filter and is not written into the text. Shared by _docling_markdown and the big-file join (conversion.py).
+DOCLING_MARKDOWN_BLOCKED_META = frozenset({"classification"})
+
 # tiktoken cl100k_base — consistent encoding across ingest and search
 _enc = tiktoken.get_encoding("cl100k_base")
 
@@ -451,7 +455,7 @@ def _docling_markdown(file_path: str, file_type: str) -> tuple[str, Any]:
         # With docling's picture classification on, the markdown export prints each picture's predicted class as a
         # line of text. Blocking that one meta field keeps the export byte-identical to p1 (checked by
         # tests/test_ingest_pictures.py). The class is used by the picture filter, not written into the text.
-        return result.document.export_to_markdown(blocked_meta_names={"classification"}), result.document
+        return result.document.export_to_markdown(blocked_meta_names=set(DOCLING_MARKDOWN_BLOCKED_META)), result.document
     except Exception as exc:
         if file_type == "pptx":
             logger.warning(
@@ -735,21 +739,38 @@ def _picture_record(
     return PictureRecord(page=page, text=_join_picture_text(description, ocr_text), generated=description is not None)
 
 
-def _document_pictures(doc: Any, image_url: str | None, where: str) -> list[PictureRecord]:
-    """The qualifying pictures of a converted document, in document order. Page from the picture's provenance."""
+def _document_pictures(
+    doc: Any,
+    image_url: str | None,
+    where: str,
+    *,
+    breaker: _DescriptionBreaker | None = None,
+    picture_offset: int = 0,
+) -> list[PictureRecord]:
+    """
+    The qualifying pictures of a converted document, in document order. Page from the picture's provenance.
+
+    `breaker` is the item's circuit breaker; None makes a new one. `picture_offset` numbers the pictures of a document
+    window after the pictures of the windows before it, so that the lines and `where` text name the item's own picture
+    numbers. The defaults give the whole-item behaviour.
+    """
     candidates: list[tuple[Any, int, str]] = []
     for n, pic in enumerate(doc.pictures):
+        number = n + picture_offset
         pil = _picture_pil(doc, pic)
         if pil is None:
-            logger.info("picture without an image skipped (%s picture %d)", where, n)
+            logger.info("picture without an image skipped (%s picture %d)", where, number)
             continue
         label = _picture_label(pic)
         if not _qualifies_picture(pil, label):
-            logger.info("picture not indexed (%s picture %d): size %sx%s, class %s", where, n, pil.size[0], pil.size[1], label)
+            logger.info(
+                "picture not indexed (%s picture %d): size %sx%s, class %s", where, number, pil.size[0], pil.size[1], label,
+            )
             continue
         page = pic.prov[0].page_no if pic.prov else 0
-        candidates.append((pil, page, f"{where} picture {n}"))
-    breaker = _DescriptionBreaker()
+        candidates.append((pil, page, f"{where} picture {number}"))
+    if breaker is None:
+        breaker = _DescriptionBreaker()
     return [
         _picture_record(pil, page, image_url, pic_where, breaker, len(candidates) - i - 1)
         for i, (pil, page, pic_where) in enumerate(candidates)
@@ -790,6 +811,37 @@ def _image_file_pictures(file_path: str, image_url: str | None, where: str) -> l
         logger.info("picture not indexed (%s): size %sx%s, class %s", where, pil.size[0], pil.size[1], label)
         return []
     return [_picture_record(pil, 0, image_url, where, _DescriptionBreaker(), 0)]
+
+
+def _docling_window(
+    file_path: str,
+    file_type: str,
+    page_range: tuple[int, int],
+    image_url: str | None,
+    where: str,
+    breaker: _DescriptionBreaker,
+    picture_offset: int,
+) -> tuple[Any, list[PictureRecord]]:
+    """
+    Convert one page window of a pdf or pptx with docling: return (docling document, its qualifying pictures).
+
+    Used by big-file intake (D88): a window is one child job, and its document is joined with the other windows by the
+    caller (ragnart.conversion.join_windows, DoclingDocument.concatenate, exported once with the same blocked_meta_names
+    as _docling_markdown). The pictures are taken here, with `breaker` and `picture_offset` passed through to
+    _document_pictures, and then the page and picture images are dropped from the document, so the document can be
+    serialised without them. No python-pptx fallback: a conversion failure raises for the caller to classify.
+    Raises ValueError for any other file type.
+    """
+    if file_type not in ("pdf", "pptx"):
+        raise ValueError(f"page windows are for pdf and pptx, not {file_type!r}")
+    result = _get_converter().convert(source=str(Path(file_path)), page_range=page_range)
+    doc = result.document
+    pictures = _document_pictures(doc, image_url, where, breaker=breaker, picture_offset=picture_offset)
+    for pic in doc.pictures:
+        pic.image = None
+    for page in doc.pages.values():
+        page.image = None
+    return doc, pictures
 
 
 def _parse_document(
