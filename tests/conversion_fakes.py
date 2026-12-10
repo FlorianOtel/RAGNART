@@ -5,6 +5,7 @@ job.file_path as a command:
     ok              returns a small ConversionResult
     sleep:<s>       sleeps s seconds, then returns
     alloc:<mb>      allocates and touches mb MiB, keeps it alive in the child, then returns
+    alloc_hold:<mb>:<s>  allocates and touches mb MiB, sleeps s seconds, then returns
     raise           raises ValueError("boom")
     memerr          raises MemoryError
 
@@ -42,6 +43,11 @@ def run_job(job: ConversionJob) -> ConversionResult:
         megabytes = int(command.split(":", 1)[1])
         block = bytearray(b"\x01") * (megabytes * 1024 * 1024)  # writes every byte, so the pages are resident
         _HELD.append(block)
+        return _result()
+    if command.startswith("alloc_hold:"):
+        _, megabytes, seconds = command.split(":")
+        _HELD.append(bytearray(b"\x01") * (int(megabytes) * 1024 * 1024))
+        time.sleep(float(seconds))
         return _result()
     if command == "raise":
         raise ValueError("boom")

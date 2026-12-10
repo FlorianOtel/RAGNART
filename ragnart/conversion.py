@@ -441,3 +441,100 @@ class ChildSlot:
             child.proc.join(_CHILD_JOIN_S)
         _kill_tree(child.proc)
         _close_quietly(child)
+
+
+class ConversionSupervisor:
+    """
+    The memory budget for the conversion children (D88). One ChildSlot per worker, and a sampler thread that every
+    sample_interval_s adds up the resident memory of every child and its descendants. Above budget_bytes it kills the
+    largest child (ties: the lowest index), once per tick, with reason "budget"; the next job on that slot gets a fresh
+    child. The budget is memory_fraction of the host's memory unless total_memory_bytes is given.
+
+    The sampler is a plain daemon thread, not an asyncio task: docling and Qdrant calls block the event loop, so a
+    loop-based sampler would stall with them. run_job blocks on the child's pipe; an async caller runs it with
+    asyncio.to_thread. Use as a context manager (start on enter, stop on exit) or call start() and stop().
+    """
+
+    def __init__(
+        self,
+        workers: int,
+        memory_fraction: float,
+        timeout_s: float,
+        runner_path: str = DEFAULT_RUNNER,
+        sample_interval_s: float = 1.0,
+        total_memory_bytes: int | None = None,
+    ) -> None:
+        total = psutil.virtual_memory().total if total_memory_bytes is None else total_memory_bytes
+        self._budget_bytes = int(memory_fraction * total)
+        self.timeout_s = timeout_s
+        self._sample_interval_s = sample_interval_s
+        self.slots: list[ChildSlot] = [
+            ChildSlot(index, runner_path, budget_bytes=self._budget_bytes) for index in range(workers)
+        ]
+        self._lifecycle_lock = threading.Lock()
+        self._stop_event: threading.Event | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def budget_bytes(self) -> int:
+        return self._budget_bytes
+
+    def start(self) -> None:
+        """Start the sampler thread. Idempotent while it runs."""
+        with self._lifecycle_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            stop_event = threading.Event()
+            thread = threading.Thread(
+                target=self._sample_loop, args=(stop_event,), name="conversion-budget-sampler", daemon=True,
+            )
+            self._stop_event = stop_event
+            self._thread = thread
+            thread.start()
+
+    def stop(self) -> None:
+        """Stop the sampler thread and close every slot, so that no child process is left. Idempotent."""
+        with self._lifecycle_lock:
+            stop_event, thread = self._stop_event, self._thread
+            self._stop_event = None
+            self._thread = None
+        if stop_event is not None:
+            stop_event.set()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+        for slot in self.slots:
+            slot.close()
+
+    def __enter__(self) -> ConversionSupervisor:
+        self.start()
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.stop()
+
+    def run_job(self, slot_index: int, job: ConversionJob, timeout_s: float | None = None) -> ConversionResult:
+        """
+        Run one job on slots[slot_index] and return its result. Blocks until the job ends. ResourceFailure and
+        ConversionError propagate unchanged. timeout_s None means self.timeout_s.
+        """
+        effective_timeout = self.timeout_s if timeout_s is None else timeout_s
+        return self.slots[slot_index].run_job(job, effective_timeout)
+
+    def _sample_loop(self, stop_event: threading.Event) -> None:
+        while not stop_event.wait(self._sample_interval_s):
+            try:
+                self._tick()
+            except Exception:
+                logger.exception("conversion budget sampler tick failed; sampling continues")
+
+    def _tick(self) -> None:
+        rss = [slot.rss_bytes() for slot in self.slots]
+        total = sum(rss)
+        if total <= self._budget_bytes:
+            return
+        index = max(range(len(rss)), key=lambda i: (rss[i], -i))
+        logger.warning(
+            "conversion budget exceeded: killing slot %d (rss %.0f MB); total %.0f MB, budget %.0f MB",
+            index, rss[index] / _MIB, total / _MIB, self._budget_bytes / _MIB,
+        )
+        self.slots[index].kill("budget")
