@@ -20,9 +20,12 @@ from __future__ import annotations
 import importlib
 import logging
 import multiprocessing
+import os
 import re
 import resource
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -139,17 +142,19 @@ class ResourceFailure(Exception):
     killed it for the memory budget), "timeout" (the attempt ran past its deadline), "memory" (the job raised
     MemoryError, also when wrapped by another exception), "crashed" (the process died without a reply) or "pipeline"
     (docling's own wrapper error, RuntimeError("Pipeline <name> failed"), which docling raises for any exception in
-    its document build, assembly or enrichment; under memory pressure that is how an allocation failure surfaces).
-    peak_mb is the child's peak resident memory in MiB when the child reported it, else None.
+    its document build, assembly or enrichment; convert_item retries such a job once in a fresh child, then fails the
+    item with the cause, and never splits for it). peak_mb is the child's peak resident memory in MiB when the child
+    reported it, else None. detail is the child's error message, with its root cause, for a "pipeline" failure.
     """
 
-    def __init__(self, kind: str, peak_mb: float | None = None) -> None:
-        super().__init__(f"conversion child failed: {kind}")
+    def __init__(self, kind: str, peak_mb: float | None = None, detail: str | None = None) -> None:
+        super().__init__(f"conversion child failed: {kind}" + (f": {detail}" if detail else ""))
         self.kind = kind
         self.peak_mb = peak_mb
+        self.detail = detail
 
     def __reduce__(self):
-        return (ResourceFailure, (self.kind, self.peak_mb))
+        return (ResourceFailure, (self.kind, self.peak_mb, self.detail))
 
 
 class ConversionError(Exception):
@@ -225,13 +230,21 @@ def is_pipeline_failure(type_name: str, message: str) -> bool:
     return type_name == "RuntimeError" and _PIPELINE_FAILURE.match(message) is not None
 
 
-def _child_main(conn, runner_path: str) -> None:
+# The environment variables that place torch's compile caches (inductor and triton) under one directory.
+_COMPILE_CACHE_ENV = ("TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR")
+
+
+def _child_main(conn, runner_path: str, cache_dir: str | None = None) -> None:
     """
     The child's loop: receive a job, run it, reply. None means exit. A reply is ("ok", result, peak), or
     ("error", type_name, message, is_memory_error, peak); the exception object itself is never sent. An error's
     message carries its root cause (describe_failure), and its traceback is written to the child's stderr, which
-    goes to the service log.
+    goes to the service log. cache_dir, when given, is this child's own torch compile cache: it is set in the
+    environment before the runner (and with it torch) is imported.
     """
+    if cache_dir is not None:
+        for name in _COMPILE_CACHE_ENV:
+            os.environ[name] = os.path.join(cache_dir, name.lower())
     runner = _load_runner(runner_path)
     while True:
         try:
@@ -301,6 +314,7 @@ def _mib(nbytes: int | None) -> float | None:
 class _Child:
     proc: Any
     conn: Any
+    cache_dir: str | None = None
 
 
 def _child_rss(child: _Child) -> int:
@@ -396,7 +410,7 @@ class ChildSlot:
             if is_pipeline_failure(type_name, message):
                 logger.warning("conversion slot: docling pipeline failure, classed as a resource failure: %s", message)
                 self._after_job(child, completed=False, window=window, failed=True)
-                raise ResourceFailure("pipeline", peak_mb=_mib(peak))
+                raise ResourceFailure("pipeline", peak_mb=_mib(peak), detail=message)
             self._after_job(child, completed=True, window=window, failed=False)
             raise ConversionError(type_name, message)
 
@@ -421,15 +435,19 @@ class ChildSlot:
 
     def _spawn(self) -> _Child:
         parent_conn, child_conn = self._ctx.Pipe()
+        # Each child compiles into its own torch cache, removed when the child is retired: a child stopped while it
+        # compiles leaves a truncated kernel behind, and a cache shared by all children would then fail every later
+        # conversion that loads that kernel.
+        cache_dir = tempfile.mkdtemp(prefix=f"ragnart-compile-cache-{self.index}-")
         proc = self._ctx.Process(
             target=_child_main,
-            args=(child_conn, self._runner_path),
+            args=(child_conn, self._runner_path, cache_dir),
             daemon=True,
             name=f"conversion-child-{self.index}",
         )
         proc.start()
         child_conn.close()  # the child holds its own copy now
-        return _Child(proc=proc, conn=parent_conn)
+        return _Child(proc=proc, conn=parent_conn, cache_dir=cache_dir)
 
     def _await_reply(self, child: _Child, job: ConversionJob, timeout_s: float) -> tuple:
         try:
@@ -505,6 +523,8 @@ class ChildSlot:
             child.proc.join(_CHILD_JOIN_S)
         _kill_tree(child.proc)
         _close_quietly(child)
+        if child.cache_dir is not None:
+            shutil.rmtree(child.cache_dir, ignore_errors=True)
 
 
 class ConversionSupervisor:
@@ -683,6 +703,26 @@ class UnprocessableError(Exception):
         )
 
 
+def _run_retrying_pipeline(supervisor: "ConversionSupervisor", slot_index: int, job: ConversionJob) -> ConversionResult:
+    """
+    Run one job. A docling pipeline failure is retried once in a fresh child (the slot replaced its child); a second
+    one raises ConversionError with the cause, so the item fails as an ordinary failure and is not split: halving
+    helps only a job that is too big, and a pipeline failure says nothing about size.
+    """
+    try:
+        return supervisor.run_job(slot_index, job)
+    except ResourceFailure as failure:
+        if failure.kind != "pipeline":
+            raise
+        logger.warning("conversion: docling pipeline failure, retrying once in a fresh child: %s", failure.detail)
+    try:
+        return supervisor.run_job(slot_index, job)
+    except ResourceFailure as failure:
+        if failure.kind != "pipeline":
+            raise
+        raise ConversionError("RuntimeError", f"docling pipeline failed twice: {failure.detail}") from failure
+
+
 def convert_item(
     supervisor: ConversionSupervisor,
     slot_index: int,
@@ -699,7 +739,8 @@ def convert_item(
     Convert one item under the budget (D88). The whole document is tried first. A resource failure on the whole
     document is retried, for a pdf or pptx only, by sequential halving of page windows: the window size starts at half
     the page count, halves on each resource failure, never grows back, and the item is unprocessable below
-    split_min_pages. An ordinary ConversionError propagates unchanged and is not split.
+    split_min_pages. An ordinary ConversionError propagates unchanged and is not split; a docling pipeline failure is
+    retried once in a fresh child and then fails the item the same way (_run_retrying_pipeline).
 
     Breaker state and the picture numbering carry from window to window of the item. Returns a ParsedDocument.
     """
@@ -710,7 +751,7 @@ def convert_item(
         file_path=file_path, file_type=file_type, image_description_url=image_description_url, where=where,
     )
     try:
-        result = supervisor.run_job(slot_index, whole)
+        result = _run_retrying_pipeline(supervisor, slot_index, whole)
     except ResourceFailure as failure:
         attempts.append(ConversionAttempt(None, failure.kind, failure.peak_mb))
     else:
@@ -757,7 +798,7 @@ def convert_item(
             picture_offset=offset,
         )
         try:
-            result = supervisor.run_job(slot_index, job)
+            result = _run_retrying_pipeline(supervisor, slot_index, job)
         except ResourceFailure as failure:
             attempts.append(ConversionAttempt((pos, end), failure.kind, failure.peak_mb))
             window //= 2
