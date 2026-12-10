@@ -19,6 +19,7 @@ import pytest
 from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL, answer_alias
 
 from ragnart import ingest, intake_worker, store as store_module
+from ragnart.conversion import ConversionAttempt, UnprocessableError
 from ragnart.ingest import IngestResult
 from ragnart.lock import EXIT_LOCK_HELD
 from ragnart.store import StoreDB
@@ -86,7 +87,7 @@ def _spool(tmp_path: Path, request_id: str, data: bytes) -> str:
 
 def _drain(store, qdrant, rag_cfg=None) -> int:
     """Run the worker over the queue, once. Returns how many requests it processed."""
-    return asyncio.run(intake_worker.drain_intake(store, rag_cfg or RAG_CFG, qdrant, TEST_ALIAS))
+    return asyncio.run(intake_worker.drain_intake(store, rag_cfg or RAG_CFG, qdrant, TEST_ALIAS)).processed
 
 
 def _delete_filter_values(qdrant: MagicMock) -> dict:
@@ -409,13 +410,13 @@ class TestOrderAndLock:
         store.update_intake(orphan_id, status="processing")
         before = store.intake_by_id(orphan_id)["updated_at"]
 
-        assert store.reset_processing_intake() == 1
+        assert store.reset_processing_intake() == (1, 0)
 
         orphan = store.intake_by_id(orphan_id)
         assert orphan["status"] == "received"
         assert orphan["updated_at"] > before
         assert store.intake_by_id(waiting_id)["status"] == "received"
-        assert store.reset_processing_intake() == 0
+        assert store.reset_processing_intake() == (0, 0)
 
     def test_empty_queue_exits_zero(self, store, monkeypatch):
         monkeypatch.setattr(intake_worker, "load_config", lambda *args: _INTAKE_TEST_CONFIG)
@@ -560,7 +561,7 @@ class TestWorkerPool:
             processed = await asyncio.wait_for(
                 intake_worker.drain_intake(store, RAG_CFG, qdrant, TEST_ALIAS, workers=2), timeout=20,
             )
-            assert processed == 2
+            assert processed.processed == 2
             assert store.intake_by_id(first)["status"] == "completed"
             assert store.intake_by_id(second)["status"] == "completed"
 
@@ -585,7 +586,7 @@ class TestWorkerPool:
             asyncio.wait_for(intake_worker.drain_intake(store, RAG_CFG, qdrant, TEST_ALIAS, workers=4), timeout=20),
         )
 
-        assert processed == 20
+        assert processed.processed == 20
         assert sorted(applied) == sorted(keys)
         assert len(applied) == len(set(applied))
 
@@ -690,3 +691,221 @@ class TestClaimHoldsBackLaterRequests:
 
         assert store.next_intake()["id"] == "req-f1"
         assert store.next_intake()["id"] == "req-f2"
+
+
+# ---------------------------------------------------------------------------
+# D88 Phases D-E: the conversion supervisor's lifecycle, the unprocessable outcome, the run summary and the
+# crash-recovery counts.
+# ---------------------------------------------------------------------------
+
+class _FakeSupervisor:
+    """Stands in for ConversionSupervisor: records its construction, start and stop. Starts no process."""
+
+    created: list = []
+
+    def __init__(self, workers: int, memory_fraction: float, timeout_s: float, **_kwargs) -> None:
+        self.workers = workers
+        self.memory_fraction = memory_fraction
+        self.timeout_s = timeout_s
+        self.budget_bytes = 8 * 1024 ** 3
+        self.started = False
+        self.stopped = False
+        _FakeSupervisor.created.append(self)
+
+    def start(self) -> None:
+        self.started = True
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+@pytest.fixture
+def fake_supervisor(monkeypatch):
+    """Replaces ConversionSupervisor in intake_worker. Returns the list of supervisors built during the test."""
+    _FakeSupervisor.created = []
+    monkeypatch.setattr(intake_worker, "ConversionSupervisor", _FakeSupervisor)
+    return _FakeSupervisor.created
+
+
+def _run_main(monkeypatch, store, qdrant, config=None, argv=None) -> int:
+    """Run main() with the store and the mocked Qdrant, the lock free, and the store left open for the test."""
+    monkeypatch.setattr(intake_worker, "load_config", lambda *args: config or _INTAKE_TEST_CONFIG)
+    monkeypatch.setattr(intake_worker, "acquire_or_exit", lambda _path: None)
+    monkeypatch.setattr(intake_worker, "open_store", lambda _config: store)
+    monkeypatch.setattr(intake_worker, "get_client", lambda _url: answer_alias(qdrant))
+    monkeypatch.setattr(store, "close", lambda: None)
+    return intake_worker.main(argv or [])
+
+
+def _stub_ingest_by_key(monkeypatch, seen: list | None = None) -> None:
+    """
+    A stand-in for ingest_content that decides the outcome by the item's key:
+      ...unprocessable.md  raises UnprocessableError, as a conversion that cannot fit the budget does
+      ...ignored.md        is refused by admission
+      ...broken.md         raises an ordinary error
+      anything else        completes
+    seen, when given, collects each call's keyword arguments.
+    """
+    async def stub(**kwargs):
+        if seen is not None:
+            seen.append(kwargs)
+        key = kwargs["key"]
+        if key.endswith("unprocessable.md"):
+            raise UnprocessableError(
+                reason="budget on the whole document; no splitter for docx",
+                key=key, file_type="docx", size_bytes=10, page_count=None,
+                attempts=[ConversionAttempt(None, "budget", 900.0)],
+            )
+        if key.endswith("ignored.md"):
+            return IngestResult("ignored", "too large", 0, None, "p1")
+        if key.endswith("broken.md"):
+            raise RuntimeError("parser exploded")
+        return _fake_result()
+
+    monkeypatch.setattr(intake_worker, "ingest_content", stub)
+
+
+class TestUnprocessableOutcome:
+    def test_unprocessable_is_logged_at_error_with_its_fields_and_recorded_as_failed(
+        self, store, qdrant, monkeypatch, caplog,
+    ):
+        _stub_ingest_by_key(monkeypatch)
+        key = "claude-session://big/unprocessable.md"
+        request_id = store.insert_intake("claude-MBP", "upsert", key, text="a " * 30, request_id="req-unp")
+
+        with caplog.at_level("ERROR", logger="ragnart.intake_worker"):
+            counts = asyncio.run(intake_worker.drain_intake(store, RAG_CFG, qdrant, TEST_ALIAS))
+
+        messages = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert len(messages) == 1
+        line = messages[0]
+        assert line.startswith("intake UNPROCESSABLE request=req-unp source=claude-MBP ")
+        assert f"key={key}" in line
+        assert "type=docx" in line and "size=10" in line and "pages=unknown" in line
+        assert "reason=budget on the whole document; no splitter for docx" in line
+        assert "attempts: range=whole budget peak=900MB" in line
+
+        row = store.intake_by_id(request_id)
+        assert row["status"] == "failed"
+        assert row["error"] == "unprocessable: budget on the whole document; no splitter for docx"
+
+        assert counts.unprocessable == 1
+        assert counts.failed == 0
+        assert counts.unprocessable_items == [("claude-MBP", key)]
+
+    def test_a_mixed_run_counts_each_request_in_one_bucket(self, store, qdrant, monkeypatch):
+        _stub_ingest_by_key(monkeypatch)
+        keys = {
+            "ok": "claude-session://mix/ok.md",
+            "ignored": "claude-session://mix/ignored.md",
+            "broken": "claude-session://mix/broken.md",
+            "unprocessable": "claude-session://mix/unprocessable.md",
+        }
+        for key in keys.values():
+            store.insert_intake("claude-MBP", "upsert", key, text="a " * 30)
+
+        counts = asyncio.run(intake_worker.drain_intake(store, RAG_CFG, qdrant, TEST_ALIAS, workers=2))
+
+        assert (counts.completed, counts.ignored, counts.failed, counts.unprocessable) == (1, 1, 1, 1)
+        assert counts.processed == 4
+        assert counts.unprocessable_items == [("claude-MBP", keys["unprocessable"])]
+
+    def test_main_logs_the_run_summary_and_one_line_per_unprocessable_item(
+        self, store, qdrant, monkeypatch, caplog, fake_supervisor,
+    ):
+        _stub_ingest_by_key(monkeypatch)
+        key = "claude-session://run/unprocessable.md"
+        store.insert_intake("claude-MBP", "upsert", "claude-session://run/ok.md", text="a " * 30)
+        store.insert_intake("claude-MBP", "upsert", "claude-session://run/broken.md", text="a " * 30)
+        store.insert_intake("claude-MBP", "upsert", key, text="a " * 30)
+
+        with caplog.at_level("INFO", logger="ragnart.intake_worker"):
+            assert _run_main(monkeypatch, store, qdrant) == 0
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert "intake queue empty: 3 request(s) processed" in messages
+        assert "intake run summary: completed=1 ignored=0 failed=1 unprocessable=1" in messages
+        assert f"intake run summary: unprocessable claude-MBP {key}" in messages
+
+
+class TestConversionLifecycle:
+    def test_the_supervisor_is_started_and_stopped_around_a_run_and_each_worker_gets_its_slot(
+        self, store, qdrant, monkeypatch, fake_supervisor,
+    ):
+        seen: list[dict] = []
+        _stub_ingest_by_key(monkeypatch, seen)
+        for index in range(3):
+            store.insert_intake("claude-MBP", "upsert", f"claude-session://slots/{index}.md", text="a " * 30)
+        config = {**_INTAKE_TEST_CONFIG, "rag": {**_INTAKE_TEST_CONFIG["rag"], "conversion": {"split_min_pages": 7}}}
+
+        assert _run_main(monkeypatch, store, qdrant, config=config, argv=["--workers", "2"]) == 0
+
+        (supervisor,) = fake_supervisor
+        assert supervisor.workers == 2
+        assert supervisor.memory_fraction == 0.8
+        assert supervisor.timeout_s == 3600
+        assert supervisor.started and supervisor.stopped
+        contexts = [kwargs["conversion"] for kwargs in seen]
+        assert len(contexts) == 3
+        for context in contexts:
+            assert context.supervisor is supervisor
+            assert context.slot_index in (0, 1)
+            assert context.split_min_pages == 7
+
+    def test_the_supervisor_is_stopped_when_the_drain_raises(self, store, qdrant, monkeypatch, fake_supervisor):
+        def failing_drain(*_args, **_kwargs):
+            raise RuntimeError("store went away")
+
+        monkeypatch.setattr(intake_worker, "drain_intake", failing_drain)
+        with pytest.raises(RuntimeError, match="store went away"):
+            _run_main(monkeypatch, store, qdrant)
+
+        (supervisor,) = fake_supervisor
+        assert supervisor.started and supervisor.stopped
+
+    def test_a_held_lock_starts_no_supervisor(self, store, monkeypatch, fake_supervisor):
+        def refuse_lock(lock_path: str) -> None:
+            sys.exit(EXIT_LOCK_HELD)
+
+        monkeypatch.setattr(intake_worker, "load_config", lambda *args: _INTAKE_TEST_CONFIG)
+        monkeypatch.setattr(intake_worker, "acquire_or_exit", refuse_lock)
+
+        with pytest.raises(SystemExit) as exc_info:
+            intake_worker.main([])
+
+        assert exc_info.value.code == EXIT_LOCK_HELD
+        assert fake_supervisor == []
+
+    def test_a_bad_conversion_setting_refuses_the_run_before_the_lock(self, monkeypatch, fake_supervisor):
+        lock_taken = []
+        monkeypatch.setattr(intake_worker, "load_config", lambda *args: {
+            **_INTAKE_TEST_CONFIG, "rag": {**_INTAKE_TEST_CONFIG["rag"], "conversion": {"timeout_s": 0}},
+        })
+        monkeypatch.setattr(intake_worker, "acquire_or_exit", lambda _path: lock_taken.append(True))
+
+        with pytest.raises(ValueError, match="rag.conversion.timeout_s"):
+            intake_worker.main([])
+
+        assert lock_taken == []
+        assert fake_supervisor == []
+
+    def test_crash_recovery_logs_the_reset_and_the_unprocessable_counts_separately(
+        self, store, qdrant, monkeypatch, caplog, fake_supervisor,
+    ):
+        _stub_ingest_by_key(monkeypatch)
+        once = store.insert_intake("claude-MBP", "upsert", "claude-session://crash/once.md", text="a " * 30)
+        twice = store.insert_intake("claude-MBP", "upsert", "claude-session://crash/twice.md", text="a " * 30)
+        store.update_intake(once, status="processing")
+        store.update_intake(twice, status="processing")
+        store._conn.execute("UPDATE intake SET interrupted_count = 1 WHERE id = ?", (twice,))
+        store._conn.commit()
+
+        with caplog.at_level("INFO", logger="ragnart.intake_worker"):
+            assert _run_main(monkeypatch, store, qdrant) == 0
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(m.startswith("intake: 1 request(s) left processing by an interrupted run") for m in messages)
+        assert any(m.startswith("intake: 1 request(s) interrupted twice") for m in messages)
+        assert store.intake_by_id(twice)["status"] == "failed"
+        assert store.intake_by_id(twice)["error"] == "unprocessable: interrupted twice"
+        assert store.intake_by_id(once)["status"] == "completed"

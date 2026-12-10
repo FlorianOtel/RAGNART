@@ -25,8 +25,8 @@ from ragnart import store as store_module
 from ragnart.store import StoreDB
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
-# The schema version that the newest store migration produces (migration 9: projects.missing_since, NB-1).
-LATEST_VERSION = 9
+# The schema version that the newest store migration produces (migration 10: intake.interrupted_count, D88).
+LATEST_VERSION = 10
 
 # The eight tables: five from migration 1, intake from migration 2, meta from migration 5, and clients from migration 7.
 TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake", "meta", "clients"}
@@ -576,3 +576,87 @@ def _user_version_of_path(path: str) -> int:
         return raw.execute("PRAGMA user_version").fetchone()[0]
     finally:
         raw.close()
+
+
+# ---------------------------------------------------------------------------
+# Migration 10 (D88): intake.interrupted_count, and reset_processing_intake's two outcomes.
+# ---------------------------------------------------------------------------
+
+def _interrupted_count(db: StoreDB, request_id: str) -> int:
+    return db._conn.execute("SELECT interrupted_count FROM intake WHERE id = ?", (request_id,)).fetchone()[0]
+
+
+def test_reset_once_interrupted_returns_the_request_to_received(tmp_path) -> None:
+    db = StoreDB(str(tmp_path / "store.db"))
+    try:
+        request_id = db.insert_intake(SOURCE_ID_NAS, "delete", "/a.md", request_id="req-once")
+        db.update_intake(request_id, status="processing")
+
+        assert db.reset_processing_intake() == (1, 0)
+
+        row = db.intake_by_id(request_id)
+        assert row["status"] == "received"
+        assert row["error"] is None
+        assert _interrupted_count(db, request_id) == 1
+    finally:
+        db.close()
+
+
+def test_reset_interrupted_twice_fails_the_request_as_unprocessable(tmp_path) -> None:
+    db = StoreDB(str(tmp_path / "store.db"))
+    try:
+        request_id = db.insert_intake(SOURCE_ID_NAS, "delete", "/b.md", request_id="req-twice")
+        db.update_intake(request_id, status="processing")
+        assert db.reset_processing_intake() == (1, 0)
+
+        # The second run claims the request again, and is interrupted again.
+        db.update_intake(request_id, status="processing")
+        assert db.reset_processing_intake() == (0, 1)
+
+        row = db.intake_by_id(request_id)
+        assert row["status"] == "failed"
+        assert row["error"] == "unprocessable: interrupted twice"
+        assert _interrupted_count(db, request_id) == 2
+        assert db.reset_processing_intake() == (0, 0)
+    finally:
+        db.close()
+
+
+def test_reset_counts_each_row_on_its_own_history(tmp_path) -> None:
+    db = StoreDB(str(tmp_path / "store.db"))
+    try:
+        twice = db.insert_intake(SOURCE_ID_NAS, "delete", "/c.md", request_id="req-mixed-twice")
+        once = db.insert_intake(SOURCE_ID_NAS, "delete", "/d.md", request_id="req-mixed-once")
+        db.update_intake(twice, status="processing")
+        db.reset_processing_intake()
+        db.update_intake(twice, status="processing")
+        db.update_intake(once, status="processing")
+
+        assert db.reset_processing_intake() == (1, 1)
+
+        assert db.intake_by_id(twice)["status"] == "failed"
+        assert db.intake_by_id(once)["status"] == "received"
+        assert _interrupted_count(db, once) == 1
+    finally:
+        db.close()
+
+
+def test_version_nine_store_migrates_with_interrupted_count_zero(tmp_path, monkeypatch) -> None:
+    path = str(tmp_path / "store.db")
+    seed = _open_at_version(path, 9, monkeypatch)
+    seed._conn.execute(
+        "INSERT INTO intake (id, source_id, kind, key, status, created_at, updated_at) "
+        "VALUES ('row-v9', ?, 'delete', '/Users/owner-a/src-a/a.md', 'completed', "
+        "'2026-12-01T00:00:00', '2026-12-01T00:00:00')",
+        (SOURCE_ID_NAS,),
+    )
+    seed._conn.commit()
+    seed.close()
+
+    upgraded = StoreDB(path)
+    try:
+        assert _user_version(upgraded) == LATEST_VERSION
+        assert _interrupted_count(upgraded, "row-v9") == 0
+        assert upgraded.intake_by_id("row-v9")["status"] == "completed"
+    finally:
+        upgraded.close()

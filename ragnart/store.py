@@ -13,7 +13,7 @@ The store is one SQLite file, sqlite/store.db, beside rag_state.db. It holds:
 
 The ingestion queue (ingestion_queue) stays in rag_state.db (ragnart/state.py). The two
 files are separate, so each has its own schema version (PRAGMA user_version). The
-store's schema version is 9; its migrations are in _MIGRATIONS below. Migration 3 added the
+store's schema version is 10; its migrations are in _MIGRATIONS below. Migration 3 added the
 intake owner, tag and project_id columns, and migration 4 (v0.4a) the unique index on project names.
 Migration 5 adds the meta table (the registry's name), and migration 6 renames sources.kind 'hub'
 to 'registrar' by rebuilding the sources table. Migration 7 (v0.4b, S3) adds the clients table: the
@@ -222,6 +222,11 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
     # NULL means the marker was seen. It is additive: an older reader that names its columns is not affected.
     (9, [
         "ALTER TABLE projects ADD COLUMN missing_since TEXT",
+    ]),
+    (10, [
+        # How many times a run was interrupted while this request was processing (D88). A second interruption makes
+        # the request unprocessable (StoreDB.reset_processing_intake). Existing rows start at 0.
+        "ALTER TABLE intake ADD COLUMN interrupted_count INTEGER NOT NULL DEFAULT 0",
     ]),
 ]
 
@@ -800,21 +805,41 @@ class StoreDB:
         self._conn.commit()
         return _intake_row_to_dict(rows[0]) if rows else None
 
-    def reset_processing_intake(self) -> int:
+    def reset_processing_intake(self) -> tuple[int, int]:
         """
-        Put every request left 'processing' back to 'received', and return how many were reset.
+        Recover the requests left 'processing' by an interrupted run, in one transaction (D88).
 
-        A worker that died mid-request leaves its row 'processing', and next_intake() never claims
-        such a row again. The intake worker calls this right after it takes the ingestion lock. The
-        lock means no other worker is running, so every 'processing' row is an orphan of an earlier
-        run. updated_at is refreshed, so the row shows when it was reset.
+        A worker that died mid-request leaves its row 'processing', and next_intake() never claims such a row
+        again. The intake worker calls this right after it takes the ingestion lock. The lock means no other
+        worker is running, so every 'processing' row is an orphan of an earlier run. Each orphan's
+        interrupted_count goes up by one. An orphan now at 2 or more was interrupted twice and becomes 'failed'
+        with the error 'unprocessable: interrupted twice'. Every other orphan goes back to 'received'.
+        updated_at is refreshed on every row that changes.
+
+        Returns (reset_count, unprocessable_count): how many rows were set back to 'received', and how many
+        were failed as unprocessable.
         """
-        cur = self._conn.execute(
-            "UPDATE intake SET status = 'received', updated_at = ? WHERE status = 'processing'",
-            (_now(),),
-        )
-        self._conn.commit()
-        return cur.rowcount
+        now = _now()
+        try:
+            self._conn.execute(
+                "UPDATE intake SET interrupted_count = interrupted_count + 1, updated_at = ? "
+                "WHERE status = 'processing'",
+                (now,),
+            )
+            unprocessable = self._conn.execute(
+                "UPDATE intake SET status = 'failed', error = 'unprocessable: interrupted twice', updated_at = ? "
+                "WHERE status = 'processing' AND interrupted_count >= 2",
+                (now,),
+            ).rowcount
+            reset = self._conn.execute(
+                "UPDATE intake SET status = 'received', updated_at = ? WHERE status = 'processing'",
+                (now,),
+            ).rowcount
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
+        return reset, unprocessable
 
     def update_intake(self, request_id: str, **fields) -> None:
         """

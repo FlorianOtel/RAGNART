@@ -75,6 +75,14 @@ rag:
   # Leave it out and no global file is read: only the .ragignore files inside the crawled tree apply.
   # global_ragignore: "~/path/to/your/instance-repo/ragignore"
 
+  # optional: the memory budget and limits of the big-file conversions (D88). Every key has a code default; leave the
+  # block out to keep them. Conversions run in child processes that are replaced when they keep memory, because a
+  # docling process does not give memory back between documents.
+  # conversion:
+  #   memory_fraction: 0.8     # optional; the share of host memory the conversion children may use together (0 < x <= 1)
+  #   timeout_s: 3600          # optional; the time limit of one conversion attempt, in seconds (> 0)
+  #   split_min_pages: 10      # optional; the fewest pages (pdf) or slides (pptx) one window of a split may have (>= 1)
+
   # -- Cross-encoder reranking ---------------------------------------------------------
   rerank:
     enabled: true                       # optional; on by default

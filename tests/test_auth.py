@@ -144,7 +144,7 @@ def test_migration_seven_creates_the_clients_table(tmp_path):
     StoreDB(path).close()
     raw = sqlite3.connect(path)
     try:
-        assert raw.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == 10
         columns = {row[1] for row in raw.execute("PRAGMA table_info(clients)").fetchall()}
     finally:
         raw.close()

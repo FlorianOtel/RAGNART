@@ -725,3 +725,49 @@ class ConversionContext:
     supervisor: ConversionSupervisor
     slot_index: int
     split_min_pages: int
+
+
+# ---------------------------------------------------------------------------
+# Configuration (rag.conversion, D88)
+# ---------------------------------------------------------------------------
+
+# The code defaults of rag.conversion. A key left out of the configuration takes its default; no key is required.
+DEFAULT_MEMORY_FRACTION = 0.8
+DEFAULT_TIMEOUT_S = 3600.0
+DEFAULT_SPLIT_MIN_PAGES = 10
+
+
+def _number_setting(section: dict, name: str, default: float) -> float:
+    value = section.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"rag.conversion.{name} must be a number, not {value!r}")
+    return float(value)
+
+
+def conversion_settings(rag_cfg: dict) -> tuple[float, float, int]:
+    """
+    Return (memory_fraction, timeout_s, split_min_pages) from rag_cfg["conversion"] (rag.conversion, D88).
+
+    memory_fraction is the share of the host's memory the conversion children may use together (0 < x <= 1);
+    timeout_s is the limit of one attempt in seconds (> 0); split_min_pages is the smallest page window a pdf or
+    pptx is split into (an integer >= 1). A missing key takes its default. A bad value raises ValueError naming the key.
+    """
+    section = rag_cfg.get("conversion") or {}
+    if not isinstance(section, dict):
+        raise ValueError(f"rag.conversion must be a mapping, not {section!r}")
+
+    memory_fraction = _number_setting(section, "memory_fraction", DEFAULT_MEMORY_FRACTION)
+    if not 0 < memory_fraction <= 1:
+        raise ValueError(f"rag.conversion.memory_fraction must be above 0 and at most 1, not {memory_fraction}")
+
+    timeout_s = _number_setting(section, "timeout_s", DEFAULT_TIMEOUT_S)
+    if not timeout_s > 0:
+        raise ValueError(f"rag.conversion.timeout_s must be above 0, not {timeout_s}")
+
+    split_min_pages = section.get("split_min_pages", DEFAULT_SPLIT_MIN_PAGES)
+    if isinstance(split_min_pages, bool) or not isinstance(split_min_pages, int):
+        raise ValueError(f"rag.conversion.split_min_pages must be an integer, not {split_min_pages!r}")
+    if split_min_pages < 1:
+        raise ValueError(f"rag.conversion.split_min_pages must be at least 1, not {split_min_pages}")
+
+    return memory_fraction, timeout_s, split_min_pages

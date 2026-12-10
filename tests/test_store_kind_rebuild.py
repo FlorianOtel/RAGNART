@@ -125,7 +125,7 @@ def test_version_four_store_with_registry_and_endpoint_rows_ends_at_the_latest_v
     upgraded = StoreDB(path)
     fresh = StoreDB(str(tmp_path / "fresh" / "store.db"))
     try:
-        assert _user_version(path) == 9
+        assert _user_version(path) == 10
 
         # Every row survives. The old 'hub' kind became 'registrar' (migration 6) and then 'registry' (migration 8);
         # the endpoint kind is unchanged.
@@ -216,5 +216,5 @@ def test_a_rebuilt_store_reopens_without_changes(tmp_path, monkeypatch) -> None:
 
     StoreDB(path).close()
 
-    assert _user_version(path) == 9
+    assert _user_version(path) == 10
     assert _kind_of(path) == before

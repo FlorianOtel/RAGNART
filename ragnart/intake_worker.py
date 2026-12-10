@@ -31,7 +31,13 @@ StoreDB is never shared across threads. Only the parse and hash steps run in wor
 (asyncio.to_thread), and they never touch the store. No lock is needed between the workers.
 
 A request that raises is recorded as failed with its error, and the worker moves on to the next one.
+A request whose item cannot be converted within the memory budget (UnprocessableError, D88) is recorded as
+failed with an 'unprocessable:' error, counted apart from other failures, and logged at ERROR with its attempts.
 A request is never run twice by this worker: each one is claimed (status 'processing') before it runs.
+
+main() owns the conversion supervisor (ragnart/conversion.py, D88): it starts the conversion children only after
+the lock is taken, and stops them on every exit path of the drain. Each drain worker has its own child slot.
+At the end of a run main() logs the outcome counts (completed, ignored, failed, unprocessable).
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ import argparse
 import asyncio
 import logging
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from qdrant_client import QdrantClient
@@ -48,6 +55,13 @@ from qdrant_client.models import FilterSelector
 from ragnart.cli import open_store
 from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.config import load_config
+from ragnart.conversion import (
+    DEFAULT_SPLIT_MIN_PAGES,
+    ConversionContext,
+    ConversionSupervisor,
+    UnprocessableError,
+    conversion_settings,
+)
 from ragnart.ingest import ingest_content, item_filter
 from ragnart.lock import acquire_or_exit, lock_path_from_config
 from ragnart.schema import check_pipeline_model
@@ -73,6 +87,55 @@ DEFAULT_WORKERS = 3
 # the change, and a row written by other code must not change more than the API allows.
 CHANGEABLE_FIELDS = frozenset({FIELD_OWNER, FIELD_PROJECT_ID})
 
+# The one-MiB unit used in log lines about the memory budget.
+_MIB = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """How one claimed request ended: its status ('completed', 'ignored' or 'failed'), and whether it was unprocessable."""
+
+    status: str
+    unprocessable: bool = False
+
+
+@dataclass
+class RunCounts:
+    """
+    What a run did. Each request is counted once, in one of four buckets: completed, ignored, failed, or
+    unprocessable (a failure of an item that cannot be converted within the budget; it is not in failed).
+    unprocessable_items names (source_id, key) of each unprocessable request, in the order they ended.
+    """
+
+    completed: int = 0
+    ignored: int = 0
+    failed: int = 0
+    unprocessable_items: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def unprocessable(self) -> int:
+        return len(self.unprocessable_items)
+
+    @property
+    def processed(self) -> int:
+        return self.completed + self.ignored + self.failed + self.unprocessable
+
+    def record(self, source_id: str, key: str, outcome: _Outcome) -> None:
+        if outcome.unprocessable:
+            self.unprocessable_items.append((source_id, key))
+        elif outcome.status == "completed":
+            self.completed += 1
+        elif outcome.status == "ignored":
+            self.ignored += 1
+        else:
+            self.failed += 1
+
+    def add(self, other: "RunCounts") -> None:
+        self.completed += other.completed
+        self.ignored += other.ignored
+        self.failed += other.failed
+        self.unprocessable_items.extend(other.unprocessable_items)
+
 
 # ---------------------------------------------------------------------------
 # One kind of request each
@@ -80,7 +143,7 @@ CHANGEABLE_FIELDS = frozenset({FIELD_OWNER, FIELD_PROJECT_ID})
 
 async def _apply_upsert(
     row: dict, source: dict, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
-    image_description_url: str | None = None,
+    image_description_url: str | None = None, conversion: ConversionContext | None = None,
 ) -> dict:
     """
     Ingest one upsert request. Returns the intake fields to record.
@@ -114,9 +177,11 @@ async def _apply_upsert(
             **common,
             spool_path=row["spool_path"],
             file_type=row["file_type"],
+            conversion=conversion,
         )
     else:
-        result = await ingest_content(**common, text=row["text"])
+        # Text needs no conversion; the context is passed anyway, and ingest_content does not use it for text.
+        result = await ingest_content(**common, text=row["text"], conversion=conversion)
 
     fields = {
         "status": result.status,
@@ -204,28 +269,40 @@ def _outcome_text(fields: dict) -> str:
     return status
 
 
+def _fail_request(store: StoreDB, request_id: str, error: Exception) -> str:
+    """Record a request as failed with its error, cut to MAX_ERROR_CHARS. Returns the recorded text."""
+    error_text = str(error)[:MAX_ERROR_CHARS]
+    store.update_intake(request_id, status="failed", error=error_text)
+    return error_text
+
+
 async def _process_row(
     row: dict, store: StoreDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
-    image_description_url: str | None = None,
-) -> str:
+    image_description_url: str | None = None, conversion: ConversionContext | None = None,
+) -> _Outcome:
     """
-    Apply one claimed request and record its outcome. Returns the outcome text for the log.
+    Apply one claimed request, record its outcome, and return that outcome.
 
     A request whose source is not registered fails at once. A failure keeps the spool file, so the
     bytes can be inspected. A completed or ignored upload has its spool file removed, because the
     intake row is then the only record the registry needs.
+
+    An UnprocessableError (D88) is logged at ERROR with its attempts, and recorded as failed through the same
+    tail as any other failure. The outcome says it was unprocessable, so the run summary counts it apart.
     """
     request_id = row["id"]
     source = store.source_by_id(row["source_id"])
     if source is None:
-        store.update_intake(request_id, status="failed", error="unknown source")
+        _fail_request(store, request_id, ValueError("unknown source"))
         logger.error("intake request=%s source=%s unknown: failed", request_id, row["source_id"])
-        return "failed: unknown source"
+        return _Outcome("failed")
 
     kind = row["kind"]
     try:
         if kind == "upsert":
-            fields = await _apply_upsert(row, source, rag_cfg, qdrant_client, collection_name, image_description_url)
+            fields = await _apply_upsert(
+                row, source, rag_cfg, qdrant_client, collection_name, image_description_url, conversion,
+            )
         elif kind == "delete":
             fields = _apply_delete(row, source, qdrant_client, collection_name)
         elif kind == "change_key":
@@ -234,15 +311,18 @@ async def _process_row(
             fields = _apply_change_metadata(row, source, qdrant_client, collection_name)
         else:
             raise ValueError(f"unknown request kind {kind!r}")
+    except UnprocessableError as exc:
+        logger.error("intake UNPROCESSABLE request=%s source=%s %s", request_id, source["id"], exc.log_line())
+        _fail_request(store, request_id, exc)
+        return _Outcome("failed", unprocessable=True)
     except Exception as exc:
         # The request failed. Its error is recorded and the loop carries on with the next request.
-        error_text = str(exc)[:MAX_ERROR_CHARS]
-        store.update_intake(request_id, status="failed", error=error_text)
+        error_text = _fail_request(store, request_id, exc)
         logger.error(
             "intake request=%s source=%s kind=%s key=%s failed: %s",
             request_id, source["id"], kind, row["key"], error_text,
         )
-        return f"failed: {error_text}"
+        return _Outcome("failed")
 
     store.update_intake(request_id, **fields)
 
@@ -255,26 +335,28 @@ async def _process_row(
         "intake request=%s source=%s kind=%s key=%s outcome=%s",
         request_id, source["id"], kind, row["key"], outcome,
     )
-    return outcome
+    return _Outcome(fields["status"])
 
 
 async def _drain_worker(
     store: StoreDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
-    image_description_url: str | None = None,
-) -> int:
+    image_description_url: str | None = None, conversion: ConversionContext | None = None,
+) -> RunCounts:
     """
-    One worker of the pool: claim and apply requests until next_intake() finds none. Returns its count.
+    One worker of the pool: claim and apply requests until next_intake() finds none. Returns its counts.
 
     Why a worker may stop at the first None: next_intake() skips only requests held back by an EARLIER
     request that is still received or processing. The last worker to stop sees no 'processing' row
     (each worker finishes its own request before it claims again), and the oldest 'received' row is
     never held back. So if that last claim finds nothing, nothing is waiting. No worker needs to poll.
     """
-    processed = 0
+    counts = RunCounts()
     while (row := store.next_intake()) is not None:
-        await _process_row(row, store, rag_cfg, qdrant_client, collection_name, image_description_url)
-        processed += 1
-    return processed
+        outcome = await _process_row(
+            row, store, rag_cfg, qdrant_client, collection_name, image_description_url, conversion,
+        )
+        counts.record(row["source_id"], row["key"], outcome)
+    return counts
 
 
 async def drain_intake(
@@ -284,9 +366,14 @@ async def drain_intake(
     collection_name: str,
     workers: int = DEFAULT_WORKERS,
     image_description_url: str | None = None,
-) -> int:
+    conversion_supervisor: ConversionSupervisor | None = None,
+    split_min_pages: int = DEFAULT_SPLIT_MIN_PAGES,
+) -> RunCounts:
     """
-    Process every waiting request with a pool of `workers` workers. Returns how many were processed.
+    Process every waiting request with a pool of `workers` workers. Returns the counts of what they did.
+
+    With a conversion_supervisor, worker i converts in child slot i (ConversionContext, D88), with split_min_pages as
+    the window floor. Without one, every type is parsed in process (the tests and the tools).
 
     The workers are asyncio tasks in one TaskGroup. If one of them raises (a store error, say), the
     group cancels the others, and the error propagates. A request a cancelled worker had claimed stays
@@ -298,12 +385,25 @@ async def drain_intake(
     """
     if workers < 1:
         raise ValueError(f"the worker pool needs at least one worker, not {workers}")
+
+    def conversion_for(slot_index: int) -> ConversionContext | None:
+        if conversion_supervisor is None:
+            return None
+        return ConversionContext(conversion_supervisor, slot_index, split_min_pages)
+
     async with asyncio.TaskGroup() as group:
         tasks = [
-            group.create_task(_drain_worker(store, rag_cfg, qdrant_client, collection_name, image_description_url))
-            for _ in range(workers)
+            group.create_task(
+                _drain_worker(
+                    store, rag_cfg, qdrant_client, collection_name, image_description_url, conversion_for(slot_index),
+                )
+            )
+            for slot_index in range(workers)
         ]
-    return sum(task.result() for task in tasks)
+    total = RunCounts()
+    for task in tasks:
+        total.add(task.result())
+    return total
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -326,11 +426,16 @@ def main(argv: list[str] | None = None) -> int:
 
     The lock is taken before the store or Qdrant is opened, so a refused run touches nothing. On
     contention acquire_or_exit exits the process with EXIT_LOCK_HELD (75) and names the holder.
+
+    The conversion supervisor is built and started only after the lock, the store and Qdrant are open, so a
+    refused run starts no conversion child. It is stopped on every exit path of the drain.
     """
     args = _parse_args(argv)
     config = load_config(args.config)
     # Refuse a configuration naming another embedding pipeline, before anything is locked or written.
     check_pipeline_model(config)
+    # Refuse a bad rag.conversion value before anything is locked or written, as for the pipeline check.
+    memory_fraction, timeout_s, split_min_pages = conversion_settings(config["rag"])
 
     # The returned fd is kept in a named variable so the lock stays for the whole process lifetime.
     _lock_fd = acquire_or_exit(lock_path_from_config(config))  # noqa: F841
@@ -346,24 +451,46 @@ def main(argv: list[str] | None = None) -> int:
 
         # Crash recovery. A run that died mid-request left its row 'processing', and no later run would
         # claim it again. The lock is held, so no other worker is running and every such row is an orphan.
-        reset_count = store.reset_processing_intake()
+        reset_count, unprocessable_count = store.reset_processing_intake()
         if reset_count > 0:
             logger.warning("intake: %d request(s) left processing by an interrupted run set back to received",
                            reset_count)
+        if unprocessable_count > 0:
+            logger.error("intake: %d request(s) interrupted twice were set to failed as unprocessable",
+                         unprocessable_count)
 
         qdrant_client = get_client(rag_cfg["qdrant_url"])
         # Refuse a reachable Qdrant that lacks this registry's alias. Nothing creates it here.
         check_alias(qdrant_client, collection_name, rag_cfg["qdrant_collection"])
-        processed = asyncio.run(
-            drain_intake(
-                store, rag_cfg, qdrant_client, collection_name, workers=args.workers,
-                image_description_url=(config.get("image_description") or {}).get("server_url"),
-            )
+
+        supervisor = ConversionSupervisor(
+            workers=args.workers, memory_fraction=memory_fraction, timeout_s=timeout_s,
         )
+        logger.info(
+            "conversion budget %.0f MB (%.2f of host memory), %d worker(s), timeout %.0f s, split windows of at least %d pages",
+            supervisor.budget_bytes / _MIB, memory_fraction, args.workers, timeout_s, split_min_pages,
+        )
+        supervisor.start()
+        try:
+            counts = asyncio.run(
+                drain_intake(
+                    store, rag_cfg, qdrant_client, collection_name, workers=args.workers,
+                    image_description_url=(config.get("image_description") or {}).get("server_url"),
+                    conversion_supervisor=supervisor, split_min_pages=split_min_pages,
+                )
+            )
+        finally:
+            supervisor.stop()
     finally:
         store.close()
 
-    logger.info("intake queue empty: %d request(s) processed", processed)
+    logger.info("intake queue empty: %d request(s) processed", counts.processed)
+    logger.info(
+        "intake run summary: completed=%d ignored=%d failed=%d unprocessable=%d",
+        counts.completed, counts.ignored, counts.failed, counts.unprocessable,
+    )
+    for source_id, key in counts.unprocessable_items:
+        logger.info("intake run summary: unprocessable %s %s", source_id, key)
     return 0
 
 
