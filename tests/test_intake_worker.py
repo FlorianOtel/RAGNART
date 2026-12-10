@@ -824,7 +824,7 @@ class TestUnprocessableOutcome:
 
         messages = [r.getMessage() for r in caplog.records]
         assert "intake queue empty: 3 request(s) processed" in messages
-        assert "intake run summary: completed=1 ignored=0 failed=1 unprocessable=1" in messages
+        assert "intake run summary: completed=1 ignored=0 failed=1 unprocessable=1 requeued=0" in messages
         assert f"intake run summary: unprocessable claude-MBP {key}" in messages
 
 

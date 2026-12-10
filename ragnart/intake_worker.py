@@ -33,11 +33,14 @@ StoreDB is never shared across threads. Only the parse and hash steps run in wor
 A request that raises is recorded as failed with its error, and the worker moves on to the next one.
 A request whose item cannot be converted within the memory budget (UnprocessableError, D88) is recorded as
 failed with an 'unprocessable:' error, counted apart from other failures, and logged at ERROR with its attempts.
-A request is never run twice by this worker: each one is claimed (status 'processing') before it runs.
+A request is never run twice by this worker at the same time: each one is claimed (status 'processing') before it
+runs. A request that fails on a transient error (a timeout or a dropped connection to Ollama or Qdrant) is put back to
+'received' once instead of failed, with interrupted_count up by one; its old points are untouched. A failure with an
+empty message is recorded by its exception type.
 
 main() owns the conversion supervisor (ragnart/conversion.py, D88): it starts the conversion children only after
 the lock is taken, and stops them on every exit path of the drain. Each drain worker has its own child slot.
-At the end of a run main() logs the outcome counts (completed, ignored, failed, unprocessable).
+At the end of a run main() logs the outcome counts (completed, ignored, failed, unprocessable, requeued).
 """
 
 from __future__ import annotations
@@ -93,7 +96,10 @@ _MIB = 1024 * 1024
 
 @dataclass(frozen=True)
 class _Outcome:
-    """How one claimed request ended: its status ('completed', 'ignored' or 'failed'), and whether it was unprocessable."""
+    """
+    How one claimed request ended: its status ('completed', 'ignored', 'failed' or 'requeued'), and whether it was
+    unprocessable.
+    """
 
     status: str
     unprocessable: bool = False
@@ -110,6 +116,7 @@ class RunCounts:
     completed: int = 0
     ignored: int = 0
     failed: int = 0
+    requeued: int = 0
     unprocessable_items: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -118,7 +125,7 @@ class RunCounts:
 
     @property
     def processed(self) -> int:
-        return self.completed + self.ignored + self.failed + self.unprocessable
+        return self.completed + self.ignored + self.failed + self.unprocessable + self.requeued
 
     def record(self, source_id: str, key: str, outcome: _Outcome) -> None:
         if outcome.unprocessable:
@@ -127,6 +134,8 @@ class RunCounts:
             self.completed += 1
         elif outcome.status == "ignored":
             self.ignored += 1
+        elif outcome.status == "requeued":
+            self.requeued += 1
         else:
             self.failed += 1
 
@@ -134,6 +143,7 @@ class RunCounts:
         self.completed += other.completed
         self.ignored += other.ignored
         self.failed += other.failed
+        self.requeued += other.requeued
         self.unprocessable_items.extend(other.unprocessable_items)
 
 
@@ -269,11 +279,44 @@ def _outcome_text(fields: dict) -> str:
     return status
 
 
+def _error_text(error: Exception) -> str:
+    """The recorded text of an error: its message, prefixed by its type when the message is empty or says nothing."""
+    message = str(error)
+    return (message if message else type(error).__name__)[:MAX_ERROR_CHARS]
+
+
 def _fail_request(store: StoreDB, request_id: str, error: Exception) -> str:
     """Record a request as failed with its error, cut to MAX_ERROR_CHARS. Returns the recorded text."""
-    error_text = str(error)[:MAX_ERROR_CHARS]
+    error_text = _error_text(error)
     store.update_intake(request_id, status="failed", error=error_text)
     return error_text
+
+
+# A request that hits one of these is requeued once instead of failed: they are service hiccups (a busy Ollama, a busy
+# Qdrant), not faults of the item. Matched by class name in the exception's MRO, so neither httpx nor qdrant_client has
+# to be imported here.
+_TRANSIENT_ERROR_NAMES = frozenset({
+    "TimeoutException", "ReadTimeout", "WriteTimeout", "ConnectTimeout", "PoolTimeout",
+    "ConnectError", "RemoteProtocolError", "TimeoutError",
+})
+# Qdrant's client wraps an HTTP 408 or 503 in UnexpectedResponse / ResponseHandlingException; the status is in its text.
+_TRANSIENT_STATUS_MARKERS = ("408 (Request Timeout)", "503 (Service Unavailable)")
+# How often a request may be requeued for a transient error before it fails.
+MAX_TRANSIENT_REQUEUES = 1
+
+
+def _is_transient(error: BaseException) -> bool:
+    """True when the error, or one it was raised from, is a timeout or a dropped connection to a service."""
+    seen: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and all(current is not item for item in seen):
+        seen.append(current)
+        if any(cls.__name__ in _TRANSIENT_ERROR_NAMES for cls in type(current).__mro__):
+            return True
+        if any(marker in str(current) for marker in _TRANSIENT_STATUS_MARKERS):
+            return True
+        current = current.__cause__ if current.__cause__ is not None else current.__context__
+    return False
 
 
 async def _process_row(
@@ -316,6 +359,18 @@ async def _process_row(
         _fail_request(store, request_id, exc)
         return _Outcome("failed", unprocessable=True)
     except Exception as exc:
+        requeues = row.get("interrupted_count") or 0
+        if _is_transient(exc) and requeues < MAX_TRANSIENT_REQUEUES:
+            # A service hiccup: the request goes back to the queue, its old points untouched (they are replaced only
+            # on success). The count lives in interrupted_count, so a request requeued and then interrupted still
+            # reaches the interrupted-twice limit.
+            error_text = _error_text(exc)
+            store.requeue_intake(request_id, error=f"requeued after a transient error: {error_text}")
+            logger.warning(
+                "intake request=%s source=%s kind=%s key=%s requeued after a transient error: %s",
+                request_id, source["id"], kind, row["key"], error_text,
+            )
+            return _Outcome("requeued")
         # The request failed. Its error is recorded and the loop carries on with the next request.
         error_text = _fail_request(store, request_id, exc)
         logger.error(
@@ -486,8 +541,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logger.info("intake queue empty: %d request(s) processed", counts.processed)
     logger.info(
-        "intake run summary: completed=%d ignored=%d failed=%d unprocessable=%d",
-        counts.completed, counts.ignored, counts.failed, counts.unprocessable,
+        "intake run summary: completed=%d ignored=%d failed=%d unprocessable=%d requeued=%d",
+        counts.completed, counts.ignored, counts.failed, counts.unprocessable, counts.requeued,
     )
     for source_id, key in counts.unprocessable_items:
         logger.info("intake run summary: unprocessable %s %s", source_id, key)

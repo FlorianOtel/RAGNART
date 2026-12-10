@@ -53,4 +53,14 @@ def run_job(job: ConversionJob) -> ConversionResult:
         raise ValueError("boom")
     if command == "memerr":
         raise MemoryError()
+    if command == "pipeline":
+        try:
+            raise ValueError("stage boom")
+        except ValueError as exc:
+            raise RuntimeError("Pipeline StandardPdfPipeline failed") from exc
+    if command == "wrapped_memerr":
+        try:
+            raise MemoryError()
+        except MemoryError as exc:
+            raise RuntimeError("Pipeline StandardPdfPipeline failed") from exc
     raise AssertionError(f"unknown fake command {command!r}")

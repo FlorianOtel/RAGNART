@@ -20,10 +20,12 @@ from __future__ import annotations
 import importlib
 import logging
 import multiprocessing
+import re
 import resource
 import sys
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -135,8 +137,10 @@ class ResourceFailure(Exception):
     """
     A conversion child was stopped or lost before it returned an ordinary result. kind is "budget" (the supervisor
     killed it for the memory budget), "timeout" (the attempt ran past its deadline), "memory" (the job raised
-    MemoryError) or "crashed" (the process died without a reply). peak_mb is the child's peak resident memory in MiB
-    when the child reported it, else None.
+    MemoryError, also when wrapped by another exception), "crashed" (the process died without a reply) or "pipeline"
+    (docling's own wrapper error, RuntimeError("Pipeline <name> failed"), which docling raises for any exception in
+    its document build, assembly or enrichment; under memory pressure that is how an allocation failure surfaces).
+    peak_mb is the child's peak resident memory in MiB when the child reported it, else None.
     """
 
     def __init__(self, kind: str, peak_mb: float | None = None) -> None:
@@ -177,10 +181,56 @@ def _load_runner(runner_path: str):
     return getattr(importlib.import_module(module_name), function_name)
 
 
+# Messages of a non-MemoryError exception that report a failed allocation (torch's CPU allocator raises RuntimeError).
+_ALLOCATION_FAILURE_MARKERS = ("can't allocate memory", "cannot allocate memory", "defaultcpuallocator", "out of memory")
+
+# docling's wrapper for any exception in a pipeline's build, assembly or enrichment (docling/pipeline/base_pipeline.py).
+_PIPELINE_FAILURE = re.compile(r"^Pipeline \w+ failed\b")
+
+
+def _cause_chain(exc: BaseException) -> list[BaseException]:
+    """exc, then each __cause__ (or, without one, __context__) below it, without cycles."""
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and all(current is not seen for seen in chain):
+        chain.append(current)
+        current = current.__cause__ if current.__cause__ is not None else current.__context__
+    return chain
+
+
+def describe_failure(exc: BaseException) -> tuple[str, str, bool]:
+    """
+    Return (type_name, message, is_memory) for an exception raised by a conversion job.
+
+    type_name is the outer exception's class name. message is its str(), or the class name when that is empty; when the
+    exception wraps another (docling's "Pipeline ... failed" does), the root cause is appended as
+    "; cause: <type>: <message>". is_memory is True when any exception in the chain is a MemoryError, or reports a
+    failed allocation in its message.
+    """
+    chain = _cause_chain(exc)
+    message = str(exc) or type(exc).__name__
+    if len(chain) > 1:
+        root = chain[-1]
+        message = f"{message}; cause: {type(root).__name__}: {str(root) or type(root).__name__}"
+    is_memory = any(
+        isinstance(item, MemoryError)
+        or any(marker in str(item).lower() for marker in _ALLOCATION_FAILURE_MARKERS)
+        for item in chain
+    )
+    return type(exc).__name__, message, is_memory
+
+
+def is_pipeline_failure(type_name: str, message: str) -> bool:
+    """True for docling's wrapper error, RuntimeError("Pipeline <name> failed"), with or without an appended cause."""
+    return type_name == "RuntimeError" and _PIPELINE_FAILURE.match(message) is not None
+
+
 def _child_main(conn, runner_path: str) -> None:
     """
     The child's loop: receive a job, run it, reply. None means exit. A reply is ("ok", result, peak), or
-    ("error", type_name, message, is_memory_error, peak); the exception object itself is never sent.
+    ("error", type_name, message, is_memory_error, peak); the exception object itself is never sent. An error's
+    message carries its root cause (describe_failure), and its traceback is written to the child's stderr, which
+    goes to the service log.
     """
     runner = _load_runner(runner_path)
     while True:
@@ -192,10 +242,11 @@ def _child_main(conn, runner_path: str) -> None:
             return
         try:
             result = runner(job)
-        except MemoryError as exc:
-            conn.send(("error", type(exc).__name__, str(exc), True, peak_rss_bytes()))
-        except Exception as exc:
-            conn.send(("error", type(exc).__name__, str(exc), False, peak_rss_bytes()))
+        except Exception as exc:  # MemoryError included: describe_failure classes it
+            type_name, message, is_memory = describe_failure(exc)
+            sys.stderr.write("".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-4000:])
+            sys.stderr.flush()
+            conn.send(("error", type_name, message, is_memory, peak_rss_bytes()))
         else:
             conn.send(("ok", result, peak_rss_bytes()))
 
@@ -318,8 +369,9 @@ class ChildSlot:
 
     def run_job(self, job: ConversionJob, timeout_s: float) -> ConversionResult:
         """
-        Run one job in the child and return its result. Raises ResourceFailure for a timeout, a budget kill, a crash or
-        a MemoryError, and ConversionError for an ordinary exception inside the child.
+        Run one job in the child and return its result. Raises ResourceFailure for a timeout, a budget kill, a crash, a
+        MemoryError (also wrapped) or docling's pipeline wrapper error, and ConversionError for any other exception
+        inside the child.
         """
         with self._job_lock:
             child = self._current_child()
@@ -341,6 +393,10 @@ class ChildSlot:
             if is_memory:
                 self._after_job(child, completed=False, window=window, failed=True)
                 raise ResourceFailure("memory", peak_mb=_mib(peak))
+            if is_pipeline_failure(type_name, message):
+                logger.warning("conversion slot: docling pipeline failure, classed as a resource failure: %s", message)
+                self._after_job(child, completed=False, window=window, failed=True)
+                raise ResourceFailure("pipeline", peak_mb=_mib(peak))
             self._after_job(child, completed=True, window=window, failed=False)
             raise ConversionError(type_name, message)
 

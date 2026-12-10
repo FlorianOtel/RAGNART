@@ -842,6 +842,19 @@ class StoreDB:
             raise
         return reset, unprocessable
 
+    def requeue_intake(self, request_id: str, error: str) -> None:
+        """
+        Put one claimed intake row back to 'received' after a transient error, with the error recorded and
+        interrupted_count up by one, so a request requeued and then interrupted still reaches the interrupted-twice
+        limit of reset_processing_intake.
+        """
+        self._conn.execute(
+            "UPDATE intake SET status = 'received', error = ?, interrupted_count = interrupted_count + 1, "
+            "updated_at = ? WHERE id = ?",
+            (error, _now(), request_id),
+        )
+        self._conn.commit()
+
     def update_intake(self, request_id: str, **fields) -> None:
         """
         Set result columns of one intake row, and bump its updated_at.
