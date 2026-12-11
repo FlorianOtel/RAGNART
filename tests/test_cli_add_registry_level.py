@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from pathlib import Path
 
 import httpx
 import pytest
@@ -21,7 +22,7 @@ from notebook_fakes import make_notebook
 from ragnart import cli, url_fetch
 from ragnart.client_card import ClientCardError, load_client_submission
 from ragnart.endpoint_client import RegistryClient, RegistryError
-from ragnart.url_fetch import FetchResult
+from ragnart.url_fetch import Part
 from submission_fixtures import (
     HOME_INGEST,
     SECRETS,
@@ -35,6 +36,17 @@ from submission_fixtures import (
 FILE_URI = "examplestore://drive-1/item-7"
 SHARE_LINK = "https://share.example.invalid/x/abc"
 PLAIN_LINK = "https://unclaimed.example.invalid/page"
+
+
+def _one_part(data: bytes, file_type: str, part_uri: str, title: str | None):
+    """A fetch that writes one part of the given bytes into its dest_dir and returns that part."""
+
+    def fetch(uri, dest_dir):
+        path = Path(dest_dir) / f"target.{file_type}"
+        path.write_bytes(data)
+        return [Part(path=str(path), file_type=file_type, part_uri=part_uri, title=title)]
+
+    return fetch
 
 
 @pytest.fixture(autouse=True)
@@ -314,9 +326,7 @@ def test_a_share_link_is_keyed_by_the_canonical_uri_of_its_connector(work, fake,
 
 
 def test_an_unclaimed_https_host_falls_back_to_the_web_connector(tmp_path, work, fake, monkeypatch, capsys):
-    def plain_fetch(url):
-        return FetchResult(data=b"# page\n", file_type="md", origin_uri=url, title="A page")
-
+    plain_fetch = _one_part(b"# page\n", "md", PLAIN_LINK, "A page")
     monkeypatch.setattr(url_fetch, "http_fetcher", plain_fetch)
 
     code, out, err = _run(capsys, "--origin", PLAIN_LINK, "--registry", "home", "--title", "Page by hand")
@@ -343,7 +353,7 @@ def test_a_transient_fetch_failure_exits_with_the_retry_code_and_sends_nothing(w
 def test_a_permanent_capture_failure_is_refused(work, fake, monkeypatch, capsys):
     from ragnart import capture
 
-    def refuse(url):
+    def refuse(url, dest_dir):
         raise capture.CaptureError("the page is not public")
 
     monkeypatch.setattr(url_fetch, "http_fetcher", refuse)
@@ -365,9 +375,7 @@ def test_an_input_no_connector_owns_is_an_error_before_any_fetch(work, fake, cap
 
 def test_a_canonical_uri_of_a_connector_the_registry_has_no_credentials_for_is_an_error(work, fake, monkeypatch, capsys):
     # The aws registry submits for examplestore only; the web fallback has no credentials there.
-    def plain_fetch(url):
-        return FetchResult(data=b"# page\n", file_type="md", origin_uri=url, title=None)
-
+    plain_fetch = _one_part(b"# page\n", "md", PLAIN_LINK, None)
     monkeypatch.setattr(url_fetch, "http_fetcher", plain_fetch)
 
     code, _out, err = _run(capsys, "--origin", PLAIN_LINK, "--registry", "aws")

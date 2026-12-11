@@ -28,6 +28,7 @@ REAL_CONVERT_HTML = capture.convert_html
 def nb(tmp_path, monkeypatch):
     notebook_obj = make_notebook(tmp_path, monkeypatch)
     monkeypatch.setattr(capture, "convert_html", lambda body: "# Q2\n\nSales rose.\n")
+    monkeypatch.setattr(notebook, "convert_html", lambda body: "# Q2\n\nSales rose.\n")
     return notebook_obj
 
 
@@ -98,6 +99,7 @@ def test_html_title_is_decoded_and_falls_back_to_heading_or_none():
 def test_real_docling_converts_a_tiny_html_page(nb, monkeypatch):
     pytest.importorskip("docling")
     monkeypatch.setattr(capture, "convert_html", REAL_CONVERT_HTML)
+    monkeypatch.setattr(notebook, "convert_html", REAL_CONVERT_HTML)
     _clock(monkeypatch, FETCHED)
     result = notebook.capture(nb.root, URL, nb.config, transport=_transport())
     text = (nb.root / "inbox" / result["name"]).read_text(encoding="utf-8")
@@ -197,7 +199,7 @@ def test_oversized_stream_is_refused_before_all_of_it_is_read(nb):
         return httpx.Response(200, headers={"content-type": "text/plain"}, content=body())
 
     with pytest.raises(capture.CaptureError, match="over the 3145728-byte limit"):
-        capture.fetch_and_convert(URL, max_bytes=3 * 1024 * 1024, transport=httpx.MockTransport(handler))
+        capture.fetch_item(URL, max_bytes=3 * 1024 * 1024, transport=httpx.MockTransport(handler))
     assert len(chunks_read) <= 4
 
 
@@ -208,7 +210,7 @@ def test_declared_length_over_the_cap_is_refused_without_reading(nb):
         )
 
     with pytest.raises(capture.CaptureError, match="over the 1000-byte limit"):
-        capture.fetch_and_convert(URL, max_bytes=1000, transport=httpx.MockTransport(handler))
+        capture.fetch_item(URL, max_bytes=1000, transport=httpx.MockTransport(handler))
 
 
 def test_non_2xx_is_refused_naming_the_status(nb):
@@ -222,14 +224,62 @@ def test_unknown_type_is_refused_naming_the_type_before_the_body_is_read(nb):
 
     def body():
         read.append(1)
-        yield b"\x89PNG"
+        yield b"PK\x03\x04"
 
     def handler(request):
-        return httpx.Response(200, headers={"content-type": "image/png"}, content=body())
+        return httpx.Response(200, headers={"content-type": "application/zip"}, content=body())
 
-    with pytest.raises(NotebookError, match="image/png"):
-        notebook.capture(nb.root, "https://example.test/pic", nb.config, transport=httpx.MockTransport(handler))
+    with pytest.raises(NotebookError, match="unsupported item type: application/zip"):
+        notebook.capture(nb.root, "https://example.test/pack", nb.config, transport=httpx.MockTransport(handler))
     assert read == []
+
+
+def test_a_parseable_image_is_kept_as_fetched_under_its_suffix(nb, monkeypatch):
+    _clock(monkeypatch, FETCHED)
+    data = b"\x89PNG\r\n\x1a\n raw picture"
+    result = notebook.capture(
+        nb.root, "https://example.test/pictures/chart", nb.config,
+        transport=_transport(content_type="image/png", body=data),
+    )
+    assert result["kind"] == "png"
+    assert result["name"] == "example-test-pictures-chart.png"
+    assert (nb.root / "inbox" / result["name"]).read_bytes() == data
+    assert result["title"] is None
+
+
+@pytest.mark.parametrize(("content_type", "kind"), [
+    ("text/csv", "csv"),
+    ("application/json", "json"),
+    ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+])
+def test_other_parseable_types_are_kept_as_fetched(nb, monkeypatch, content_type, kind):
+    _clock(monkeypatch, FETCHED)
+    data = b"raw bytes of a " + kind.encode()
+    result = notebook.capture(
+        nb.root, "https://example.test/files/item", nb.config,
+        transport=_transport(content_type=content_type, body=data),
+    )
+    assert result["kind"] == kind
+    assert result["name"] == f"example-test-files-item.{kind}"
+    assert (nb.root / "inbox" / result["name"]).read_bytes() == data
+    assert _sidecar(nb.root, result["name"])["title"] is None
+
+
+def test_a_generic_type_takes_the_extension_of_the_url_in_the_notebook(nb, monkeypatch):
+    _clock(monkeypatch, FETCHED)
+    result = notebook.capture(
+        nb.root, "https://example.test/files/deck.pptx", nb.config,
+        transport=_transport(content_type="application/octet-stream", body=b"PK raw deck"),
+    )
+    assert result["kind"] == "pptx"
+    assert result["name"].endswith(".pptx")
+
+
+def test_html_is_still_converted_to_markdown_not_kept_as_html(nb, monkeypatch):
+    _clock(monkeypatch, FETCHED)
+    result = notebook.capture(nb.root, URL, nb.config, transport=_transport(content_type="application/xhtml+xml"))
+    assert result["kind"] == "markdown"
+    assert result["name"] == "example-test-reports-q2.md"
 
 
 def test_repeat_capture_replaces_the_file_and_restarts_captured_at(nb, monkeypatch):
@@ -280,7 +330,7 @@ def test_capture_outside_a_notebook_is_refused(tmp_path):
 def test_refused_url_never_reaches_conversion(monkeypatch):
     monkeypatch.setattr(capture, "convert_html", lambda body: pytest.fail("no conversion for a refused URL"))
     with pytest.raises(capture.CaptureError):
-        capture.fetch_and_convert("file:///etc/hosts", transport=_transport())
+        capture.fetch_item("file:///etc/hosts", transport=_transport())
 
 
 def test_slug_is_lowercase_and_capped():

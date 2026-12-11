@@ -48,7 +48,15 @@ from urllib.parse import unquote
 
 import httpx
 
-from .capture import CaptureError, fetch_and_convert, markdown_front_matter, markdown_title, slug_for_url, slug_of
+from .capture import (
+    CaptureError,
+    convert_html,
+    fetch_item,
+    markdown_front_matter,
+    markdown_title,
+    slug_for_url,
+    slug_of,
+)
 from .config import external_origin_schemes, state_db_path
 from .endpoint_client import TERMINAL_STATUSES, RegistryError
 from .hashing import hash_bytes, hash_file
@@ -4915,8 +4923,30 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
 
 # The largest note `ragnart note` takes, in bytes (design §7.3).
 NOTE_MAX_BYTES = 1024 * 1024
-# The suffix a captured file gets: Markdown for a converted page or text, the PDF as fetched.
+# The suffix a captured file gets: Markdown for a converted page or text, the PDF as fetched. Any other kept type is
+# saved as fetched, under the suffix of its file type (capture_form).
 CAPTURE_SUFFIXES = {"markdown": ".md", "pdf": ".pdf"}
+
+
+def capture_form(fetched: dict) -> tuple[str, bytes, str | None]:
+    """
+    The kind, bytes and title a fetched item (capture.fetch_item) is kept as in the inbox. This is the notebook's own
+    step on top of the fetch, and the only place that decides what a capture keeps:
+      - html is converted to Markdown by docling (capture.convert_html); its title is the HTML title;
+      - text/plain and text/markdown (file types txt and md) are kept as Markdown; the title is the first heading;
+      - pdf is kept as fetched;
+      - every other type is kept as fetched, and its kind is its file type (docx, xlsx, pptx, png, jpg, csv, json, ...).
+    Raises CaptureError when the conversion fails.
+    """
+    file_type = fetched["file_type"]
+    content = fetched["content"]
+    if file_type == "html":
+        return "markdown", convert_html(content).encode("utf-8"), fetched["title"]
+    if file_type in ("txt", "md"):
+        return "markdown", content, markdown_title(content.decode("utf-8", errors="replace"))
+    if file_type == "pdf":
+        return "pdf", content, None
+    return file_type, content, None
 
 
 def _prior_capture(root: Path, url: str) -> str | None:
@@ -4968,8 +4998,9 @@ def capture(project_root: Path, url: str, config: dict, *, transport=None) -> di
     result gives the label of that resource (already_resource).
 
     Returns:
-        A dict: name, path ('inbox/<name>'), kind ('markdown' or 'pdf'), size (bytes written), url, title, replaced
-        (True when a prior capture was replaced) and already_resource (the label, or None).
+        A dict: name, path ('inbox/<name>'), kind ('markdown', 'pdf', or the file type of an item kept as fetched, e.g.
+        'docx'), size (bytes written), url, title, replaced (True when a prior capture was replaced) and
+        already_resource (the label, or None).
 
     Raises:
         NotebookError: the folder is not a notebook, or the fetch or conversion was refused or failed (the CaptureError
@@ -4980,15 +5011,14 @@ def capture(project_root: Path, url: str, config: dict, *, transport=None) -> di
     if _read_marker_or_none(root) is None:
         raise NotebookError(f"{root} has no readable .ragnart/project.toml; capture needs a notebook")
     try:
-        fetched = fetch_and_convert(url, transport=transport)
+        fetched = fetch_item(url, transport=transport)
+        kind, content, title = capture_form(fetched)
     except CaptureError as exc:
         raise NotebookError(str(exc)) from exc
-    kind = fetched["kind"]
     fetched_at = _utc_now()
-    content = fetched["content"]
     if kind == "markdown":
-        content = markdown_front_matter(fetched["title"], url, fetched_at).encode("utf-8") + content
-    suffix = CAPTURE_SUFFIXES[kind]
+        content = markdown_front_matter(title, url, fetched_at).encode("utf-8") + content
+    suffix = CAPTURE_SUFFIXES.get(kind, f".{kind}")
     lock_fd = acquire_commit_lock(root)
     try:
         index = read_index(root)
@@ -5001,7 +5031,7 @@ def capture(project_root: Path, url: str, config: dict, *, transport=None) -> di
             name = _free_name(stem, suffix, lambda taken: _inbox_name_taken(root, taken))
         _write_bytes_atomic(inbox_dir(root) / name, content, mode=_default_file_mode())
         origin = page_origin(url, fetched_at)
-        sidecar = new_inbox_sidecar(f"{INBOX_DIRNAME}/{name}", origin, fetched["title"], fetched_at)
+        sidecar = new_inbox_sidecar(f"{INBOX_DIRNAME}/{name}", origin, title, fetched_at)
         if fetched["final_url"] != url:
             sidecar["final_url"] = fetched["final_url"]
         write_sidecar(inbox_sidecar_path(root, name), sidecar)
@@ -5018,7 +5048,7 @@ def capture(project_root: Path, url: str, config: dict, *, transport=None) -> di
         "kind": kind,
         "size": len(content),
         "url": url,
-        "title": fetched["title"],
+        "title": title,
         "replaced": prior is not None,
         "already_resource": uri_to_label.get(_normalised_uri_for_match(url)),
     }

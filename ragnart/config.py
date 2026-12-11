@@ -39,7 +39,7 @@ from typing import Any
 import yaml
 
 from .catalogue import CONNECTOR_OPENCODE, CatalogueError, ids_for_connector, validate_catalogue
-from .connector_decl import DeclarationError, declared_connectors, declared_schemes
+from .connector_decl import DeclarationError, declared_connectors, declared_schemes, web_hosts
 from .schema import validate_registry_name
 
 # The environment variable that names the configuration file when --config is not given.
@@ -258,6 +258,7 @@ def load_config(path: str | None = None) -> dict:
     # not a catalogue connector: its sources are endpoint sources in the store, so the catalogue does not name it.
     try:
         declared_connectors(data, base_dir=config_path.parent)
+        web_hosts(data)
     except DeclarationError as exc:
         raise ConfigError(f"configuration {config_path}: {exc}") from exc
     try:

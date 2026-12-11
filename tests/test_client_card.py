@@ -18,6 +18,7 @@ from ragnart.client_card import (
     CLIENT_CARD_ENV,
     ClientCardError,
     load_client_card,
+    load_client_submission,
     read_secret,
     resolve_client_card_path,
 )
@@ -315,3 +316,20 @@ def test_read_secret_of_a_loaded_entry_round_trips(tmp_path):
     path = _write_card(tmp_path / "client.yaml", _card_data(secrets_dir))
 
     assert read_secret(load_client_card(path)["home"]) == SECRET_TEXT
+
+
+def test_a_card_web_connector_block_is_carried_in_the_submission(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["web_connector"] = {"hosts": ["*.public.example"]}
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    assert load_client_submission(path).connectors == {"web_connector": {"hosts": ["*.public.example"]}}
+
+
+def test_a_card_web_connector_block_with_an_unknown_key_is_refused(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["web_connector"] = {"hosts": ["*.public.example"], "port": 8080}
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    with pytest.raises(ClientCardError, match="'web_connector'"):
+        load_client_submission(path)

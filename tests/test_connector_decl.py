@@ -24,6 +24,7 @@ from ragnart.connector_decl import (
     declared_connector_types,
     declared_connectors,
     declared_schemes,
+    web_hosts,
 )
 
 
@@ -237,6 +238,44 @@ def test_a_malformed_declaration_is_refused_at_load_naming_the_entry(tmp_path):
 def test_a_nonexistent_fetcher_file_does_not_stop_the_load(tmp_path):
     data = _complete_config(connectors=[_entry(fetcher=f"{tmp_path}/nowhere.py:fetch")])
     assert load_config(_write(tmp_path, data))["connectors"]
+
+
+def test_the_web_connector_claims_every_host_when_its_key_is_absent():
+    assert web_hosts({}) == ("*",)
+    assert web_hosts({"connectors": []}) == ("*",)
+
+
+def test_the_web_connector_hosts_are_read_lowercased_and_an_empty_list_claims_none():
+    assert web_hosts({"web_connector": {"hosts": ["*.Public.Example", "docs.example.test"]}}) == (
+        "*.public.example", "docs.example.test",
+    )
+    assert web_hosts({"web_connector": {"hosts": []}}) == ()
+
+
+@pytest.mark.parametrize("block", [
+    "*.example.test",
+    ["*.example.test"],
+    {"hosts": "*.example.test"},
+    {"hosts": ["*.example.test", ""]},
+    {"hosts": [3]},
+    {"hosts": None},
+    {},
+    {"hosts": ["*.example.test"], "schemes": ["https"]},
+])
+def test_a_malformed_web_connector_block_is_refused(block):
+    with pytest.raises(DeclarationError, match="'web_connector'"):
+        web_hosts({"web_connector": block})
+
+
+def test_a_malformed_web_connector_block_is_refused_at_load(tmp_path):
+    data = _complete_config(web_connector={"hosts": "*.example.test"})
+    with pytest.raises(ConfigError, match="'web_connector'"):
+        load_config(_write(tmp_path, data))
+
+
+def test_a_web_connector_block_with_no_hosts_loads(tmp_path):
+    data = _complete_config(web_connector={"hosts": []})
+    assert load_config(_write(tmp_path, data))["web_connector"] == {"hosts": []}
 
 
 def test_the_catalogue_refuses_a_declared_type_as_a_source_connector_and_names_the_store():

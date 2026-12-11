@@ -34,9 +34,12 @@ def _fake_fetch(monkeypatch, result=None, error: Exception | None = None):
     def fetch(url, **kwargs):
         if error is not None:
             raise error
-        return {"kind": "markdown", "content": b"# Q2\n", "title": "Q2", "final_url": url, **(result or {})}
+        return {
+            "file_type": "md", "media_type": "text/markdown", "content": b"# Q2\n", "title": None,
+            "final_url": url, **(result or {}),
+        }
 
-    monkeypatch.setattr(notebook, "fetch_and_convert", fetch)
+    monkeypatch.setattr(notebook, "fetch_item", fetch)
 
 
 def _run(capsys, *argv: str) -> tuple[int, str, str]:

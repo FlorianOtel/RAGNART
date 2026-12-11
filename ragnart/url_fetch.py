@@ -3,21 +3,24 @@ Fetch the target of a .url file (a Windows internet shortcut) for the url parser
 items of the connectors the configuration declares.
 
 A .url file is an ordinary crawled file. Its parser reads the target from the URL= key of the [InternetShortcut]
-section, picks a fetcher by the target's host, and parses the bytes the fetcher returns with the parser for their type.
-The fetchers are the only part that differs between instances:
+section, and fetches it through the connector that claims the target. A fetcher is a callable
+(uri, dest_dir) -> list[Part]: it writes the parts it chose into dest_dir and returns them. The parser then parses each
+part by its file type. The fetchers are the only part that differs between instances:
 
-  - the built-in http_fetcher gets public http and https pages through ragnart/capture.py (fetch_and_convert);
+  - the built-in http_fetcher gets public http and https items through ragnart/capture.py (fetch_item). It claims the
+    http and https hosts that the top-level web_connector key lists (ragnart/connector_decl.py web_hosts), and every
+    host when the key is absent;
   - an instance declares its own connectors in the configuration, as the top-level connectors list
     (ragnart/connector_decl.py):
         connectors:
           - type: examplestore
             hosts: ["*.example.com"]
             fetcher: "/path/to/fetchers/example.py:fetch"
-    The first connector whose host glob matches wins; a host that matches none gets http_fetcher. A fetcher is a
-    callable (url) -> FetchResult, named as "<file.py>:<callable>" or "<package.module>:<callable>". A relative file
-    path resolves against the folder of the configuration file.
+    A relative file path resolves against the folder of the configuration file.
 
-A declared connector that owns a URI scheme is the fetcher of the items whose URI has that scheme (fetcher_for_uri).
+The choice of fetcher happens before any fetch (select_fetcher, fetcher_for_uri). A declared connector is tried first:
+by host glob for an http or https URI, and by scheme for any other URI. Then the web connector claims an http or https
+URI by its hosts. A URI that nothing claims is refused as an unsupported item type, and it is never fetched.
 
 A fetcher raises FetchTransientError for a failure that may pass on its own (a network error, an expired sign-in, HTTP
 429 or 5xx). Any other exception is permanent. The caller records both as ordinary parse failures.
@@ -34,10 +37,10 @@ import importlib.util
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import capture
-from .connector_decl import DeclaredConnector, declared_connectors
+from .connector_decl import DEFAULT_WEB_HOSTS, DeclaredConnector, declared_connectors, web_hosts
 
 # The section and key of a Windows internet shortcut.
 _SHORTCUT_SECTION = "InternetShortcut"
@@ -45,7 +48,7 @@ _SHORTCUT_KEY = "URL"
 _SHORTCUT_SCHEMES = ("http", "https")
 
 # The loaded callables, by their "<path>:<name>" spec. A spec is loaded once per process.
-_LOADED: dict[str, Callable[[str], "FetchResult"]] = {}
+_LOADED: dict[str, "Fetcher"] = {}
 
 
 class FetchTransientError(Exception):
@@ -53,16 +56,26 @@ class FetchTransientError(Exception):
 
 
 @dataclass(frozen=True)
-class FetchResult:
+class Part:
     """
-    What a fetcher returns: the target's bytes, their file type (the suffix the parser reads them by, e.g. 'pdf' or
-    'md'), the canonical identity of the target (origin_uri), and its title when the source gives one.
+    One part of a fetched item, as a fetcher wrote it: path is the file in the fetch's dest_dir, file_type the suffix
+    the parser reads it by (e.g. 'pdf' or 'md'), and part_uri the identity the connector gives the part. The part URI
+    is opaque to core and non-empty. title is the part's title when the source gives one.
     """
 
-    data: bytes
+    path: str
     file_type: str
-    origin_uri: str
+    part_uri: str
     title: str | None = None
+
+
+# A fetcher: fetch(uri, dest_dir) -> the parts of the item, each written into dest_dir.
+Fetcher = Callable[[str, str], list[Part]]
+
+
+def _unclaimed(uri: str) -> ValueError:
+    """The refusal of a URI that no connector claims."""
+    return ValueError(f"unsupported item type: no connector claims {uri}")
 
 
 def _decode_shortcut(raw: bytes) -> str:
@@ -97,7 +110,7 @@ def read_url_shortcut(path: str | Path) -> str:
     return url
 
 
-def load_callable(spec: str) -> Callable[[str], FetchResult]:
+def load_callable(spec: str) -> Fetcher:
     """
     Return the callable a spec names, loaded once per process.
 
@@ -130,58 +143,76 @@ def load_callable(spec: str) -> Callable[[str], FetchResult]:
     return func
 
 
-def select_fetcher(url: str, connectors: list[DeclaredConnector]) -> Callable[[str], FetchResult]:
+def select_fetcher(
+    url: str, connectors: list[DeclaredConnector], web_host_globs: tuple[str, ...] = DEFAULT_WEB_HOSTS,
+) -> Fetcher:
     """
-    Return the fetcher for a URL: the first declared connector whose host glob matches the URL's host (lowercased),
-    else http_fetcher. Only the matching connector's fetcher is loaded.
+    Return the fetcher for an http or https URL: the first declared connector whose host glob matches the URL's host
+    (lowercased), else http_fetcher when one of web_host_globs matches it. Only the chosen fetcher is loaded.
+
+    Raises ValueError ("unsupported item type: no connector claims ...") when neither claims the host, or the URL has
+    none.
     """
     host = (urlsplit(url).hostname or "").lower()
+    if not host:
+        raise _unclaimed(url)
     for connector in connectors:
         if any(fnmatch.fnmatchcase(host, pattern) for pattern in connector.hosts):
             return load_callable(connector.spec)
-    return http_fetcher
+    if any(fnmatch.fnmatchcase(host, pattern) for pattern in web_host_globs):
+        return http_fetcher
+    raise _unclaimed(url)
 
 
-def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Callable[[str], FetchResult]:
+def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetcher:
     """
-    Return the fetcher for an item's URI. An http or https URI gets the fetcher select_fetcher chooses by its host. Any
-    other URI gets the fetcher of the declared connector that owns its scheme.
+    Return the fetcher for an item's URI. An http or https URI gets the fetcher select_fetcher chooses by its host, from
+    the declared connectors and then the web connector's hosts (web_hosts of the configuration). Any other URI gets the
+    fetcher of the declared connector that owns its scheme.
 
-    Raises ValueError ("no connector owns scheme ...") when no declared connector owns the scheme.
+    Raises ValueError ("unsupported item type: no connector claims ...") when no connector claims the URI. Nothing is
+    fetched by this function.
     """
     scheme = urlsplit(uri).scheme.lower()
     connectors = declared_connectors(cfg, base_dir)
     if scheme in _SHORTCUT_SCHEMES:
-        return select_fetcher(uri, connectors)
+        return select_fetcher(uri, connectors, web_hosts(cfg))
     for connector in connectors:
         if scheme in connector.schemes:
             return load_callable(connector.spec)
-    raise ValueError(f"no connector owns scheme {scheme}")
+    raise _unclaimed(uri)
 
 
-def http_fetcher(url: str) -> FetchResult:
+def _last_segment(url: str) -> str | None:
+    """The last non-empty segment of the URL's path, decoded: the title of a part that gives none."""
+    segments = [segment for segment in urlsplit(url).path.split("/") if segment]
+    return unquote(segments[-1]) if segments else None
+
+
+def http_fetcher(url: str, dest_dir: str) -> list[Part]:
     """
-    Fetch a public http or https page or document through ragnart/capture.py, and return its bytes as the parser needs
-    them: a PDF as PDF, a page or text as Markdown ('md'). origin_uri is the URL, and the title is the one capture found.
+    Fetch a public http or https item through ragnart/capture.py (fetch_item), and write its raw bytes into dest_dir as
+    target.<file type>. The file type is the server's media type, or the URL's extension when that is missing or generic
+    (capture.file_type_for). The one part's part URI is the URL. Its title is the HTML <title> of an html item, else the
+    last segment of the URL's path.
 
-    Raises FetchTransientError for a transport error, a timeout, HTTP 429 or a 5xx answer; CaptureError (permanent)
-    for every other refusal or failure.
+    capture.UnsupportedTypeError ("unsupported item type: <media type> (<url>)") is raised before anything is written,
+    and is permanent. Raises FetchTransientError for a transport error, a timeout, HTTP 429 or a 5xx answer, and
+    CaptureError (permanent) for every other refusal or failure.
     """
     try:
-        captured = capture.fetch_and_convert(url)
+        item = capture.fetch_item(url)
     except capture.CaptureError as exc:
         if exc.transient:
             raise FetchTransientError(str(exc)) from exc
         raise
-    file_type = "pdf" if captured["kind"] == "pdf" else "md"
-    return FetchResult(
-        data=captured["content"],
-        file_type=file_type,
-        origin_uri=url,
-        title=captured["title"],
-    )
+    file_type = item["file_type"]
+    path = Path(dest_dir) / f"target.{file_type}"
+    path.write_bytes(item["content"])
+    title = item["title"] or _last_segment(url)
+    return [Part(path=str(path), file_type=file_type, part_uri=url, title=title)]
 
 
-def fetch_url(url: str, cfg: dict, base_dir: Path | None = None) -> FetchResult:
-    """Fetch a URL with the fetcher that the declared connectors select for its host (http_fetcher by default)."""
-    return select_fetcher(url, declared_connectors(cfg, base_dir))(url)
+def fetch_url(url: str, cfg: dict, dest_dir: str, base_dir: Path | None = None) -> list[Part]:
+    """Fetch a URI with the fetcher that fetcher_for_uri chooses for it, writing the parts into dest_dir."""
+    return fetcher_for_uri(url, cfg, base_dir)(url, dest_dir)

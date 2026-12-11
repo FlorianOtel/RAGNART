@@ -1688,9 +1688,11 @@ the agent's rendering of it. The page is therefore fetched twice, once by the ag
   then reads is. A page that has to be reached some other way is captured by the skill's instruction
   to run `ragnart capture <url>`, best-effort.
 
-- Captured: HTML pages, converted to Markdown; PDF files behind a URL, kept as they are; and `text/plain` and
-  `text/markdown` files, kept as they are. Any other type is refused, naming the type. Search-result lists are not
-  captured.
+- Captured: HTML pages, converted to Markdown; `text/plain` and `text/markdown` files as Markdown; and every other type
+  the registry parses (a PDF, an Office file, an image, CSV, JSON, YAML, XML, a notebook), kept as fetched under its own
+  suffix. The type is the server's media type, or the URL's extension when the media type is missing or generic
+  (`MEDIA_TYPE_FILE_TYPES` and `EXTENSION_FILE_TYPES` in `ragnart/capture.py`). Any other type is refused, naming the
+  type. Search-result lists are not captured.
 - `ragnart capture <url>` fetches over http and https only, with a timeout, a size cap checked while the body streams,
   and the RAGNART User-Agent. Every redirect is checked, the redirects are capped at five, and a non-2xx status is
   refused. The type is decided before the body is read. HTML is converted by a CPU-pinned docling converter, so the

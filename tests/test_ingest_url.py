@@ -28,20 +28,37 @@ RAG_CFG = {
 
 # A fake fetcher, named by its file in the configuration. Its behaviour is chosen by the URL's path.
 FAKE_FETCHER = '''
-from ragnart.url_fetch import FetchResult, FetchTransientError
+import os
+
+from ragnart.url_fetch import FetchTransientError, Part
 
 BODY = b"# Plan\\n\\nThe shared plan text. " * 20
 
-def fetch(url):
+def _write(dest_dir, name, data):
+    path = os.path.join(dest_dir, name)
+    with open(path, "wb") as handle:
+        handle.write(data)
+    return path
+
+def fetch(url, dest_dir):
     if url.endswith("/transient"):
         raise FetchTransientError("sign-in expired")
     if url.endswith("/broken"):
         raise RuntimeError("the source refused the request")
+    if url.endswith("/empty"):
+        return []
+    if url.endswith("/multi"):
+        return [
+            Part(path=_write(dest_dir, "one.md", BODY), file_type="md", part_uri="fake://one"),
+            Part(path=_write(dest_dir, "two.md", BODY), file_type="md", part_uri="fake://two"),
+        ]
     if url.endswith("/binary"):
-        return FetchResult(data=b"\\x00\\x01", file_type="exe", origin_uri=url)
+        return [Part(path=_write(dest_dir, "target.exe", b"\\x00\\x01"), file_type="exe", part_uri=url)]
     if url.endswith("/nested"):
-        return FetchResult(data=b"[InternetShortcut]\\nURL=https://x.test/\\n", file_type="url", origin_uri=url)
-    return FetchResult(data=BODY, file_type="md", origin_uri="fake://plan", title="The plan")
+        data = b"[InternetShortcut]\\nURL=https://x.test/\\n"
+        return [Part(path=_write(dest_dir, "target.url", data), file_type="url", part_uri=url)]
+    path = _write(dest_dir, "target.md", BODY)
+    return [Part(path=path, file_type="md", part_uri="fake://plan", title="The plan")]
 '''
 
 
@@ -136,15 +153,27 @@ def test_a_fetched_shortcut_is_refused_so_no_chain_is_followed(tmp_path, fetcher
 def test_a_host_without_a_configured_fetcher_gets_the_http_fetcher(tmp_path, fetcher_config, monkeypatch):
     calls = []
 
-    def public(url):
+    def public(url, dest_dir):
         calls.append(url)
-        return url_fetch.FetchResult(data=b"# Public\n", file_type="md", origin_uri=url)
+        path = Path(dest_dir) / "target.md"
+        path.write_bytes(b"# Public\n")
+        return [url_fetch.Part(path=str(path), file_type="md", part_uri=url)]
 
     monkeypatch.setattr(url_fetch, "http_fetcher", public)
     parsed = ingest._parse_document(_shortcut(tmp_path, "https://public.example/page"), "url")
     assert calls == ["https://public.example/page"]
     assert parsed.origin_uri == "https://public.example/page"
     assert parsed.origin_title is None
+
+
+def test_a_multi_part_target_is_refused_until_the_multi_part_step(tmp_path, fetcher_config):
+    with pytest.raises(ValueError, match="multi-part items are parsed in a later step"):
+        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/multi"), "url")
+
+
+def test_a_target_that_gives_no_part_is_a_permanent_error(tmp_path, fetcher_config):
+    with pytest.raises(ValueError, match="no part was fetched"):
+        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/empty"), "url")
 
 
 def test_text_of_a_url_item_is_routed_through_the_url_parser(tmp_path, fetcher_config):

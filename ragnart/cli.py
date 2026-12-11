@@ -70,6 +70,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1021,31 +1022,45 @@ def _submit_file(
 def _submit_fetched(
     args: argparse.Namespace, uri: str, submission: ClientSubmission, registry_name: str, accessed_at: str,
 ) -> int:
-    """Fetch an item on this host through its declared connector, and send it keyed by its canonical origin_uri."""
+    """
+    Fetch an item on this host through its declared connector, and send it keyed by the part URI of its one part.
+
+    An item that gives other than one part is refused here; the multi-part route replaces this.
+    """
     # Refuse an input that no connector owns before anything is fetched.
     _connector_for_uri(uri, submission)
-    fetch = fetcher_for_uri(uri, submission.connectors, submission.card_dir)
-    try:
-        result = fetch(uri)
-    except FetchTransientError as exc:
-        print(f"ragnart: retry: fetching {uri} failed ({exc}): run the add again later", file=sys.stderr)
-        return EXIT_TRANSIENT
-    except CaptureError as exc:
-        print(f"ragnart: refused: fetching {uri} failed: {exc}", file=sys.stderr)
-        return EXIT_NOTEBOOK_REFUSED
-    key = result.origin_uri
-    key_connector = _connector_for_uri(key, submission)
-    title = args.title if args.title is not None else result.title
-    metadata = _origin_metadata(title, accessed_at)
-    file_name = _item_file_name(key, result.file_type)
-    try:
-        _send_to_registry(
-            submission, registry_name, key_connector,
-            lambda client: client.upsert_content(key, result.data, file_name, result.file_type, metadata=metadata),
-        )
-    except RegistryError as exc:
-        print(f"ragnart: refused: registry {registry_name} refused {key}: {exc.detail}", file=sys.stderr)
-        return EXIT_NOTEBOOK_REFUSED
+    with tempfile.TemporaryDirectory(prefix="ragnart-add-") as fetch_dir:
+        try:
+            parts = fetcher_for_uri(uri, submission.connectors, submission.card_dir)(uri, fetch_dir)
+        except FetchTransientError as exc:
+            print(f"ragnart: retry: fetching {uri} failed ({exc}): run the add again later", file=sys.stderr)
+            return EXIT_TRANSIENT
+        except (CaptureError, ValueError) as exc:
+            print(f"ragnart: refused: fetching {uri} failed: {exc}", file=sys.stderr)
+            return EXIT_NOTEBOOK_REFUSED
+        if len(parts) != 1:
+            print(
+                f"ragnart: refused: fetching {uri} gave {len(parts)} parts; "
+                "an item added by URI must give exactly one part",
+                file=sys.stderr,
+            )
+            return EXIT_NOTEBOOK_REFUSED
+        part = parts[0]
+        key = part.part_uri
+        key_connector = _connector_for_uri(key, submission)
+        title = args.title if args.title is not None else part.title
+        metadata = _origin_metadata(title, accessed_at)
+        file_name = _item_file_name(key, part.file_type)
+        with open(part.path, "rb") as handle:
+            data = handle.read()
+        try:
+            _send_to_registry(
+                submission, registry_name, key_connector,
+                lambda client: client.upsert_content(key, data, file_name, part.file_type, metadata=metadata),
+            )
+        except RegistryError as exc:
+            print(f"ragnart: refused: registry {registry_name} refused {key}: {exc.detail}", file=sys.stderr)
+            return EXIT_NOTEBOOK_REFUSED
     print(f"{key}  submitted to registry {registry_name}")
     return EXIT_OK
 

@@ -36,8 +36,10 @@ submits as, per registry. The fetch of a no-file add runs on this host, so the c
             secret_file: ~/.ragnart/secrets/home-web
 
 Rules, fail-closed (design D57):
-  - The card is a mapping with a `registries` key, which maps each registry name to an entry, and may have one more
-    key, `connectors`, the list of declared connectors (ragnart/connector_decl.py, read with the card's folder as base).
+  - The card is a mapping with a `registries` key, which maps each registry name to an entry, and may have the
+    keys `connectors`, the list of declared connectors (ragnart/connector_decl.py, read with the card's folder as base),
+    and `web_connector`, the hosts the web connector claims (`hosts`, the same shape as in ragnart.yaml; absent claims
+    every host).
     The key was `registrars` before the rename; a card that still has it is refused, naming the fix. Any other
     top-level key is refused.
   - Each registry name follows the registry-name rule (ragnart/schema.py): lowercase letters, digits, hyphens,
@@ -73,7 +75,14 @@ from urllib.parse import urlsplit
 import yaml
 
 from ragnart.config import ConfigError
-from ragnart.connector_decl import CONNECTORS_KEY, DeclarationError, declared_connectors, submitted_connectors
+from ragnart.connector_decl import (
+    CONNECTORS_KEY,
+    WEB_CONNECTOR_KEY,
+    DeclarationError,
+    declared_connectors,
+    submitted_connectors,
+    web_hosts,
+)
 from ragnart.schema import validate_registry_name, validate_source_id
 
 # The environment variable that names the card when no path is given. Tests use it; production does not set it.
@@ -84,7 +93,7 @@ DEFAULT_CLIENT_CARD = "~/.ragnart/client.yaml"
 
 # The keys of the card's top level and of each registry entry. Nothing else is accepted. The entry's optional keys are
 # the submission ones: ingest_url and submit. Each submit credential has exactly source_id and secret_file.
-_CARD_KEYS = frozenset({"registries", CONNECTORS_KEY})
+_CARD_KEYS = frozenset({"registries", CONNECTORS_KEY, WEB_CONNECTOR_KEY})
 _ENTRY_KEYS = frozenset({"url", "secret_file"})
 _SUBMIT_ENTRY_KEYS = frozenset({"ingest_url", "submit"})
 _CREDENTIAL_KEYS = frozenset({"source_id", "secret_file"})
@@ -108,8 +117,9 @@ class ClientSubmission:
 
     registries: {name: entry}, in the card's order. An entry has url and secret_file, and ingest_url and submit when the
         card declares them (submit maps each connector type to {source_id, secret_file}, secret_file expanded).
-    connectors: the configuration fragment {"connectors": [...]} of the card's declared connectors, or {} when it has none.
-        It is the shape fetcher_for_uri(uri, cfg, base_dir) takes.
+    connectors: the configuration fragment of the card's declared connectors and web hosts: {"connectors": [...]} and
+        {"web_connector": {...}}, each present only when the card has it, or {} when it has neither. It is the shape
+        fetcher_for_uri(uri, cfg, base_dir) takes.
     card_dir: the card's folder (absolute), against which a relative fetcher path is resolved.
     submitted: {connector type: the URI schemes it owns} for every connector this card submits for (web, then the declared).
     """
@@ -265,14 +275,15 @@ def _load_card(
         raise ClientCardError(f"the client card {card_path} has unknown top-level key(s) {', '.join(unknown)}")
     card_dir = Path(os.path.abspath(card_path)).parent
 
-    block = data.get(CONNECTORS_KEY)
     connectors: dict = {}
-    if block is not None:
-        connectors = {CONNECTORS_KEY: block}
-        try:
-            declared_connectors(connectors, card_dir)
-        except DeclarationError as exc:
-            raise ClientCardError(f"the client card {card_path}: {exc}") from exc
+    for key in (CONNECTORS_KEY, WEB_CONNECTOR_KEY):
+        if data.get(key) is not None:
+            connectors[key] = data[key]
+    try:
+        declared_connectors(connectors, card_dir)
+        web_hosts(connectors)
+    except DeclarationError as exc:
+        raise ClientCardError(f"the client card {card_path}: {exc}") from exc
     submitted = submitted_connectors(connectors)
 
     registries = data["registries"]

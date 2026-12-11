@@ -1,9 +1,9 @@
 """
 Tests for ragnart/url_fetch.py (D89): the .url shortcut reader, the declared connectors' fetchers, the callable loader,
-the host and scheme selection, the built-in http fetcher and the transient classification of a fetch failure.
-The declaration itself is tested in tests/test_connector_decl.py.
+the host and scheme selection with the web connector's hosts, the built-in http fetcher and the transient classification
+of a fetch failure. The declaration itself is tested in tests/test_connector_decl.py.
 
-The http fetcher is tested through httpx.MockTransport: ragnart.capture.fetch_and_convert is wrapped so that its client
+The http fetcher is tested through httpx.MockTransport: ragnart.capture.fetch_item is wrapped so that its client
 uses the mock transport, and no host is reached.
 """
 
@@ -16,8 +16,8 @@ from ragnart import capture, intake_worker, url_fetch
 from ragnart.connector_decl import DeclaredConnector, declared_connectors
 from ragnart.conversion import ConversionError
 from ragnart.url_fetch import (
-    FetchResult,
     FetchTransientError,
+    Part,
     fetch_url,
     fetcher_for_uri,
     http_fetcher,
@@ -31,6 +31,10 @@ def _shortcut(tmp_path, content: bytes, name: str = "link.url"):
     path = tmp_path / name
     path.write_bytes(content)
     return path
+
+
+def _unclaimed(uri: str) -> str:
+    return f"unsupported item type: no connector claims {uri}"
 
 
 # ---------------------------------------------------------------------------
@@ -86,10 +90,15 @@ def test_non_http_targets_are_refused(tmp_path, target):
 # ---------------------------------------------------------------------------
 
 _FAKE_FETCHER = '''
-from ragnart.url_fetch import FetchResult
+import os
 
-def fetch(url):
-    return FetchResult(data=b"# Fake\\n", file_type="md", origin_uri="fake://" + url)
+from ragnart.url_fetch import Part
+
+def fetch(url, dest_dir):
+    path = os.path.join(dest_dir, "target.md")
+    with open(path, "wb") as handle:
+        handle.write(b"# Fake\\n")
+    return [Part(path=path, file_type="md", part_uri="fake://" + url)]
 '''
 
 
@@ -104,7 +113,8 @@ def _fetcher_file(tmp_path, name: str = "fake_fetcher.py", source: str = _FAKE_F
 def test_load_callable_from_a_file_path(tmp_path):
     path = _fetcher_file(tmp_path)
     fetch = load_callable(f"{path}:fetch")
-    assert fetch("https://x.test/a").origin_uri == "fake://https://x.test/a"
+    parts = fetch("https://x.test/a", str(tmp_path))
+    assert [part.part_uri for part in parts] == ["fake://https://x.test/a"]
     assert load_callable(f"{path}:fetch") is fetch  # cached
 
 
@@ -132,18 +142,42 @@ def test_select_fetcher_uses_the_first_matching_glob(tmp_path):
     assert select_fetcher("https://other.test/x", entries) is __import__("json").dumps
 
 
-def test_select_fetcher_defaults_to_the_http_fetcher():
+def test_a_declared_connector_wins_by_host_over_the_web_connector(tmp_path):
+    path = _fetcher_file(tmp_path)
+    entries = [DeclaredConnector(type="fake-store", schemes=(), hosts=("*.docs.example",), spec=f"{path}:fetch")]
+    assert select_fetcher("https://a.docs.example/x", entries, ("*",)) is load_callable(f"{path}:fetch")
+
+
+def test_by_default_the_web_connector_claims_every_host():
     entries = [DeclaredConnector(type="fake-store", schemes=(), hosts=("*.docs.example.test",), spec="json:dumps")]
     assert select_fetcher("https://public.example/page", entries) is http_fetcher
     assert select_fetcher("https://public.example/page", []) is http_fetcher
 
 
+def test_a_narrowed_web_host_list_leaves_other_hosts_unsupported():
+    assert select_fetcher("https://a.public.example/page", [], ("*.public.example",)) is http_fetcher
+    with pytest.raises(ValueError) as excinfo:
+        select_fetcher("https://other.example/page", [], ("*.public.example",))
+    assert str(excinfo.value) == _unclaimed("https://other.example/page")
+
+
+def test_an_empty_web_host_list_claims_no_http_host():
+    with pytest.raises(ValueError) as excinfo:
+        select_fetcher("https://public.example/page", [], ())
+    assert str(excinfo.value) == _unclaimed("https://public.example/page")
+
+
+def test_a_host_less_https_uri_is_unsupported():
+    with pytest.raises(ValueError, match="unsupported item type"):
+        select_fetcher("https:///page", [], ("*",))
+
+
 def test_fetch_url_runs_the_selected_fetcher(tmp_path):
     path = _fetcher_file(tmp_path)
     cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.test"], "fetcher": f"{path}:fetch"}]}
-    result = fetch_url("https://a.test/x", cfg)
-    assert result.origin_uri == "fake://https://a.test/x"
-    assert result.file_type == "md"
+    [part] = fetch_url("https://a.test/x", cfg, str(tmp_path))
+    assert part.part_uri == "fake://https://a.test/x"
+    assert part.file_type == "md"
 
 
 def test_select_fetcher_ignores_a_scheme_only_connector_for_a_host(tmp_path):
@@ -159,12 +193,14 @@ def test_fetcher_for_uri_picks_the_connector_that_owns_the_scheme(tmp_path):
     assert fetcher_for_uri("fakestore://drive/item", cfg) is load_callable(f"{path}:fetch")
 
 
-def test_fetcher_for_uri_refuses_a_scheme_no_connector_owns():
+def test_a_scheme_no_connector_owns_is_unsupported():
     cfg = {"connectors": [{"type": "fake-store", "schemes": ["fakestore"], "fetcher": "json:dumps"}]}
-    with pytest.raises(ValueError, match="no connector owns scheme ftp"):
+    with pytest.raises(ValueError) as excinfo:
         fetcher_for_uri("ftp://x/y", cfg)
-    with pytest.raises(ValueError, match="no connector owns scheme fakestore"):
+    assert str(excinfo.value) == _unclaimed("ftp://x/y")
+    with pytest.raises(ValueError) as excinfo:
         fetcher_for_uri("fakestore://x/y", {})
+    assert str(excinfo.value) == _unclaimed("fakestore://x/y")
 
 
 def test_fetcher_for_uri_gives_http_urls_the_host_selection(tmp_path):
@@ -174,73 +210,262 @@ def test_fetcher_for_uri_gives_http_urls_the_host_selection(tmp_path):
     assert fetcher_for_uri("https://public.example/x", cfg) is http_fetcher
 
 
+def test_fetcher_for_uri_reads_the_web_hosts_of_the_configuration():
+    cfg = {"web_connector": {"hosts": ["*.public.example"]}}
+    assert fetcher_for_uri("https://a.public.example/x", cfg) is http_fetcher
+    with pytest.raises(ValueError) as excinfo:
+        fetcher_for_uri("https://other.example/x", cfg)
+    assert str(excinfo.value) == _unclaimed("https://other.example/x")
+
+
+def test_an_empty_web_hosts_list_leaves_every_http_host_unsupported():
+    cfg = {"web_connector": {"hosts": []}}
+    with pytest.raises(ValueError) as excinfo:
+        fetcher_for_uri("https://public.example/x", cfg)
+    assert str(excinfo.value) == _unclaimed("https://public.example/x")
+
+
+def test_a_declared_connector_still_claims_its_host_when_the_web_hosts_are_empty(tmp_path):
+    path = _fetcher_file(tmp_path)
+    cfg = {
+        "connectors": [{"type": "fake-store", "hosts": ["*.docs.test"], "fetcher": f"{path}:fetch"}],
+        "web_connector": {"hosts": []},
+    }
+    assert fetcher_for_uri("https://a.docs.test/x", cfg) is load_callable(f"{path}:fetch")
+
+
 # ---------------------------------------------------------------------------
 # http_fetcher, through httpx.MockTransport
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
 def mock_http(monkeypatch):
-    """Route capture.fetch_and_convert through an httpx.MockTransport that answers with handler(request)."""
-    real = capture.fetch_and_convert
+    """Route capture.fetch_item through an httpx.MockTransport that answers with handler(request)."""
+    real = capture.fetch_item
 
     def install(handler):
         transport = httpx.MockTransport(handler)
         monkeypatch.setattr(
-            capture, "fetch_and_convert",
+            capture, "fetch_item",
             lambda url, **kwargs: real(url, transport=transport, **kwargs),
         )
 
     return install
 
 
-def test_http_fetcher_returns_text_as_markdown(mock_http):
+def test_http_fetcher_writes_text_as_one_markdown_part(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(
         200, headers={"content-type": "text/markdown"}, content=b"# Plan\n\nbody\n",
     ))
-    result = http_fetcher("https://public.example/plan.md")
-    assert result == FetchResult(
-        data=b"# Plan\n\nbody\n", file_type="md", origin_uri="https://public.example/plan.md", title="Plan",
-    )
+    parts = http_fetcher("https://public.example/plan.md", str(tmp_path))
+    assert parts == [Part(
+        path=str(tmp_path / "target.md"), file_type="md", part_uri="https://public.example/plan.md", title="plan.md",
+    )]
+    assert (tmp_path / "target.md").read_bytes() == b"# Plan\n\nbody\n"
 
 
-def test_http_fetcher_returns_a_pdf_as_pdf(mock_http):
+def test_http_fetcher_writes_a_pdf_as_a_pdf_part(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(
         200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.4 body",
     ))
-    result = http_fetcher("https://public.example/report.pdf")
-    assert result.file_type == "pdf"
-    assert result.data == b"%PDF-1.4 body"
-    assert result.origin_uri == "https://public.example/report.pdf"
+    [part] = http_fetcher("https://public.example/report.pdf", str(tmp_path))
+    assert part.file_type == "pdf"
+    assert part.path == str(tmp_path / "target.pdf")
+    assert (tmp_path / "target.pdf").read_bytes() == b"%PDF-1.4 body"
+    assert part.part_uri == "https://public.example/report.pdf"
 
 
-@pytest.mark.parametrize("status", [429, 500, 502, 503])
-def test_http_fetcher_classes_throttling_and_server_errors_as_transient(mock_http, status):
-    mock_http(lambda request: httpx.Response(status, content=b"busy"))
-    with pytest.raises(FetchTransientError):
-        http_fetcher("https://public.example/x.md")
+def test_the_content_type_decides_the_type_and_the_pdf_suffix_is_only_a_fallback(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(
+        200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.4 body",
+    ))
+    [part] = http_fetcher("https://public.example/report.md", str(tmp_path))
+    assert part.file_type == "pdf"
 
 
-def test_http_fetcher_classes_a_client_error_as_permanent(mock_http):
-    mock_http(lambda request: httpx.Response(404, content=b"gone"))
-    with pytest.raises(capture.CaptureError) as excinfo:
-        http_fetcher("https://public.example/x.md")
+def test_a_pdf_suffix_with_a_generic_type_is_a_pdf_when_the_body_is_one(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(
+        200, headers={"content-type": "application/octet-stream"}, content=b"%PDF-1.7 body",
+    ))
+    [part] = http_fetcher("https://public.example/download.pdf", str(tmp_path))
+    assert part.file_type == "pdf"
+
+
+def test_a_pdf_suffix_with_a_generic_type_and_no_pdf_body_is_permanently_refused(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(
+        200, headers={"content-type": "application/octet-stream"}, content=b"<html>sign in</html>",
+    ))
+    with pytest.raises(capture.CaptureError, match="is not a PDF") as excinfo:
+        http_fetcher("https://public.example/download.pdf", str(tmp_path))
     assert not isinstance(excinfo.value, FetchTransientError)
 
 
-def test_http_fetcher_classes_a_dropped_connection_as_transient(mock_http):
+def test_a_missing_content_type_without_a_pdf_suffix_is_an_unsupported_item_type(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(200, content=b"# Plan\n"))
+    with pytest.raises(capture.UnsupportedTypeError) as excinfo:
+        http_fetcher("https://public.example/plan", str(tmp_path))
+    assert str(excinfo.value) == "unsupported item type: none (https://public.example/plan)"
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503])
+def test_http_fetcher_classes_throttling_and_server_errors_as_transient(mock_http, tmp_path, status):
+    mock_http(lambda request: httpx.Response(status, content=b"busy"))
+    with pytest.raises(FetchTransientError):
+        http_fetcher("https://public.example/x.md", str(tmp_path))
+
+
+def test_http_fetcher_classes_a_client_error_as_permanent(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(404, content=b"gone"))
+    with pytest.raises(capture.CaptureError) as excinfo:
+        http_fetcher("https://public.example/x.md", str(tmp_path))
+    assert not isinstance(excinfo.value, FetchTransientError)
+
+
+def test_http_fetcher_classes_a_dropped_connection_as_transient(mock_http, tmp_path):
     def handler(request):
         raise httpx.ConnectError("refused", request=request)
 
     mock_http(handler)
     with pytest.raises(FetchTransientError):
-        http_fetcher("https://public.example/x.md")
+        http_fetcher("https://public.example/x.md", str(tmp_path))
 
 
-def test_http_fetcher_refuses_an_unsupported_type_permanently(mock_http):
-    mock_http(lambda request: httpx.Response(200, headers={"content-type": "image/png"}, content=b"\x89PNG"))
-    with pytest.raises(capture.CaptureError) as excinfo:
-        http_fetcher("https://public.example/x.png")
+@pytest.mark.parametrize(("content_type", "url"), [
+    ("image/gif", "https://public.example/x.gif"),
+    ("text/x-python", "https://public.example/x.py"),
+    ("application/zip", "https://public.example/archive.zip"),
+    ("application/octet-stream", "https://public.example/program.exe"),
+])
+def test_an_unlisted_type_is_refused_by_name_permanently_and_nothing_is_written(
+    mock_http, tmp_path, content_type, url,
+):
+    mock_http(lambda request: httpx.Response(200, headers={"content-type": content_type}, content=b"bytes"))
+    with pytest.raises(capture.UnsupportedTypeError) as excinfo:
+        http_fetcher(url, str(tmp_path))
+    assert str(excinfo.value) == f"unsupported item type: {content_type} ({url})"
     assert not isinstance(excinfo.value, FetchTransientError)
+    assert not any(path.name.startswith("target.") for path in tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(("media_type", "file_type"), [
+    ("application/pdf", "pdf"),
+    ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+    ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"),
+    ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("text/html", "html"),
+    ("application/xhtml+xml", "html"),
+    ("text/plain", "txt"),
+    ("text/markdown", "md"),
+    ("text/csv", "csv"),
+    ("application/json", "json"),
+    ("application/yaml", "yaml"),
+    ("text/xml", "xml"),
+    ("application/x-ipynb+json", "ipynb"),
+])
+def test_the_server_media_type_gives_the_file_type_and_the_bytes_are_kept(mock_http, tmp_path, media_type, file_type):
+    body = b"%PDF-1.4 body" if file_type == "pdf" else b"<p>raw bytes</p>"
+    mock_http(lambda request: httpx.Response(200, headers={"content-type": media_type}, content=body))
+    [part] = http_fetcher("https://public.example/item", str(tmp_path))
+    assert part.file_type == file_type
+    assert part.path == str(tmp_path / f"target.{file_type}")
+    assert (tmp_path / f"target.{file_type}").read_bytes() == body
+
+
+def test_the_media_type_parameters_are_ignored(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(200, headers={"content-type": "Text/CSV; charset=utf-8"}, content=b"a\n"))
+    [part] = http_fetcher("https://public.example/table", str(tmp_path))
+    assert part.file_type == "csv"
+
+
+def test_html_stays_html_and_its_title_is_the_html_title(mock_http, tmp_path):
+    page = b"<html><head><title>Quarterly plan</title></head><body><p>text</p></body></html>"
+    mock_http(lambda request: httpx.Response(
+        200, headers={"content-type": "text/html; charset=utf-8"}, content=page,
+    ))
+    [part] = http_fetcher("https://public.example/page", str(tmp_path))
+    assert part.file_type == "html"
+    assert part.title == "Quarterly plan"
+    assert (tmp_path / "target.html").read_bytes() == page
+
+
+def test_a_part_without_a_title_takes_the_last_url_segment_decoded(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(200, headers={"content-type": "text/csv"}, content=b"a\n"))
+    [part] = http_fetcher("https://public.example/reports/Q3%20sales.csv", str(tmp_path))
+    assert part.title == "Q3 sales.csv"
+
+
+def test_a_url_with_no_path_segment_has_no_title(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(200, headers={"content-type": "text/csv"}, content=b"a\n"))
+    [part] = http_fetcher("https://public.example/", str(tmp_path))
+    assert part.title is None
+
+
+@pytest.mark.parametrize(("content_type", "url", "file_type"), [
+    ("application/octet-stream", "https://public.example/deck.pptx", "pptx"),
+    ("binary/octet-stream", "https://public.example/data.CSV", "csv"),
+    (None, "https://public.example/picture.png", "png"),
+    ("application/octet-stream", "https://public.example/notes.yml", "yml"),
+])
+def test_a_missing_or_generic_media_type_falls_back_to_the_extension(
+    mock_http, tmp_path, content_type, url, file_type,
+):
+    headers = {} if content_type is None else {"content-type": content_type}
+    mock_http(lambda request: httpx.Response(200, headers=headers, content=b"bytes"))
+    [part] = http_fetcher(url, str(tmp_path))
+    assert part.file_type == file_type
+
+
+def test_a_declared_media_type_beats_the_extension(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html></html>"))
+    [part] = http_fetcher("https://public.example/report.pdf", str(tmp_path))
+    assert part.file_type == "html"
+
+
+def test_a_declared_pdf_whose_body_is_not_a_pdf_is_permanently_refused(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(200, headers={"content-type": "application/pdf"}, content=b"<html>"))
+    with pytest.raises(capture.CaptureError, match="is not a PDF") as excinfo:
+        http_fetcher("https://public.example/report", str(tmp_path))
+    assert not isinstance(excinfo.value, FetchTransientError)
+
+
+def test_fetch_item_returns_the_raw_bytes_and_the_media_type_without_parameters(mock_http):
+    mock_http(lambda request: httpx.Response(
+        200, headers={"content-type": "Text/HTML; charset=utf-8"}, content=b"<title>T</title><p>x</p>",
+    ))
+    assert capture.fetch_item("https://public.example/page") == {
+        "file_type": "html",
+        "media_type": "text/html",
+        "content": b"<title>T</title><p>x</p>",
+        "title": "T",
+        "final_url": "https://public.example/page",
+    }
+
+
+def test_fetch_item_refuses_an_unlisted_type_by_name():
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, headers={"content-type": "image/gif"}, content=b"GIF89a"),
+    )
+    with pytest.raises(capture.UnsupportedTypeError) as excinfo:
+        capture.fetch_item("https://public.example/x.gif", transport=transport)
+    assert str(excinfo.value) == "unsupported item type: image/gif (https://public.example/x.gif)"
+
+
+def test_the_type_table_covers_exactly_the_types_the_url_parser_takes():
+    from ragnart import ingest
+
+    media = set(capture.MEDIA_TYPE_FILE_TYPES.values())
+    extension = set(capture.EXTENSION_FILE_TYPES.values())
+    assert media <= ingest._URL_TARGET_TYPES
+    assert extension <= ingest._URL_TARGET_TYPES
+    assert media | extension == ingest._URL_TARGET_TYPES
+
+
+def test_the_table_keys_are_lowercase_media_types_and_extensions_without_a_parameter():
+    assert all(key == key.lower() and ";" not in key for key in capture.MEDIA_TYPE_FILE_TYPES)
+    assert all(key == key.lower() and "." not in key for key in capture.EXTENSION_FILE_TYPES)
+    assert capture.GENERIC_MEDIA_TYPES.isdisjoint(capture.MEDIA_TYPE_FILE_TYPES)
 
 
 # ---------------------------------------------------------------------------

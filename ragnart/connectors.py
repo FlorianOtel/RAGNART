@@ -87,9 +87,9 @@ class Connector:
     # filesystem fetch(file_path, file_type); claude_code fetch(path: Path);
     # opencode fetch(path, oc_api_url, password_env_file).
     fetch: Callable[..., Any] | None = None
-    # The content of one item from its key alone, for a connector that reads by key: a FetchResult for the key.
-    # The web connector has one; a connector declared in the configuration takes its fetcher from there
-    # (ragnart/connector_decl.py).
+    # The parts of one item from its key alone, for a connector that reads by key: fetch(uri, dest_dir) -> list[Part],
+    # each part written into dest_dir (ragnart/url_fetch.py). The web connector has one; a connector declared in the
+    # configuration takes its fetcher from there (ragnart/connector_decl.py).
     fetch_by_uri: Callable[[str], Any] | None = None
 
 
@@ -141,7 +141,9 @@ CLAUDE_CODE = Connector(
 )
 
 # The built-in web connector: public http and https pages and documents, read through ragnart/capture.py.
-# Its items are submitted by URI: the URL is the identity, and the fetch is by key alone.
+# Its items are submitted by URI: the URL is the identity, and the fetch is by key alone, as one part (http_fetcher).
+# It claims the hosts the configuration's web_connector key lists (ragnart/connector_decl.py web_hosts), and every host
+# when the key is absent. A host it does not claim is refused as an unsupported item type, and is not fetched.
 WEB = Connector(
     connector_type="web",
     schemes=frozenset({"http", "https"}),

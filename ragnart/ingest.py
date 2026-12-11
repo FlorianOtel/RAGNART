@@ -931,19 +931,22 @@ def _parse_url(file_path: str, image_description_url: str | None, where: str) ->
 
     url = url_fetch.read_url_shortcut(file_path)
     config_path = resolve_config_path()
-    fetched = url_fetch.fetch_url(url, load_config(str(config_path)), base_dir=config_path.parent)
-    fetched_at = datetime.now(timezone.utc).isoformat()
-    if fetched.file_type not in _URL_TARGET_TYPES:
-        raise ValueError(f"no parser for target type {fetched.file_type} ({url})")
-    with tempfile.TemporaryDirectory(prefix="ragnart-url-") as target_dir:
-        target_path = Path(target_dir) / f"target.{fetched.file_type}"
-        target_path.write_bytes(fetched.data)
-        parsed = _parse_document(str(target_path), fetched.file_type, image_description_url, where)
+    with tempfile.TemporaryDirectory(prefix="ragnart-url-") as fetch_dir:
+        parts = url_fetch.fetch_url(url, load_config(str(config_path)), fetch_dir, base_dir=config_path.parent)
+        fetched_at = datetime.now(timezone.utc).isoformat()
+        if len(parts) > 1:
+            raise ValueError("multi-part items are parsed in a later step")
+        if not parts:
+            raise ValueError(f"no part was fetched ({url})")
+        part = parts[0]
+        if part.file_type not in _URL_TARGET_TYPES:
+            raise ValueError(f"no parser for target type {part.file_type} ({url})")
+        parsed = _parse_document(part.path, part.file_type, image_description_url, where)
     return ParsedDocument(
         parsed.text,
         parsed.pictures,
-        origin_uri=fetched.origin_uri,
-        origin_title=fetched.title,
+        origin_uri=part.part_uri,
+        origin_title=part.title,
         origin_at=fetched_at,
     )
 

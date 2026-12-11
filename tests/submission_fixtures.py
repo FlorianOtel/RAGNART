@@ -29,18 +29,23 @@ SECRETS = {
 # The declared fetcher. A URI with 'transient' in it fails with a transient error; any other fetch returns the item
 # under its canonical examplestore:// URI, which is a different scheme from the https share link the add was given.
 FETCHER_SOURCE = '''\
-from ragnart.url_fetch import FetchResult, FetchTransientError
+import os
+
+from ragnart.url_fetch import FetchTransientError, Part
 
 
-def fetch(uri):
+def fetch(uri, dest_dir):
     if "transient" in uri:
         raise FetchTransientError("connection reset by peer")
-    return FetchResult(
-        data=b"%PDF-1.4 fake bytes",
+    path = os.path.join(dest_dir, "target.pdf")
+    with open(path, "wb") as handle:
+        handle.write(b"%PDF-1.4 fake bytes")
+    return [Part(
+        path=path,
         file_type="pdf",
-        origin_uri="examplestore://drive-1/item-7",
+        part_uri="examplestore://drive-1/item-7",
         title="Item seven",
-    )
+    )]
 '''
 
 CONNECTORS = [

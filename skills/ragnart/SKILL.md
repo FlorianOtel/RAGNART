@@ -407,7 +407,8 @@ usual fix is a `/cd` into the folder the session should be in, then the entry st
 
 A page enters the notebook only through capture: never by saving the output of the harness's web-fetch tool.
 
-1. Run `ragnart capture <url>`. It fetches the page, converts it to Markdown and puts it in `inbox/`, and prints
+1. Run `ragnart capture <url>`. It fetches the page and puts it in `inbox/`: an HTML page as Markdown, any other type it
+   parses as fetched, and prints
    `captured <url> -> inbox/<name> (<kind>, <size> bytes)`. Note the `<name>`.
 2. When capture is refused (exit 1; for example `ragnart: refused: <url> answered HTTP <n>; nothing was captured`, or a
    type of page that cannot be captured), tell the operator the refusal line verbatim, and stop. Do not save the page

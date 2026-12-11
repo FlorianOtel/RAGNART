@@ -22,6 +22,14 @@ whose items the connector owns, the http or https host globs it resolves, and th
 An entry has at least one of schemes and hosts. A declared connector's items are submitted, and their payload is
 bytes.
 
+The built-in web connector's hosts. The optional top-level `web_connector` key names the http or https host globs the
+web connector claims when a fetch names an item:
+
+  web_connector:
+    hosts: ["*.example.com"]
+
+Without the key the web connector claims every host ("*"). `hosts: []` claims none. web_hosts() reads the key.
+
 Submitted connectors. A declared connector's items are submitted (ragnart/catalogue.py is_submitted_connector), and so
 are the items of the built-in web connector. submitted_connectors() maps each of them to the URI schemes it owns, and
 submitted_connector_for_key() answers which one owns a key. The ingestion API and the intake use these; neither
@@ -46,6 +54,13 @@ CONNECTORS_KEY = "connectors"
 
 # The key that held the fetchers before the declaration (ragnart/url_fetch.py, D89). Refused by name at load.
 LEGACY_URL_FETCHERS_KEY = "url_fetchers"
+
+# The top-level key that names the hosts the built-in web connector claims, and the hosts it claims without the key.
+WEB_CONNECTOR_KEY = "web_connector"
+DEFAULT_WEB_HOSTS: tuple[str, ...] = ("*",)
+
+# The keys of the web_connector block.
+_WEB_CONNECTOR_KEYS = frozenset({"hosts"})
 
 # The keys of one declared connector entry.
 _ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher"})
@@ -211,6 +226,27 @@ def declared_connectors(cfg: dict, base_dir: Path | None = None) -> list[Declare
     rag.url_fetchers is refused, with a message that names 'connectors'.
     """
     return _parse(cfg, base_dir, resolve=True)
+
+
+def web_hosts(cfg: dict) -> tuple[str, ...]:
+    """
+    Return the host globs the built-in web connector claims: the hosts of the web_connector key, lowercased, or
+    DEFAULT_WEB_HOSTS when the key is absent or null. An empty list claims no host.
+
+    Raises DeclarationError when the block is not a mapping with a 'hosts' list of host globs, or has another key.
+    """
+    block = cfg.get(WEB_CONNECTOR_KEY) if isinstance(cfg, dict) else None
+    if block is None:
+        return DEFAULT_WEB_HOSTS
+    label = f"'{WEB_CONNECTOR_KEY}'"
+    if not isinstance(block, dict):
+        raise DeclarationError(f"{label} must be a mapping with a 'hosts' list of host globs")
+    unknown = set(block) - _WEB_CONNECTOR_KEYS
+    if unknown:
+        raise DeclarationError(f"{label}: unknown key(s) {sorted(str(key) for key in unknown)}")
+    if block.get("hosts") is None:
+        raise DeclarationError(f"{label} needs a 'hosts' list of host globs (an empty list claims no host)")
+    return _hosts(block["hosts"], label)
 
 
 def declared_connector_types(cfg: dict) -> frozenset[str]:

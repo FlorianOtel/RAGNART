@@ -2,22 +2,24 @@
 Fetch a web page or document for a notebook's inbox (design §7.3, NB-B7): `ragnart capture <url>` and the Claude Code
 capture hook, which runs it when WebFetch reads a page.
 
-fetch_and_convert fetches one URL and returns its content as a Markdown or PDF file, ready for the inbox:
+fetch_item fetches one URL as one item of a type the registry parses. The .url connector (ragnart/url_fetch.py) and the
+notebook capture (ragnart/notebook.py) both use it:
   - http and https only. Every request of a redirect chain is checked, and so is the final URL; the chain is capped.
   - the body is streamed and the fetch is abandoned as soon as it passes max_bytes, so an oversized page is never
     held in memory whole. A Content-Length above the cap is refused before any byte is read.
   - a non-2xx answer is refused, naming the status.
-  - application/pdf (or a .pdf URL whose body starts with %PDF) is kept as the bytes fetched.
-  - text/html and application/xhtml+xml are converted to Markdown by docling (convert_html). The docling converter is
-    built by build_html_converter, which ragnart/ingest.py shares for the .html files it parses; it is pinned to the
-    CPU, so the output is the same on the Linux and macOS registries. The HTML goes to docling as an in-memory
-    stream; nothing is written to disk.
-  - text/plain and text/markdown are kept as the text fetched (kind "markdown").
-  - any other type is refused by name, before its body is read.
-The title is the HTML <title>, else the first heading (parsed with html.parser, never by regular expression).
+  - the file type is the server's media type (MEDIA_TYPE_FILE_TYPES, its parameters ignored). Only a missing or generic
+    media type (GENERIC_MEDIA_TYPES) falls back to the URL path's extension (EXTENSION_FILE_TYPES). A type that
+    nothing parses is refused by name (UnsupportedTypeError), before its body is read.
+  - a pdf must start with %PDF. The bytes are returned as fetched; nothing is converted here.
+The notebook capture keeps an html page as Markdown: docling converts it (convert_html, the CPU-pinned converter that
+ragnart/ingest.py shares for the .html files it parses), so the output is the same on the Linux and macOS registries. It
+keeps text/plain and text/markdown as Markdown with front matter, a pdf as fetched, and every other type as fetched.
+The title of an html page is the HTML <title>, else the first heading (parsed with html.parser, never by regular
+expression).
 
 The fetched content is untrusted data. It is never executed, never passed to a shell, and it is only written by the
-caller (ragnart/notebook.py capture), atomically. This module writes nothing.
+caller (ragnart/notebook.py capture, ragnart/url_fetch.py), atomically. This module writes nothing.
 
 The HTTP client is built with httpx and takes an optional transport, so tests stub the network with
 httpx.MockTransport and never reach a host.
@@ -28,7 +30,10 @@ from __future__ import annotations
 import io
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from html.parser import HTMLParser
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 import httpx
@@ -39,10 +44,57 @@ DEFAULT_TIMEOUT_S = 20.0
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
 MAX_REDIRECTS = 5
 ALLOWED_SCHEMES = ("http", "https")
-PDF_TYPE = "application/pdf"
-HTML_TYPES = ("text/html", "application/xhtml+xml")
-TEXT_TYPES = ("text/plain", "text/markdown")
 PDF_MAGIC = b"%PDF"
+
+# The file type of a fetched item, by the media type the server declares (parameters removed, lowercased). Every type
+# that the .url parser takes (ragnart/ingest.py _URL_TARGET_TYPES) is here. A media type not listed is unsupported.
+MEDIA_TYPE_FILE_TYPES: dict[str, str] = {
+    "application/pdf": "pdf",
+    "application/x-pdf": "pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "text/html": "html",
+    "application/xhtml+xml": "html",
+    "text/plain": "txt",
+    "text/markdown": "md",
+    "text/csv": "csv",
+    "application/json": "json",
+    "application/yaml": "yaml",
+    "application/x-yaml": "yaml",
+    "text/yaml": "yaml",
+    "text/x-yaml": "yaml",
+    "application/xml": "xml",
+    "text/xml": "xml",
+    "application/x-ipynb+json": "ipynb",
+}
+
+# The file type of a URL path's extension (lowercased, without the dot). It decides only when the server's media type
+# is missing or generic (GENERIC_MEDIA_TYPES), and then only for a type in this table.
+EXTENSION_FILE_TYPES: dict[str, str] = {
+    "pdf": "pdf",
+    "docx": "docx",
+    "pptx": "pptx",
+    "xlsx": "xlsx",
+    "png": "png",
+    "jpg": "jpg",
+    "jpeg": "jpeg",
+    "html": "html",
+    "htm": "html",
+    "txt": "txt",
+    "md": "md",
+    "csv": "csv",
+    "json": "json",
+    "yaml": "yaml",
+    "yml": "yml",
+    "xml": "xml",
+    "ipynb": "ipynb",
+}
+
+# The media types that say nothing about the content, so the URL's extension decides.
+GENERIC_MEDIA_TYPES = frozenset({"application/octet-stream", "binary/octet-stream"})
 # The slug of a captured page's file name is capped here, before its .md or .pdf suffix.
 SLUG_MAX = 80
 
@@ -86,20 +138,23 @@ def _content_type(response: httpx.Response) -> str:
     return response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
 
-def _kind_for(ctype: str, path: str) -> str | None:
+class UnsupportedTypeError(CaptureError):
+    """An item whose type nothing parses. The message names the media type and the URL; it is permanent."""
+
+
+def file_type_for(media_type: str, path: str) -> str | None:
     """
-    The kind a response of this media type is captured as, decided before its body is read: "pdf", "html", "text",
-    or None (refused). A .pdf URL is accepted on the strength of its body (checked after the read).
+    Return the file type of a fetched item, or None when nothing parses it.
+
+    A listed media type (MEDIA_TYPE_FILE_TYPES; media_type has no parameters and is lowercased) decides the type. Only a
+    missing or generic media type ('' or GENERIC_MEDIA_TYPES) falls back to the extension of path
+    (EXTENSION_FILE_TYPES).
     """
-    if ctype == PDF_TYPE:
-        return "pdf"
-    if ctype in HTML_TYPES:
-        return "html"
-    if ctype in TEXT_TYPES:
-        return "text"
-    if path.lower().endswith(".pdf"):
-        return "pdf-by-url"
-    return None
+    if media_type in MEDIA_TYPE_FILE_TYPES:
+        return MEDIA_TYPE_FILE_TYPES[media_type]
+    if media_type and media_type not in GENERIC_MEDIA_TYPES:
+        return None
+    return EXTENSION_FILE_TYPES.get(PurePosixPath(path).suffix.lstrip(".").lower())
 
 
 def _read_body(response: httpx.Response, max_bytes: int) -> bytes:
@@ -207,21 +262,16 @@ def convert_html(body: bytes) -> str:
         raise CaptureError(f"the page could not be converted to Markdown: {exc}") from exc
 
 
-def fetch_and_convert(
-    url: str,
-    *,
-    timeout_s: float = DEFAULT_TIMEOUT_S,
-    max_bytes: int = DEFAULT_MAX_BYTES,
-    transport: httpx.BaseTransport | None = None,
-) -> dict:
+@contextmanager
+def _stream(
+    url: str, *, timeout_s: float, transport: httpx.BaseTransport | None,
+) -> Iterator[tuple[httpx.Response, str]]:
     """
-    Fetch `url` and return what to store: {"kind": "markdown" | "pdf", "content": bytes, "title": str | None,
-    "final_url": str}. See the module docstring for the rules.
+    Open a streamed GET of `url` with the capture client, and yield (response, final_url) for a 2xx answer.
 
-    Raises:
-        CaptureError: the scheme or a redirect's scheme is not http or https, the host is missing, the answer is not
-            2xx, the type is not supported, the body is over max_bytes, the fetch failed, or the HTML could not be
-            converted.
+    Every request of the redirect chain and the final URL must be http or https. A non-2xx answer is refused, and a
+    transport error or timeout raised inside the block is refused: CaptureError, transient for a transport error,
+    HTTP 429 and 5xx.
     """
     _check_url(url)
     client = httpx.Client(
@@ -240,12 +290,7 @@ def fetch_and_convert(
                 status = response.status_code
                 transient = status == 429 or 500 <= status < 600
                 raise CaptureError(f"{url} answered HTTP {status}; nothing was captured", transient=transient)
-            ctype = _content_type(response)
-            kind = _kind_for(ctype, urlsplit(final_url).path)
-            if kind is None:
-                shown = ctype or "no Content-Type"
-                raise CaptureError(f"a page of type {shown} cannot be captured; nothing was captured")
-            body = _read_body(response, max_bytes)
+            yield response, final_url
     except CaptureError:
         raise
     except httpx.HTTPError as exc:
@@ -253,25 +298,37 @@ def fetch_and_convert(
         transient = isinstance(exc, httpx.TransportError)
         raise CaptureError(f"could not fetch {url}: {exc}", transient=transient) from exc
 
-    if kind == "pdf-by-url":
-        if not body.startswith(PDF_MAGIC):
-            raise CaptureError(f"{url} is not a PDF (its body does not start with %PDF); nothing was captured")
-        return {"kind": "pdf", "content": body, "title": None, "final_url": final_url}
-    if kind == "pdf":
-        return {"kind": "pdf", "content": body, "title": None, "final_url": final_url}
-    if kind == "html":
-        markdown = convert_html(body)
-        return {
-            "kind": "markdown",
-            "content": markdown.encode("utf-8"),
-            "title": html_title(body),
-            "final_url": final_url,
-        }
-    text = body.decode("utf-8", errors="replace")
+
+def fetch_item(
+    url: str,
+    *,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+    transport: httpx.BaseTransport | None = None,
+) -> dict:
+    """
+    Fetch `url` as one item and return {"file_type": str, "media_type": str, "content": bytes, "title": str | None,
+    "final_url": str}. media_type is the server's media type without its parameters ('' when there is none). title is
+    the HTML title of an html item, else None. See the module docstring for the rules.
+
+    The type is decided after the response headers and before the body is read. Raises:
+        UnsupportedTypeError: no file type fits the media type or, when it is missing or generic, the URL's extension.
+        CaptureError: the scheme or a redirect's scheme is not http or https, the host is missing, the answer is not
+            2xx, the body is over max_bytes, the fetch failed, or a pdf does not start with %PDF.
+    """
+    with _stream(url, timeout_s=timeout_s, transport=transport) as (response, final_url):
+        media_type = _content_type(response)
+        file_type = file_type_for(media_type, urlsplit(final_url).path)
+        if file_type is None:
+            raise UnsupportedTypeError(f"unsupported item type: {media_type or 'none'} ({url})")
+        content = _read_body(response, max_bytes)
+    if file_type == "pdf" and not content.startswith(PDF_MAGIC):
+        raise CaptureError(f"{url} is not a PDF (its body does not start with %PDF); nothing was captured")
     return {
-        "kind": "markdown",
-        "content": body,
-        "title": markdown_title(text),
+        "file_type": file_type,
+        "media_type": media_type,
+        "content": content,
+        "title": html_title(content) if file_type == "html" else None,
         "final_url": final_url,
     }
 
