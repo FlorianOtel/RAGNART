@@ -13,21 +13,49 @@ that holds the shared secret for that registry. The card itself holds no secret:
         url: http://127.0.0.1:8100
         secret_file: ~/.ragnart/secrets/aws
 
+Submission (R3, `ragnart add --origin` and `ragnart remove --origin` outside a notebook). A host that submits
+items to a registry declares, in the same card, the connectors it submits for and the endpoint source it
+submits as, per registry. The fetch of a no-file add runs on this host, so the connectors are declared here too:
+
+    connectors:                         # optional; the same shape as the connectors list of ragnart.yaml
+      - type: examplestore
+        schemes: ["examplestore"]
+        hosts: ["*.example.com"]
+        fetcher: "fetchers/examplestore.py:fetch"   # a relative path is taken from the card's folder
+    registries:
+      home:
+        url: http://registry.example.invalid:8100
+        secret_file: ~/.ragnart/secrets/home
+        ingest_url: http://registry.example.invalid:8101   # the ingestion API; needed with submit
+        submit:                                           # the endpoint source this host submits as, per connector
+          examplestore:
+            source_id: examplestore-endpoint
+            secret_file: ~/.ragnart/secrets/home-examplestore
+          web:
+            source_id: home-web
+            secret_file: ~/.ragnart/secrets/home-web
+
 Rules, fail-closed (design D57):
-  - The card is a mapping with exactly one key, `registries`, which maps each registry name to an entry.
-    The key was `registrars` before the rename; a card that still has it is refused, naming the fix.
+  - The card is a mapping with a `registries` key, which maps each registry name to an entry, and may have one more
+    key, `connectors`, the list of declared connectors (ragnart/connector_decl.py, read with the card's folder as base).
+    The key was `registrars` before the rename; a card that still has it is refused, naming the fix. Any other
+    top-level key is refused.
   - Each registry name follows the registry-name rule (ragnart/schema.py): lowercase letters, digits, hyphens,
     and not reserved.
-  - Each entry has exactly the keys `url` and `secret_file`. A missing or unknown key is refused, so a typo is
-    reported rather than ignored.
-  - `url` must be an http or https URL with a host.
+  - Each entry has the keys `url` and `secret_file`, and may have `ingest_url` and `submit`. A missing or unknown key
+    is refused, so a typo is reported rather than ignored.
+  - `url` and `ingest_url` must be http or https URLs with a host.
+  - `ingest_url` goes only with `submit`, and `submit` needs `ingest_url`. `submit` is a non-empty mapping of a
+    connector type to {source_id, secret_file}, each with exactly those two keys. The type must be submitted by this
+    card: the built-in `web` connector (http and https), or a declared connector that owns at least one scheme.
+    source_id follows the source-id rule (ragnart/schema.py).
   - A card or a secret file that is readable by its group or by others is refused (mode & 0o077). The check reads
     the mode of the open file descriptor, so it is not a race with a later chmod.
   - `~` in a path is expanded. The order of the registries in the card is kept: the client command prints them in it.
 
-The loader never reads a secret file: load_client_card() only names them. read_secret() reads one, strips it and
-returns it, and is the one place a secret enters the process. Nothing here logs or prints a secret, and every error
-message names the path, never the content.
+The loaders never read a secret file: load_client_card() and load_client_submission() only name them. read_secret()
+reads one, strips it and returns it, and is the one place a secret enters the process. Nothing here logs or prints a
+secret, and every error message names the path, never the content.
 
 The card path is resolved in this order: the `path` argument, then the RAGNART_CLIENT_CARD environment variable,
 then ~/.ragnart/client.yaml. The environment variable exists so that tests can point at a tmp fixture, as
@@ -38,13 +66,15 @@ from __future__ import annotations
 
 import os
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
 
 from ragnart.config import ConfigError
-from ragnart.schema import validate_registry_name
+from ragnart.connector_decl import CONNECTORS_KEY, DeclarationError, declared_connectors, submitted_connectors
+from ragnart.schema import validate_registry_name, validate_source_id
 
 # The environment variable that names the card when no path is given. Tests use it; production does not set it.
 CLIENT_CARD_ENV = "RAGNART_CLIENT_CARD"
@@ -52,9 +82,12 @@ CLIENT_CARD_ENV = "RAGNART_CLIENT_CARD"
 # The default card path, before ~ is expanded.
 DEFAULT_CLIENT_CARD = "~/.ragnart/client.yaml"
 
-# The keys of the card's top level and of each registry entry. Nothing else is accepted.
-_CARD_KEYS = frozenset({"registries"})
+# The keys of the card's top level and of each registry entry. Nothing else is accepted. The entry's optional keys are
+# the submission ones: ingest_url and submit. Each submit credential has exactly source_id and secret_file.
+_CARD_KEYS = frozenset({"registries", CONNECTORS_KEY})
 _ENTRY_KEYS = frozenset({"url", "secret_file"})
+_SUBMIT_ENTRY_KEYS = frozenset({"ingest_url", "submit"})
+_CREDENTIAL_KEYS = frozenset({"source_id", "secret_file"})
 
 # The URL schemes a registry may be reached on. TLS is out of scope for v0.4b (D58), so http is allowed.
 _URL_SCHEMES = frozenset({"http", "https"})
@@ -66,6 +99,25 @@ class ClientCardError(ConfigError):
 
     A subclass of ConfigError, so a bad configuration is handled as one exception type everywhere.
     """
+
+
+@dataclass(frozen=True)
+class ClientSubmission:
+    """
+    The card as the submission commands read it.
+
+    registries: {name: entry}, in the card's order. An entry has url and secret_file, and ingest_url and submit when the
+        card declares them (submit maps each connector type to {source_id, secret_file}, secret_file expanded).
+    connectors: the configuration fragment {"connectors": [...]} of the card's declared connectors, or {} when it has none.
+        It is the shape fetcher_for_uri(uri, cfg, base_dir) takes.
+    card_dir: the card's folder (absolute), against which a relative fetcher path is resolved.
+    submitted: {connector type: the URI schemes it owns} for every connector this card submits for (web, then the declared).
+    """
+
+    registries: dict[str, dict]
+    connectors: dict
+    card_dir: Path
+    submitted: dict[str, frozenset[str]]
 
 
 def resolve_client_card_path(path: str | None = None) -> Path:
@@ -111,45 +163,89 @@ def _read_private_file(path: Path, what: str) -> str:
         raise ClientCardError(f"cannot read the {what} {path}: {exc.strerror}") from exc
 
 
-def _check_url(name: str, url: object) -> str:
-    """Return url when it is an http or https URL with a host. Refuse anything else, naming the registry."""
+def _check_url(name: str, url: object, key: str = "url") -> str:
+    """Return url when it is an http or https URL with a host. Refuse anything else, naming the registry and the key."""
     if not isinstance(url, str) or not url.strip():
-        raise ClientCardError(f"registry {name!r}: 'url' must be a non-empty string")
+        raise ClientCardError(f"registry {name!r}: {key!r} must be a non-empty string")
     parts = urlsplit(url.strip())
     if parts.scheme not in _URL_SCHEMES or not parts.netloc:
         raise ClientCardError(
-            f"registry {name!r}: 'url' must be an http or https URL with a host, not {url!r}"
+            f"registry {name!r}: {key!r} must be an http or https URL with a host, not {url!r}"
         )
     return url.strip()
 
 
-def _check_entry(name: str, entry: object) -> dict[str, str]:
-    """Return the checked entry {url, secret_file}, with secret_file expanded. Refuse a malformed entry."""
+def _check_credential(name: str, connector_type: str, creds: object, submitted: dict[str, frozenset[str]]) -> dict[str, str]:
+    """Return one checked submit credential {source_id, secret_file}, secret_file expanded. Refuse a malformed one."""
+    label = f"registry {name!r}: submit {connector_type!r}"
+    if not isinstance(connector_type, str) or not submitted.get(connector_type):
+        raise ClientCardError(
+            f"{label}: this card does not submit for that connector (the built-in 'web', or a type declared under "
+            f"'{CONNECTORS_KEY}' with schemes)"
+        )
+    if not isinstance(creds, dict):
+        raise ClientCardError(f"{label}: must be a mapping with 'source_id' and 'secret_file'")
+    missing = sorted(_CREDENTIAL_KEYS - creds.keys())
+    if missing:
+        raise ClientCardError(f"{label}: missing key(s) {', '.join(missing)}")
+    unknown = sorted(str(key) for key in creds.keys() - _CREDENTIAL_KEYS)
+    if unknown:
+        raise ClientCardError(f"{label}: unknown key(s) {', '.join(unknown)}")
+    source_id = creds["source_id"]
+    try:
+        validate_source_id(source_id)
+    except (TypeError, ValueError) as exc:
+        raise ClientCardError(f"{label}: source_id {source_id!r} is not a valid source id") from exc
+    secret_file = creds["secret_file"]
+    if not isinstance(secret_file, str) or not secret_file.strip():
+        raise ClientCardError(f"{label}: 'secret_file' must be a non-empty path")
+    return {"source_id": source_id, "secret_file": str(Path(secret_file.strip()).expanduser())}
+
+
+def _check_submit(name: str, submit: object, submitted: dict[str, frozenset[str]]) -> dict[str, dict[str, str]]:
+    """Return the checked submit mapping of one registry: {connector type: {source_id, secret_file}}."""
+    if not isinstance(submit, dict) or not submit:
+        raise ClientCardError(f"registry {name!r}: 'submit' must be a non-empty mapping of connector type to credentials")
+    return {
+        connector_type: _check_credential(name, connector_type, creds, submitted)
+        for connector_type, creds in submit.items()
+    }
+
+
+def _check_entry(name: str, entry: object, submitted: dict[str, frozenset[str]]) -> dict:
+    """Return the checked entry, with secret_file expanded. Refuse a malformed entry."""
     if not isinstance(entry, dict):
         raise ClientCardError(f"registry {name!r}: its entry must be a mapping with 'url' and 'secret_file'")
     missing = sorted(_ENTRY_KEYS - entry.keys())
     if missing:
         raise ClientCardError(f"registry {name!r}: missing key(s) {', '.join(missing)}")
-    unknown = sorted(str(key) for key in entry.keys() - _ENTRY_KEYS)
+    unknown = sorted(str(key) for key in entry.keys() - _ENTRY_KEYS - _SUBMIT_ENTRY_KEYS)
     if unknown:
         raise ClientCardError(f"registry {name!r}: unknown key(s) {', '.join(unknown)}")
     url = _check_url(name, entry["url"])
     secret_file = entry["secret_file"]
     if not isinstance(secret_file, str) or not secret_file.strip():
         raise ClientCardError(f"registry {name!r}: 'secret_file' must be a non-empty path")
-    return {"url": url, "secret_file": str(Path(secret_file.strip()).expanduser())}
+    checked = {"url": url, "secret_file": str(Path(secret_file.strip()).expanduser())}
+    if "submit" in entry:
+        if "ingest_url" not in entry:
+            raise ClientCardError(f"registry {name!r}: 'submit' needs 'ingest_url', the registry's ingestion API")
+        checked["ingest_url"] = _check_url(name, entry["ingest_url"], key="ingest_url")
+        checked["submit"] = _check_submit(name, entry["submit"], submitted)
+    elif "ingest_url" in entry:
+        raise ClientCardError(f"registry {name!r}: 'ingest_url' goes only with 'submit'")
+    return checked
 
 
-def load_client_card(path: str | None = None) -> dict[str, dict[str, str]]:
+def _load_card(
+    path: str | None,
+) -> tuple[Path, Path, dict, dict[str, dict], dict[str, frozenset[str]]]:
     """
-    Load and validate the client card, and return {registry name: {url, secret_file}} in the card's order.
+    Read and validate the card. Return (card path, its folder, the connectors fragment, the checked registries, the
+    submitted schemes of each connector).
 
-    The path comes from resolve_client_card_path(path). The card must be private (no group or other bits),
-    must hold only the `registries` key, and every registry entry must pass _check_entry. secret_file is
-    returned expanded but not read: read_secret() reads it.
-
-    Raises:
-        ClientCardError: the card is missing, unreadable, not private, malformed, or names a bad registry.
+    The connectors fragment is {"connectors": [...]} or {}. The registries are checked against the submitted connectors
+    the fragment declares, so a submit credential for an undeclared type is refused here.
     """
     card_path = resolve_client_card_path(path)
     text = _read_private_file(card_path, "client card")
@@ -167,18 +263,55 @@ def load_client_card(path: str | None = None) -> dict[str, dict[str, str]]:
     unknown = sorted(str(key) for key in data.keys() - _CARD_KEYS)
     if unknown:
         raise ClientCardError(f"the client card {card_path} has unknown top-level key(s) {', '.join(unknown)}")
+    card_dir = Path(os.path.abspath(card_path)).parent
+
+    block = data.get(CONNECTORS_KEY)
+    connectors: dict = {}
+    if block is not None:
+        connectors = {CONNECTORS_KEY: block}
+        try:
+            declared_connectors(connectors, card_dir)
+        except DeclarationError as exc:
+            raise ClientCardError(f"the client card {card_path}: {exc}") from exc
+    submitted = submitted_connectors(connectors)
+
     registries = data["registries"]
     if not isinstance(registries, dict) or not registries:
         raise ClientCardError(f"the client card {card_path}: 'registries' must be a non-empty mapping")
 
-    card: dict[str, dict[str, str]] = {}
+    card: dict[str, dict] = {}
     for name, entry in registries.items():
         try:
             validate_registry_name(name)
         except ValueError as exc:
             raise ClientCardError(f"the client card {card_path}: {exc}") from exc
-        card[name] = _check_entry(name, entry)
-    return card
+        card[name] = _check_entry(name, entry, submitted)
+    return card_path, card_dir, connectors, card, submitted
+
+
+def load_client_card(path: str | None = None) -> dict[str, dict]:
+    """
+    Load and validate the client card, and return {registry name: entry} in the card's order.
+
+    An entry is {url, secret_file}, with ingest_url and submit when the card declares them. The path comes from
+    resolve_client_card_path(path). The card must be private (no group or other bits), must hold only the keys
+    `registries` and `connectors`, and every registry entry must pass _check_entry. secret_file is returned expanded but
+    not read: read_secret() reads it.
+
+    Raises:
+        ClientCardError: the card is missing, unreadable, not private, malformed, or names a bad registry or connector.
+    """
+    return _load_card(path)[3]
+
+
+def load_client_submission(path: str | None = None) -> ClientSubmission:
+    """
+    Load the card for the submission commands: the registries, the declared connectors, and the submitted schemes.
+
+    The same checks as load_client_card(). Raises ClientCardError for a malformed card.
+    """
+    _card_path, card_dir, connectors, registries, submitted = _load_card(path)
+    return ClientSubmission(registries=registries, connectors=connectors, card_dir=card_dir, submitted=submitted)
 
 
 def read_secret(entry: dict) -> str:
@@ -187,10 +320,10 @@ def read_secret(entry: dict) -> str:
 
     The file must be private (no group or other bits): a secret readable by others is refused, not used. An empty
     file is refused. The secret is returned to the caller and to nothing else: this function never logs, prints or
-    includes it in an error.
+    includes it in an error. A submit credential ({source_id, secret_file}) is read the same way.
 
     Args:
-        entry: One value of load_client_card()'s result, {url, secret_file}.
+        entry: One value of load_client_card()'s result, {url, secret_file}, or a submit credential.
 
     Raises:
         ClientCardError: the entry has no secret_file, or the file is missing, not private, unreadable or empty.

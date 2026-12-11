@@ -195,6 +195,30 @@ class RegistryClient:
             )
         return _json_or_raise(response)
 
+    def upsert_content(
+        self,
+        key: str,
+        content: bytes,
+        file_name: str,
+        file_type: str,
+        metadata: dict | None = None,
+    ) -> dict:
+        """
+        Submit bytes held in memory as an upsert: the payload of an item a connector fetched on this host.
+
+        The same route and form fields as upsert_bytes, without a local file. file_name is the multipart file name
+        (the registry names the item by its origin_title when the request gives one). metadata is sent as in upsert_bytes.
+        """
+        data = {"key": key, "file_type": file_type}
+        if metadata is not None:
+            data["metadata"] = json.dumps(metadata)
+        response = self._send(
+            "POST", "/v1/upsert/bytes",
+            data=data,
+            files={"file": (file_name, content)},
+        )
+        return _json_or_raise(response)
+
     def upsert_text(
         self,
         key: str,

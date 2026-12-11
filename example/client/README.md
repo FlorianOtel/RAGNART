@@ -24,10 +24,19 @@ request. `/health` stays open for liveness only.
 
 ## The card
 
-The card is a mapping with one top-level key, `registries`. Each registry name maps to exactly two keys:
+The card is a mapping with a top-level key `registries`, and an optional `connectors` list. Each registry name maps to
+two keys, and may take two more for submission:
 
 - `url`: an `http` or `https` URL with a host, the registry's search API (port 8100 on the registry).
 - `secret_file`: the path of the file that holds this host's secret for that registry. The card holds the path only.
+- `ingest_url` (optional, with `submit`): the registry's ingestion API (port 8101), an `http` or `https` URL with a host.
+- `submit` (optional): for each connector type this host submits items for, the endpoint source it submits as:
+  `source_id` and `secret_file`. The type is `web` (http and https, built in) or a type declared under `connectors`
+  with `schemes`.
+
+`connectors` is the list ragnart.yaml takes (type, schemes, hosts, fetcher). A host that only submits (`ragnart add
+--origin`, `ragnart remove --origin`) needs it, since the fetch runs here. See the commented block in
+`client.yaml.example`.
 
 Anything else is refused, so a typo is reported rather than ignored. The order of the entries is the order
 `ragnart registries` prints them in. The card never names a registry that is not on it: a registry absent from the

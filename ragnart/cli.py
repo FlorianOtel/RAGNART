@@ -73,26 +73,33 @@ import sys
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
 from . import notebook, search_client, session_stage
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
-from .client_card import ClientCardError, load_client_card
+from .capture import CaptureError
+from .client_card import ClientCardError, ClientSubmission, load_client_card, load_client_submission, read_secret
 from .collection import alias_name
 from .config import ConfigError, load_config, resolve_config_path, store_db_path, state_db_path
+from .connector_decl import submitted_connector_for_key
 from .endpoint_client import RegistryClient, RegistryError
 from .identity import RegistryIdentityError
+from .notebook import URI_PATTERN, _file_type
 from .projects import parse_project_toml
 from .ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
 from .store import StoreDB
 from .scanner import (
     PROJECT_MARKER_FILENAME,
     RAGNART_DIRNAME,
+    filesystem_path_refusal,
     include_extensions_from_config,
     is_includable,
     nfs_roots_from_config,
 )
+from .schema import FIELD_ORIGIN_AT, FIELD_ORIGIN_TITLE
+from .url_fetch import FetchTransientError, fetcher_for_uri
 from .state import StateDB
 from .status import print_status
 
@@ -106,6 +113,10 @@ EXIT_NOTEBOOK_REFUSED = 1
 
 # The exit code of search and registries when some named registry did not answer (unreachable, refused, or an error).
 EXIT_SOME_UNANSWERED = 3
+
+# The exit code of an add or remove outside a notebook when the fetch failed in a way a later run may fix (a transport
+# error, a timeout, HTTP 429 or a 5xx answer). It is EX_TEMPFAIL (75), the code the lock uses for "try again".
+EXIT_TRANSIENT = 75
 
 
 class FatalError(Exception):
@@ -807,7 +818,16 @@ def cmd_add(args: argparse.Namespace) -> int:
     Copy files or folders into the notebook the working directory is in, and by default commit them.
 
     The paths are taken relative to the working directory. With --no-commit no registry client is needed, so none is built.
+
+    Outside a notebook, only `add --origin <uri> [file]` is served: the item goes to a registry named in the client card
+    (_add_outside_notebook). Every other form is refused as it was before: there is nothing to copy into.
     """
+    if not args.paths and args.origin is None:
+        return _usage_error(ADD_PATH_REQUIRED)
+    if args.origin is not None and _notebook_at_cwd() is None:
+        return _add_outside_notebook(args)
+    if not args.paths:
+        return _usage_error(ADD_PATH_REQUIRED)
     config = load_config(args.config)
     root = _notebook_here()
     registry = None if args.no_commit else build_registry_client(config)
@@ -830,6 +850,228 @@ def cmd_add(args: argparse.Namespace) -> int:
     code = _print_add_result(result)
     session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
     return code
+
+
+ADD_PATH_REQUIRED = "the following arguments are required: <path>"
+
+# The notebook-only flags of add. Outside a notebook each one is refused by name.
+_NOTEBOOK_ONLY_FLAGS = (
+    ("--no-commit", "no_commit"),
+    ("--page-url", "page_url"),
+    ("--fetched-at", "fetched_at"),
+    ("--parent", "parent"),
+    ("--primary", "primary"),
+)
+
+
+def _usage_error(message: str) -> int:
+    """Print a usage error in argparse's words, on stderr, and return its exit code (2)."""
+    print(f"ragnart: error: {message}", file=sys.stderr)
+    return 2
+
+
+def _submission_registry(submission: ClientSubmission, requested: str | None) -> str:
+    """
+    Return the registry a registry-level submission goes to (PD1): the one --registry names, else the card's sole registry.
+
+    Raises FatalError when --registry names a registry the card does not hold, or when the card holds several and none is
+    named. The message lists the names.
+    """
+    names = list(submission.registries)
+    if requested is not None:
+        if requested not in submission.registries:
+            raise FatalError(f"no registry {requested!r} in the client card (registries: {', '.join(names)})")
+        return requested
+    if len(names) == 1:
+        return names[0]
+    raise FatalError(f"the client card names {len(names)} registries ({', '.join(names)}): give one with --registry NAME")
+
+
+def _connector_for_uri(uri: str, submission: ClientSubmission) -> str:
+    """
+    Return the submitted connector that owns a URI by its scheme (the built-in web connector for http and https, else a
+    connector the card declares). Raises FatalError when none does, before anything is fetched or sent.
+    """
+    connector = submitted_connector_for_key(uri, submission.submitted)
+    if connector is None:
+        schemes = ", ".join(sorted(f"{scheme}://" for owned in submission.submitted.values() for scheme in owned))
+        raise FatalError(f"no submitted connector owns {uri}: the schemes this client card submits are {schemes}")
+    return connector
+
+
+def _submission_client(entry: dict, creds: dict) -> RegistryClient:
+    """
+    Make the RegistryClient that submits as one endpoint source of a registry.
+
+    The secret file is checked as the card's readers check it (read_secret: private, non-empty) before RegistryClient
+    reads it for the Bearer header. Neither the secret nor the file's content is printed.
+    """
+    read_secret({"secret_file": creds["secret_file"]})
+    try:
+        return RegistryClient(entry["ingest_url"], creds["secret_file"], source_id=creds["source_id"], agent="ragnart-cli")
+    except (OSError, ValueError) as exc:
+        raise FatalError(f"cannot build the registry client: {exc}") from exc
+
+
+def _send_to_registry(submission: ClientSubmission, registry_name: str, connector: str, send):
+    """
+    Call send(client) with the client of the endpoint source the card names for this registry and connector, and return
+    what it returns. The client is closed afterwards. RegistryError from send is the caller's to report.
+    """
+    entry = submission.registries[registry_name]
+    creds = entry.get("submit", {}).get(connector)
+    if creds is None:
+        raise FatalError(
+            f"registry {registry_name!r} has no submit credentials for connector {connector!r} in the client card"
+        )
+    client = _submission_client(entry, creds)
+    try:
+        return send(client)
+    finally:
+        client.close()
+
+
+def _origin_time(given: str | None) -> str | None:
+    """
+    The accessed_at of an outside add, as a UTC ISO-8601 string: the time given, or now. None when the given time has no
+    UTC offset or is not ISO-8601 (the caller refuses it).
+    """
+    if given is None:
+        return datetime.now(timezone.utc).isoformat()
+    try:
+        moment = datetime.fromisoformat(given)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+def _origin_metadata(title: str | None, accessed_at: str) -> dict:
+    """The origin fields of a submitted item: origin_at always, origin_title when there is one. origin_uri is the key."""
+    metadata = {FIELD_ORIGIN_AT: accessed_at}
+    if title is not None:
+        metadata[FIELD_ORIGIN_TITLE] = title
+    return metadata
+
+
+def _item_file_name(key: str, file_type: str) -> str:
+    """The multipart file name of a fetched item: the last segment of the URI's path, with the declared type as suffix."""
+    name = Path(urlsplit(key).path).name or "item"
+    if file_type and not name.lower().endswith(f".{file_type.lower()}"):
+        name = f"{name}.{file_type}"
+    return name
+
+
+def _add_outside_notebook(args: argparse.Namespace) -> int:
+    """
+    `ragnart add --origin <uri> [file]` outside a notebook (R3, PD1): submit one item to a registry of the client card.
+
+    With a file, the file's bytes are sent keyed by the URI, after the admission check the notebook add applies to a file
+    (filesystem_path_refusal: a denied real path, under this configuration's sources). Without a file, the declared
+    connector that owns the URI's scheme fetches the item on this host, and the item is keyed by the canonical origin_uri
+    the fetch returns (a share link may resolve to the connector's own scheme). The registry is --registry, else the
+    card's sole registry. The key printed is the one the registry holds the item under.
+    """
+    for flag, attribute in _NOTEBOOK_ONLY_FLAGS:
+        if getattr(args, attribute):
+            return _usage_error(f"{flag} goes only inside a notebook")
+    if len(args.paths) > 1:
+        return _usage_error("an item is added one file at a time: give at most one path with --origin")
+    uri = args.origin
+    if URI_PATTERN.fullmatch(uri) is None:
+        print(f"ragnart: refused: --origin '{uri}' is not a URI of the form <scheme>://...", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    accessed_at = _origin_time(args.accessed_at)
+    if accessed_at is None:
+        return _usage_error(f"--accessed-at {args.accessed_at!r} is not an ISO-8601 time with a UTC offset")
+    submission = load_client_submission()
+    registry_name = _submission_registry(submission, args.registry)
+    if args.paths:
+        return _submit_file(args, uri, submission, registry_name, accessed_at)
+    return _submit_fetched(args, uri, submission, registry_name, accessed_at)
+
+
+def _submit_file(
+    args: argparse.Namespace, uri: str, submission: ClientSubmission, registry_name: str, accessed_at: str,
+) -> int:
+    """Send one file of this host to the registry, keyed by the URI (the file route of _add_outside_notebook)."""
+    path = str(Path(logical_cwd()) / args.paths[0])
+    if not os.path.isfile(path):
+        return _usage_error(f"{path} is not a file: an item with a file is one file")
+    connector = _connector_for_uri(uri, submission)
+    config = load_config(args.config)
+    refusal = filesystem_path_refusal(path, config, under_crawl_root=False)
+    if refusal is not None:
+        print(f"ragnart: refused: {refusal}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    metadata = _origin_metadata(args.title, accessed_at)
+    try:
+        _send_to_registry(
+            submission, registry_name, connector,
+            lambda client: client.upsert_bytes(path, uri, _file_type(path), metadata=metadata),
+        )
+    except RegistryError as exc:
+        print(f"ragnart: refused: registry {registry_name} refused {uri}: {exc.detail}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    print(f"{uri}  submitted to registry {registry_name}")
+    return EXIT_OK
+
+
+def _submit_fetched(
+    args: argparse.Namespace, uri: str, submission: ClientSubmission, registry_name: str, accessed_at: str,
+) -> int:
+    """Fetch an item on this host through its declared connector, and send it keyed by its canonical origin_uri."""
+    # Refuse an input that no connector owns before anything is fetched.
+    _connector_for_uri(uri, submission)
+    fetch = fetcher_for_uri(uri, submission.connectors, submission.card_dir)
+    try:
+        result = fetch(uri)
+    except FetchTransientError as exc:
+        print(f"ragnart: retry: fetching {uri} failed ({exc}): run the add again later", file=sys.stderr)
+        return EXIT_TRANSIENT
+    except CaptureError as exc:
+        print(f"ragnart: refused: fetching {uri} failed: {exc}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    key = result.origin_uri
+    key_connector = _connector_for_uri(key, submission)
+    title = args.title if args.title is not None else result.title
+    metadata = _origin_metadata(title, accessed_at)
+    file_name = _item_file_name(key, result.file_type)
+    try:
+        _send_to_registry(
+            submission, registry_name, key_connector,
+            lambda client: client.upsert_content(key, result.data, file_name, result.file_type, metadata=metadata),
+        )
+    except RegistryError as exc:
+        print(f"ragnart: refused: registry {registry_name} refused {key}: {exc.detail}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    print(f"{key}  submitted to registry {registry_name}")
+    return EXIT_OK
+
+
+def cmd_remove(args: argparse.Namespace) -> int:
+    """
+    Remove one submitted item from a registry: `ragnart remove --origin <uri> [--registry NAME]` (R3, PD2).
+
+    The item's key is its URI, as `add --origin` printed it. The registry is --registry, else the card's sole registry. The
+    removal is authenticated as the endpoint source the card names for the URI's connector. It works anywhere, not only in
+    a notebook; `ragnart rm` is the notebook's own verb and is unchanged.
+    """
+    uri = args.origin
+    if URI_PATTERN.fullmatch(uri) is None:
+        print(f"ragnart: refused: --origin '{uri}' is not a URI of the form <scheme>://...", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    submission = load_client_submission()
+    registry_name = _submission_registry(submission, args.registry)
+    connector = _connector_for_uri(uri, submission)
+    try:
+        _send_to_registry(submission, registry_name, connector, lambda client: client.delete(uri))
+    except RegistryError as exc:
+        print(f"ragnart: refused: registry {registry_name} refused the removal of {uri}: {exc.detail}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    print(f"{uri}  removal sent to registry {registry_name}")
+    return EXIT_OK
 
 
 def _print_add_result(result: dict) -> int:
@@ -1726,7 +1968,14 @@ def build_parser() -> argparse.ArgumentParser:
             "committed. A web page is added with --page-url and --fetched-at, one saved file at a time."
         ),
     )
-    add_cmd.add_argument("paths", nargs="+", metavar="<path>", help="files or folders to copy into the notebook")
+    add_cmd.add_argument(
+        "paths", nargs="*", metavar="<path>",
+        help="files or folders to copy into the notebook; outside a notebook, with --origin, at most one file",
+    )
+    add_cmd.add_argument(
+        "--registry", metavar="NAME",
+        help="the registry to submit to, outside a notebook (with --origin); default: the client card's sole registry",
+    )
     add_cmd.add_argument(
         "--no-commit", action="store_true",
         help="copy and record the files, but do not submit them to the registry (run `ragnart commit` later)",
@@ -1824,6 +2073,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rm_cmd.add_argument("path", metavar="<path>", help="a file or folder under resources/ or collateral/")
     rm_cmd.set_defaults(handler=cmd_rm)
+
+    remove_cmd = sub.add_parser(
+        "remove",
+        help="remove one submitted item from a registry, by its URI (outside a notebook)",
+        description=(
+            "Ask the registry named in the client card to remove the item that `ragnart add --origin` submitted under "
+            "this URI. The item's key is the URI, as add printed it. The removal is authenticated as the endpoint source "
+            "the card names for the URI's connector. Works anywhere, not only inside a notebook; `ragnart rm` is the "
+            "notebook's own verb. Exit 1 on a refusal."
+        ),
+    )
+    remove_cmd.add_argument("--origin", required=True, metavar="URI", help="the URI of the item to remove")
+    remove_cmd.add_argument(
+        "--registry", metavar="NAME",
+        help="the registry the item was submitted to; default: the client card's sole registry",
+    )
+    remove_cmd.set_defaults(handler=cmd_remove)
 
     drop_cmd = sub.add_parser(
         "drop",

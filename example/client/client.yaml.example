@@ -9,6 +9,17 @@
 # registry's shared secret for this host. The loader is ragnart/client_card.py's
 # load_client_card(); it refuses a card or a secret file that is readable by its group or by others.
 
+# Submission (optional): `ragnart add --origin <uri>` and `ragnart remove --origin <uri>` outside a notebook. The
+# connectors this host submits for, and for each registry the endpoint source it submits as. Uncomment to use them.
+# The connectors list has the same shape as the one in ragnart.yaml; a relative fetcher path is taken from this
+# card's folder. "examplestore" is a placeholder for an instance's connector.
+#
+# connectors:
+#   - type: examplestore
+#     schemes: ["examplestore"]
+#     hosts: ["share.example.invalid"]
+#     fetcher: "fetchers/examplestore.py:fetch"
+
 registries:
   # One entry per registry this host may query. A registry that is not on the card is never queried.
   # The name is the one `@name` token of `ragnart search`; it must match the registry's own
@@ -17,6 +28,17 @@ registries:
   your-registry-one:
     url: "http://registry-one.example.invalid:8100"   # the registry's search API
     secret_file: "~/.ragnart/secrets/your-registry-one"  # 0600, one line, the secret only
+    # Submission, with the registry's ingestion API (port 8101 by default). Uncomment with the connectors list above.
+    # Each submit entry names the endpoint source this host submits as for one connector type, and that source's
+    # secret file (0600, one line). The web connector (http and https) needs no declaration above.
+    # ingest_url: "http://registry-one.example.invalid:8101"
+    # submit:
+    #   examplestore:
+    #     source_id: "your-examplestore-source"
+    #     secret_file: "~/.ragnart/secrets/your-registry-one-examplestore"
+    #   web:
+    #     source_id: "your-registry-one-web-source"
+    #     secret_file: "~/.ragnart/secrets/your-registry-one-web"
 
   your-registry-two:
     url: "http://registry-two.example.invalid:8100"
