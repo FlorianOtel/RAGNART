@@ -90,7 +90,7 @@ class Connector:
     # The parts of one item from its key alone, for a connector that reads by key: fetch(uri, dest_dir) -> list[Part],
     # each part written into dest_dir (ragnart/url_fetch.py). The web connector has one; a connector declared in the
     # configuration takes its fetcher from there (ragnart/connector_decl.py).
-    fetch_by_uri: Callable[[str], Any] | None = None
+    fetch_by_uri: Callable[[str, str], Any] | None = None
 
 
 # The filesystem connector: the files under the NAS crawl roots.

@@ -45,6 +45,10 @@ from ragnart import ingest
 from ragnart.chat_render import _parse_claude_chat, _parse_opencode_session
 from ragnart.ingest import IngestResult, ingest_content
 from ragnart.schema import (
+    FIELD_PART_INDEX,
+    FIELD_PART_TITLE,
+    FIELD_PART_URI,
+    FIELD_SKIPPED_PARTS,
     GLOBAL_PROJECT_ID,
     SOURCE_ID_CLAUDE_LINUX_SHARED_NFS,
     SOURCE_ID_NAS,
@@ -410,6 +414,22 @@ def test_payload_key_set_is_the_documented_one(name, tmp_path):
     else:
         assert session_keys == set()
     assert FILE_PAYLOAD_KEYS <= keys
+
+
+# The fields a connector item's chunks carry (ragnart/schema.py). They are written only for a .url item fetched by its
+# connector, so none of the stored cases carries them.
+PART_FIELDS = {FIELD_PART_URI, FIELD_PART_TITLE, FIELD_PART_INDEX, FIELD_SKIPPED_PARTS}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_part_fields_are_absent_from_every_non_part_item(name, tmp_path):
+    """An item that is not a connector item carries none of the part fields, so its payload is the one stored."""
+    root = tmp_path / name
+    root.mkdir()
+    with _doubles():
+        points, _vectors, _result = _run_content(_build_content_args(name, root))
+
+    assert all(not (PART_FIELDS & set(payload)) for payload in points)
 
 
 def test_claude_session_content_hash_is_the_recorded_exception(tmp_path):

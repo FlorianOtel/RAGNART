@@ -98,9 +98,13 @@ from .schema import (
     FIELD_OWNER,
     FIELD_PAGE,
     FIELD_PARENT_TEXT,
+    FIELD_PART_INDEX,
+    FIELD_PART_TITLE,
+    FIELD_PART_URI,
     FIELD_PIPELINE_VERSION,
     FIELD_PROJECT_ID,
     FIELD_SESSION_TITLE,
+    FIELD_SKIPPED_PARTS,
     FIELD_SOURCE_ID,
     FIELD_SOURCE_PATH,
     FIELD_SOURCE_TYPE,
@@ -521,8 +525,8 @@ def _parse_to_text(file_path: str, file_type: str) -> str:
     if file_type == "html":
         return _html_markdown(file_path)
     if file_type == "url":
-        # A .url file is never read as text: its target is fetched and parsed (see _parse_url).
-        return _parse_url(file_path, None, "item").text
+        # A .url file is never read as text: its target is fetched by its connector (see _parse_connector_item).
+        raise ValueError("a .url item is fetched by its connector, not read as a file")
     if file_type not in _DOCLING_TYPES:
         return path.read_text(encoding="utf-8", errors="replace")
     return _docling_markdown(file_path, file_type)[0]
@@ -561,6 +565,25 @@ class PictureRecord:
 
 
 @dataclass(frozen=True)
+class DocumentPart:
+    """
+    One parsed part of a connector item (a .url item whose target the connector returned as parts).
+
+    text and pictures are the part's own, as _parse_document gives them. part_uri is the identity the connector gave
+    the part, and part_title its title (None when the source gives none). part_index is the part's position among the
+    parts the fetch returned, so a skipped part leaves a gap. file_type is the part's type: it chooses the part's
+    chunking strategy.
+    """
+
+    text: str
+    pictures: list[PictureRecord]
+    part_uri: str
+    part_title: str | None
+    part_index: int
+    file_type: str
+
+
+@dataclass(frozen=True)
 class ParsedDocument:
     """
     What one item parses to: its markdown text (empty for a standalone image) and its qualifying pictures.
@@ -568,6 +591,11 @@ class ParsedDocument:
     origin_uri, origin_title and origin_at are set only for a .url item, whose text came from a fetched target: the
     target's canonical identity, its title (None when the source gives none) and the UTC ISO time of the fetch. They
     go into the point payload (ingest_content).
+
+    parts and skipped_parts are set only for a connector item (a .url item fetched by its connector, see
+    _parse_connector_item). parts holds the parsed parts in fetch order; each part carries its own pictures, so pictures
+    is empty and text is the parts' texts joined. skipped_parts records each refused part as {part_uri, file_type,
+    reason}. Both are None for every other item.
     """
 
     text: str
@@ -575,6 +603,8 @@ class ParsedDocument:
     origin_uri: str | None = None
     origin_title: str | None = None
     origin_at: str | None = None
+    parts: list[DocumentPart] | None = None
+    skipped_parts: list[dict] | None = None
 
 
 def _picture_pil(doc: Any, pic: Any) -> Any | None:
@@ -878,7 +908,7 @@ def _parse_document(
     `where` names the item in the warning lines.
     """
     if file_type == "url":
-        return _parse_url(file_path, image_description_url, where)
+        raise ValueError("a .url item is fetched by its connector, not parsed as a file")
     if file_type in _IMAGE_TYPES:
         return ParsedDocument("", _image_file_pictures(file_path, image_description_url, where))
     if file_type == "html":
@@ -907,47 +937,180 @@ def _is_text_like_type(raw_file_type: str) -> bool:
     )
 
 
-# The types a .url target may be, once fetched (_parse_url). The docling and image types, html and ipynb, and the
-# text types. A fetched 'url' is refused (no chains of shortcuts), and so is any other type not listed here.
+# The types a .url part may be, once fetched (_parse_connector_item). The docling and image types, html and ipynb, and the
+# text types. A fetched 'url' part is refused (no chains of shortcuts), and so is any other type not listed here.
 _URL_TARGET_TEXT_TYPES = frozenset({"txt", "md", "csv", "json", "yaml", "yml", "xml"})
 _URL_TARGET_TYPES = _DOCLING_TYPES | _IMAGE_TYPES | _URL_TARGET_TEXT_TYPES | {"html", "ipynb"}
 
 
-def _parse_url(file_path: str, image_description_url: str | None, where: str) -> ParsedDocument:
+class _IgnoredItem(Exception):
     """
-    Parse a .url file: read its target, fetch the target's bytes, and parse them by the target's own type (design D89).
+    A fetched item that an admission cap refuses (rag.admission.max_parts_per_item, rag.conversion.fetch_max_total_bytes).
+    _admit_and_parse_spool returns its reason, and ingest_content records the item as ignored with that reason.
+    """
 
-    The fetcher is chosen by the target's host from the declared connectors (ragnart/url_fetch.py). The bytes go to a
-    temporary file named by their type, and _parse_document parses that file, so the pictures and the text are the ones
-    of the target. The result carries origin_uri, origin_title and origin_at for the payload. The item stays keyed by
-    the .url file.
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
-    Errors: ValueError for a shortcut that names no http or https target, and for a target type nothing parses (both
-    permanent). A fetcher's error propagates unchanged: FetchTransientError for a retryable failure, anything else as
-    permanent. Nothing falls back to the shortcut's text.
+
+def _positive_setting(section: dict, name: str, default: float, dotted: str) -> float:
+    value = section.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+        raise ValueError(f"{dotted} must be a number above 0, not {value!r}")
+    return value
+
+
+def _connector_limits(rag_cfg: dict) -> tuple[float, int, int]:
+    """
+    Return (fetch_timeout_s, max_parts, max_total_bytes) for a connector item. The two caps come from url_fetch.item_caps,
+    the definition a connector reads too. fetch_timeout_s is rag.conversion.fetch_timeout_s (default 300). A key that is
+    not a number above 0 raises ValueError naming it.
+    """
+    from . import url_fetch
+
+    conversion_cfg = rag_cfg.get("conversion") or {}
+    timeout_s = _positive_setting(conversion_cfg, "fetch_timeout_s", 300.0, "rag.conversion.fetch_timeout_s")
+    max_parts, max_total_bytes = url_fetch.item_caps(rag_cfg)
+    return timeout_s, max_parts, max_total_bytes
+
+
+def _path_in_folder(path: str, folder: str) -> Path | None:
+    """The resolved path (symbolic links followed) when it lies inside folder, else None. A path that cannot be resolved is None."""
+    try:
+        resolved = Path(path).resolve()
+        return resolved if resolved.is_relative_to(Path(folder).resolve()) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _part_failure_reason(exc: Exception, conversion: "ConversionContext | None") -> str:
+    """The reason a part is skipped for a permanent parse error: the unprocessable reason, else the error's message."""
+    if conversion is not None:
+        # Imported here: ragnart.conversion needs psutil, and an unprocessable item only comes from a conversion.
+        from .conversion import UnprocessableError
+
+        if isinstance(exc, UnprocessableError):
+            return f"unprocessable: {exc.reason}"
+    return str(exc) or type(exc).__name__
+
+
+def _is_transient_error(exc: BaseException) -> bool:
+    """True for a timeout or a dropped connection, and for a fetch that may pass on its own (intake_worker._is_transient)."""
+    # Imported here: the intake worker imports this module.
+    from .intake_worker import _is_transient
+
+    return _is_transient(exc)
+
+
+async def _parse_connector_item(
+    file_path: str,
+    image_description_url: str | None,
+    where: str,
+    *,
+    conversion: "ConversionContext | None" = None,
+    rag_cfg: dict | None = None,
+) -> ParsedDocument:
+    """
+    Parse a .url item: read its target, fetch it through the connector that claims the target, and parse each part.
+
+    The connector is chosen from the target's URI before anything is fetched (url_fetch.fetcher_for_uri). A URI that no
+    connector claims raises ValueError ("unsupported item type: no connector claims ..."). The fetch runs in a thread of
+    this process under rag.conversion.fetch_timeout_s, and writes its parts into a temporary folder that is removed on
+    every path. A timeout raises TimeoutError, and a FetchTransientError is raised as it is; both are transient. Any other
+    fetch error is permanent and propagates.
+
+    Caps, checked right after the fetch: more than rag.admission.max_parts_per_item parts, or more than
+    rag.conversion.fetch_max_total_bytes in part files, ignores the item with the reason (_IgnoredItem).
+
+    Each part is then handled on its own. A part whose path lies outside the folder, once links are resolved, is refused.
+    A part whose type is not a parseable target type is skipped with "unsupported item type: <type>". A part that fails
+    the admission checks, or whose parse fails permanently, is skipped with its reason. A part whose conversion is
+    unprocessable is skipped with "unprocessable: <reason>", and the other parts still count. A transient error
+    propagates, so the item is requeued. Every skipped part is recorded in skipped_parts with its part URI, its type
+    and its reason. When no part parses, the item fails with ValueError("no part could be parsed: <reasons>").
+
+    The origin fields carry the target's URL, or the part's URI when the fetch returned one part, the first parsed part's
+    title, and the UTC ISO time of the fetch. The item stays keyed by the .url file.
     """
     from . import url_fetch
     from .config import load_config, resolve_config_path
 
+    rag = rag_cfg or {}
+    timeout_s, max_parts, max_total_bytes = _connector_limits(rag)
+    max_text_bytes, fffd_threshold, _max_chunks = _admission_limits(rag)
     url = url_fetch.read_url_shortcut(file_path)
     config_path = resolve_config_path()
-    with tempfile.TemporaryDirectory(prefix="ragnart-url-") as fetch_dir:
-        parts = url_fetch.fetch_url(url, load_config(str(config_path)), fetch_dir, base_dir=config_path.parent)
+    fetcher = url_fetch.fetcher_for_uri(url, load_config(str(config_path)), base_dir=config_path.parent)
+    with tempfile.TemporaryDirectory(prefix="ragnart-url-", ignore_cleanup_errors=True) as fetch_dir:
+        try:
+            fetched = list(await asyncio.wait_for(
+                asyncio.to_thread(fetcher, url, fetch_dir), timeout=timeout_s,
+            ))
+        except TimeoutError as exc:
+            raise TimeoutError(f"the fetch of {url} did not finish within {timeout_s:g} s") from exc
         fetched_at = datetime.now(timezone.utc).isoformat()
-        if len(parts) > 1:
-            raise ValueError("multi-part items are parsed in a later step")
-        if not parts:
+        if not fetched:
             raise ValueError(f"no part was fetched ({url})")
-        part = parts[0]
-        if part.file_type not in _URL_TARGET_TYPES:
-            raise ValueError(f"no parser for target type {part.file_type} ({url})")
-        parsed = _parse_document(part.path, part.file_type, image_description_url, where)
+        if len(fetched) > max_parts:
+            raise _IgnoredItem(f"too many parts: {len(fetched)} > {max_parts} part cap")
+        total_bytes = 0
+        for part in fetched:
+            resolved = _path_in_folder(str(part.path), fetch_dir)
+            if resolved is not None and resolved.is_file():
+                total_bytes += resolved.stat().st_size
+        if total_bytes > max_total_bytes:
+            raise _IgnoredItem(f"too large: {total_bytes} bytes fetched > {max_total_bytes} byte cap")
+
+        parsed_parts: list[DocumentPart] = []
+        skipped: list[dict] = []
+        for index, part in enumerate(fetched):
+            part_uri = part.part_uri if isinstance(part.part_uri, str) else ""
+            file_type = str(part.file_type).lstrip(".").lower()
+            resolved = _path_in_folder(str(part.path), fetch_dir)
+            parsed = None
+            if not part_uri.strip():
+                reason = "the part has no part URI"
+            elif file_type not in _URL_TARGET_TYPES:
+                reason = f"unsupported item type: {file_type}"
+            elif resolved is None:
+                reason = "the part's path is outside the fetch folder"
+            elif not resolved.is_file():
+                reason = "the part's file is missing"
+            else:
+                reason = None
+                try:
+                    parsed, reason = await _admit_and_parse_spool(
+                        str(resolved), file_type, max_text_bytes, fffd_threshold,
+                        image_description_url, where, conversion=conversion, rag_cfg=rag,
+                    )
+                except Exception as exc:  # noqa: BLE001 - classified below: transient propagates, the rest skips the part
+                    if _is_transient_error(exc):
+                        raise
+                    reason = _part_failure_reason(exc, conversion)
+            if reason is not None:
+                skipped.append({"part_uri": part_uri, "file_type": file_type, "reason": reason})
+                logger.warning("Skipping part %s of %s — %s", part_uri or index, where, reason)
+                continue
+            parsed_parts.append(DocumentPart(
+                text=parsed.text,
+                pictures=parsed.pictures,
+                part_uri=part_uri,
+                part_title=part.title,
+                part_index=index,
+                file_type=file_type,
+            ))
+
+        if not parsed_parts:
+            raise ValueError("no part could be parsed: " + "; ".join(entry["reason"] for entry in skipped))
     return ParsedDocument(
-        parsed.text,
-        parsed.pictures,
-        origin_uri=part.part_uri,
-        origin_title=part.title,
+        "\n\n".join(part.text for part in parsed_parts),
+        [],
+        origin_uri=parsed_parts[0].part_uri if len(fetched) == 1 else url,
+        origin_title=parsed_parts[0].part_title,
         origin_at=fetched_at,
+        parts=parsed_parts,
+        skipped_parts=skipped,
     )
 
 
@@ -1022,6 +1185,27 @@ def _chunk_flat(text: str) -> list[tuple[str, str]]:
     Returns (chunk, chunk) pairs — parent == child (no extra context layer).
     """
     return [(c, c) for c in _split_tokens(text, _FLAT_CHUNK_SIZE, _FLAT_CHUNK_OVERLAP)]
+
+
+def _chunk_entries(
+    text: str,
+    file_type: str,
+    pictures: list[PictureRecord],
+    part: DocumentPart | None,
+) -> tuple[list[tuple[str, str, PictureRecord | None, DocumentPart | None]], str]:
+    """
+    Chunk one text, then its picture texts, into entries (child, parent, picture or None, part or None).
+
+    The text is chunked by _select_chunks with file_type. Returns the entries and the strategy label.
+    """
+    pairs, strategy = _select_chunks(text, file_type)
+    entries: list[tuple[str, str, PictureRecord | None, DocumentPart | None]] = [
+        (child, parent, None, part) for child, parent in pairs
+    ]
+    for record in pictures:
+        if record.text.strip():
+            entries.extend((child, parent, record, part) for child, parent in _chunk_flat(record.text))
+    return entries, strategy
 
 
 def _select_chunks(text: str, file_type: str) -> tuple[list[tuple[str, str]], str]:
@@ -1164,14 +1348,14 @@ def _declared_file_type(file_type: str) -> str:
 def _is_supervised_type(raw_file_type: str) -> bool:
     """
     True when the parse of this declared type uses docling (or the picture pipeline of an image), so that a caller
-    with a ConversionContext runs it in a supervised child (D88): pdf, docx, pptx, xlsx, the image types and html. The
-    url type is supervised too: its fetched target is parsed in the child, under the same budget (D89, PD1). Every
-    other type is parsed in process.
+    with a ConversionContext runs it in a supervised child (D88): pdf, docx, pptx, xlsx, the image types and html. Every
+    other type is parsed in process. A .url item is not a supervised type: its fetch runs in the parent, and each of its
+    parts is parsed by its own type (_parse_connector_item).
     """
     return (
         raw_file_type in _DOCLING_TYPES
         or raw_file_type in _IMAGE_TYPES
-        or raw_file_type in ("html", "url")
+        or raw_file_type == "html"
     )
 
 
@@ -1200,6 +1384,44 @@ def _delete_item_points(
     )
 
 
+async def _parse_one(
+    file_path: str,
+    file_type: str,
+    image_description_url: str | None = None,
+    where: str = "item",
+    *,
+    conversion: "ConversionContext | None" = None,
+) -> ParsedDocument:
+    """
+    Parse one file by its file type. file_path must be named by that type (its suffix is the type), because docling
+    chooses a format from the file name. _parse_spool makes that link for a spool file, and a connector item's parts
+    are parsed through it too.
+
+    With conversion None, every type is parsed in process by _parse_document (the tests and the tools). With a
+    ConversionContext (D88), a type that uses docling (_is_supervised_type) is converted by
+    ragnart.conversion.convert_item in a supervised child, and every other type is still parsed in process. The
+    child's ordinary errors propagate as ConversionError with the child's message, and convert_item raises
+    UnprocessableError when the item cannot be converted within the budget.
+    """
+    if conversion is None or not _is_supervised_type(file_type):
+        return await asyncio.to_thread(_parse_document, file_path, file_type, image_description_url, where)
+    # Imported here: ragnart.conversion needs psutil, which the ingestion side does not install.
+    from . import conversion as conversion_module
+
+    return await asyncio.to_thread(
+        conversion_module.convert_item,
+        conversion.supervisor,
+        conversion.slot_index,
+        file_path=file_path,
+        file_type=file_type,
+        key=where,
+        size_bytes=Path(file_path).stat().st_size,
+        image_description_url=image_description_url,
+        where=where,
+        split_min_pages=conversion.split_min_pages,
+    )
+
+
 async def _parse_spool(
     spool_path: str,
     raw_file_type: str,
@@ -1207,45 +1429,28 @@ async def _parse_spool(
     where: str = "item",
     *,
     conversion: "ConversionContext | None" = None,
+    rag_cfg: dict | None = None,
 ) -> ParsedDocument:
     """
     Parse a spool file by its declared file type, not by a file name.
 
-    _parse_document() and docling choose a format from the file name, and a spool file has none.
-    So the spool file is linked, inside a temporary directory, to a name whose suffix is the
-    declared type, and the parse runs on that link. The spool file itself is not moved or renamed.
-    The temporary directory is removed when the parse ends, whether or not it succeeded.
-
-    With conversion None, every type is parsed in process by _parse_document (the tests and the tools). With a
-    ConversionContext (D88), a type that uses docling (_is_supervised_type) is converted by
-    ragnart.conversion.convert_item in a supervised child, and a text-like type is still parsed in process. The
-    child's ordinary errors propagate as ConversionError with the child's message, and convert_item raises
-    UnprocessableError when the item cannot be converted within the budget.
+    A .url spool file is a connector item: its target is fetched and each part parsed (_parse_connector_item). Any other
+    type: the spool file is linked, inside a temporary directory, to a name whose suffix is the declared type, and
+    _parse_one parses that link. The spool file itself is not moved or renamed. The temporary directory is removed when
+    the parse ends, whether or not it succeeded.
     """
+    if raw_file_type == "url":
+        return await _parse_connector_item(
+            spool_path, image_description_url, where, conversion=conversion, rag_cfg=rag_cfg,
+        )
     # A symlink target is resolved from the link's own directory when it is relative, so the target
     # is made absolute first.
     target = Path(spool_path).absolute()
     with tempfile.TemporaryDirectory(prefix="ragnart-parse-") as link_dir:
         link_path = Path(link_dir) / f"document.{raw_file_type}"
         os.symlink(target, link_path)
-        if conversion is None or not _is_supervised_type(raw_file_type):
-            return await asyncio.to_thread(
-                _parse_document, str(link_path), raw_file_type, image_description_url, where,
-            )
-        # Imported here: ragnart.conversion needs psutil, which the ingestion side does not install.
-        from . import conversion as conversion_module
-
-        return await asyncio.to_thread(
-            conversion_module.convert_item,
-            conversion.supervisor,
-            conversion.slot_index,
-            file_path=str(link_path),
-            file_type=raw_file_type,
-            key=where,
-            size_bytes=target.stat().st_size,
-            image_description_url=image_description_url,
-            where=where,
-            split_min_pages=conversion.split_min_pages,
+        return await _parse_one(
+            str(link_path), raw_file_type, image_description_url, where, conversion=conversion,
         )
 
 
@@ -1258,13 +1463,15 @@ async def _admit_and_parse_spool(
     where: str = "item",
     *,
     conversion: "ConversionContext | None" = None,
+    rag_cfg: dict | None = None,
 ) -> tuple[ParsedDocument | None, str | None]:
     """
     Run the bytes admission checks, and parse the spool file.
 
     Order: size cap, NUL sniff (text-like files only, before any parse), parse, then the
     replacement-character check (text-like files only). Returns (parsed, None) when the item
-    passes, or (None, reason) when it is ignored. conversion is passed to _parse_spool.
+    passes, or (None, reason) when it is ignored: by these checks, or by a cap on a connector item's fetch
+    (_IgnoredItem). conversion and rag_cfg are passed to _parse_spool.
     """
     text_like = _is_text_like_type(raw_file_type)
     if text_like:
@@ -1275,9 +1482,12 @@ async def _admit_and_parse_spool(
         if nul_reason is not None:
             return None, nul_reason
 
-    parsed = await _parse_spool(
-        spool_path, raw_file_type, image_description_url, where, conversion=conversion,
-    )
+    try:
+        parsed = await _parse_spool(
+            spool_path, raw_file_type, image_description_url, where, conversion=conversion, rag_cfg=rag_cfg,
+        )
+    except _IgnoredItem as exc:
+        return None, exc.reason
 
     if text_like:
         replacement_reason = _replacement_reason(parsed.text, fffd_threshold)
@@ -1470,7 +1680,7 @@ async def ingest_content(
         try:
             parsed, reason = await _admit_and_parse_spool(
                 spool_path, raw_file_type, max_text_bytes, fffd_threshold,
-                image_description_url=image_description_url, where=key, conversion=conversion,
+                image_description_url=image_description_url, where=key, conversion=conversion, rag_cfg=rag_cfg,
             )
         except Exception as exc:
             if conversion is not None:
@@ -1499,7 +1709,8 @@ async def ingest_content(
         file_name = chat_fields.get(FIELD_ORIGIN_TITLE) or _uri_file_name(key)
 
     # A standalone image has no text, but its picture is content: the item is empty only when it has neither.
-    if not item_text.strip() and not parsed.pictures:
+    has_pictures = bool(parsed.pictures) or any(part.pictures for part in parsed.parts or [])
+    if not item_text.strip() and not has_pictures:
         _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("Empty document, skipping: %s", key)
         return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
@@ -1513,22 +1724,27 @@ async def ingest_content(
 
     # ------------------------------------------------------------------
     # Chunk: the text chunks (p1, unchanged), then the picture chunks of the item's qualifying pictures.
-    # Each entry is (child text, parent text, the picture it came from or None for a text chunk).
+    # Each entry is (child text, parent text, the picture it came from or None for a text chunk, the part it came from
+    # or None for an item with no parts). A connector item chunks each part by the part's own type.
     # ------------------------------------------------------------------
-    pairs, strategy = _select_chunks(item_text, stored_file_type)
-    entries: list[tuple[str, str, PictureRecord | None]] = [(child, parent, None) for child, parent in pairs]
-    for record in parsed.pictures:
-        if record.text.strip():
-            entries.extend((child, parent, record) for child, parent in _chunk_flat(record.text))
+    if parsed.parts is None:
+        entries, strategies = _chunk_entries(item_text, stored_file_type, parsed.pictures, None)
+    else:
+        entries, strategies = [], []
+        for part in parsed.parts:
+            part_entries, strategy = _chunk_entries(part.text, part.file_type, part.pictures, part)
+            entries.extend(part_entries)
+            strategies.append(strategy)
     n = len(entries)
     reason = _chunk_cap_reason(n, max_chunks)
     if reason is not None:
         _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("Skipping %s — %s", file_name, reason)
         return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
+    text_count = sum(1 for _child, _parent, record, _part in entries if record is None)
     logger.info(
         "Chunked %s → %d chunks (%d picture)  strategy=%s  file_type=%s",
-        file_name, n, n - len(pairs), strategy, stored_file_type,
+        file_name, n, n - text_count, ",".join(dict.fromkeys(strategies)), stored_file_type,
     )
     if not entries:
         _delete_item_points(qdrant_client, collection_name, source_id, key)
@@ -1551,7 +1767,7 @@ async def ingest_content(
     # ------------------------------------------------------------------
     # Embed the child texts
     # ------------------------------------------------------------------
-    child_texts = [child for child, _parent, _record in entries]
+    child_texts = [child for child, _parent, _record, _part in entries]
     vectors = await embed_batch(
         child_texts, model=model, ollama_url=ollama_url, concurrency=embed_concurrency,
     )
@@ -1562,7 +1778,7 @@ async def ingest_content(
     now_iso = datetime.now(timezone.utc).isoformat()
     sparse_ready = _is_sparse_ready(qdrant_client, collection_name)
     points = []
-    for chunk_idx, ((child_text, parent_text, record), vector) in enumerate(zip(entries, vectors)):
+    for chunk_idx, ((child_text, parent_text, record, part), vector) in enumerate(zip(entries, vectors)):
         if sparse_ready:
             sparse_indices, sparse_values = embed_sparse(child_text)
             point_vector = {
@@ -1603,6 +1819,15 @@ async def ingest_content(
             payload[FIELD_ORIGIN_URI] = parsed.origin_uri
             payload[FIELD_ORIGIN_TITLE] = parsed.origin_title
             payload[FIELD_ORIGIN_AT] = parsed.origin_at
+        if part is not None:
+            # A part of a connector item: its URI, its title ('' when the source gives none) and its index among the
+            # fetched parts. Every chunk of such an item carries them, and no other item does.
+            payload[FIELD_PART_URI] = part.part_uri
+            payload[FIELD_PART_TITLE] = part.part_title or ""
+            payload[FIELD_PART_INDEX] = part.part_index
+        if parsed.skipped_parts:
+            # The parts the item refused, as a JSON list, on every chunk of the item.
+            payload[FIELD_SKIPPED_PARTS] = json.dumps(parsed.skipped_parts, ensure_ascii=False, sort_keys=True)
         points.append(
             PointStruct(
                 id=str(uuid.uuid4()),

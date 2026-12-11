@@ -40,6 +40,10 @@ from .schema import (
     FIELD_ORIGIN_URI,
     FIELD_PAGE,
     FIELD_PARENT_TEXT,
+    FIELD_PART_INDEX,
+    FIELD_PART_TITLE,
+    FIELD_PART_URI,
+    FIELD_SKIPPED_PARTS,
     FIELD_SESSION_TITLE,
     FIELD_SOURCE_ID,
     FIELD_SOURCE_PATH,
@@ -371,6 +375,11 @@ async def search_rag(
             "origin_uri":    (hit.payload or {}).get(FIELD_ORIGIN_URI, ""),
             "origin_title":  (hit.payload or {}).get(FIELD_ORIGIN_TITLE, ""),
             "origin_at":     (hit.payload or {}).get(FIELD_ORIGIN_AT, ""),
+            # The part fields of a connector item (ragnart/schema.py); "" and 0 for an item that has no parts.
+            "part_uri":      (hit.payload or {}).get(FIELD_PART_URI, ""),
+            "part_title":    (hit.payload or {}).get(FIELD_PART_TITLE, ""),
+            "part_index":    (hit.payload or {}).get(FIELD_PART_INDEX, 0),
+            "skipped_parts": (hit.payload or {}).get(FIELD_SKIPPED_PARTS, ""),
             "content_hash":  (hit.payload or {}).get(FIELD_CONTENT_HASH),
             # Picture fields (p2). page is the PDF page or PPTX slide of a picture chunk, 0 when unknown. chunk_kind is
             # 'text' or 'picture'; points written before p2 have no chunk_kind and are text. generated and

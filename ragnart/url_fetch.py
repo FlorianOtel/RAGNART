@@ -22,6 +22,13 @@ The choice of fetcher happens before any fetch (select_fetcher, fetcher_for_uri)
 by host glob for an http or https URI, and by scheme for any other URI. Then the web connector claims an http or https
 URI by its hosts. A URI that nothing claims is refused as an unsupported item type, and it is never fetched.
 
+Connector contract (core, shared with connectors): item_caps(rag_cfg) returns (max_parts_per_item, fetch_max_total_bytes),
+the two caps core enforces on every fetch of a connector item: at most that many parts, and at most that many bytes in
+their files together. A connector that must refuse an item before downloading it (for example a folder listing) reads the
+same values through item_caps, so it refuses exactly what core would ignore. rag_cfg is the registry's rag mapping
+(config["rag"]), the mapping ingest_content receives. Defaults: 50 parts, 200 MB. A key that is not a number above 0
+raises ValueError naming it.
+
 A fetcher raises FetchTransientError for a failure that may pass on its own (a network error, an expired sign-in, HTTP
 429 or 5xx). Any other exception is permanent. The caller records both as ordinary parse failures.
 """
@@ -71,6 +78,34 @@ class Part:
 
 # A fetcher: fetch(uri, dest_dir) -> the parts of the item, each written into dest_dir.
 Fetcher = Callable[[str, str], list[Part]]
+
+
+DEFAULT_MAX_PARTS_PER_ITEM = 50
+DEFAULT_FETCH_MAX_TOTAL_BYTES = 200_000_000
+
+
+def _positive_cap(section: dict, name: str, default: int, dotted: str) -> int:
+    value = section.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+        raise ValueError(f"{dotted} must be a number above 0, not {value!r}")
+    return int(value)
+
+
+def item_caps(rag_cfg: dict) -> tuple[int, int]:
+    """
+    Return (max_parts_per_item, fetch_max_total_bytes) from a registry's rag mapping: rag.admission.max_parts_per_item
+    and rag.conversion.fetch_max_total_bytes. Code defaults apply when a key is absent.
+
+    This is the one definition of the caps: ragnart/ingest.py enforces them after a fetch, and a connector reads them
+    here to refuse an item before it downloads it.
+    """
+    admission_cfg = rag_cfg.get("admission") or {}
+    conversion_cfg = rag_cfg.get("conversion") or {}
+    max_parts = _positive_cap(admission_cfg, "max_parts_per_item", DEFAULT_MAX_PARTS_PER_ITEM,
+                              "rag.admission.max_parts_per_item")
+    max_total_bytes = _positive_cap(conversion_cfg, "fetch_max_total_bytes", DEFAULT_FETCH_MAX_TOTAL_BYTES,
+                                    "rag.conversion.fetch_max_total_bytes")
+    return max_parts, max_total_bytes
 
 
 def _unclaimed(uri: str) -> ValueError:

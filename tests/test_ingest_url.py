@@ -1,6 +1,6 @@
 """
-Tests for the url parser in ragnart/ingest.py (D89): a .url file is read, its target is fetched by the configured
-fetcher, and the fetched bytes are parsed by the target's own type. The fetcher here is a fake file named in the
+Tests for the .url item in ragnart/ingest.py (D89): a .url file is read, its target is fetched by the connector that claims
+it, and each part the connector returns is parsed by its own type. The fetcher here is a fake file named in the
 configuration, so no host is reached and no docling model runs (the targets are Markdown and text).
 
 The Qdrant client is a MagicMock and the embedder an AsyncMock, as in tests/test_ingest_content_core.py.
@@ -19,7 +19,15 @@ from conftest import TEST_ALIAS, TEST_RAG_MODEL
 
 from ragnart import ingest, url_fetch
 from ragnart.ingest import ParsedDocument, ingest_content
-from ragnart.schema import FIELD_ORIGIN_AT, FIELD_ORIGIN_TITLE, FIELD_ORIGIN_URI
+from ragnart.schema import (
+    FIELD_ORIGIN_AT,
+    FIELD_ORIGIN_TITLE,
+    FIELD_ORIGIN_URI,
+    FIELD_PART_INDEX,
+    FIELD_PART_TITLE,
+    FIELD_PART_URI,
+    FIELD_SKIPPED_PARTS,
+)
 
 RAG_CFG = {
     "embedding_model": "bge-m3", "ollama_url": TEST_RAG_MODEL["ollama_url"],
@@ -89,6 +97,13 @@ def _no_live_services(monkeypatch):
     )
 
 
+def _parse_shortcut(tmp_path: Path, url: str, name: str = "parse.url"):
+    """Run the connector item parse on a .url file. Returns the ParsedDocument."""
+    return asyncio.run(ingest._parse_connector_item(
+        _shortcut(tmp_path, url, name=name), None, "item", rag_cfg=RAG_CFG,
+    ))
+
+
 def _ingest_url(tmp_path: Path, url: str, key: str = "/mnt/share/plan.url"):
     """Run ingest_content() on a .url spool file. Returns (result, mock Qdrant client)."""
     client = MagicMock()
@@ -104,19 +119,23 @@ def _points(client: MagicMock) -> list:
 
 
 # ---------------------------------------------------------------------------
-# _parse_document / _parse_url
+# _parse_connector_item
 # ---------------------------------------------------------------------------
 
 def test_the_fetched_target_is_parsed_and_the_origin_is_set(tmp_path, fetcher_config):
-    parsed = ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/plan"), "url")
+    parsed = _parse_shortcut(tmp_path, "https://files.example.test/plan")
     assert "The shared plan text." in parsed.text
     assert parsed.pictures == []
     assert parsed.origin_uri == "fake://plan"
     assert parsed.origin_title == "The plan"
     datetime.fromisoformat(parsed.origin_at)  # a UTC ISO timestamp of the fetch
+    assert [(part.part_uri, part.part_title, part.part_index, part.file_type) for part in parsed.parts] == [
+        ("fake://plan", "The plan", 0, "md"),
+    ]
+    assert parsed.skipped_parts == []
 
 
-def test_the_parse_reads_a_temporary_file_named_by_the_target_type(tmp_path, fetcher_config, monkeypatch):
+def test_the_part_is_parsed_from_a_temporary_file_named_by_its_type(tmp_path, fetcher_config, monkeypatch):
     seen = {}
     real_parse = ingest._parse_document
 
@@ -126,28 +145,28 @@ def test_the_parse_reads_a_temporary_file_named_by_the_target_type(tmp_path, fet
         return real_parse(file_path, file_type, *args, **kwargs)
 
     monkeypatch.setattr(ingest, "_parse_document", spy)
-    ingest._parse_url(_shortcut(tmp_path, "https://files.example.test/plan"), None, "item")
-    assert seen == {"name": "target.md", "exists": True}
+    _parse_shortcut(tmp_path, "https://files.example.test/plan")
+    assert seen == {"name": "document.md", "exists": True}
 
 
 def test_a_fetcher_error_propagates_unchanged(tmp_path, fetcher_config):
     with pytest.raises(RuntimeError, match="refused the request"):
-        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/broken"), "url")
+        _parse_shortcut(tmp_path, "https://files.example.test/broken")
 
 
 def test_a_transient_fetcher_error_propagates_as_transient(tmp_path, fetcher_config):
     with pytest.raises(url_fetch.FetchTransientError, match="sign-in expired"):
-        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/transient"), "url")
+        _parse_shortcut(tmp_path, "https://files.example.test/transient")
 
 
-def test_an_unparsable_target_type_is_a_permanent_error(tmp_path, fetcher_config):
-    with pytest.raises(ValueError, match="no parser for target type exe"):
-        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/binary"), "url")
+def test_a_single_part_of_an_unsupported_type_fails_the_item(tmp_path, fetcher_config):
+    with pytest.raises(ValueError, match="no part could be parsed: unsupported item type: exe"):
+        _parse_shortcut(tmp_path, "https://files.example.test/binary")
 
 
 def test_a_fetched_shortcut_is_refused_so_no_chain_is_followed(tmp_path, fetcher_config):
-    with pytest.raises(ValueError, match="no parser for target type url"):
-        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/nested"), "url")
+    with pytest.raises(ValueError, match="no part could be parsed: unsupported item type: url"):
+        _parse_shortcut(tmp_path, "https://files.example.test/nested")
 
 
 def test_a_host_without_a_configured_fetcher_gets_the_http_fetcher(tmp_path, fetcher_config, monkeypatch):
@@ -160,39 +179,41 @@ def test_a_host_without_a_configured_fetcher_gets_the_http_fetcher(tmp_path, fet
         return [url_fetch.Part(path=str(path), file_type="md", part_uri=url)]
 
     monkeypatch.setattr(url_fetch, "http_fetcher", public)
-    parsed = ingest._parse_document(_shortcut(tmp_path, "https://public.example/page"), "url")
+    parsed = _parse_shortcut(tmp_path, "https://public.example/page")
     assert calls == ["https://public.example/page"]
     assert parsed.origin_uri == "https://public.example/page"
     assert parsed.origin_title is None
-
-
-def test_a_multi_part_target_is_refused_until_the_multi_part_step(tmp_path, fetcher_config):
-    with pytest.raises(ValueError, match="multi-part items are parsed in a later step"):
-        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/multi"), "url")
+    assert parsed.parts[0].part_title is None
 
 
 def test_a_target_that_gives_no_part_is_a_permanent_error(tmp_path, fetcher_config):
     with pytest.raises(ValueError, match="no part was fetched"):
-        ingest._parse_document(_shortcut(tmp_path, "https://files.example.test/empty"), "url")
-
-
-def test_text_of_a_url_item_is_routed_through_the_url_parser(tmp_path, fetcher_config):
-    assert "The shared plan text." in ingest._parse_to_text(_shortcut(tmp_path, "https://files.example.test/plan"), "url")
+        _parse_shortcut(tmp_path, "https://files.example.test/empty")
 
 
 def test_a_shortcut_naming_no_http_target_is_refused(tmp_path, fetcher_config):
     with pytest.raises(ValueError, match="not an http or https URL"):
-        ingest._parse_document(_shortcut(tmp_path, "ftp://files.example.test/plan"), "url")
+        _parse_shortcut(tmp_path, "ftp://files.example.test/plan")
+
+
+def test_a_url_is_never_read_as_a_file(tmp_path, fetcher_config):
+    path = _shortcut(tmp_path, "https://files.example.test/plan")
+    with pytest.raises(ValueError, match="fetched by its connector"):
+        ingest._parse_to_text(path, "url")
+    with pytest.raises(ValueError, match="fetched by its connector"):
+        ingest._parse_document(path, "url")
 
 
 # ---------------------------------------------------------------------------
 # Classification
 # ---------------------------------------------------------------------------
 
-def test_a_url_item_is_not_text_like_and_is_supervised():
+def test_a_url_item_is_not_text_like_and_is_not_supervised():
     assert not ingest._is_text_like_type("url")
     assert not ingest.is_text_like_path("/mnt/share/plan.url")
-    assert ingest._is_supervised_type("url")
+    # The fetch runs in the parent; each part is parsed by its own type, and that type decides the supervision.
+    assert not ingest._is_supervised_type("url")
+    assert ingest._is_supervised_type("pdf")
 
 
 def test_xlsx_is_a_docling_type():
@@ -202,10 +223,10 @@ def test_xlsx_is_a_docling_type():
 
 
 # ---------------------------------------------------------------------------
-# ingest_content: the origin fields reach the payload
+# ingest_content: the origin and part fields reach the payload
 # ---------------------------------------------------------------------------
 
-def test_a_url_item_payload_carries_the_origin_fields(tmp_path, fetcher_config):
+def test_a_url_item_payload_carries_the_origin_and_part_fields(tmp_path, fetcher_config):
     result, client = _ingest_url(tmp_path, "https://files.example.test/plan")
 
     assert result.status == "completed"
@@ -213,6 +234,10 @@ def test_a_url_item_payload_carries_the_origin_fields(tmp_path, fetcher_config):
     assert payloads and all(p[FIELD_ORIGIN_URI] == "fake://plan" for p in payloads)
     assert all(p[FIELD_ORIGIN_TITLE] == "The plan" for p in payloads)
     assert all(p[FIELD_ORIGIN_AT] for p in payloads)
+    assert all(p[FIELD_PART_URI] == "fake://plan" for p in payloads)
+    assert all(p[FIELD_PART_TITLE] == "The plan" for p in payloads)
+    assert all(p[FIELD_PART_INDEX] == 0 for p in payloads)
+    assert all(FIELD_SKIPPED_PARTS not in p for p in payloads)
     # The item stays keyed by the .url file.
     assert all(p["source_path"] == "/mnt/share/plan.url" for p in payloads)
 
@@ -232,3 +257,4 @@ def test_a_transient_fetch_failure_fails_the_item_and_writes_nothing(tmp_path, f
 def test_parsed_document_origin_defaults_to_none():
     parsed = ParsedDocument("text", [])
     assert (parsed.origin_uri, parsed.origin_title, parsed.origin_at) == (None, None, None)
+    assert (parsed.parts, parsed.skipped_parts) == (None, None)
