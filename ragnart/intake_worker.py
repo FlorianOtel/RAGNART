@@ -298,6 +298,8 @@ def _fail_request(store: StoreDB, request_id: str, error: Exception) -> str:
 _TRANSIENT_ERROR_NAMES = frozenset({
     "TimeoutException", "ReadTimeout", "WriteTimeout", "ConnectTimeout", "PoolTimeout",
     "ConnectError", "RemoteProtocolError", "TimeoutError",
+    # A .url target's fetch failed for a reason that may pass (ragnart/url_fetch.py), raised here or in a conversion child.
+    "FetchTransientError",
 })
 # Qdrant's client wraps an HTTP 408 or 503 in UnexpectedResponse / ResponseHandlingException; the status is in its text.
 _TRANSIENT_STATUS_MARKERS = ("408 (Request Timeout)", "503 (Service Unavailable)")
@@ -306,12 +308,19 @@ MAX_TRANSIENT_REQUEUES = 1
 
 
 def _is_transient(error: BaseException) -> bool:
-    """True when the error, or one it was raised from, is a timeout or a dropped connection to a service."""
+    """
+    True when the error, or one it was raised from, is a timeout or a dropped connection to a service.
+
+    A ConversionError (D88) carries the child's exception class name in type_name, so a transient error raised inside a
+    conversion child is matched by that name as well.
+    """
     seen: list[BaseException] = []
     current: BaseException | None = error
     while current is not None and all(current is not item for item in seen):
         seen.append(current)
         if any(cls.__name__ in _TRANSIENT_ERROR_NAMES for cls in type(current).__mro__):
+            return True
+        if getattr(current, "type_name", None) in _TRANSIENT_ERROR_NAMES:
             return True
         if any(marker in str(current) for marker in _TRANSIENT_STATUS_MARKERS):
             return True

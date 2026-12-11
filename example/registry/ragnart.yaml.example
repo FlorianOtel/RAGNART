@@ -90,6 +90,15 @@ rag:
     server_url: "http://YOUR_HOST:8000/v1/rerank"
     model: "bge-reranker-v2-m3"         # optional; the reranker's model key on that server
 
+  # optional: fetchers for the targets of .url files (Windows internet shortcuts). A .url must be in
+  # scanner.include_extensions to be crawled. Its target is fetched by the first entry whose host glob matches (case
+  # insensitive); a host that matches none, and every entry left out, gets the built-in public http(s) fetcher. A
+  # fetcher is a callable (url) -> FetchResult, named as "<file.py>:<callable>"; a relative file path resolves against
+  # the folder of this configuration file. A fetcher raises FetchTransientError for a failure that may pass on its own.
+  # url_fetchers:
+  #   - hosts: ["*.example.com"]
+  #     fetcher: "/path/to/fetchers/example.py:fetch"
+
 # -- Picture description (pipeline p2) -------------------------------------------------
 # Pictures inside indexed documents are described at ingestion by a vision model. The model, its prompt and its
 # sampling settings are pinned in code (ragnart/schema.py); this block names only the server that serves it, an

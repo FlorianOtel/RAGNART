@@ -91,5 +91,5 @@ def test_markdown_and_text_files_are_read_directly_and_never_converted(tmp_path,
 
 
 def test_html_is_not_a_docling_type_and_stays_text_like_for_admission():
-    assert ingest._DOCLING_TYPES == {"pdf", "docx", "pptx"}
+    assert ingest._DOCLING_TYPES == {"pdf", "docx", "pptx", "xlsx"}
     assert ingest.is_text_like_path("x.html") is True

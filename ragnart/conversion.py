@@ -66,6 +66,7 @@ class ConversionResult:
     What a job returns. Whole-document jobs set text; window jobs set doc_json (an image-free DoclingDocument) and
     picture_count, the number of pictures the window's document holds, which is the next window's picture_offset base.
     peak_rss_bytes is the peak resident set size of the process that ran the job.
+    origin_uri, origin_title and origin_at are set by a whole-document job of a .url item (ParsedDocument, D89).
     """
 
     text: str | None
@@ -74,6 +75,9 @@ class ConversionResult:
     picture_count: int
     breaker_tripped: bool
     peak_rss_bytes: int
+    origin_uri: str | None = None
+    origin_title: str | None = None
+    origin_at: str | None = None
 
 
 def peak_rss_bytes() -> int:
@@ -98,6 +102,9 @@ def run_conversion_job(job: ConversionJob) -> ConversionResult:
             picture_count=0,
             breaker_tripped=False,
             peak_rss_bytes=peak_rss_bytes(),
+            origin_uri=parsed.origin_uri,
+            origin_title=parsed.origin_title,
+            origin_at=parsed.origin_at,
         )
 
     breaker = ingest._DescriptionBreaker()
@@ -714,7 +721,13 @@ def convert_item(
     except ResourceFailure as failure:
         attempts.append(ConversionAttempt(None, failure.kind, failure.peak_mb))
     else:
-        return ParsedDocument(result.text, list(result.pictures))
+        return ParsedDocument(
+            result.text,
+            list(result.pictures),
+            origin_uri=result.origin_uri,
+            origin_title=result.origin_title,
+            origin_at=result.origin_at,
+        )
 
     kind = attempts[0].outcome
     count = page_count(file_path, file_type)

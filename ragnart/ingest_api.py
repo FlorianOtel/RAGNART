@@ -89,9 +89,10 @@ CLAUDE_KEY_PREFIX = "claude-session://"
 FILESYSTEM_KEY_PREFIX = "/"
 
 # File types that docling converts. ragnart/ingest.py _DOCLING_TYPES holds the same set.
-# ipynb and jsonl are read by their own parsers. Neither is text-like.
-_DOCLING_FILE_TYPES = frozenset({"pdf", "docx", "pptx"})
-_NON_TEXT_FILE_TYPES = frozenset({"ipynb", "jsonl"})
+# ipynb and jsonl are read by their own parsers, and url (a .url shortcut) by its fetch-and-parse path (D89). None of
+# them is text-like.
+_DOCLING_FILE_TYPES = frozenset({"pdf", "docx", "pptx", "xlsx"})
+_NON_TEXT_FILE_TYPES = frozenset({"ipynb", "jsonl", "url"})
 
 # The only metadata an upsert may carry. The worker spreads upsert metadata into every point it
 # writes, so any other name (source_id, source_path, content_hash, ...) would let a host overwrite

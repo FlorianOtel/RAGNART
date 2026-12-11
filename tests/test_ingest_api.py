@@ -975,8 +975,8 @@ def test_text_like_rule_agrees_with_ingest():
     import ragnart.ingest as ingest
 
     assert ingest_api._DOCLING_FILE_TYPES == ingest._DOCLING_TYPES
-    assert ingest_api._NON_TEXT_FILE_TYPES == {"ipynb", "jsonl"}
-    for file_type in ["pdf", "docx", "pptx", "ipynb", "jsonl", "md", "txt", "yaml", "py", "sh", "html"]:
+    assert ingest_api._NON_TEXT_FILE_TYPES == {"ipynb", "jsonl", "url"}
+    for file_type in ["pdf", "docx", "pptx", "xlsx", "ipynb", "jsonl", "url", "md", "txt", "yaml", "py", "sh", "html"]:
         assert ingest_api.is_text_like_file_type(file_type) == ingest.is_text_like_path(f"x.{file_type}"), file_type
 
 

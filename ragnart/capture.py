@@ -48,7 +48,16 @@ SLUG_MAX = 80
 
 
 class CaptureError(Exception):
-    """A capture that was refused or could not be fetched or converted. The message says why, for the operator."""
+    """
+    A capture that was refused or could not be fetched or converted. The message says why, for the operator.
+
+    transient is True for a failure that may pass on its own: a transport error or timeout, HTTP 429, or a 5xx answer.
+    ragnart/url_fetch.py turns it into FetchTransientError; every other caller ignores it.
+    """
+
+    def __init__(self, message: str, *, transient: bool = False) -> None:
+        super().__init__(message)
+        self.transient = transient
 
 
 def user_agent() -> str:
@@ -228,7 +237,9 @@ def fetch_and_convert(
             final_url = str(response.url)
             _check_url(final_url)
             if not 200 <= response.status_code < 300:
-                raise CaptureError(f"{url} answered HTTP {response.status_code}; nothing was captured")
+                status = response.status_code
+                transient = status == 429 or 500 <= status < 600
+                raise CaptureError(f"{url} answered HTTP {status}; nothing was captured", transient=transient)
             ctype = _content_type(response)
             kind = _kind_for(ctype, urlsplit(final_url).path)
             if kind is None:
@@ -238,7 +249,9 @@ def fetch_and_convert(
     except CaptureError:
         raise
     except httpx.HTTPError as exc:
-        raise CaptureError(f"could not fetch {url}: {exc}") from exc
+        # A transport error or a timeout (httpx.TransportError, httpx.TimeoutException) may pass on its own.
+        transient = isinstance(exc, httpx.TransportError)
+        raise CaptureError(f"could not fetch {url}: {exc}", transient=transient) from exc
 
     if kind == "pdf-by-url":
         if not body.startswith(PDF_MAGIC):

@@ -56,6 +56,7 @@ from docling.datamodel.pipeline_options import (
 )
 from docling.document_converter import (
     DocumentConverter,
+    ExcelFormatOption,
     ImageFormatOption,
     PdfFormatOption,
     PowerpointFormatOption,
@@ -90,6 +91,9 @@ from .schema import (
     FIELD_GENERATED,
     FIELD_INGESTED_AT,
     FIELD_MODIFIED_AT,
+    FIELD_ORIGIN_AT,
+    FIELD_ORIGIN_TITLE,
+    FIELD_ORIGIN_URI,
     FIELD_OWNER,
     FIELD_PAGE,
     FIELD_PARENT_TEXT,
@@ -181,7 +185,7 @@ _SHORT_DOC_TOKENS = 600
 # Structured formats that go through docling; everything else is direct text read.
 # "html" is docling-parsed too (_html_markdown) but is deliberately NOT in this set: admission keys on this set, and an
 # .html file must stay text-like for admission (size cap, NUL sniff, U+FFFD check).
-_DOCLING_TYPES = {"pdf", "docx", "pptx"}   # ipynb handled by _parse_ipynb(); html handled by _html_markdown()
+_DOCLING_TYPES = {"pdf", "docx", "pptx", "xlsx"}   # ipynb handled by _parse_ipynb(); html handled by _html_markdown()
 
 # The docling meta fields the markdown export leaves out. The picture classification is one of them: it is used by
 # the picture filter and is not written into the text. Shared by _docling_markdown and the big-file join (conversion.py).
@@ -265,6 +269,8 @@ def _build_converter() -> DocumentConverter:
             InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
             InputFormat.DOCX: WordFormatOption(pipeline_options=docx_options),
             InputFormat.PPTX: PowerpointFormatOption(pipeline_options=pptx_options),
+            # Spreadsheets: docling's table backend, no models, so there is no accelerator to pin.
+            InputFormat.XLSX: ExcelFormatOption(),
         }
     )
 
@@ -513,6 +519,9 @@ def _parse_to_text(file_path: str, file_type: str) -> str:
         return ""
     if file_type == "html":
         return _html_markdown(file_path)
+    if file_type == "url":
+        # A .url file is never read as text: its target is fetched and parsed (see _parse_url).
+        return _parse_url(file_path, None, "item").text
     if file_type not in _DOCLING_TYPES:
         return path.read_text(encoding="utf-8", errors="replace")
     return _docling_markdown(file_path, file_type)[0]
@@ -552,10 +561,19 @@ class PictureRecord:
 
 @dataclass(frozen=True)
 class ParsedDocument:
-    """What one item parses to: its markdown text (empty for a standalone image) and its qualifying pictures."""
+    """
+    What one item parses to: its markdown text (empty for a standalone image) and its qualifying pictures.
+
+    origin_uri, origin_title and origin_at are set only for a .url item, whose text came from a fetched target: the
+    target's canonical identity, its title (None when the source gives none) and the UTC ISO time of the fetch. They
+    go into the point payload (ingest_content).
+    """
 
     text: str
     pictures: list[PictureRecord]
+    origin_uri: str | None = None
+    origin_title: str | None = None
+    origin_at: str | None = None
 
 
 def _picture_pil(doc: Any, pic: Any) -> Any | None:
@@ -858,6 +876,8 @@ def _parse_document(
     from the same document. A standalone image is one picture. Every other type is text only.
     `where` names the item in the warning lines.
     """
+    if file_type == "url":
+        return _parse_url(file_path, image_description_url, where)
     if file_type in _IMAGE_TYPES:
         return ParsedDocument("", _image_file_pictures(file_path, image_description_url, where))
     if file_type == "html":
@@ -874,15 +894,56 @@ def _is_text_like_type(raw_file_type: str) -> bool:
     """
     True when a file of this declared type is read directly as UTF-8 text.
 
-    The rule by type alone: docling types, image types and the ipynb and jsonl parsers are not text-like.
-    html is docling-parsed but stays text-like here (it is not in _DOCLING_TYPES, see there).
+    The rule by type alone: docling types, image types, the ipynb and jsonl parsers and the url parser are not
+    text-like. html is docling-parsed but stays text-like here (it is not in _DOCLING_TYPES, see there).
     is_text_like_path() adds the key-prefix rules on top of this, and ingest_content() uses it
     directly, because an endpoint upload's type comes from its request, not from a file name.
     """
     return (
         raw_file_type not in _DOCLING_TYPES
         and raw_file_type not in _IMAGE_TYPES
-        and raw_file_type not in {"ipynb", "jsonl"}
+        and raw_file_type not in {"ipynb", "jsonl", "url"}
+    )
+
+
+# The types a .url target may be, once fetched (_parse_url). The docling and image types, html and ipynb, and the
+# text types. A fetched 'url' is refused (no chains of shortcuts), and so is any other type not listed here.
+_URL_TARGET_TEXT_TYPES = frozenset({"txt", "md", "csv", "json", "yaml", "yml", "xml"})
+_URL_TARGET_TYPES = _DOCLING_TYPES | _IMAGE_TYPES | _URL_TARGET_TEXT_TYPES | {"html", "ipynb"}
+
+
+def _parse_url(file_path: str, image_description_url: str | None, where: str) -> ParsedDocument:
+    """
+    Parse a .url file: read its target, fetch the target's bytes, and parse them by the target's own type (design D89).
+
+    The fetcher is chosen by the target's host from rag.url_fetchers (ragnart/url_fetch.py). The bytes go to a
+    temporary file named by their type, and _parse_document parses that file, so the pictures and the text are the ones
+    of the target. The result carries origin_uri, origin_title and origin_at for the payload. The item stays keyed by
+    the .url file.
+
+    Errors: ValueError for a shortcut that names no http or https target, and for a target type nothing parses (both
+    permanent). A fetcher's error propagates unchanged: FetchTransientError for a retryable failure, anything else as
+    permanent. Nothing falls back to the shortcut's text.
+    """
+    from . import url_fetch
+    from .config import load_config, resolve_config_path
+
+    url = url_fetch.read_url_shortcut(file_path)
+    config_path = resolve_config_path()
+    fetched = url_fetch.fetch_url(url, load_config(str(config_path)), base_dir=config_path.parent)
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    if fetched.file_type not in _URL_TARGET_TYPES:
+        raise ValueError(f"no parser for target type {fetched.file_type} ({url})")
+    with tempfile.TemporaryDirectory(prefix="ragnart-url-") as target_dir:
+        target_path = Path(target_dir) / f"target.{fetched.file_type}"
+        target_path.write_bytes(fetched.data)
+        parsed = _parse_document(str(target_path), fetched.file_type, image_description_url, where)
+    return ParsedDocument(
+        parsed.text,
+        parsed.pictures,
+        origin_uri=fetched.origin_uri,
+        origin_title=fetched.title,
+        origin_at=fetched_at,
     )
 
 
@@ -1099,10 +1160,15 @@ def _declared_file_type(file_type: str) -> str:
 def _is_supervised_type(raw_file_type: str) -> bool:
     """
     True when the parse of this declared type uses docling (or the picture pipeline of an image), so that a caller
-    with a ConversionContext runs it in a supervised child (D88): pdf, docx, pptx, the image types and html. Every
+    with a ConversionContext runs it in a supervised child (D88): pdf, docx, pptx, xlsx, the image types and html. The
+    url type is supervised too: its fetched target is parsed in the child, under the same budget (D89, PD1). Every
     other type is parsed in process.
     """
-    return raw_file_type in _DOCLING_TYPES or raw_file_type in _IMAGE_TYPES or raw_file_type == "html"
+    return (
+        raw_file_type in _DOCLING_TYPES
+        or raw_file_type in _IMAGE_TYPES
+        or raw_file_type in ("html", "url")
+    )
 
 
 def _delete_item_points(
@@ -1501,6 +1567,11 @@ async def ingest_content(
             # Picture chunks only: whether the vision model described the picture, and with which model.
             payload[FIELD_GENERATED] = record.generated
             payload[FIELD_DESCRIPTION_MODEL] = PICTURE_DESCRIPTION_MODEL if record.generated else None
+        if parsed.origin_uri is not None:
+            # A .url item: the fetched target's identity, title and fetch time (D89). The item stays keyed by the .url.
+            payload[FIELD_ORIGIN_URI] = parsed.origin_uri
+            payload[FIELD_ORIGIN_TITLE] = parsed.origin_title
+            payload[FIELD_ORIGIN_AT] = parsed.origin_at
         points.append(
             PointStruct(
                 id=str(uuid.uuid4()),
