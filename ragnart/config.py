@@ -39,6 +39,7 @@ from typing import Any
 import yaml
 
 from .catalogue import CONNECTOR_OPENCODE, CatalogueError, ids_for_connector, validate_catalogue
+from .connector_decl import DeclarationError, declared_connectors, declared_schemes
 from .schema import validate_registry_name
 
 # The environment variable that names the configuration file when --config is not given.
@@ -124,11 +125,17 @@ def _external_schemes(data: dict, where: str) -> frozenset[str]:
 
 def external_origin_schemes(config: dict) -> frozenset[str]:
     """
-    Return the URI schemes this registry accepts on `add --origin`, lowercased (D74). The empty set accepts none.
+    Return the URI schemes this registry accepts on `add --origin`, lowercased (D74): the external_origins.schemes
+    list, united with the schemes of the declared connectors (ragnart/connector_decl.py). The empty set accepts none.
 
-    The same validation as load_config() applies, so a malformed external_origins block is a ConfigError here too.
+    The same validation as load_config() applies, so a malformed block is a ConfigError here too.
     """
-    return _external_schemes(config, "(in memory)")
+    legacy = _external_schemes(config, "(in memory)")
+    try:
+        declared = declared_schemes(config)
+    except DeclarationError as exc:
+        raise ConfigError(f"configuration (in memory): {exc}") from exc
+    return legacy | declared
 
 
 def resolve_config_path(explicit: str | None = None) -> Path:
@@ -246,8 +253,15 @@ def load_config(path: str | None = None) -> dict:
     # The source catalogue has its own rules (connector, projects, owner_binding, ids). A bad catalogue
     # refuses the start, and the message names every bad entry. CatalogueError is re-raised as ConfigError
     # so that every caller handles one exception type for a bad configuration.
+    # The declared connectors (ragnart/connector_decl.py) are checked by shape here, and their fetchers are not
+    # imported. Their type names are the connector types a catalogue source may name. A configuration that still
+    # has rag.url_fetchers is refused here, by name.
     try:
-        validate_catalogue(data["sources"])
+        declared = declared_connectors(data, base_dir=config_path.parent)
+    except DeclarationError as exc:
+        raise ConfigError(f"configuration {config_path}: {exc}") from exc
+    try:
+        validate_catalogue(data["sources"], frozenset(connector.type for connector in declared))
     except CatalogueError as exc:
         raise ConfigError(f"configuration {config_path}: {exc}") from exc
     # rag.opencode_api_url is needed only when a catalogue source is read through the opencode connector.

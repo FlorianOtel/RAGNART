@@ -4,7 +4,8 @@ The per-registry source catalogue (v0.4b, S1, Group D).
 A registry's ragnart.yaml names its sources in one top-level mapping, `sources`. Each key is a source
 id, and each value says three things about that source:
 
-  connector:      which connector type reads it: filesystem | claude_code | opencode
+  connector:      which connector type reads it: filesystem | claude_code | opencode | web, or a connector
+                  declared in the configuration (ragnart/connector_decl.py)
   projects:       true when the source can hold ragnart projects (project support is built for the
                   filesystem connector only, so only a filesystem source may say true)
   owner_binding:  free text saying where the source's owner mapping is configured, for people
@@ -37,7 +38,8 @@ from .schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX, validate_source_id
 CONNECTOR_FILESYSTEM = "filesystem"
 CONNECTOR_CLAUDE_CODE = "claude_code"
 CONNECTOR_OPENCODE = "opencode"
-CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE})
+CONNECTOR_WEB = "web"
+CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE, CONNECTOR_WEB})
 
 # The connector types the endpoint supports (ragnart/endpoint.py, the B1 subset). A named subset of
 # CONNECTOR_TYPES, kept here and not in connectors.py: the endpoint is a separate process, and importing
@@ -57,16 +59,18 @@ class CatalogueError(ValueError):
     """The sources catalogue is invalid, or a key cannot be mapped to exactly one source. The message names the cause."""
 
 
-def validate_catalogue(catalogue: object) -> None:
+def validate_catalogue(catalogue: object, declared_types: frozenset[str] = frozenset()) -> None:
     """
     Refuse a `sources` catalogue that is not a valid mapping. Every bad entry is named, not just the first.
 
+    declared_types holds the type names of the connectors the configuration declares (ragnart/connector_decl.py).
+
     Checked: the catalogue is a non-empty mapping; each id is a string that passes schema.validate_source_id
     and is not a case-variant of another id; each entry is a mapping with the keys in REQUIRED_ENTRY_KEYS and
-    optionally the keys in OPTIONAL_ENTRY_KEYS, and no others; connector is one of CONNECTOR_TYPES; projects is
-    a bool, and true only for a filesystem connector; owner_binding is a non-empty string; deny_real_paths, when
-    present, is a list of absolute path strings; symlinks_outside_roots, when present, is one of
-    ADMISSION_SYMLINK_POLICIES.
+    optionally the keys in OPTIONAL_ENTRY_KEYS, and no others; connector is one of CONNECTOR_TYPES or of
+    declared_types; projects is a bool, and true only for a filesystem connector; owner_binding is a non-empty
+    string; deny_real_paths, when present, is a list of absolute path strings; symlinks_outside_roots, when
+    present, is one of ADMISSION_SYMLINK_POLICIES.
 
     Raises:
         CatalogueError: one message naming every problem found.
@@ -74,6 +78,7 @@ def validate_catalogue(catalogue: object) -> None:
     if not isinstance(catalogue, dict) or not catalogue:
         raise CatalogueError("the 'sources' catalogue must be a non-empty mapping of source id to entry")
 
+    allowed_connectors = CONNECTOR_TYPES | declared_types
     problems: list[str] = []
     # Casefolded ids seen so far, so that 'MBP' and 'mbp' are refused as one duplicate.
     seen_folded: set[str] = set()
@@ -106,9 +111,9 @@ def validate_catalogue(catalogue: object) -> None:
             problems.append(f"{label}: missing key(s) {sorted(missing)}")
 
         connector = entry.get("connector")
-        if connector not in CONNECTOR_TYPES:
+        if connector not in allowed_connectors:
             problems.append(
-                f"{label}: connector {connector!r} must be one of {sorted(CONNECTOR_TYPES)}"
+                f"{label}: connector {connector!r} must be one of {sorted(allowed_connectors)}"
             )
 
         projects = entry.get("projects")

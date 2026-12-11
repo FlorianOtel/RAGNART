@@ -36,7 +36,7 @@ registry = [
     "tiktoken==0.12.0",
     "uvicorn==0.42.0",
 ]
-# The MCP client, for a url_fetchers fetcher that reads through an MCP server (ragnart/url_fetch.py). Not needed by the
+# The MCP client, for a declared connector's fetcher that reads through an MCP server (ragnart/url_fetch.py). Not needed by the
 # core: only an instance whose fetchers use MCP installs it, with pip install -e ".[mcp]". Pinned like the others.
 mcp = [
     "mcp>=1.13.1,<2",

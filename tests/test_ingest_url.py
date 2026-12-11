@@ -51,7 +51,7 @@ def fetcher_config(tmp_path, monkeypatch):
     fetcher = tmp_path / "fetchers" / "fake.py"
     fetcher.parent.mkdir()
     fetcher.write_text(FAKE_FETCHER)
-    cfg = {"rag": {"url_fetchers": [{"hosts": ["*.example.test"], "fetcher": f"{fetcher}:fetch"}]}}
+    cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.example.test"], "fetcher": f"{fetcher}:fetch"}]}
     monkeypatch.setattr("ragnart.config.resolve_config_path", lambda explicit=None: tmp_path / "ragnart.yaml")
     monkeypatch.setattr("ragnart.config.load_config", lambda path=None: cfg)
     return fetcher

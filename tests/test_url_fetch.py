@@ -1,6 +1,7 @@
 """
-Tests for ragnart/url_fetch.py (D89): the .url shortcut reader, the rag.url_fetchers configuration, the callable loader,
-the host selection, the built-in http fetcher and the transient classification of a fetch failure.
+Tests for ragnart/url_fetch.py (D89): the .url shortcut reader, the declared connectors' fetchers, the callable loader,
+the host and scheme selection, the built-in http fetcher and the transient classification of a fetch failure.
+The declaration itself is tested in tests/test_connector_decl.py.
 
 The http fetcher is tested through httpx.MockTransport: ragnart.capture.fetch_and_convert is wrapped so that its client
 uses the mock transport, and no host is reached.
@@ -12,17 +13,17 @@ import httpx
 import pytest
 
 from ragnart import capture, intake_worker, url_fetch
+from ragnart.connector_decl import DeclaredConnector, declared_connectors
 from ragnart.conversion import ConversionError
 from ragnart.url_fetch import (
     FetchResult,
     FetchTransientError,
-    FetcherEntry,
     fetch_url,
+    fetcher_for_uri,
     http_fetcher,
     load_callable,
     read_url_shortcut,
     select_fetcher,
-    url_fetchers_from_config,
 )
 
 
@@ -81,47 +82,6 @@ def test_non_http_targets_are_refused(tmp_path, target):
 
 
 # ---------------------------------------------------------------------------
-# url_fetchers_from_config
-# ---------------------------------------------------------------------------
-
-def test_no_url_fetchers_key_gives_no_entries():
-    assert url_fetchers_from_config({"rag": {}}) == []
-    assert url_fetchers_from_config({}) == []
-
-
-def test_entries_keep_order_lowercase_their_hosts_and_resolve_relative_paths(tmp_path):
-    cfg = {"rag": {"url_fetchers": [
-        {"hosts": ["*.Example.TEST"], "fetcher": "fetchers/one.py:fetch"},
-        {"hosts": ["other.test", "*.more.test"], "fetcher": "pkg.module:fetch"},
-    ]}}
-    entries = url_fetchers_from_config(cfg, base_dir=tmp_path)
-    assert entries == [
-        FetcherEntry(hosts=("*.example.test",), spec=f"{tmp_path}/fetchers/one.py:fetch"),
-        FetcherEntry(hosts=("other.test", "*.more.test"), spec="pkg.module:fetch"),
-    ]
-
-
-def test_relative_file_path_without_a_base_folder_is_refused():
-    cfg = {"rag": {"url_fetchers": [{"hosts": ["*.test"], "fetcher": "fetchers/one.py:fetch"}]}}
-    with pytest.raises(ValueError, match="must be absolute"):
-        url_fetchers_from_config(cfg)
-
-
-@pytest.mark.parametrize("block", [
-    "not-a-list",
-    [{"hosts": ["*.test"]}],
-    [{"hosts": [], "fetcher": "/x.py:fetch"}],
-    [{"hosts": "*.test", "fetcher": "/x.py:fetch"}],
-    [{"hosts": ["*.test"], "fetcher": "/x.py:fetch", "extra": 1}],
-    [{"hosts": ["*.test"], "fetcher": "no-colon"}],
-    [{"hosts": ["*.test"], "fetcher": "/x.py:not an identifier"}],
-])
-def test_malformed_entries_are_refused(block):
-    with pytest.raises(ValueError):
-        url_fetchers_from_config({"rag": {"url_fetchers": block}}, base_dir=None)
-
-
-# ---------------------------------------------------------------------------
 # load_callable and select_fetcher
 # ---------------------------------------------------------------------------
 
@@ -165,25 +125,53 @@ def test_load_callable_refuses_a_missing_file_or_name(tmp_path):
 def test_select_fetcher_uses_the_first_matching_glob(tmp_path):
     path = _fetcher_file(tmp_path)
     entries = [
-        FetcherEntry(hosts=("*.docs.example.test",), spec=f"{path}:fetch"),
-        FetcherEntry(hosts=("*.test",), spec="json:dumps"),
+        DeclaredConnector(type="fake-store", schemes=(), hosts=("*.docs.example.test",), spec=f"{path}:fetch"),
+        DeclaredConnector(type="fake-store", schemes=(), hosts=("*.test",), spec="json:dumps"),
     ]
     assert select_fetcher("https://Tenant.Docs.example.test/x", entries) is load_callable(f"{path}:fetch")
     assert select_fetcher("https://other.test/x", entries) is __import__("json").dumps
 
 
 def test_select_fetcher_defaults_to_the_http_fetcher():
-    entries = [FetcherEntry(hosts=("*.docs.example.test",), spec="json:dumps")]
+    entries = [DeclaredConnector(type="fake-store", schemes=(), hosts=("*.docs.example.test",), spec="json:dumps")]
     assert select_fetcher("https://public.example/page", entries) is http_fetcher
     assert select_fetcher("https://public.example/page", []) is http_fetcher
 
 
 def test_fetch_url_runs_the_selected_fetcher(tmp_path):
     path = _fetcher_file(tmp_path)
-    cfg = {"rag": {"url_fetchers": [{"hosts": ["*.test"], "fetcher": f"{path}:fetch"}]}}
+    cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.test"], "fetcher": f"{path}:fetch"}]}
     result = fetch_url("https://a.test/x", cfg)
     assert result.origin_uri == "fake://https://a.test/x"
     assert result.file_type == "md"
+
+
+def test_select_fetcher_ignores_a_scheme_only_connector_for_a_host(tmp_path):
+    entries = declared_connectors({"connectors": [
+        {"type": "fake-store", "schemes": ["fakestore"], "fetcher": "json:dumps"},
+    ]})
+    assert select_fetcher("https://a.test/x", entries) is http_fetcher
+
+
+def test_fetcher_for_uri_picks_the_connector_that_owns_the_scheme(tmp_path):
+    path = _fetcher_file(tmp_path)
+    cfg = {"connectors": [{"type": "fake-store", "schemes": ["FakeStore"], "fetcher": f"{path}:fetch"}]}
+    assert fetcher_for_uri("fakestore://drive/item", cfg) is load_callable(f"{path}:fetch")
+
+
+def test_fetcher_for_uri_refuses_a_scheme_no_connector_owns():
+    cfg = {"connectors": [{"type": "fake-store", "schemes": ["fakestore"], "fetcher": "json:dumps"}]}
+    with pytest.raises(ValueError, match="no connector owns scheme ftp"):
+        fetcher_for_uri("ftp://x/y", cfg)
+    with pytest.raises(ValueError, match="no connector owns scheme fakestore"):
+        fetcher_for_uri("fakestore://x/y", {})
+
+
+def test_fetcher_for_uri_gives_http_urls_the_host_selection(tmp_path):
+    path = _fetcher_file(tmp_path)
+    cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.docs.test"], "fetcher": f"{path}:fetch"}]}
+    assert fetcher_for_uri("https://a.docs.test/x", cfg) is load_callable(f"{path}:fetch")
+    assert fetcher_for_uri("https://public.example/x", cfg) is http_fetcher
 
 
 # ---------------------------------------------------------------------------

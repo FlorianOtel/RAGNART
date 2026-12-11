@@ -27,6 +27,7 @@ from typing import Any
 from .chat_render import _parse_claude_chat, _parse_opencode_session
 from .ingest import _parse_to_text
 from .scanner import scan_claude_chats, scan_nfs_roots, scan_opencode_sessions
+from .url_fetch import http_fetcher
 
 # Capability name for a connector that can hold ragnart projects: it needs a tree
 # and write access (design §4.5). Only the filesystem connector has it in v0.3.
@@ -86,7 +87,9 @@ class Connector:
     # filesystem fetch(file_path, file_type); claude_code fetch(path: Path);
     # opencode fetch(path, oc_api_url, password_env_file).
     fetch: Callable[..., Any] | None = None
-    # The content of one item from its key alone, for a connector that reads by key. No connector has one yet.
+    # The content of one item from its key alone, for a connector that reads by key: a FetchResult for the key.
+    # The web connector has one; a connector declared in the configuration takes its fetcher from there
+    # (ragnart/connector_decl.py).
     fetch_by_uri: Callable[[str], Any] | None = None
 
 
@@ -137,6 +140,21 @@ CLAUDE_CODE = Connector(
     duplicate_rule="One session uuid is one item; the newest copy wins (design §4.2)",
 )
 
+# The built-in web connector: public http and https pages and documents, read through ragnart/capture.py.
+# Its items are submitted by URI: the URL is the identity, and the fetch is by key alone.
+WEB = Connector(
+    connector_type="web",
+    schemes=frozenset({"http", "https"}),
+    payload="bytes",
+    lifecycle="submitted",
+    key_format="The http or https URL of the page or document",
+    locator_format="The same URL",
+    display_format="The page title, or the URL when the page gives none",
+    fetch_by_uri=http_fetcher,
+    capabilities=frozenset(),
+    duplicate_rule="One URL is one item; the URL is its identity",
+)
+
 # The OpenCode connector: sessions read from the OpenCode server's HTTP API.
 OPENCODE = Connector(
     connector_type="opencode",
@@ -160,6 +178,7 @@ BY_CONNECTOR_TYPE: dict[str, Connector] = {
     FILESYSTEM.connector_type: FILESYSTEM,
     CLAUDE_CODE.connector_type: CLAUDE_CODE,
     OPENCODE.connector_type: OPENCODE,
+    WEB.connector_type: WEB,
 }
 
 # The names of every built connector type.

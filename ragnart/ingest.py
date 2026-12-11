@@ -917,7 +917,7 @@ def _parse_url(file_path: str, image_description_url: str | None, where: str) ->
     """
     Parse a .url file: read its target, fetch the target's bytes, and parse them by the target's own type (design D89).
 
-    The fetcher is chosen by the target's host from rag.url_fetchers (ragnart/url_fetch.py). The bytes go to a
+    The fetcher is chosen by the target's host from the declared connectors (ragnart/url_fetch.py). The bytes go to a
     temporary file named by their type, and _parse_document parses that file, so the pictures and the text are the ones
     of the target. The result carries origin_uri, origin_title and origin_at for the payload. The item stays keyed by
     the .url file.

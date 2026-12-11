@@ -27,9 +27,11 @@ from ragnart.connectors import (
     CONNECTOR_TYPE_NAMES,
     FILESYSTEM,
     OPENCODE,
+    WEB,
     connectors_with_payload,
     schemes_of,
 )
+from ragnart.url_fetch import http_fetcher
 from ragnart.schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -56,7 +58,27 @@ def test_by_connector_type_maps_each_type_to_its_connector():
         "filesystem": FILESYSTEM,
         "claude_code": CLAUDE_CODE,
         "opencode": OPENCODE,
+        "web": WEB,
     }
+
+
+def test_web_connector_fields_are_the_http_and_https_submitted_connector():
+    assert WEB.connector_type == "web"
+    assert WEB.schemes == frozenset({"http", "https"})
+    assert WEB.payload == "bytes"
+    assert WEB.lifecycle == "submitted"
+    assert WEB.fetch_by_uri is http_fetcher
+    # The web connector is never enumerated: its items come by URI, not from a crawl.
+    assert WEB.enumerate is None
+    assert WEB.completeness_signal is None
+    assert WEB.fetch is None
+    assert WEB.capabilities == frozenset()
+
+
+def test_web_connector_owns_no_scheme_of_a_filesystem_or_session_key():
+    assert schemes_of("web") == frozenset({"http", "https"})
+    assert schemes_of("filesystem") == frozenset()
+    assert not (schemes_of("web") & (schemes_of("claude_code") | schemes_of("opencode")))
 
 
 def test_capability_table_only_the_filesystem_connector_holds_projects():
@@ -136,7 +158,9 @@ def test_connector_fields_carry_the_schemes_payload_and_lifecycle_of_each_connec
     assert FILESYSTEM.payload == "bytes"
     assert CLAUDE_CODE.payload == "text"
     assert OPENCODE.payload == "text"
-    assert {connector.lifecycle for connector in BY_CONNECTOR_TYPE.values()} == {"crawled"}
+    assert {connector.lifecycle for connector in BY_CONNECTOR_TYPE.values()} == {"crawled", "submitted"}
+    assert {connector.connector_type for connector in BY_CONNECTOR_TYPE.values() if connector.lifecycle == "crawled"} \
+        == {"filesystem", "claude_code", "opencode"}
 
 
 def test_schemes_of_matches_the_key_prefixes_of_the_schema():
@@ -146,7 +170,7 @@ def test_schemes_of_matches_the_key_prefixes_of_the_schema():
 
 
 def test_payload_helper_partitions_the_connector_types():
-    assert connectors_with_payload("bytes") == frozenset({"filesystem"})
+    assert connectors_with_payload("bytes") == frozenset({"filesystem", "web"})
     assert connectors_with_payload("text") == frozenset({"claude_code", "opencode"})
     assert connectors_with_payload("bytes") | connectors_with_payload("text") == CONNECTOR_TYPE_NAMES
 

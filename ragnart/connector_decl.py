@@ -1,0 +1,208 @@
+"""
+Connectors declared in the registry configuration: the top-level `connectors` list of ragnart.yaml.
+
+An instance adds its own connectors here, beyond the built-in ones. Each entry names a connector type, the URI schemes
+whose items the connector owns, the http or https host globs it resolves, and the fetcher that reads an item:
+
+  connectors:
+    - type: examplestore
+      schemes: ["examplestore"]
+      hosts: ["*.example.com"]
+      fetcher: "/path/to/fetchers/examplestore.py:fetch"
+
+  type:     a name of lowercase letters, digits, '-' or '_', starting with a letter. It is not a built-in type
+            (filesystem, claude_code, opencode, web) and it is unique among the declared connectors.
+  schemes:  optional, a list of URI schemes, compared lowercased. http and https are the built-in web connector's.
+  hosts:    optional, a list of host globs, matched case-insensitively. The first entry whose glob matches a
+            http or https URL's host is the one that fetches it.
+  fetcher:  "<file.py>:<callable>" or "<package.module>:<callable>". A relative file path resolves against the folder
+            of the configuration file. The callable is loaded when it is first needed (ragnart/url_fetch.py
+            load_callable), not when the configuration is read.
+
+An entry has at least one of schemes and hosts. A declared connector's items are submitted, and their payload is
+bytes.
+
+This module imports only the standard library and ragnart.catalogue, so the configuration loader can read it without
+loading any fetcher or the ingestion code.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from .catalogue import CONNECTOR_TYPES
+
+# The top-level key that declares the connectors.
+CONNECTORS_KEY = "connectors"
+
+# The key that held the fetchers before the declaration (ragnart/url_fetch.py, D89). Refused by name at load.
+LEGACY_URL_FETCHERS_KEY = "url_fetchers"
+
+# The keys of one declared connector entry.
+_ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher"})
+_REQUIRED_ENTRY_KEYS = frozenset({"type", "fetcher"})
+
+_TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_-]*")
+_SCHEME_PATTERN = re.compile(r"[a-z][a-z0-9+.-]*")
+
+# The schemes of the built-in web connector. A declared connector may not claim them.
+_WEB_SCHEMES = frozenset({"http", "https"})
+
+
+class DeclarationError(ValueError):
+    """A `connectors` declaration, or a legacy url_fetchers key, is malformed. The message names the entry."""
+
+
+@dataclass(frozen=True)
+class DeclaredConnector:
+    """
+    One declared connector: its type, the lowercased schemes and host globs it owns, and its fetcher spec.
+
+    spec is the '<path>:<callable>' or '<module>:<callable>' string, with a relative file path made absolute against
+    the configuration's folder when declared_connectors() is given that folder.
+    """
+
+    type: str
+    schemes: tuple[str, ...]
+    hosts: tuple[str, ...]
+    spec: str
+
+
+def _schemes(value: object, label: str) -> tuple[str, ...]:
+    """Return the lowercased schemes of an entry's schemes list (absent gives none), validated."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise DeclarationError(f"{label}: schemes must be a list of URI schemes")
+    schemes: list[str] = []
+    for scheme in value:
+        if not isinstance(scheme, str):
+            raise DeclarationError(f"{label}: scheme {scheme!r} is not a string")
+        folded = scheme.lower()
+        if not _SCHEME_PATTERN.fullmatch(folded):
+            raise DeclarationError(
+                f"{label}: scheme {scheme!r} is not a URI scheme (a letter, then letters, digits, '+', '-' or '.')"
+            )
+        if folded in _WEB_SCHEMES:
+            raise DeclarationError(f"{label}: scheme {folded!r} belongs to the built-in web connector")
+        if folded in schemes:
+            raise DeclarationError(f"{label}: scheme {folded!r} is listed twice")
+        schemes.append(folded)
+    return tuple(schemes)
+
+
+def _hosts(value: object, label: str) -> tuple[str, ...]:
+    """Return the lowercased host globs of an entry's hosts list (absent gives none), validated."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(host, str) and host.strip() for host in value):
+        raise DeclarationError(f"{label}: hosts must be a list of host globs")
+    return tuple(host.strip().lower() for host in value)
+
+
+def _check_spec(spec: object, label: str) -> str:
+    """Check the shape of a fetcher spec: a string with a ':' and a Python identifier after the last one."""
+    if not isinstance(spec, str):
+        raise DeclarationError(f"{label}: fetcher must be a '<file.py>:<callable>' string")
+    module, separator, name = spec.rpartition(":")
+    if not separator or not module or not name.isidentifier():
+        raise DeclarationError(f"{label}: fetcher {spec!r} must be '<file.py>:<callable>' or '<module>:<callable>'")
+    return spec
+
+
+def _resolve(spec: str, base_dir: Path | None, label: str) -> str:
+    """Make a relative file path of a spec absolute against base_dir. Without base_dir it is refused."""
+    module, _, name = spec.rpartition(":")
+    if not module.endswith(".py"):
+        return spec
+    path = Path(module).expanduser()
+    if path.is_absolute():
+        return spec
+    if base_dir is None:
+        raise DeclarationError(f"{label}: fetcher {spec!r} has a relative file path, which needs the configuration's folder")
+    return f"{base_dir / path}:{name}"
+
+
+def _parse(cfg: object, base_dir: Path | None, resolve: bool) -> list[DeclaredConnector]:
+    """Validate the declaration of a configuration; resolve the fetcher paths only when asked."""
+    if not isinstance(cfg, dict):
+        return []
+    rag = cfg.get("rag")
+    if isinstance(rag, dict) and LEGACY_URL_FETCHERS_KEY in rag:
+        raise DeclarationError(
+            f"the key 'rag.{LEGACY_URL_FETCHERS_KEY}' was replaced by the top-level '{CONNECTORS_KEY}' list; "
+            f"move each of its entries into '{CONNECTORS_KEY}' as a connector with a type, schemes or hosts, and a fetcher"
+        )
+    block = cfg.get(CONNECTORS_KEY)
+    if block is None:
+        return []
+    if not isinstance(block, list):
+        raise DeclarationError(f"'{CONNECTORS_KEY}' must be a list of declared connector entries")
+
+    declared: list[DeclaredConnector] = []
+    seen_types: set[str] = set()
+    scheme_owner: dict[str, str] = {}
+    for index, entry in enumerate(block, start=1):
+        label = f"'{CONNECTORS_KEY}' entry {index}"
+        if not isinstance(entry, dict):
+            raise DeclarationError(f"{label} must be a mapping with a type, a fetcher, and schemes or hosts")
+        unknown = set(entry) - _ENTRY_KEYS
+        if unknown:
+            raise DeclarationError(f"{label}: unknown key(s) {sorted(str(key) for key in unknown)}")
+        missing = _REQUIRED_ENTRY_KEYS - set(entry)
+        if missing:
+            raise DeclarationError(f"{label}: missing key(s) {sorted(missing)}")
+
+        name = entry["type"]
+        if not isinstance(name, str) or not _TYPE_PATTERN.fullmatch(name):
+            raise DeclarationError(
+                f"{label}: type {name!r} must be lowercase letters, digits, '-' or '_', starting with a letter"
+            )
+        if name in CONNECTOR_TYPES:
+            raise DeclarationError(f"{label}: type {name!r} is the name of a built-in connector")
+        if name in seen_types:
+            raise DeclarationError(f"{label}: type {name!r} is declared twice")
+        seen_types.add(name)
+
+        schemes = _schemes(entry.get("schemes"), label)
+        hosts = _hosts(entry.get("hosts"), label)
+        if not schemes and not hosts:
+            raise DeclarationError(f"{label}: needs schemes, hosts, or both")
+        for scheme in schemes:
+            if scheme in scheme_owner:
+                raise DeclarationError(
+                    f"{label}: scheme {scheme!r} is already owned by connector {scheme_owner[scheme]!r}"
+                )
+            scheme_owner[scheme] = name
+
+        spec = _check_spec(entry["fetcher"], label)
+        if resolve:
+            spec = _resolve(spec, base_dir, label)
+        declared.append(DeclaredConnector(type=name, schemes=schemes, hosts=hosts, spec=spec))
+    return declared
+
+
+def declared_connectors(cfg: dict, base_dir: Path | None = None) -> list[DeclaredConnector]:
+    """
+    Return the declared connectors of a configuration, in the order the file lists them. An absent or empty list gives none.
+
+    Each entry is checked: its shape, its type (a built-in name or a duplicate is refused), its schemes and hosts, and
+    its fetcher's shape. The fetcher is not imported here. base_dir is the folder of the configuration file, for a
+    relative fetcher path; without it a relative path is refused.
+
+    Raises DeclarationError, naming the entry, when a declaration is malformed. A configuration that still has
+    rag.url_fetchers is refused, with a message that names 'connectors'.
+    """
+    return _parse(cfg, base_dir, resolve=True)
+
+
+def declared_connector_types(cfg: dict) -> frozenset[str]:
+    """Return the type names of the declared connectors. The configuration's fetcher paths are not resolved."""
+    return frozenset(connector.type for connector in _parse(cfg, None, resolve=False))
+
+
+def declared_schemes(cfg: dict) -> frozenset[str]:
+    """Return the URI schemes owned by the declared connectors. The configuration's fetcher paths are not resolved."""
+    return frozenset(scheme for connector in _parse(cfg, None, resolve=False) for scheme in connector.schemes)

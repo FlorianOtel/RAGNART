@@ -1,18 +1,23 @@
 """
-Fetch the target of a .url file (a Windows internet shortcut) for the url parser in ragnart/ingest.py.
+Fetch the target of a .url file (a Windows internet shortcut) for the url parser in ragnart/ingest.py, and fetch the
+items of the connectors the configuration declares.
 
 A .url file is an ordinary crawled file. Its parser reads the target from the URL= key of the [InternetShortcut]
 section, picks a fetcher by the target's host, and parses the bytes the fetcher returns with the parser for their type.
 The fetchers are the only part that differs between instances:
 
   - the built-in http_fetcher gets public http and https pages through ragnart/capture.py (fetch_and_convert);
-  - an instance adds its own fetchers in the configuration, as rag.url_fetchers:
-        url_fetchers:
-          - hosts: ["*.example.com"]
+  - an instance declares its own connectors in the configuration, as the top-level connectors list
+    (ragnart/connector_decl.py):
+        connectors:
+          - type: examplestore
+            hosts: ["*.example.com"]
             fetcher: "/path/to/fetchers/example.py:fetch"
-    The first entry whose host glob matches wins; a host that matches none gets http_fetcher. A fetcher is a
+    The first connector whose host glob matches wins; a host that matches none gets http_fetcher. A fetcher is a
     callable (url) -> FetchResult, named as "<file.py>:<callable>" or "<package.module>:<callable>". A relative file
     path resolves against the folder of the configuration file.
+
+A declared connector that owns a URI scheme is the fetcher of the items whose URI has that scheme (fetcher_for_uri).
 
 A fetcher raises FetchTransientError for a failure that may pass on its own (a network error, an expired sign-in, HTTP
 429 or 5xx). Any other exception is permanent. The caller records both as ordinary parse failures.
@@ -32,14 +37,12 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from . import capture
+from .connector_decl import DeclaredConnector, declared_connectors
 
 # The section and key of a Windows internet shortcut.
 _SHORTCUT_SECTION = "InternetShortcut"
 _SHORTCUT_KEY = "URL"
 _SHORTCUT_SCHEMES = ("http", "https")
-
-# The keys of one rag.url_fetchers entry.
-_ENTRY_KEYS = frozenset({"hosts", "fetcher"})
 
 # The loaded callables, by their "<path>:<name>" spec. A spec is loaded once per process.
 _LOADED: dict[str, Callable[[str], "FetchResult"]] = {}
@@ -60,14 +63,6 @@ class FetchResult:
     file_type: str
     origin_uri: str
     title: str | None = None
-
-
-@dataclass(frozen=True)
-class FetcherEntry:
-    """One rag.url_fetchers entry: the lowercased host globs it matches, and its fetcher spec, resolved."""
-
-    hosts: tuple[str, ...]
-    spec: str
 
 
 def _decode_shortcut(raw: bytes) -> str:
@@ -100,57 +95,6 @@ def read_url_shortcut(path: str | Path) -> str:
     if parts.scheme.lower() not in _SHORTCUT_SCHEMES or not parts.hostname:
         raise ValueError(f"{Path(path).name} names {url!r}, which is not an http or https URL with a host")
     return url
-
-
-def _resolve_spec(spec: str, base_dir: Path | None) -> str:
-    """
-    Check a fetcher spec and make a relative file path absolute against base_dir.
-
-    A spec is '<path>.py:<callable>' or '<package.module>:<callable>'. A relative file path needs base_dir (the folder
-    of the configuration); without one it is refused.
-    """
-    module, separator, name = spec.rpartition(":")
-    if not separator or not module or not name.isidentifier():
-        raise ValueError(f"url_fetchers fetcher {spec!r} must be '<file.py>:<callable>' or '<module>:<callable>'")
-    if module.endswith(".py"):
-        path = Path(module).expanduser()
-        if not path.is_absolute():
-            if base_dir is None:
-                raise ValueError(f"url_fetchers fetcher {spec!r}: the file path must be absolute")
-            path = base_dir / path
-        return f"{path}:{name}"
-    return spec
-
-
-def url_fetchers_from_config(cfg: dict, base_dir: Path | None = None) -> list[FetcherEntry]:
-    """
-    Return the rag.url_fetchers entries of a configuration, in order. An absent or empty key gives no entries.
-
-    Each entry is a mapping with hosts (a non-empty list of host globs, matched case-insensitively) and fetcher (the
-    spec of a callable). Anything else is a ValueError that names the entry. base_dir is the folder of the
-    configuration file, for relative fetcher paths.
-    """
-    rag = cfg.get("rag") if isinstance(cfg, dict) else None
-    block = rag.get("url_fetchers") if isinstance(rag, dict) else None
-    if block is None:
-        return []
-    if not isinstance(block, list):
-        raise ValueError("rag.url_fetchers must be a list of {hosts, fetcher} entries")
-    entries: list[FetcherEntry] = []
-    for index, entry in enumerate(block, start=1):
-        if not isinstance(entry, dict) or set(entry) != _ENTRY_KEYS:
-            raise ValueError(f"rag.url_fetchers entry {index} must have exactly the keys hosts and fetcher")
-        hosts = entry["hosts"]
-        if not isinstance(hosts, list) or not hosts or not all(isinstance(host, str) and host for host in hosts):
-            raise ValueError(f"rag.url_fetchers entry {index}: hosts must be a non-empty list of host globs")
-        spec = entry["fetcher"]
-        if not isinstance(spec, str):
-            raise ValueError(f"rag.url_fetchers entry {index}: fetcher must be a '<file.py>:<callable>' string")
-        entries.append(FetcherEntry(
-            hosts=tuple(host.lower() for host in hosts),
-            spec=_resolve_spec(spec, base_dir),
-        ))
-    return entries
 
 
 def load_callable(spec: str) -> Callable[[str], FetchResult]:
@@ -186,16 +130,33 @@ def load_callable(spec: str) -> Callable[[str], FetchResult]:
     return func
 
 
-def select_fetcher(url: str, entries: list[FetcherEntry]) -> Callable[[str], FetchResult]:
+def select_fetcher(url: str, connectors: list[DeclaredConnector]) -> Callable[[str], FetchResult]:
     """
-    Return the fetcher for a URL: the first entry whose host glob matches the URL's host (lowercased), else
-    http_fetcher. Only the matching entry's fetcher is loaded.
+    Return the fetcher for a URL: the first declared connector whose host glob matches the URL's host (lowercased),
+    else http_fetcher. Only the matching connector's fetcher is loaded.
     """
     host = (urlsplit(url).hostname or "").lower()
-    for entry in entries:
-        if any(fnmatch.fnmatchcase(host, pattern) for pattern in entry.hosts):
-            return load_callable(entry.spec)
+    for connector in connectors:
+        if any(fnmatch.fnmatchcase(host, pattern) for pattern in connector.hosts):
+            return load_callable(connector.spec)
     return http_fetcher
+
+
+def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Callable[[str], FetchResult]:
+    """
+    Return the fetcher for an item's URI. An http or https URI gets the fetcher select_fetcher chooses by its host. Any
+    other URI gets the fetcher of the declared connector that owns its scheme.
+
+    Raises ValueError ("no connector owns scheme ...") when no declared connector owns the scheme.
+    """
+    scheme = urlsplit(uri).scheme.lower()
+    connectors = declared_connectors(cfg, base_dir)
+    if scheme in _SHORTCUT_SCHEMES:
+        return select_fetcher(uri, connectors)
+    for connector in connectors:
+        if scheme in connector.schemes:
+            return load_callable(connector.spec)
+    raise ValueError(f"no connector owns scheme {scheme}")
 
 
 def http_fetcher(url: str) -> FetchResult:
@@ -222,5 +183,5 @@ def http_fetcher(url: str) -> FetchResult:
 
 
 def fetch_url(url: str, cfg: dict, base_dir: Path | None = None) -> FetchResult:
-    """Fetch a URL with the fetcher that rag.url_fetchers selects for its host (http_fetcher by default)."""
-    return select_fetcher(url, url_fetchers_from_config(cfg, base_dir))(url)
+    """Fetch a URL with the fetcher that the declared connectors select for its host (http_fetcher by default)."""
+    return select_fetcher(url, declared_connectors(cfg, base_dir))(url)
