@@ -164,6 +164,9 @@ drafts in `drafts/` are not read here unless the operator names one.
         its label (the third column).
       - Otherwise (`ask --notebook` on a notebook not on this host, or a search hit that is not one of the current
         notebook's labelled resources): the hit's own `origin_uri` from the `--json` output, when it is not empty.
+      A hit of a multi-part item (a non-empty `part_uri` in its `--json` output, D91) also names its part, after its origin
+      and outside the link text: ` (part: <part_title>)` when `part_title` is not empty, else ` (part: <part_uri>)`. The
+      part's own title or URI is written as it is, and nothing else is added.
       A collateral item has no origin and is cited without one. For example
       `[aws/zorblax-tide-tables.md](resources/zorblax-tide-tables.md) — https://example.org/zorblax/zorblax-tide-tables`
       for a resource with an origin, and `[aws/launch-summary.md](collateral/launch-summary.md)` for a collateral item.

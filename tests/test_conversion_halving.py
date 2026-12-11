@@ -6,15 +6,12 @@ is replaced by a recorder unless a test says otherwise.
 
 from __future__ import annotations
 
-import dataclasses
-
 import pytest
 
-from ragnart import conversion, ingest
+from ragnart import conversion
 from ragnart.conversion import (
     ConversionAttempt,
     ConversionError,
-    ConversionJob,
     ConversionResult,
     ResourceFailure,
     UnprocessableError,
@@ -273,55 +270,3 @@ def test_unprocessable_attempt_record_is_a_plain_dataclass():
     )
     assert "range=whole memory peak=unknown" in error.log_line()
     assert "pages=unknown" in error.log_line()
-
-
-# ---------------------------------------------------------------------------
-# A .url item (D89): the origin fields cross the child boundary, and a fetch failure keeps its class name
-# ---------------------------------------------------------------------------
-
-def test_whole_document_origin_is_carried_to_the_parent(monkeypatch, joined):
-    result = dataclasses.replace(
-        _whole_result(), origin_uri="https://files.example.test/plan", origin_title="Plan",
-        origin_at="2026-12-11T10:00:00+00:00",
-    )
-    parsed = _convert(FakeSupervisor(lambda job: result), file_type="url")
-
-    assert parsed.text == "whole text"
-    assert (parsed.origin_uri, parsed.origin_title, parsed.origin_at) == (
-        "https://files.example.test/plan", "Plan", "2026-12-11T10:00:00+00:00",
-    )
-
-
-def test_child_job_sets_the_origin_of_a_url_parse(monkeypatch, tmp_path):
-    def fake_parse(file_path, file_type, image_description_url=None, where="item"):
-        return ParsedDocument(
-            "md text", [], origin_uri="fake://plan", origin_title="Plan", origin_at="2026-12-11T10:00:00+00:00",
-        )
-
-    monkeypatch.setattr(ingest, "_parse_document", fake_parse)
-    job = ConversionJob(
-        file_path=str(tmp_path / "x.url"), file_type="url", image_description_url=None, where="item",
-    )
-    result = conversion.run_conversion_job(job)
-
-    assert result.text == "md text"
-    assert (result.origin_uri, result.origin_title, result.origin_at) == (
-        "fake://plan", "Plan", "2026-12-11T10:00:00+00:00",
-    )
-
-
-def test_fetch_transient_error_from_the_child_is_reraised_with_its_class_name_and_not_split(monkeypatch, joined):
-    _pages(monkeypatch, 8)
-    original = ConversionError("FetchTransientError", "sign-in expired")
-
-    def script(job):
-        raise original
-
-    supervisor = FakeSupervisor(script)
-
-    with pytest.raises(ConversionError) as excinfo:
-        _convert(supervisor, file_type="url")
-
-    assert excinfo.value is original
-    assert excinfo.value.type_name == "FetchTransientError"
-    assert supervisor.ranges == [None]

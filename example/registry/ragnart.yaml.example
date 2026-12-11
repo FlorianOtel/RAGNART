@@ -39,7 +39,7 @@ auth:
 # optional: connectors this instance declares, beyond the built-in ones. A declared connector owns the items of its
 # URI schemes (schemes), resolves the http or https links of its host globs (hosts; the first entry whose glob matches
 # a .url target's host fetches it, and a host that matches none gets the built-in public http(s) fetcher), or both.
-# fetcher is a callable (uri) -> FetchResult, named as "<file.py>:<callable>" or "<package.module>:<callable>"; a
+# fetcher is a callable fetch(uri, dest_dir) that returns a FetchedItem (its canonical uri and its parts, D91), named as "<file.py>:<callable>" or "<package.module>:<callable>"; a
 # relative file path resolves against the folder of this configuration file. The fetcher is loaded when it is first
 # needed, not when this file is read. A fetcher raises FetchTransientError for a failure that may pass on its own.
 # A .url file must be in scanner.include_extensions to be crawled. A declared connector's items are submitted (D90): a
@@ -50,6 +50,11 @@ auth:
 #     schemes: ["examplestore"]
 #     hosts: ["*.example.com"]
 #     fetcher: "/path/to/fetchers/examplestore.py:fetch"
+
+# optional: the http and https hosts the built-in web connector claims (a .url target's host, and a registry-level add).
+# Left out, it claims every host; an empty list claims none.
+# web_connector:
+#   hosts: ["*.example.com"]
 
 #### -- RAG settings -----------------------------------------------------------------
 rag:
@@ -98,6 +103,12 @@ rag:
   #   memory_fraction: 0.8     # optional; the share of host memory the conversion children may use together (0 < x <= 1)
   #   timeout_s: 3600          # optional; the time limit of one conversion attempt, in seconds (> 0)
   #   split_min_pages: 10      # optional; the fewest pages (pdf) or slides (pptx) one window of a split may have (>= 1)
+  #   fetch_timeout_s: 300     # optional; the time limit of fetching one connector item (a .url target), in seconds (> 0)
+  #   fetch_max_total_bytes: 200000000  # optional; the most bytes in the files of one connector item, all parts together (> 0)
+
+  # optional: the admission cap on connector items (D91). The code default applies when the key is left out.
+  # admission:
+  #   max_parts_per_item: 50   # optional; the most parts one connector item may have, its whole fetch counted once (> 0)
 
   # -- Cross-encoder reranking ---------------------------------------------------------
   rerank:

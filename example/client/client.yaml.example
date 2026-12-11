@@ -19,6 +19,9 @@
 #     schemes: ["examplestore"]
 #     hosts: ["share.example.invalid"]
 #     fetcher: "fetchers/examplestore.py:fetch"
+#
+# web_connector:                       # optional; the http and https hosts the built-in web connector claims on this host
+#   hosts: ["*.example.invalid"]       # left out, every host; an empty list claims none
 
 registries:
   # One entry per registry this host may query. A registry that is not on the card is never queried.
