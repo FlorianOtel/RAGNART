@@ -42,7 +42,9 @@ auth:
 # fetcher is a callable (uri) -> FetchResult, named as "<file.py>:<callable>" or "<package.module>:<callable>"; a
 # relative file path resolves against the folder of this configuration file. The fetcher is loaded when it is first
 # needed, not when this file is read. A fetcher raises FetchTransientError for a failure that may pass on its own.
-# A .url file must be in scanner.include_extensions to be crawled.
+# A .url file must be in scanner.include_extensions to be crawled. A declared connector's items are submitted (D90): a
+# client whose card declares the same connector submits them with `ragnart add --origin <uri>` outside a notebook, and
+# a store-only endpoint source is registered for it with utils/rag_source_register.py.
 # connectors:
 #   - type: examplestore
 #     schemes: ["examplestore"]

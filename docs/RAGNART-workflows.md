@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-09 -- CF-9 follow-up: citation targets as CommonMark, angle form for a path with spaces or parentheses); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88: the failed outcome of an unprocessable file)
-updated_at: 2026-12-10--19-16
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-09 -- CF-9 follow-up: citation targets as CommonMark, angle form for a path with spaces or parentheses); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88: the failed outcome of an unprocessable file); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90)
+updated_at: 2026-12-11--20-28
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -19,7 +19,7 @@ context: >
 # RAGNART — notebook workflow
 
 **Status.** v0.4a is built: create, add, commit, ask, status. v0.4b S3 is built: search of the
-registries named with `@` (§1), with the client card (§1.1). The RAGNART status line in Claude Code, the
+registries named with `@` (§1), with the client card (§1.1). Submission to a registry outside a notebook is built (§1.10). The RAGNART status line in Claude Code, the
 minimal `/ragnart grounding` and `/ragnart exit`, and the SessionStart hook are built (§2.3.3, §2.3.4, `docs/RAGNART-design.md`
 D68). Parts of the design that are not
 built yet are marked **Not built (v0.4c)**. v0.4c starts after v0.4a has been used for real work,
@@ -81,9 +81,10 @@ registries:
     secret_file: ~/.ragnart/secrets/aws
 ```
 
-- **Format.** One top-level key, `registries`. Each registry name maps to exactly two keys: `url`
-  (an http or https URL with a host: the registry's search API, port 8100) and `secret_file`. Any
-  other key is refused, so a typo is reported.
+- **Format.** The top-level key `registries`, and the optional `connectors` for submission (§1.10). Each registry
+  name maps to the keys `url` (an http or https URL with a host: the registry's search API, port 8100) and
+  `secret_file`, and for submission the optional `ingest_url` and `submit` (§1.10). Any other key is refused, so a
+  typo is reported.
 - **Permissions.** The card holds no secret. Keep it, and every secret file, owner-only: a card or
   secret file readable by its group or by others is refused. Each secret file holds one line, the
   shared secret for that registry, and sits under `~/.ragnart/secrets/` (directories `0700`, files
@@ -310,6 +311,80 @@ python utils/rag_client_register.py --list
 - **A registry's host** holds that registry's configuration (`ragnart.yaml`), its store and its
   queue database, and runs `utils/rag_client_register.py`. The registry's configuration lives only
   there.
+
+### 1.10 Submitting an item to a registry outside a notebook
+
+A host can submit an item to a registry with no notebook: a mail, a chat message, a document or a web page, keyed by
+its URI (D90). The item has no local copy and is not in any project. Its key is the URI, so it is searched like any
+item, and its citation target is that URI (D78, D90). The host needs the client card (§1.1) with the submission keys
+added for each registry it submits to:
+
+```yaml
+connectors:                          # the connectors this host fetches for, as in the registry's ragnart.yaml
+  - type: examplestore
+    schemes: ["examplestore"]
+    hosts: ["*.example.com"]
+    fetcher: "fetchers/examplestore.py:fetch"
+registries:
+  home:
+    url: http://registry.example.invalid:8100
+    secret_file: ~/.ragnart/secrets/home
+    ingest_url: http://registry.example.invalid:8101
+    submit:                          # per connector type: the endpoint source this host submits as, and its secret
+      examplestore:
+        source_id: examplestore-endpoint
+        secret_file: ~/.ragnart/secrets/home-examplestore
+      web:
+        source_id: home-web
+        secret_file: ~/.ragnart/secrets/home-web
+```
+
+- **`connectors`** (optional): the connectors whose fetches run on this host, with the same entries as the registry's
+  `connectors` list. A relative fetcher path is taken from the card's folder. The built-in web connector (http and https)
+  needs no entry.
+- **`ingest_url`** (the ingestion API, port 8101) goes with `submit`, and `submit` needs `ingest_url`. Each `submit`
+  entry names a connector type, the endpoint source `source_id` and its `secret_file` (mode 0600). A connector type with
+  no entry cannot be submitted from this host. Each secret file holds one line.
+
+The endpoint source is registered once on the registry's host, with `utils/rag_source_register.py`. Its `--connector`
+is `web` or a connector type the registry's configuration declares, and `--owner` is the fixed owner of its items:
+
+```
+python utils/rag_source_register.py --id examplestore-endpoint --connector examplestore --owner <owner>
+python utils/rag_source_register.py --id examplestore-endpoint --connector examplestore --owner <owner> --apply --secret-out <path>
+```
+
+The first run is a dry run. The second registers the source and writes its secret to `<path>`, which is copied to the
+client's `secret_file`. Rotating a secret (`--rotate-secret`) keeps the connector and the owner.
+
+The commands:
+
+| Command | Does |
+|---|---|
+| `ragnart add --origin <uri> <file>` | Sends the file's bytes to the registry, keyed by `<uri>` |
+| `ragnart add --origin <uri>` | Fetches the item on this host, through the connector that owns the URI's scheme (http and https: the web connector). The item is keyed by the canonical origin URI that the fetch returns, which can differ from `<uri>` |
+| `ragnart remove --origin <key>` | Removes the submitted item with that key. `<key>` is the URI `add` printed |
+
+`add` also takes `--title TEXT` (the title in the external system) and `--accessed-at TIME` (ISO-8601 with a UTC offset;
+the default is the time of the add). Both `add` and `remove` take `--registry NAME`. Without it the card's only
+registry is used; when the card names several and none is given, the command is refused and names them. The
+notebook-only flags (`--no-commit`, `--page-url`, `--fetched-at`, `--parent`, `--primary`) are refused outside a notebook.
+
+On success, `add` prints `<key>  submitted to registry <name>` and `remove` prints `<key>  removal sent to registry <name>`,
+with exit 0. The refusals, each printed once on stderr:
+
+- `ragnart: refused: --origin '<uri>' is not a URI of the form <scheme>://...` (exit 1)
+- `ragnart: refused: registry <name> refused <key>: <detail>`, when the registry refuses the item (exit 1)
+- `ragnart: refused: fetching <uri> failed: <error>`, for a permanent fetch failure (exit 1)
+- `ragnart: retry: fetching <uri> failed (<error>): run the add again later`, for a transient fetch failure: a transport
+  error, a timeout, HTTP 429 or a 5xx answer. Exit 75, the code for "try again"; run the same `add` later.
+- `ragnart: fatal: no submitted connector owns <uri>: the schemes this client card submits are <list>`, when no connector
+  of the card owns the URI's scheme, before anything is fetched or sent (exit 128). The same exit covers a card that
+  names no submit credentials for the connector, and a `--registry` the card does not hold.
+
+A submitted item is removed only by `remove`: no scheduled run refreshes or removes it, and submitting the same URI
+again replaces the item. The notebook add reaches the same registry route and also keeps a project and a local copy
+(§2.4.1, §2.6); D90 holds the rule.
 
 ## 2. Notebook workflow
 
@@ -1238,6 +1313,10 @@ Each is printed once, on stderr, with exit 1.
 
 Other argument errors refuse the whole `add` before anything is copied: `--origin` with `--page-url`; `--parent`,
 `--title` or `--accessed-at` without `--origin`; `--origin` with more than one path, or with a path that is not a file.
+
+Outside a notebook, `ragnart add --origin <uri> [file]` is not this command: it submits to a registry of the client
+card, with no notebook, project or local copy (§1.10, D90). `ragnart remove --origin <uri>` is the matching removal;
+`ragnart rm` stays the notebook's own verb.
 
 `--origin` on a file that is already present (the same bytes are already in `resources/` under the file's name) does not
 drop the origin. The copy keeps its label and its file is not touched; only its provenance changes, and the output
