@@ -39,7 +39,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
-from ragnart.catalogue import has_projects
+from ragnart.catalogue import CONNECTOR_CLAUDE_CODE, CONNECTOR_FILESYSTEM, CONNECTOR_OPENCODE, has_projects
 from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.config import load_config, store_db_path
 from ragnart.store import StoreDB
@@ -60,6 +60,7 @@ from ragnart.schema import (
     FIELD_SOURCE_ID,
     FIELD_SOURCE_PATH,
     FIELD_SOURCE_TYPE,
+    CLAUDE_KEY_PREFIX,
     GLOBAL_PROJECT_ID,
     OPENCODE_KEY_PREFIX,
     CURRENT_PIPELINE_VERSION,
@@ -73,19 +74,14 @@ logger = logging.getLogger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 
-# The connector names of the connectors that may submit (ragnart/connectors.py).
-CONNECTOR_FILESYSTEM = "filesystem"
-CONNECTOR_CLAUDE_CODE = "claude_code"
-CONNECTOR_OPENCODE = "opencode"
-
 # The connectors whose items are sessions. They send their items as text (never as bytes), and a
 # session is keyed by its id, so it never moves: a change_key from one of them is refused.
+# These are the connectors with payload "text" in ragnart/connectors.py.
 SESSION_CONNECTORS = frozenset({CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE})
 
 # Key namespaces. A claude_code source keys its items by session; a filesystem source keys them by
-# absolute path; an opencode source keys them by session as well. The claude prefix is the same one
-# as ragnart/schema.py _CLAUDE_KEY_PREFIX, and the opencode prefix is ragnart/schema.py OPENCODE_KEY_PREFIX.
-CLAUDE_KEY_PREFIX = "claude-session://"
+# absolute path; an opencode source keys them by session as well. The claude and opencode prefixes are
+# ragnart/schema.py CLAUDE_KEY_PREFIX and OPENCODE_KEY_PREFIX.
 FILESYSTEM_KEY_PREFIX = "/"
 
 # File types that docling converts. ragnart/ingest.py _DOCLING_TYPES holds the same set.

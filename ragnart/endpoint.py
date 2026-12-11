@@ -50,6 +50,7 @@ from pathlib import Path
 import httpx
 import yaml
 
+from ragnart.catalogue import CONNECTOR_CLAUDE_CODE, CONNECTOR_FILESYSTEM, ENDPOINT_CONNECTORS
 from ragnart.chat_render import ParsedChat, parse_claude_chat_turns, render_claude_text
 from ragnart.endpoint_client import RegistryClient, RegistryError
 from ragnart.endpoint_state import EndpointState
@@ -68,9 +69,8 @@ EXIT_FAILED = 1       # at least one source failed; the other sources still ran
 EXIT_CONFIG = 2       # the config file is unreadable or invalid, or a --source id is unknown
 EXIT_LOCK_HELD = 75   # another run holds the lock on this state database
 
-CONNECTOR_FILESYSTEM = "filesystem"
-CONNECTOR_CLAUDE_CODE = "claude_code"
-CONNECTORS = (CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE)
+# The connectors this endpoint supports, from ragnart/catalogue.py.
+CONNECTORS = ENDPOINT_CONNECTORS
 
 # The file type recorded for a claude_code session. The registry stores the same type for its own sessions.
 CLAUDE_FILE_TYPE = "claude_chat"

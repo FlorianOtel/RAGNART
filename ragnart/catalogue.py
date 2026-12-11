@@ -32,10 +32,17 @@ import os
 from .schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX, validate_source_id
 
 # The connector types a catalogue entry may name. A connector is a type of source, not an instance.
+# These constants are kept here, not imported from ragnart/connectors.py, because connectors.py imports
+# scanner.py, which imports this module. tests/test_connectors.py keeps them equal to connectors.BY_CONNECTOR_TYPE.
 CONNECTOR_FILESYSTEM = "filesystem"
 CONNECTOR_CLAUDE_CODE = "claude_code"
 CONNECTOR_OPENCODE = "opencode"
 CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE})
+
+# The connector types the endpoint supports (ragnart/endpoint.py, the B1 subset). A named subset of
+# CONNECTOR_TYPES, kept here and not in connectors.py: the endpoint is a separate process, and importing
+# connectors.py would load the ingestion code. tests/test_connectors.py keeps it a subset of CONNECTOR_TYPES.
+ENDPOINT_CONNECTORS = (CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE)
 
 # The three keys every catalogue entry must have.
 REQUIRED_ENTRY_KEYS = frozenset({"connector", "projects", "owner_binding"})

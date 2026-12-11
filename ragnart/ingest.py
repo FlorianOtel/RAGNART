@@ -77,6 +77,7 @@ from .capture import build_html_converter
 from .collection import collection_has_sparse
 from .embeddings import embed_batch, embed_sparse
 from .hashing import hash_file, hash_text
+from .catalogue import CONNECTOR_CLAUDE_CODE, CONNECTOR_FILESYSTEM, CONNECTOR_OPENCODE
 from .chat_render import _parse_claude_chat
 from .schema import (
     CHUNK_KIND_PICTURE,
@@ -1282,13 +1283,6 @@ async def _admit_and_parse_spool(
     return parsed, None
 
 
-# The connector names, as ragnart/ingest_api.py CONNECTOR_* and the sources table spell them.
-# ingest_content takes the connector from the source, and it decides what kind of item this is.
-_CONNECTOR_FILESYSTEM = "filesystem"
-_CONNECTOR_CLAUDE_CODE = "claude_code"
-_CONNECTOR_OPENCODE = "opencode"
-
-
 def _filesystem_source_type(key: str) -> str:
     """
     The source_type of a filesystem item: 'collateral' for a managed piece of collateral, otherwise 'file'.
@@ -1313,7 +1307,7 @@ async def ingest_content(
     rag_cfg: dict,
     qdrant_client: QdrantClient,
     collection_name: str,
-    connector: str = _CONNECTOR_FILESYSTEM,
+    connector: str = CONNECTOR_FILESYSTEM,
     spool_path: str | None = None,
     file_type: str | None = None,
     text: str | None = None,
@@ -1400,10 +1394,10 @@ async def ingest_content(
         raise ValueError("ingest_content needs file_type with spool_path")
 
     # The connector decides the content form and the item's type. A mismatch is refused, not guessed.
-    if connector == _CONNECTOR_FILESYSTEM:
+    if connector == CONNECTOR_FILESYSTEM:
         if spool_path is None:
             raise ValueError("a filesystem item is uploaded as bytes (spool_path), not as text")
-    elif connector in (_CONNECTOR_CLAUDE_CODE, _CONNECTOR_OPENCODE):
+    elif connector in (CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE):
         if text is None:
             raise ValueError(f"a {connector} item is sent as text, not as bytes (spool_path)")
     else:
@@ -1418,11 +1412,11 @@ async def ingest_content(
 
     # The type stored on the points. Bytes keep their declared type. The session connectors store
     # their kind: claude_session/claude_chat, or opencode_session/opencode.
-    if connector == _CONNECTOR_FILESYSTEM:
+    if connector == CONNECTOR_FILESYSTEM:
         raw_file_type = _declared_file_type(file_type)
         stored_file_type = raw_file_type
         source_type = _filesystem_source_type(key)
-    elif connector == _CONNECTOR_OPENCODE:
+    elif connector == CONNECTOR_OPENCODE:
         raw_file_type = None
         stored_file_type = "opencode"
         source_type = "opencode_session"
@@ -1510,9 +1504,9 @@ async def ingest_content(
     #   claude_code: MD5 of the rendered text as UTF-8 (B1 behaviour; see the docstring).
     #   opencode:   no hash. None is stored for OpenCode content, so none is stored here.
     # ------------------------------------------------------------------
-    if connector == _CONNECTOR_FILESYSTEM:
+    if connector == CONNECTOR_FILESYSTEM:
         _size_bytes, content_hash = await asyncio.to_thread(hash_file, spool_path)
-    elif connector == _CONNECTOR_CLAUDE_CODE:
+    elif connector == CONNECTOR_CLAUDE_CODE:
         content_hash = hash_text(item_text)
     else:
         content_hash = None

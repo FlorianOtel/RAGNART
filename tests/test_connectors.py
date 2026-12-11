@@ -1,6 +1,6 @@
 """
 Tests for ragnart/connectors.py: ids, the capability table, function identity,
-and the one-directional import rule.
+the one-directional import rule, and the connector names every other module uses.
 
 No database, Qdrant or OpenCode is contacted. The import-rule test runs in a
 subprocess so that modules already imported by other tests cannot hide a cycle.
@@ -9,6 +9,7 @@ subprocess so that modules already imported by other tests cannot hide a cycle.
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -17,16 +18,30 @@ import pytest
 
 import ragnart.ingest
 import ragnart.scanner
+from ragnart import catalogue, endpoint, ingest_api
 from ragnart.catalogue import CONNECTOR_FILESYSTEM
 from ragnart.connectors import (
     BY_CONNECTOR_TYPE,
     CAPABILITY_RAGNART_PROJECTS,
     CLAUDE_CODE,
+    CONNECTOR_TYPE_NAMES,
     FILESYSTEM,
     OPENCODE,
+    connectors_with_payload,
+    schemes_of,
 )
+from ragnart.schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_script(relative: str):
+    # The utils scripts are not a package, so each one is loaded from its file.
+    path = REPO_ROOT / relative
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_each_connector_carries_its_connector_type():
@@ -112,6 +127,91 @@ def test_only_the_filesystem_connector_has_the_projects_capability():
         if CAPABILITY_RAGNART_PROJECTS in connector.capabilities
     }
     assert holders == {CONNECTOR_FILESYSTEM}
+
+
+def test_connector_fields_carry_the_schemes_payload_and_lifecycle_of_each_connector():
+    assert FILESYSTEM.schemes == frozenset()
+    assert CLAUDE_CODE.schemes == frozenset({"claude-session"})
+    assert OPENCODE.schemes == frozenset({"opencode"})
+    assert FILESYSTEM.payload == "bytes"
+    assert CLAUDE_CODE.payload == "text"
+    assert OPENCODE.payload == "text"
+    assert {connector.lifecycle for connector in BY_CONNECTOR_TYPE.values()} == {"crawled"}
+
+
+def test_schemes_of_matches_the_key_prefixes_of_the_schema():
+    assert schemes_of("claude_code") == frozenset({CLAUDE_KEY_PREFIX.removesuffix("://")})
+    assert schemes_of("opencode") == frozenset({OPENCODE_KEY_PREFIX.removesuffix("://")})
+    assert schemes_of("filesystem") == frozenset()
+
+
+def test_payload_helper_partitions_the_connector_types():
+    assert connectors_with_payload("bytes") == frozenset({"filesystem"})
+    assert connectors_with_payload("text") == frozenset({"claude_code", "opencode"})
+    assert connectors_with_payload("bytes") | connectors_with_payload("text") == CONNECTOR_TYPE_NAMES
+
+
+def test_catalogue_connector_constants_equal_the_registry():
+    # catalogue.py keeps its own copies of the names, because it cannot import this module.
+    assert catalogue.CONNECTOR_FILESYSTEM == FILESYSTEM.connector_type
+    assert catalogue.CONNECTOR_CLAUDE_CODE == CLAUDE_CODE.connector_type
+    assert catalogue.CONNECTOR_OPENCODE == OPENCODE.connector_type
+    assert catalogue.CONNECTOR_TYPES == CONNECTOR_TYPE_NAMES
+
+
+def test_endpoint_connectors_are_the_named_subset_the_endpoint_supports():
+    # The endpoint supports filesystem and claude_code only (B1). Its list is a subset, not a widening.
+    assert set(catalogue.ENDPOINT_CONNECTORS) <= CONNECTOR_TYPE_NAMES
+    assert set(catalogue.ENDPOINT_CONNECTORS) == {FILESYSTEM.connector_type, CLAUDE_CODE.connector_type}
+    assert endpoint.CONNECTORS == catalogue.ENDPOINT_CONNECTORS
+    assert endpoint.CONNECTOR_FILESYSTEM == FILESYSTEM.connector_type
+    assert endpoint.CONNECTOR_CLAUDE_CODE == CLAUDE_CODE.connector_type
+
+
+def test_endpoint_source_register_script_connectors_are_the_endpoint_subset():
+    module = _load_script("utils/rag_source_register.py")
+    assert module.CONNECTORS == catalogue.ENDPOINT_CONNECTORS
+
+
+def test_ingest_api_connector_names_and_session_set_come_from_the_registry():
+    assert ingest_api.CONNECTOR_FILESYSTEM == FILESYSTEM.connector_type
+    assert ingest_api.CONNECTOR_CLAUDE_CODE == CLAUDE_CODE.connector_type
+    assert ingest_api.CONNECTOR_OPENCODE == OPENCODE.connector_type
+    assert ingest_api.SESSION_CONNECTORS == connectors_with_payload("text")
+    assert ingest_api.CLAUDE_KEY_PREFIX == CLAUDE_KEY_PREFIX
+
+
+def test_ingest_connector_names_come_from_the_registry():
+    assert ragnart.ingest.CONNECTOR_FILESYSTEM == FILESYSTEM.connector_type
+    assert ragnart.ingest.CONNECTOR_CLAUDE_CODE == CLAUDE_CODE.connector_type
+    assert ragnart.ingest.CONNECTOR_OPENCODE == OPENCODE.connector_type
+
+
+def test_backfill_script_connector_values_are_registry_names():
+    module = _load_script("utils/rag_source_backfill.py")
+    assert set(module.SOURCE_TYPE_TO_CONNECTOR.values()) <= CONNECTOR_TYPE_NAMES
+    assert module.SOURCE_TYPE_TO_CONNECTOR == {
+        "file": FILESYSTEM.connector_type,
+        "claude_session": CLAUDE_CODE.connector_type,
+        "opencode_session": OPENCODE.connector_type,
+    }
+
+
+def test_importing_catalogue_does_not_import_connectors():
+    # catalogue.py is imported by scanner.py, which connectors.py imports, so the reverse import would cycle.
+    code = (
+        "import sys\n"
+        "import ragnart.catalogue\n"
+        "assert 'ragnart.connectors' not in sys.modules, 'catalogue imported connectors'\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_importing_the_search_service_loads_neither_ingest_nor_docling():

@@ -86,6 +86,7 @@ from .endpoint_client import RegistryClient, RegistryError
 from .hashing import hash_file
 from .store import StoreDB
 from .schema import (
+    CLAUDE_KEY_PREFIX,
     GLOBAL_PROJECT_ID,
     OPENCODE_KEY_PREFIX,
     RAGNART_KEY_PREFIX,
@@ -111,8 +112,6 @@ REQUEST_REFUSED = 422
 
 # A registry failure of any kind: the registry's own RegistryError (a status answer), or a transport error (no answer).
 REGISTRY_ERRORS = (httpx.HTTPError, RegistryError)
-
-CLAUDE_KEY_PREFIX = "claude-session://"
 
 # The OpenCode server address when rag.opencode_api_url is not set.
 DEFAULT_OPENCODE_API_URL = "http://localhost:4096"

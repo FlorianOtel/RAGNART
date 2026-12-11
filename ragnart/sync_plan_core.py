@@ -35,7 +35,7 @@ from .catalogue import CONNECTOR_FILESYSTEM, single_source_id
 from .moves import detect_moves
 from .store import StoreDB
 from .scanner import include_extensions_from_config, is_includable
-from .schema import GLOBAL_PROJECT_ID
+from .schema import CLAUDE_KEY_PREFIX, GLOBAL_PROJECT_ID, OPENCODE_KEY_PREFIX
 from .state import StateDB
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_GRACE_HOURS = 24
 
 # Keys that are not file paths (Claude Code and OpenCode sessions).
-SESSION_KEY_PREFIXES = ("claude-session://", "opencode://")
+SESSION_KEY_PREFIXES = (CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX)
 
 # Reason written to the purge log line.
 REASON_GRACE_EXPIRED = "tombstone grace period expired"
@@ -96,10 +96,10 @@ def _gone_reason(path: str, include_exts: frozenset[str]) -> str:
     a catch-all: a path that exists and has an included extension can only have been
     dropped by an exclusion rule, or by leaving the scanned tree.
     """
-    if path.startswith("opencode://"):
+    if path.startswith(OPENCODE_KEY_PREFIX):
         return "OpenCode session no longer returned by the API"
     # A claude-session:// key is not a path, so os.path.exists() would always report it missing.
-    if path.startswith("claude-session://"):
+    if path.startswith(CLAUDE_KEY_PREFIX):
         return "Claude Code session no longer found on disk"
     if not os.path.exists(path):
         return "file missing on disk"

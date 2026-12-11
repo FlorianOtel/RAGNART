@@ -70,6 +70,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from ragnart.catalogue import ENDPOINT_CONNECTORS  # noqa: E402
 from ragnart.config import load_config, store_db_path  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
 from ragnart.store import StoreDB, StoreOutdatedError  # noqa: E402
@@ -83,8 +84,8 @@ logger = logging.getLogger(__name__)
 # The kind every source registered by this tool gets. Registry sources are created by the migrations.
 ENDPOINT_KIND = "endpoint"
 
-# The connectors an endpoint source may use in B1. Matches the connector names in ragnart/connectors.py.
-CONNECTORS = ("filesystem", "claude_code")
+# The connectors an endpoint source may use in B1 (ragnart/catalogue.py ENDPOINT_CONNECTORS).
+CONNECTORS = ENDPOINT_CONNECTORS
 
 # Bytes of entropy in the generated secret. token_urlsafe(32) gives a 43-character string.
 SECRET_BYTES = 32
