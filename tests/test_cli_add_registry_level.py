@@ -22,8 +22,9 @@ from notebook_fakes import make_notebook
 from ragnart import cli, url_fetch
 from ragnart.client_card import ClientCardError, load_client_submission
 from ragnart.endpoint_client import RegistryClient, RegistryError
-from ragnart.url_fetch import Part
+from ragnart.url_fetch import FetchedItem, Part
 from submission_fixtures import (
+    CONNECTORS,
     HOME_INGEST,
     SECRETS,
     FakeClient,
@@ -39,12 +40,15 @@ PLAIN_LINK = "https://unclaimed.example.invalid/page"
 
 
 def _one_part(data: bytes, file_type: str, part_uri: str, title: str | None):
-    """A fetch that writes one part of the given bytes into its dest_dir and returns that part."""
+    """
+    A fetch that writes one part of the given bytes into its dest_dir and returns the item. The item's URI is the part's
+    URI, as it is for the web connector (the URL is the item's identity).
+    """
 
     def fetch(uri, dest_dir):
         path = Path(dest_dir) / f"target.{file_type}"
         path.write_bytes(data)
-        return [Part(path=str(path), file_type=file_type, part_uri=part_uri, title=title)]
+        return FetchedItem(uri=part_uri, parts=[Part(path=str(path), file_type=file_type, part_uri=part_uri, title=title)])
 
     return fetch
 
@@ -323,6 +327,36 @@ def test_a_share_link_is_keyed_by_the_canonical_uri_of_its_connector(work, fake,
     # The credentials are those of the connector that owns the canonical scheme, not of the link's host
     assert fake.made[0]["source_id"] == "home-examplestore"
     assert out == f"{FILE_URI}  submitted to registry home\n"
+
+
+def test_a_hosts_only_connector_cannot_add_at_registry_level_and_the_error_names_it(tmp_path, monkeypatch, capsys):
+    """A connector that claims hosts but owns no scheme cannot key an item; it is refused before any fetch."""
+    hosts_only = {"type": "hostsonly", "hosts": ["*.hosts-only.example.invalid"], "fetcher": "fetchers/examplestore.py:fetch"}
+    card = make_card(tmp_path, connectors=[*CONNECTORS, hosts_only])
+    outside_notebook(tmp_path, monkeypatch, card)
+    fake = install_fake_registry(monkeypatch)
+
+    code, _out, err = _run(capsys, "--origin", "https://files.hosts-only.example.invalid/x", "--registry", "home")
+
+    assert code == cli.EXIT_FATAL
+    assert "connector hostsonly declares hosts only and owns no scheme" in err
+    assert "cannot add an item at registry level" in err
+    assert fake.calls == []
+
+
+def test_a_fetched_uri_no_submitted_connector_owns_is_an_error_and_nothing_is_sent(work, fake, monkeypatch, capsys):
+    def fetch(url, dest_dir):
+        path = Path(dest_dir) / "target.md"
+        path.write_bytes(b"# page\n")
+        return FetchedItem(uri="mail://box/1", parts=[Part(path=str(path), file_type="md", part_uri="mail://box/1")])
+
+    monkeypatch.setattr(url_fetch, "http_fetcher", fetch)
+
+    code, _out, err = _run(capsys, "--origin", PLAIN_LINK, "--registry", "home")
+
+    assert code == cli.EXIT_FATAL
+    assert "no submitted connector owns mail://box/1" in err
+    assert fake.calls == []
 
 
 def test_an_unclaimed_https_host_falls_back_to_the_web_connector(tmp_path, work, fake, monkeypatch, capsys):

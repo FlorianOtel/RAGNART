@@ -70,11 +70,21 @@ def _no_live_services(monkeypatch):
 
 @pytest.fixture
 def connector(monkeypatch, tmp_path):
-    """Install a fake connector: the returned function takes fetch(uri, dest_dir) and makes it the fetcher of every URI."""
+    """
+    Install a fake connector: the returned function takes fetch(uri, dest_dir) and makes it the fetcher of every URI.
+
+    These fakes are written to return the list of their parts, which tests the part handling; the installed fetcher
+    wraps that list as the FetchedItem of the connector contract, keyed by the requested URI. The contract itself is
+    tested in tests/test_url_fetch.py and tests/test_ingest_url.py.
+    """
     def install(fetch):
+        def fetcher(uri, dest_dir):
+            parts = fetch(uri, dest_dir)
+            return parts if isinstance(parts, url_fetch.FetchedItem) else url_fetch.FetchedItem(uri=uri, parts=parts)
+
         monkeypatch.setattr("ragnart.config.resolve_config_path", lambda explicit=None: tmp_path / "ragnart.yaml")
         monkeypatch.setattr("ragnart.config.load_config", lambda path=None: {})
-        monkeypatch.setattr(url_fetch, "fetcher_for_uri", lambda uri, _cfg, base_dir=None: fetch)
+        monkeypatch.setattr(url_fetch, "fetcher_for_uri", lambda uri, _cfg, base_dir=None: fetcher)
     return install
 
 
@@ -282,6 +292,32 @@ def test_more_parts_than_the_cap_ignores_the_item(tmp_path, connector):
     assert result.reason == "too many parts: 3 > 2 part cap"
     client.upsert.assert_not_called()
     client.delete.assert_called()
+
+
+def test_a_listing_over_the_caps_raises_item_too_large_and_the_item_is_ignored_not_failed(tmp_path, connector):
+    """A connector that sees an item over the caps in its listing refuses it before any download: ignored, with its text."""
+    def fetch(url, dest_dir):
+        raise url_fetch.ItemTooLarge("too many parts listed: 60 > 50 part cap")
+
+    connector(fetch)
+    result, client = _ingest(tmp_path)
+
+    assert result.status == "ignored"
+    assert result.reason == "too many parts listed: 60 > 50 part cap"
+    client.upsert.assert_not_called()
+
+
+def test_a_listing_over_the_caps_is_not_a_transient_or_a_permanent_failure(tmp_path, connector):
+    """ItemTooLarge is neither: it is not a FetchTransientError, and it never reaches the caller as an exception."""
+    assert not issubclass(url_fetch.ItemTooLarge, url_fetch.FetchTransientError)
+
+    def fetch(url, dest_dir):
+        raise url_fetch.ItemTooLarge("too large: 300 MB listed > 200 MB cap")
+
+    connector(fetch)
+    result, _client = _ingest(tmp_path)
+    assert result.status == "ignored"
+    assert result.reason == "too large: 300 MB listed > 200 MB cap"
 
 
 def test_more_bytes_than_the_cap_ignores_the_item(tmp_path, connector):

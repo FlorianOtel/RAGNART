@@ -219,6 +219,49 @@ class RegistryClient:
         )
         return _json_or_raise(response)
 
+    def upsert_parts(
+        self,
+        key: str,
+        parts: list[tuple[str | bytes, str, str, str | None]],
+        *,
+        metadata: dict | None = None,
+        owner: str | None = None,
+        tag: str | None = None,
+        project_id: str | None = None,
+    ) -> dict:
+        """
+        Submit one multi-part item (POST /v1/upsert/parts): several parts under one key, as one request.
+
+        parts is a list of (content, file_type, part_uri, title) in order. content is a local file's path (streamed) or the
+        part's bytes in memory. file_type is the part's declared type; part_uri its identity (opaque, non-empty); title its
+        title or None. The files travel as part-0, part-1, ... (the registry names them itself), and parts_metadata
+        carries the entries in the same order. metadata, owner, tag and project_id are as upsert_bytes sends them.
+        """
+        if not parts:
+            raise ValueError("upsert_parts needs at least one part")
+        handles = []
+        try:
+            files = []
+            entries = []
+            for index, (content, file_type, part_uri, title) in enumerate(parts):
+                if isinstance(content, bytes):
+                    payload = content
+                else:
+                    handle = open(content, "rb")
+                    handles.append(handle)
+                    payload = handle
+                files.append(("files", (f"part-{index}", payload)))
+                entries.append({"file_type": file_type, "part_uri": part_uri, "title": title})
+            data = {"key": key, "parts_metadata": json.dumps(entries)}
+            if metadata is not None:
+                data["metadata"] = json.dumps(metadata)
+            data.update(_item_fields(owner, tag, project_id))
+            response = self._send("POST", "/v1/upsert/parts", data=data, files=files)
+        finally:
+            for handle in handles:
+                handle.close()
+        return _json_or_raise(response)
+
     def upsert_text(
         self,
         key: str,

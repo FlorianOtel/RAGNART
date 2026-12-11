@@ -38,9 +38,9 @@ RAG_CFG = {
 FAKE_FETCHER = '''
 import os
 
-from ragnart.url_fetch import FetchTransientError, Part
+from ragnart.url_fetch import FetchedItem, FetchTransientError, Part
 
-BODY = b"# Plan\\n\\nThe shared plan text. " * 20
+BODY =b"# Plan\\n\\nThe shared plan text. " * 20
 
 def _write(dest_dir, name, data):
     path = os.path.join(dest_dir, name)
@@ -54,19 +54,24 @@ def fetch(url, dest_dir):
     if url.endswith("/broken"):
         raise RuntimeError("the source refused the request")
     if url.endswith("/empty"):
-        return []
+        return FetchedItem(uri=url, parts=[])
     if url.endswith("/multi"):
-        return [
+        return FetchedItem(uri=url, parts=[
             Part(path=_write(dest_dir, "one.md", BODY), file_type="md", part_uri="fake://one"),
             Part(path=_write(dest_dir, "two.md", BODY), file_type="md", part_uri="fake://two"),
-        ]
+        ])
     if url.endswith("/binary"):
-        return [Part(path=_write(dest_dir, "target.exe", b"\\x00\\x01"), file_type="exe", part_uri=url)]
+        return FetchedItem(uri=url, parts=[
+            Part(path=_write(dest_dir, "target.exe", b"\\x00\\x01"), file_type="exe", part_uri=url),
+        ])
     if url.endswith("/nested"):
         data = b"[InternetShortcut]\\nURL=https://x.test/\\n"
-        return [Part(path=_write(dest_dir, "target.url", data), file_type="url", part_uri=url)]
+        return FetchedItem(uri=url, parts=[Part(path=_write(dest_dir, "target.url", data), file_type="url", part_uri=url)])
+    if url.endswith("/canonical"):
+        path = _write(dest_dir, "target.md", BODY)
+        return FetchedItem(uri="fake://item-7", parts=[Part(path=path, file_type="md", part_uri="fake://part-7")])
     path = _write(dest_dir, "target.md", BODY)
-    return [Part(path=path, file_type="md", part_uri="fake://plan", title="The plan")]
+    return FetchedItem(uri="fake://plan", parts=[Part(path=path, file_type="md", part_uri="fake://plan", title="The plan")])
 '''
 
 
@@ -176,7 +181,7 @@ def test_a_host_without_a_configured_fetcher_gets_the_http_fetcher(tmp_path, fet
         calls.append(url)
         path = Path(dest_dir) / "target.md"
         path.write_bytes(b"# Public\n")
-        return [url_fetch.Part(path=str(path), file_type="md", part_uri=url)]
+        return url_fetch.FetchedItem(uri=url, parts=[url_fetch.Part(path=str(path), file_type="md", part_uri=url)])
 
     monkeypatch.setattr(url_fetch, "http_fetcher", public)
     parsed = _parse_shortcut(tmp_path, "https://public.example/page")
@@ -184,6 +189,24 @@ def test_a_host_without_a_configured_fetcher_gets_the_http_fetcher(tmp_path, fet
     assert parsed.origin_uri == "https://public.example/page"
     assert parsed.origin_title is None
     assert parsed.parts[0].part_title is None
+
+
+def test_the_origin_is_the_items_canonical_uri_not_its_part_uri(tmp_path, fetcher_config):
+    """The origin of a .url item is the item's URI as the connector names it; a part's own URI does not replace it."""
+    parsed = _parse_shortcut(tmp_path, "https://files.example.test/canonical")
+    assert parsed.origin_uri == "fake://item-7"
+    assert [part.part_uri for part in parsed.parts] == ["fake://part-7"]
+
+
+def test_a_fetcher_that_returns_a_bare_list_is_refused(tmp_path, monkeypatch):
+    """The connector contract is a FetchedItem; a list is refused by name, never parsed as an item."""
+    path = tmp_path / "listing.py"
+    path.write_text("def fetch(url, dest_dir):\n    return []\n")
+    cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.example.test"], "fetcher": f"{path}:fetch"}]}
+    monkeypatch.setattr("ragnart.config.resolve_config_path", lambda explicit=None: tmp_path / "ragnart.yaml")
+    monkeypatch.setattr("ragnart.config.load_config", lambda path=None: cfg)
+    with pytest.raises(ValueError, match="did not return a FetchedItem"):
+        _parse_shortcut(tmp_path, "https://files.example.test/plan")
 
 
 def test_a_target_that_gives_no_part_is_a_permanent_error(tmp_path, fetcher_config):

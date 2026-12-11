@@ -57,7 +57,7 @@ def test_enforcement_uses_the_helper_and_reports_its_values(tmp_path, monkeypatc
             path = Path(dest_dir) / f"p{index}.md"
             path.write_bytes(b"# Part\n\nText.\n")
             paths.append(Part(path=str(path), file_type="md", part_uri=f"fake://{index}"))
-        return paths
+        return url_fetch.FetchedItem(uri="fake://many", parts=paths)
 
     monkeypatch.setattr("ragnart.config.resolve_config_path", lambda explicit=None: tmp_path / "ragnart.yaml")
     monkeypatch.setattr("ragnart.config.load_config", lambda path=None: {})

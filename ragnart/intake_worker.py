@@ -48,6 +48,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,8 +66,9 @@ from ragnart.conversion import (
     UnprocessableError,
     conversion_settings,
 )
-from ragnart.ingest import ingest_content, item_filter
+from ragnart.ingest import PartSpool, ingest_content, item_filter
 from ragnart.lock import acquire_or_exit, lock_path_from_config
+from ragnart.parts_spool import read_manifest
 from ragnart.schema import check_pipeline_model
 from ragnart.store import StoreDB
 from ragnart.schema import (
@@ -182,7 +184,24 @@ async def _apply_upsert(
         modified_at=row["modified_at"],
         image_description_url=image_description_url,
     )
-    if row["spool_path"] is not None:
+    if row["spool_path"] is not None and Path(row["spool_path"]).is_dir():
+        # A multi-part upsert (D91): its spool is a folder, with the parts and a manifest that names each part's type and URI.
+        parts = [
+            PartSpool(
+                spool_path=str(Path(row["spool_path"]) / entry["file"]),
+                file_type=entry["file_type"],
+                part_uri=entry["part_uri"],
+                title=entry.get("title"),
+            )
+            for entry in read_manifest(row["spool_path"])
+        ]
+        result = await ingest_content(
+            **common,
+            parts=parts,
+            parts_dir=row["spool_path"],
+            conversion=conversion,
+        )
+    elif row["spool_path"] is not None:
         result = await ingest_content(
             **common,
             spool_path=row["spool_path"],
@@ -328,6 +347,14 @@ def _is_transient(error: BaseException) -> bool:
     return False
 
 
+def _remove_spool(spool: Path) -> None:
+    """Remove a request's spool: one file, or for a multi-part upsert (D91) the folder of its parts and manifest."""
+    if spool.is_dir():
+        shutil.rmtree(spool, ignore_errors=True)
+    else:
+        spool.unlink(missing_ok=True)
+
+
 async def _process_row(
     row: dict, store: StoreDB, rag_cfg: dict, qdrant_client: QdrantClient, collection_name: str,
     image_description_url: str | None = None, conversion: ConversionContext | None = None,
@@ -392,7 +419,7 @@ async def _process_row(
 
     # Only a terminal success or refusal removes the spool file. A failed upload keeps it for diagnosis.
     if row["spool_path"] is not None and fields["status"] in ("completed", "ignored"):
-        Path(row["spool_path"]).unlink(missing_ok=True)
+        _remove_spool(Path(row["spool_path"]))
 
     outcome = _outcome_text(fields)
     logger.info(

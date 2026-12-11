@@ -27,7 +27,7 @@ from typing import Any
 from .chat_render import _parse_claude_chat, _parse_opencode_session
 from .ingest import _parse_to_text
 from .scanner import scan_claude_chats, scan_nfs_roots, scan_opencode_sessions
-from .url_fetch import http_fetcher
+from .url_fetch import FetchedItem, http_fetcher
 
 # Capability name for a connector that can hold ragnart projects: it needs a tree
 # and write access (design §4.5). Only the filesystem connector has it in v0.3.
@@ -87,10 +87,10 @@ class Connector:
     # filesystem fetch(file_path, file_type); claude_code fetch(path: Path);
     # opencode fetch(path, oc_api_url, password_env_file).
     fetch: Callable[..., Any] | None = None
-    # The parts of one item from its key alone, for a connector that reads by key: fetch(uri, dest_dir) -> list[Part],
-    # each part written into dest_dir (ragnart/url_fetch.py). The web connector has one; a connector declared in the
-    # configuration takes its fetcher from there (ragnart/connector_decl.py).
-    fetch_by_uri: Callable[[str, str], Any] | None = None
+    # The item from its key alone, for a connector that reads by key: fetch(uri, dest_dir) -> FetchedItem, its canonical
+    # URI and its parts, each written into dest_dir (ragnart/url_fetch.py). The web connector has one; a connector
+    # declared in the configuration takes its fetcher from there (ragnart/connector_decl.py).
+    fetch_by_uri: Callable[[str, str], FetchedItem] | None = None
 
 
 # The filesystem connector: the files under the NAS crawl roots.

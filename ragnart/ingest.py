@@ -1003,6 +1003,131 @@ def _is_transient_error(exc: BaseException) -> bool:
     return _is_transient(exc)
 
 
+@dataclass(frozen=True)
+class PartSpool:
+    """
+    One part of a multi-part item, already on disk (D91). spool_path is the part's file, inside the folder the parts
+    were written to. file_type is the part's declared type, part_uri the identity its connector or sender gave it, and
+    title its title, None when there is none. The same record serves a fetched .url item and a multi-part upsert.
+    """
+
+    spool_path: str
+    file_type: str
+    part_uri: str
+    title: str | None = None
+
+
+async def _parse_parts(
+    parts: list[PartSpool],
+    folder: str,
+    image_description_url: str | None,
+    where: str,
+    *,
+    max_parts: int,
+    max_total_bytes: int,
+    conversion: "ConversionContext | None",
+    rag_cfg: dict,
+) -> tuple[list[DocumentPart], list[dict]]:
+    """
+    Admit and parse the parts of one multi-part item, each on its own. This is the one per-part code path, shared by a
+    fetched .url item (_parse_connector_item) and a multi-part upsert (ingest_content with parts).
+
+    Caps first: more than max_parts parts, or more than max_total_bytes in the part files, raise _IgnoredItem with the
+    reason. Then each part on its own: a part with no part URI, or whose path lies outside folder once links are resolved,
+    is refused; a part whose type is not a parseable target type is skipped with "unsupported item type: <type>"; a part
+    that fails the admission checks, or whose parse fails permanently, is skipped with its reason. A part whose conversion
+    is unprocessable is skipped with "unprocessable: <reason>", and the other parts still count. A transient error
+    propagates, so the item is requeued.
+
+    Returns the parsed parts in order, each with part_index its position in parts (so a skipped part leaves a gap), and the
+    skipped entries {part_uri, file_type, reason}. When no part parses, raises ValueError("no part could be parsed: ...").
+    """
+    if len(parts) > max_parts:
+        raise _IgnoredItem(f"too many parts: {len(parts)} > {max_parts} part cap")
+    total_bytes = 0
+    for part in parts:
+        resolved = _path_in_folder(str(part.spool_path), folder)
+        if resolved is not None and resolved.is_file():
+            total_bytes += resolved.stat().st_size
+    if total_bytes > max_total_bytes:
+        raise _IgnoredItem(f"too large: {total_bytes} bytes fetched > {max_total_bytes} byte cap")
+
+    max_text_bytes, fffd_threshold, _max_chunks = _admission_limits(rag_cfg)
+    parsed_parts: list[DocumentPart] = []
+    skipped: list[dict] = []
+    for index, part in enumerate(parts):
+        part_uri = part.part_uri if isinstance(part.part_uri, str) else ""
+        file_type = str(part.file_type).lstrip(".").lower()
+        resolved = _path_in_folder(str(part.spool_path), folder)
+        parsed = None
+        if not part_uri.strip():
+            reason = "the part has no part URI"
+        elif file_type not in _URL_TARGET_TYPES:
+            reason = f"unsupported item type: {file_type}"
+        elif resolved is None:
+            reason = "the part's path is outside the fetch folder"
+        elif not resolved.is_file():
+            reason = "the part's file is missing"
+        else:
+            reason = None
+            try:
+                parsed, reason = await _admit_and_parse_spool(
+                    str(resolved), file_type, max_text_bytes, fffd_threshold,
+                    image_description_url, where, conversion=conversion, rag_cfg=rag_cfg,
+                )
+            except Exception as exc:  # noqa: BLE001 - classified below: transient propagates, the rest skips the part
+                if _is_transient_error(exc):
+                    raise
+                reason = _part_failure_reason(exc, conversion)
+        if reason is not None:
+            skipped.append({"part_uri": part_uri, "file_type": file_type, "reason": reason})
+            logger.warning("Skipping part %s of %s — %s", part_uri or index, where, reason)
+            continue
+        parsed_parts.append(DocumentPart(
+            text=parsed.text,
+            pictures=parsed.pictures,
+            part_uri=part_uri,
+            part_title=part.title,
+            part_index=index,
+            file_type=file_type,
+        ))
+
+    if not parsed_parts:
+        raise ValueError("no part could be parsed: " + "; ".join(entry["reason"] for entry in skipped))
+    return parsed_parts, skipped
+
+
+async def _parse_submitted_parts(
+    parts: list[PartSpool],
+    folder: str,
+    where: str,
+    image_description_url: str | None,
+    conversion: "ConversionContext | None",
+    rag_cfg: dict,
+) -> tuple[ParsedDocument | None, str | None]:
+    """
+    Parse a multi-part upsert's parts (ingest_content with parts). Returns (parsed, None), or (None, reason) when a cap
+    ignores the item. The origin fields are not set here: a submitted item's origin is its key, which ingest_content
+    writes from the request.
+    """
+    from . import url_fetch
+
+    max_parts, max_total_bytes = url_fetch.item_caps(rag_cfg)
+    try:
+        document_parts, skipped = await _parse_parts(
+            parts, folder, image_description_url, where,
+            max_parts=max_parts, max_total_bytes=max_total_bytes, conversion=conversion, rag_cfg=rag_cfg,
+        )
+    except _IgnoredItem as exc:
+        return None, exc.reason
+    return ParsedDocument(
+        "\n\n".join(part.text for part in document_parts),
+        [],
+        parts=document_parts,
+        skipped_parts=skipped,
+    ), None
+
+
 async def _parse_connector_item(
     file_path: str,
     image_description_url: str | None,
@@ -1021,7 +1146,9 @@ async def _parse_connector_item(
     fetch error is permanent and propagates.
 
     Caps, checked right after the fetch: more than rag.admission.max_parts_per_item parts, or more than
-    rag.conversion.fetch_max_total_bytes in part files, ignores the item with the reason (_IgnoredItem).
+    rag.conversion.fetch_max_total_bytes in part files, ignores the item with the reason (_IgnoredItem). A fetcher that
+    raises url_fetch.ItemTooLarge from its listing, before any download, ignores the item the same way, with the
+    exception's text as the reason.
 
     Each part is then handled on its own. A part whose path lies outside the folder, once links are resolved, is refused.
     A part whose type is not a parseable target type is skipped with "unsupported item type: <type>". A part that fails
@@ -1030,83 +1157,42 @@ async def _parse_connector_item(
     propagates, so the item is requeued. Every skipped part is recorded in skipped_parts with its part URI, its type
     and its reason. When no part parses, the item fails with ValueError("no part could be parsed: <reasons>").
 
-    The origin fields carry the target's URL, or the part's URI when the fetch returned one part, the first parsed part's
-    title, and the UTC ISO time of the fetch. The item stays keyed by the .url file.
+    The origin fields carry the item's URI (FetchedItem.uri: the target URL for the web connector, the connector's canonical
+    URI otherwise), the first parsed part's title, and the UTC ISO time of the fetch. The item stays keyed by the .url file.
     """
     from . import url_fetch
     from .config import load_config, resolve_config_path
 
     rag = rag_cfg or {}
     timeout_s, max_parts, max_total_bytes = _connector_limits(rag)
-    max_text_bytes, fffd_threshold, _max_chunks = _admission_limits(rag)
     url = url_fetch.read_url_shortcut(file_path)
     config_path = resolve_config_path()
     fetcher = url_fetch.fetcher_for_uri(url, load_config(str(config_path)), base_dir=config_path.parent)
     with tempfile.TemporaryDirectory(prefix="ragnart-url-", ignore_cleanup_errors=True) as fetch_dir:
         try:
-            fetched = list(await asyncio.wait_for(
+            item = url_fetch.check_fetched(await asyncio.wait_for(
                 asyncio.to_thread(fetcher, url, fetch_dir), timeout=timeout_s,
-            ))
+            ), url)
+        except url_fetch.ItemTooLarge as exc:
+            # A connector's listing showed the item over a cap: ignored with the reason, as core's own caps are.
+            raise _IgnoredItem(str(exc)) from exc
         except TimeoutError as exc:
             raise TimeoutError(f"the fetch of {url} did not finish within {timeout_s:g} s") from exc
         fetched_at = datetime.now(timezone.utc).isoformat()
-        if not fetched:
+        if not item.parts:
             raise ValueError(f"no part was fetched ({url})")
-        if len(fetched) > max_parts:
-            raise _IgnoredItem(f"too many parts: {len(fetched)} > {max_parts} part cap")
-        total_bytes = 0
-        for part in fetched:
-            resolved = _path_in_folder(str(part.path), fetch_dir)
-            if resolved is not None and resolved.is_file():
-                total_bytes += resolved.stat().st_size
-        if total_bytes > max_total_bytes:
-            raise _IgnoredItem(f"too large: {total_bytes} bytes fetched > {max_total_bytes} byte cap")
-
-        parsed_parts: list[DocumentPart] = []
-        skipped: list[dict] = []
-        for index, part in enumerate(fetched):
-            part_uri = part.part_uri if isinstance(part.part_uri, str) else ""
-            file_type = str(part.file_type).lstrip(".").lower()
-            resolved = _path_in_folder(str(part.path), fetch_dir)
-            parsed = None
-            if not part_uri.strip():
-                reason = "the part has no part URI"
-            elif file_type not in _URL_TARGET_TYPES:
-                reason = f"unsupported item type: {file_type}"
-            elif resolved is None:
-                reason = "the part's path is outside the fetch folder"
-            elif not resolved.is_file():
-                reason = "the part's file is missing"
-            else:
-                reason = None
-                try:
-                    parsed, reason = await _admit_and_parse_spool(
-                        str(resolved), file_type, max_text_bytes, fffd_threshold,
-                        image_description_url, where, conversion=conversion, rag_cfg=rag,
-                    )
-                except Exception as exc:  # noqa: BLE001 - classified below: transient propagates, the rest skips the part
-                    if _is_transient_error(exc):
-                        raise
-                    reason = _part_failure_reason(exc, conversion)
-            if reason is not None:
-                skipped.append({"part_uri": part_uri, "file_type": file_type, "reason": reason})
-                logger.warning("Skipping part %s of %s — %s", part_uri or index, where, reason)
-                continue
-            parsed_parts.append(DocumentPart(
-                text=parsed.text,
-                pictures=parsed.pictures,
-                part_uri=part_uri,
-                part_title=part.title,
-                part_index=index,
-                file_type=file_type,
-            ))
-
-        if not parsed_parts:
-            raise ValueError("no part could be parsed: " + "; ".join(entry["reason"] for entry in skipped))
+        parts = [
+            PartSpool(str(part.path), part.file_type, part.part_uri if isinstance(part.part_uri, str) else "", part.title)
+            for part in item.parts
+        ]
+        parsed_parts, skipped = await _parse_parts(
+            parts, fetch_dir, image_description_url, where,
+            max_parts=max_parts, max_total_bytes=max_total_bytes, conversion=conversion, rag_cfg=rag,
+        )
     return ParsedDocument(
         "\n\n".join(part.text for part in parsed_parts),
         [],
-        origin_uri=parsed_parts[0].part_uri if len(fetched) == 1 else url,
+        origin_uri=item.uri,
         origin_title=parsed_parts[0].part_title,
         origin_at=fetched_at,
         parts=parsed_parts,
@@ -1538,6 +1624,8 @@ async def ingest_content(
     spool_path: str | None = None,
     file_type: str | None = None,
     text: str | None = None,
+    parts: list[PartSpool] | None = None,
+    parts_dir: str | None = None,
     chat_meta: dict | None = None,
     embed_concurrency: int = 5,
     modified_at: str | None = None,
@@ -1598,6 +1686,10 @@ async def ingest_content(
         spool_path:  Path of the uploaded bytes (see above). Read, not removed: the caller removes it.
         file_type:   The declared type of the uploaded bytes, e.g. 'pdf', 'md'.
         text:        The rendered text (see above).
+        parts:       A multi-part item of a submitted connector (D91): each PartSpool is one part, parsed and chunked by its own
+                     type (_parse_parts). Its points carry the part fields, and the item's file_type is 'url'. Needs parts_dir,
+                     the folder every part lies in; a part outside it is refused. Exclusive with spool_path and text.
+        parts_dir:   The folder holding the parts. Required with parts, ignored otherwise.
         chat_meta:   Optional fields spread into every point: session_id, project, session_title
                      for chat text. The identity and freshness fields are written after it, so
                      they always win.
@@ -1620,8 +1712,15 @@ async def ingest_content(
                     forms are given; when a spool is given with no file_type, or when file_type is not
                     a plain word.
     """
-    if (spool_path is None) == (text is None):
-        raise ValueError("ingest_content needs exactly one of spool_path (bytes) or text")
+    if parts is not None:
+        if spool_path is not None or text is not None:
+            raise ValueError("ingest_content takes parts alone, not with spool_path or text")
+        if parts_dir is None:
+            raise ValueError("ingest_content needs parts_dir with parts")
+        if not parts:
+            raise ValueError("ingest_content needs at least one part")
+    elif (spool_path is None) == (text is None):
+        raise ValueError("ingest_content needs exactly one of spool_path (bytes), text or parts")
     if spool_path is not None and file_type is None:
         raise ValueError("ingest_content needs file_type with spool_path")
 
@@ -1634,8 +1733,8 @@ async def ingest_content(
         if text is None:
             raise ValueError(f"a {connector} item is sent as text, not as bytes (spool_path)")
     elif submitted:
-        if spool_path is None:
-            raise ValueError(f"a {connector} item is submitted as bytes (spool_path), not as text")
+        if spool_path is None and parts is None:
+            raise ValueError(f"a {connector} item is submitted as bytes (spool_path) or parts, not as text")
     else:
         raise ValueError(f"unknown connector {connector!r}: use 'filesystem', 'claude_code' or 'opencode'")
 
@@ -1660,6 +1759,11 @@ async def ingest_content(
         raw_file_type = None
         stored_file_type = "opencode"
         source_type = "opencode_session"
+    elif parts is not None:
+        # A multi-part item has no file type of its own: its parts have. It is stored as a .url item is (type 'url').
+        raw_file_type = None
+        stored_file_type = "url"
+        source_type = "external"
     elif submitted:
         raw_file_type = _declared_file_type(file_type)
         stored_file_type = raw_file_type
@@ -1676,12 +1780,17 @@ async def ingest_content(
     # ------------------------------------------------------------------
     # Admission and parse
     # ------------------------------------------------------------------
-    if spool_path is not None:
+    if parts is not None or spool_path is not None:
         try:
-            parsed, reason = await _admit_and_parse_spool(
-                spool_path, raw_file_type, max_text_bytes, fffd_threshold,
-                image_description_url=image_description_url, where=key, conversion=conversion, rag_cfg=rag_cfg,
-            )
+            if parts is not None:
+                parsed, reason = await _parse_submitted_parts(
+                    parts, parts_dir, key, image_description_url, conversion, rag_cfg,
+                )
+            else:
+                parsed, reason = await _admit_and_parse_spool(
+                    spool_path, raw_file_type, max_text_bytes, fffd_threshold,
+                    image_description_url=image_description_url, where=key, conversion=conversion, rag_cfg=rag_cfg,
+                )
         except Exception as exc:
             if conversion is not None:
                 # Imported here: ragnart.conversion needs psutil, which the ingestion side does not install.

@@ -16,6 +16,7 @@ from ragnart import capture, intake_worker, url_fetch
 from ragnart.connector_decl import DeclaredConnector, declared_connectors
 from ragnart.conversion import ConversionError
 from ragnart.url_fetch import (
+    FetchedItem,
     FetchTransientError,
     Part,
     fetch_url,
@@ -92,13 +93,13 @@ def test_non_http_targets_are_refused(tmp_path, target):
 _FAKE_FETCHER = '''
 import os
 
-from ragnart.url_fetch import Part
+from ragnart.url_fetch import FetchedItem, Part
 
 def fetch(url, dest_dir):
     path = os.path.join(dest_dir, "target.md")
     with open(path, "wb") as handle:
         handle.write(b"# Fake\\n")
-    return [Part(path=path, file_type="md", part_uri="fake://" + url)]
+    return FetchedItem(uri="fake://" + url, parts=[Part(path=path, file_type="md", part_uri="fake://" + url)])
 '''
 
 
@@ -113,7 +114,7 @@ def _fetcher_file(tmp_path, name: str = "fake_fetcher.py", source: str = _FAKE_F
 def test_load_callable_from_a_file_path(tmp_path):
     path = _fetcher_file(tmp_path)
     fetch = load_callable(f"{path}:fetch")
-    parts = fetch("https://x.test/a", str(tmp_path))
+    parts = fetch("https://x.test/a", str(tmp_path)).parts
     assert [part.part_uri for part in parts] == ["fake://https://x.test/a"]
     assert load_callable(f"{path}:fetch") is fetch  # cached
 
@@ -175,7 +176,9 @@ def test_a_host_less_https_uri_is_unsupported():
 def test_fetch_url_runs_the_selected_fetcher(tmp_path):
     path = _fetcher_file(tmp_path)
     cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.test"], "fetcher": f"{path}:fetch"}]}
-    [part] = fetch_url("https://a.test/x", cfg, str(tmp_path))
+    item = fetch_url("https://a.test/x", cfg, str(tmp_path))
+    assert item.uri == "fake://https://a.test/x"
+    [part] = item.parts
     assert part.part_uri == "fake://https://a.test/x"
     assert part.file_type == "md"
 
@@ -257,7 +260,7 @@ def test_http_fetcher_writes_text_as_one_markdown_part(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(
         200, headers={"content-type": "text/markdown"}, content=b"# Plan\n\nbody\n",
     ))
-    parts = http_fetcher("https://public.example/plan.md", str(tmp_path))
+    parts = http_fetcher("https://public.example/plan.md", str(tmp_path)).parts
     assert parts == [Part(
         path=str(tmp_path / "target.md"), file_type="md", part_uri="https://public.example/plan.md", title="plan.md",
     )]
@@ -268,7 +271,7 @@ def test_http_fetcher_writes_a_pdf_as_a_pdf_part(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(
         200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.4 body",
     ))
-    [part] = http_fetcher("https://public.example/report.pdf", str(tmp_path))
+    [part] = http_fetcher("https://public.example/report.pdf", str(tmp_path)).parts
     assert part.file_type == "pdf"
     assert part.path == str(tmp_path / "target.pdf")
     assert (tmp_path / "target.pdf").read_bytes() == b"%PDF-1.4 body"
@@ -279,7 +282,7 @@ def test_the_content_type_decides_the_type_and_the_pdf_suffix_is_only_a_fallback
     mock_http(lambda request: httpx.Response(
         200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.4 body",
     ))
-    [part] = http_fetcher("https://public.example/report.md", str(tmp_path))
+    [part] = http_fetcher("https://public.example/report.md", str(tmp_path)).parts
     assert part.file_type == "pdf"
 
 
@@ -287,7 +290,7 @@ def test_a_pdf_suffix_with_a_generic_type_is_a_pdf_when_the_body_is_one(mock_htt
     mock_http(lambda request: httpx.Response(
         200, headers={"content-type": "application/octet-stream"}, content=b"%PDF-1.7 body",
     ))
-    [part] = http_fetcher("https://public.example/download.pdf", str(tmp_path))
+    [part] = http_fetcher("https://public.example/download.pdf", str(tmp_path)).parts
     assert part.file_type == "pdf"
 
 
@@ -367,7 +370,7 @@ def test_an_unlisted_type_is_refused_by_name_permanently_and_nothing_is_written(
 def test_the_server_media_type_gives_the_file_type_and_the_bytes_are_kept(mock_http, tmp_path, media_type, file_type):
     body = b"%PDF-1.4 body" if file_type == "pdf" else b"<p>raw bytes</p>"
     mock_http(lambda request: httpx.Response(200, headers={"content-type": media_type}, content=body))
-    [part] = http_fetcher("https://public.example/item", str(tmp_path))
+    [part] = http_fetcher("https://public.example/item", str(tmp_path)).parts
     assert part.file_type == file_type
     assert part.path == str(tmp_path / f"target.{file_type}")
     assert (tmp_path / f"target.{file_type}").read_bytes() == body
@@ -375,7 +378,7 @@ def test_the_server_media_type_gives_the_file_type_and_the_bytes_are_kept(mock_h
 
 def test_the_media_type_parameters_are_ignored(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(200, headers={"content-type": "Text/CSV; charset=utf-8"}, content=b"a\n"))
-    [part] = http_fetcher("https://public.example/table", str(tmp_path))
+    [part] = http_fetcher("https://public.example/table", str(tmp_path)).parts
     assert part.file_type == "csv"
 
 
@@ -384,7 +387,7 @@ def test_html_stays_html_and_its_title_is_the_html_title(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(
         200, headers={"content-type": "text/html; charset=utf-8"}, content=page,
     ))
-    [part] = http_fetcher("https://public.example/page", str(tmp_path))
+    [part] = http_fetcher("https://public.example/page", str(tmp_path)).parts
     assert part.file_type == "html"
     assert part.title == "Quarterly plan"
     assert (tmp_path / "target.html").read_bytes() == page
@@ -392,13 +395,13 @@ def test_html_stays_html_and_its_title_is_the_html_title(mock_http, tmp_path):
 
 def test_a_part_without_a_title_takes_the_last_url_segment_decoded(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(200, headers={"content-type": "text/csv"}, content=b"a\n"))
-    [part] = http_fetcher("https://public.example/reports/Q3%20sales.csv", str(tmp_path))
+    [part] = http_fetcher("https://public.example/reports/Q3%20sales.csv", str(tmp_path)).parts
     assert part.title == "Q3 sales.csv"
 
 
 def test_a_url_with_no_path_segment_has_no_title(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(200, headers={"content-type": "text/csv"}, content=b"a\n"))
-    [part] = http_fetcher("https://public.example/", str(tmp_path))
+    [part] = http_fetcher("https://public.example/", str(tmp_path)).parts
     assert part.title is None
 
 
@@ -413,13 +416,13 @@ def test_a_missing_or_generic_media_type_falls_back_to_the_extension(
 ):
     headers = {} if content_type is None else {"content-type": content_type}
     mock_http(lambda request: httpx.Response(200, headers=headers, content=b"bytes"))
-    [part] = http_fetcher(url, str(tmp_path))
+    [part] = http_fetcher(url, str(tmp_path)).parts
     assert part.file_type == file_type
 
 
 def test_a_declared_media_type_beats_the_extension(mock_http, tmp_path):
     mock_http(lambda request: httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html></html>"))
-    [part] = http_fetcher("https://public.example/report.pdf", str(tmp_path))
+    [part] = http_fetcher("https://public.example/report.pdf", str(tmp_path)).parts
     assert part.file_type == "html"
 
 
@@ -485,3 +488,38 @@ def test_an_ordinary_fetch_failure_is_not_transient():
     assert not intake_worker._is_transient(ValueError("no parser for target type exe"))
     assert not intake_worker._is_transient(ConversionError("ValueError", "bad shortcut"))
     assert not intake_worker._is_transient(capture.CaptureError("answered HTTP 404"))
+
+
+def test_the_web_item_is_keyed_by_the_requested_url_not_by_a_redirect_target(mock_http, tmp_path):
+    """The item's URI is the URL asked for: a redirect does not move the key a registry holds the item under."""
+
+    def handler(request):
+        if request.url.path == "/old":
+            return httpx.Response(301, headers={"location": "https://public.example/new"})
+        return httpx.Response(200, headers={"content-type": "text/markdown"}, content=b"# Moved\n")
+
+    mock_http(handler)
+    item = http_fetcher("https://public.example/old", str(tmp_path))
+    assert isinstance(item, FetchedItem)
+    assert item.uri == "https://public.example/old"
+    assert [part.part_uri for part in item.parts] == ["https://public.example/old"]
+
+
+def test_a_fetcher_result_that_is_not_a_fetched_item_breaks_the_contract():
+    with pytest.raises(ValueError, match="did not return a FetchedItem"):
+        url_fetch.check_fetched([], "fake://x")
+
+
+def test_a_fetched_item_without_a_uri_is_refused():
+    with pytest.raises(ValueError, match="without a URI"):
+        url_fetch.check_fetched(FetchedItem(uri="", parts=[]), "fake://x")
+
+
+def test_the_declared_claimant_is_the_connector_fetcher_for_uri_would_choose():
+    cfg = {"connectors": [
+        {"type": "hosts-only", "hosts": ["*.test"], "fetcher": "json:dumps"},
+        {"type": "fake-store", "schemes": ["fakestore"], "fetcher": "json:dumps"},
+    ]}
+    assert url_fetch.declared_connector_for_uri("https://a.test/x", cfg).type == "hosts-only"
+    assert url_fetch.declared_connector_for_uri("fakestore://a/1", cfg).type == "fake-store"
+    assert url_fetch.declared_connector_for_uri("https://public.example/x", cfg) is None

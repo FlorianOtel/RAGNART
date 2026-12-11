@@ -14,7 +14,8 @@ What the API does, and what it never does:
     source. The store stores only the SHA-256 of each secret.
   - A request writes one row to the intake table of the store, with status 'received'.
     The registry's intake worker applies the row later, under the ingestion lock. A bytes upload is
-    first written to the spool directory, <db_base_path>/spool/<request id>.
+    first written to the spool directory, <db_base_path>/spool/<request id>. A multi-part upload
+    (POST /v1/upsert/parts, D91) is written to a folder of that name: its part files and a manifest.
   - The API never touches Qdrant for a write. The only Qdrant access is the read in GET /v1/items.
 
 Source identity invariant: the source of a request is the source its secret belongs to. The
@@ -28,6 +29,7 @@ import hmac
 import json
 import logging
 import os
+import shutil
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -48,7 +50,9 @@ from ragnart.catalogue import (
 from ragnart.connector_decl import submitted_connector_for_key, submitted_connectors
 from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.config import load_config, store_db_path
+from ragnart.parts_spool import MANIFEST_NAME, part_file_name
 from ragnart.store import StoreDB
+from ragnart.url_fetch import item_caps
 from ragnart.schema import check_pipeline_model
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
@@ -614,6 +618,150 @@ async def upsert_bytes(
         # Any failure (the cap, a dropped connection, a store error) leaves no spool file behind.
         if spool_path.exists():
             os.remove(spool_path)
+        raise
+    return _accepted(request, source, request_id)
+
+
+# The fields a part's entry of parts_metadata may carry. Its file is never named by the client: the server names it.
+PART_METADATA_FIELDS = frozenset({"file_type", "part_uri", "title"})
+
+
+def _checked_parts_metadata(raw: str, count: int, config: dict) -> list[dict]:
+    """
+    Return the checked entries of a multi-part upsert's parts_metadata: one {file_type, part_uri, title} per file, in order.
+
+    The JSON array must hold exactly count entries, so entry i describes file i (422 otherwise). Each file type is checked
+    with _checked_file_type, as a single bytes upload's is. part_uri is a non-empty string; title is a string or null. An
+    unknown field is refused. A client's file name is never read here.
+    """
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(422, f"parts_metadata is not valid JSON: {exc.msg}") from exc
+    if not isinstance(value, list):
+        raise HTTPException(422, "parts_metadata must be a JSON array with one object per part")
+    if len(value) != count:
+        raise HTTPException(422, f"parts_metadata names {len(value)} part(s) but {count} file(s) were sent: "
+                                 "the entries must line up with the files, in order")
+    checked = []
+    for index, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            raise HTTPException(422, f"parts_metadata entry {index} must be a JSON object")
+        unknown = set(entry) - PART_METADATA_FIELDS
+        if unknown:
+            raise HTTPException(422, f"parts_metadata entry {index} has field(s) not allowed: {sorted(unknown)}")
+        file_type, part_uri, title = entry.get("file_type"), entry.get("part_uri"), entry.get("title")
+        if not isinstance(file_type, str):
+            raise HTTPException(422, f"parts_metadata entry {index} needs a file_type")
+        if not isinstance(part_uri, str) or not part_uri.strip():
+            raise HTTPException(422, f"parts_metadata entry {index} needs a non-empty part_uri")
+        if title is not None and not isinstance(title, str):
+            raise HTTPException(422, f"parts_metadata entry {index}: title must be a string or null")
+        checked.append({
+            "file_type": _checked_file_type(config, file_type),
+            "part_uri": part_uri,
+            "title": title,
+        })
+    return checked
+
+
+@app.post("/v1/upsert/parts", status_code=202)
+async def upsert_parts(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    parts_metadata: str = Form(...),
+    key: str = Form(...),
+    metadata: str | None = Form(default=None),
+    modified_at: str | None = Form(default=None),
+    owner: str | None = Form(default=None),
+    tag: str | None = Form(default=None),
+    project_id: str | None = Form(default=None),
+    source: dict = Depends(authenticated_source),
+):
+    """
+    Accept one multi-part item of a submitted connector (D91): several files, spooled as one request and ingested as one item.
+
+    files and parts_metadata line up by order: parts_metadata[i] gives the file type, part URI and title of files[i]. The
+    item's key, metadata, modified_at, owner, tag and project_id are checked as POST /v1/upsert/bytes checks them, and the
+    submitted-connector key rule applies. Only a submitted-connector source sends parts (422 for any other).
+
+    Caps, checked before anything is spooled where the sizes are known: more than rag.admission.max_parts_per_item files, or
+    more than rag.conversion.fetch_max_total_bytes in all, is refused with 413; a text-like part above the per-file cap is
+    refused with 413. The totals are checked again while the files stream, and a partial spool is removed.
+
+    The request id names a spool folder, <spool>/<request id>, holding part-0, part-1, ... (the server's names; the client's
+    file names are never used) and manifest.json. The intake row's spool_path is that folder, and its file_type is NULL: the
+    worker reads the manifest (ragnart/parts_spool.py). No row is written for a refused request, and the folder is removed.
+    """
+    state = request.app.state
+    connector = source["connector"]
+    submitted = state.submitted_connectors
+    if connector not in submitted:
+        raise HTTPException(422, f"source {source['id']} is a {connector} source: only a submitted-connector source "
+                                 "sends several parts")
+    _check_key(source, key, state.catalogue, submitted)
+    parsed_metadata = _parse_metadata_form(metadata, key, True)
+    parsed_modified_at = _checked_modified_at(modified_at)
+    checked_owner = _checked_owner(state.config, source, owner)
+    checked_project_id = _checked_project_id(state.store, project_id)
+    _check_ragnart_key(state.store, key, checked_project_id)
+    if not files:
+        raise HTTPException(422, "a multi-part upsert needs at least one file")
+    parts = _checked_parts_metadata(parts_metadata, len(files), state.config)
+
+    max_parts, max_total_bytes = item_caps(state.config["rag"])
+    if len(files) > max_parts:
+        raise HTTPException(413, f"{len(files)} parts exceed the {max_parts}-part cap (rag.admission.max_parts_per_item)")
+    text_cap = state.config["rag"]["admission"]["max_text_file_size_bytes"]
+
+    def part_size_cap(file_type: str) -> int | None:
+        return text_cap if is_text_like_file_type(file_type) else None
+
+    # Sizes the framework already knows are checked before any byte is spooled.
+    known_sizes = [upload.size for upload in files]
+    for upload, part in zip(files, parts):
+        cap = part_size_cap(part["file_type"])
+        if cap is not None and upload.size is not None and upload.size > cap:
+            raise HTTPException(413, f"text-like part {part['part_uri']!r} is larger than the {cap}-byte admission cap")
+    if all(size is not None for size in known_sizes) and sum(known_sizes) > max_total_bytes:
+        raise HTTPException(413, f"the parts total {sum(known_sizes)} bytes, over the {max_total_bytes}-byte cap "
+                                 "(rag.conversion.fetch_max_total_bytes)")
+
+    # The request id names the spool folder, and the intake row's id. The folder is created with owner-only access.
+    request_id = uuid.uuid4().hex
+    spool_path = state.spool_dir / request_id
+    spool_path.mkdir(mode=0o700)
+    entries: list[dict] = []
+    total_bytes = 0
+    try:
+        for index, (upload, part) in enumerate(zip(files, parts)):
+            name = part_file_name(index)
+            size_cap = part_size_cap(part["file_type"])
+            written = 0
+            # 'xb' fails if the file already exists, so a part file is never overwritten.
+            with open(spool_path / name, "xb") as out:
+                while chunk := await upload.read(UPLOAD_CHUNK_BYTES):
+                    written += len(chunk)
+                    total_bytes += len(chunk)
+                    if size_cap is not None and written > size_cap:
+                        raise HTTPException(413, f"text-like part {part['part_uri']!r} is larger than the "
+                                                 f"{size_cap}-byte admission cap")
+                    if total_bytes > max_total_bytes:
+                        raise HTTPException(413, f"the parts total more than the {max_total_bytes}-byte cap "
+                                                 "(rag.conversion.fetch_max_total_bytes)")
+                    out.write(chunk)
+            entries.append({"file": name, **part})
+        with open(spool_path / MANIFEST_NAME, "x", encoding="utf-8") as out:
+            json.dump({"parts": entries}, out, ensure_ascii=False)
+        state.store.insert_intake(
+            source["id"], "upsert", key,
+            file_type=None, metadata=parsed_metadata, modified_at=parsed_modified_at,
+            spool_path=str(spool_path), request_id=request_id,
+            owner=checked_owner, tag=tag, project_id=checked_project_id,
+        )
+    except BaseException:
+        # Any failure (a cap, a dropped connection, a store error) leaves no spool folder behind.
+        shutil.rmtree(spool_path, ignore_errors=True)
         raise
     return _accepted(request, source, request_id)
 

@@ -31,7 +31,7 @@ SECRETS = {
 FETCHER_SOURCE = '''\
 import os
 
-from ragnart.url_fetch import FetchTransientError, Part
+from ragnart.url_fetch import FetchedItem, FetchTransientError, Part
 
 
 def fetch(uri, dest_dir):
@@ -40,12 +40,12 @@ def fetch(uri, dest_dir):
     path = os.path.join(dest_dir, "target.pdf")
     with open(path, "wb") as handle:
         handle.write(b"%PDF-1.4 fake bytes")
-    return [Part(
+    return FetchedItem(uri="examplestore://drive-1/item-7", parts=[Part(
         path=path,
         file_type="pdf",
         part_uri="examplestore://drive-1/item-7",
         title="Item seven",
-    )]
+    )])
 '''
 
 CONNECTORS = [
@@ -152,6 +152,10 @@ class FakeClient:
         self._log.calls.append(("upsert_content", {"key": key, "content": content, "file_name": file_name,
                                                    "file_type": file_type, "metadata": metadata}))
         return {"request_id": "req-2", "status": "received"}
+
+    def upsert_parts(self, key, parts, metadata=None, **_item_fields):
+        self._log.calls.append(("upsert_parts", {"key": key, "parts": parts, "metadata": metadata}))
+        return {"request_id": "req-4", "status": "received"}
 
     def delete(self, key):
         self._log.calls.append(("delete", {"key": key}))

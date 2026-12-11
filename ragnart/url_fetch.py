@@ -4,8 +4,9 @@ items of the connectors the configuration declares.
 
 A .url file is an ordinary crawled file. Its parser reads the target from the URL= key of the [InternetShortcut]
 section, and fetches it through the connector that claims the target. A fetcher is a callable
-(uri, dest_dir) -> list[Part]: it writes the parts it chose into dest_dir and returns them. The parser then parses each
-part by its file type. The fetchers are the only part that differs between instances:
+(uri, dest_dir) -> FetchedItem: it writes the parts it chose into dest_dir and returns them with the item's canonical
+URI. The parser then parses each part by its file type, and the item's URI is its identity (the origin of a .url item,
+and the key of a registry-level add). The fetchers are the only part that differs between instances:
 
   - the built-in http_fetcher gets public http and https items through ragnart/capture.py (fetch_item). It claims the
     http and https hosts that the top-level web_connector key lists (ragnart/connector_decl.py web_hosts), and every
@@ -25,9 +26,17 @@ URI by its hosts. A URI that nothing claims is refused as an unsupported item ty
 Connector contract (core, shared with connectors): item_caps(rag_cfg) returns (max_parts_per_item, fetch_max_total_bytes),
 the two caps core enforces on every fetch of a connector item: at most that many parts, and at most that many bytes in
 their files together. A connector that must refuse an item before downloading it (for example a folder listing) reads the
-same values through item_caps, so it refuses exactly what core would ignore. rag_cfg is the registry's rag mapping
+same values through item_caps, so it refuses exactly what core would ignore. Such a connector raises ItemTooLarge
+(a listing that shows an item over those caps) before it downloads anything: core then ignores the item with the
+exception's text as its reason, as it does for its own caps, and records it as ignored rather than failed. rag_cfg is the registry's rag mapping
 (config["rag"]), the mapping ingest_content receives. Defaults: 50 parts, 200 MB. A key that is not a number above 0
 raises ValueError naming it.
+
+The item's URI (FetchedItem.uri) is its canonical identity: <system>://<collection>/<native id> (D72) for a declared
+connector, whatever scheme the request came in by. For the built-in web connector it is the URL that was requested, not
+the URL after redirects: the key stays the same across redirects, so a re-add lands on the same item. A declared
+connector whose items have no URI of its own may return the requested URI. The URI must be non-empty; a registry-level
+add keys the item by it, and only a scheme a submitted connector owns can be keyed (ragnart/cli.py).
 
 A fetcher raises FetchTransientError for a failure that may pass on its own (a network error, an expired sign-in, HTTP
 429 or 5xx). Any other exception is permanent. The caller records both as ordinary parse failures.
@@ -62,6 +71,14 @@ class FetchTransientError(Exception):
     """A fetch that failed for a reason that may pass on its own: a network error, or an expired sign-in."""
 
 
+class ItemTooLarge(Exception):
+    """
+    An item that a connector sees, from its listing, to be over the caps of item_caps, raised before anything is
+    downloaded. Core ignores the item with the exception's text as its reason, the same outcome as its own caps: the
+    item is recorded as ignored, not failed, and is not transient.
+    """
+
+
 @dataclass(frozen=True)
 class Part:
     """
@@ -76,8 +93,19 @@ class Part:
     title: str | None = None
 
 
-# A fetcher: fetch(uri, dest_dir) -> the parts of the item, each written into dest_dir.
-Fetcher = Callable[[str, str], list[Part]]
+@dataclass(frozen=True)
+class FetchedItem:
+    """
+    One fetched item: uri is the item's canonical identity (see the connector contract above), parts its parts in fetch
+    order, each written into the fetch's dest_dir.
+    """
+
+    uri: str
+    parts: list[Part]
+
+
+# A fetcher: fetch(uri, dest_dir) -> the item fetched, its parts written into dest_dir.
+Fetcher = Callable[[str, str], FetchedItem]
 
 
 DEFAULT_MAX_PARTS_PER_ITEM = 50
@@ -199,6 +227,32 @@ def select_fetcher(
     raise _unclaimed(url)
 
 
+def _claimant(uri: str, connectors: list[DeclaredConnector]) -> DeclaredConnector | None:
+    """The first declared connector that claims the URI: by host glob for http or https, else by scheme. None if none."""
+    scheme = urlsplit(uri).scheme.lower()
+    if scheme in _SHORTCUT_SCHEMES:
+        host = (urlsplit(uri).hostname or "").lower()
+        if not host:
+            return None
+        for connector in connectors:
+            if any(fnmatch.fnmatchcase(host, pattern) for pattern in connector.hosts):
+                return connector
+        return None
+    for connector in connectors:
+        if scheme in connector.schemes:
+            return connector
+    return None
+
+
+def declared_connector_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> DeclaredConnector | None:
+    """
+    Return the declared connector that fetcher_for_uri would choose for the URI, or None when the built-in web connector
+    (or no connector) claims it. Nothing is loaded or fetched. It is the rule fetcher_for_uri applies, so a caller can name
+    the connector that fetches an item before it fetches.
+    """
+    return _claimant(uri, declared_connectors(cfg, base_dir))
+
+
 def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetcher:
     """
     Return the fetcher for an item's URI. An http or https URI gets the fetcher select_fetcher chooses by its host, from
@@ -224,12 +278,15 @@ def _last_segment(url: str) -> str | None:
     return unquote(segments[-1]) if segments else None
 
 
-def http_fetcher(url: str, dest_dir: str) -> list[Part]:
+def http_fetcher(url: str, dest_dir: str) -> FetchedItem:
     """
     Fetch a public http or https item through ragnart/capture.py (fetch_item), and write its raw bytes into dest_dir as
     target.<file type>. The file type is the server's media type, or the URL's extension when that is missing or generic
     (capture.file_type_for). The one part's part URI is the URL. Its title is the HTML <title> of an html item, else the
     last segment of the URL's path.
+
+    The item's URI is the URL that was requested, not capture's final URL after redirects: the key a registry holds the
+    item under must not change when a page redirects, so a re-add lands on the same item. The final URL is not stored.
 
     capture.UnsupportedTypeError ("unsupported item type: <media type> (<url>)") is raised before anything is written,
     and is permanent. Raises FetchTransientError for a transport error, a timeout, HTTP 429 or a 5xx answer, and
@@ -245,9 +302,22 @@ def http_fetcher(url: str, dest_dir: str) -> list[Part]:
     path = Path(dest_dir) / f"target.{file_type}"
     path.write_bytes(item["content"])
     title = item["title"] or _last_segment(url)
-    return [Part(path=str(path), file_type=file_type, part_uri=url, title=title)]
+    return FetchedItem(uri=url, parts=[Part(path=str(path), file_type=file_type, part_uri=url, title=title)])
 
 
-def fetch_url(url: str, cfg: dict, dest_dir: str, base_dir: Path | None = None) -> list[Part]:
+def check_fetched(result: object, uri: str) -> FetchedItem:
+    """
+    Return a fetcher's result as a FetchedItem, or raise ValueError naming the URI: the result must be a FetchedItem
+    whose uri is a non-empty string. A fetcher that returns anything else breaks the connector contract, and the item is
+    refused rather than keyed by a guess.
+    """
+    if not isinstance(result, FetchedItem):
+        raise ValueError(f"the fetcher of {uri} did not return a FetchedItem (returned {type(result).__name__})")
+    if not isinstance(result.uri, str) or not result.uri:
+        raise ValueError(f"the fetcher of {uri} returned an item without a URI")
+    return result
+
+
+def fetch_url(url: str, cfg: dict, dest_dir: str, base_dir: Path | None = None) -> FetchedItem:
     """Fetch a URI with the fetcher that fetcher_for_uri chooses for it, writing the parts into dest_dir."""
-    return fetcher_for_uri(url, cfg, base_dir)(url, dest_dir)
+    return check_fetched(fetcher_for_uri(url, cfg, base_dir)(url, dest_dir), url)
