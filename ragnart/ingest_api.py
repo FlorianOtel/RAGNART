@@ -39,7 +39,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 
-from ragnart.catalogue import CONNECTOR_CLAUDE_CODE, CONNECTOR_FILESYSTEM, CONNECTOR_OPENCODE, has_projects
+from ragnart.catalogue import (
+    CONNECTOR_CLAUDE_CODE,
+    CONNECTOR_FILESYSTEM,
+    CONNECTOR_OPENCODE,
+    has_projects,
+)
+from ragnart.connector_decl import submitted_connector_for_key, submitted_connectors
 from ragnart.collection import alias_name, check_alias, get_client
 from ragnart.config import load_config, store_db_path
 from ragnart.store import StoreDB
@@ -158,6 +164,8 @@ async def lifespan(app: FastAPI):
     app.state.config = config
     # The source catalogue: which sources exist, their connector, and which of them can hold projects.
     app.state.catalogue = config["sources"]
+    # The submitted connectors (the built-in web connector and the declared ones) and the URI schemes each owns.
+    app.state.submitted_connectors = submitted_connectors(config)
     # Refuse a configuration naming another embedding pipeline, before anything is opened or written.
     check_pipeline_model(config)
     registry_name = config["registry"]["name"]
@@ -250,16 +258,18 @@ async def authenticated_source(
 # Request checks
 # ---------------------------------------------------------------------------
 
-def _check_key(source: dict, key: str, catalogue: dict) -> None:
+def _check_key(source: dict, key: str, catalogue: dict, submitted: dict[str, frozenset[str]]) -> None:
     """
     Refuse a key that is outside the source's namespace, with 422.
 
     A claude_code source keys by 'claude-session://...'. An opencode source keys by 'opencode://...'.
     A filesystem source keys by absolute path, or by 'ragnart://<project id>/...' for a managed file
     of a notebook (design §10.6 R15). _check_ragnart_key() checks the project of such a key.
+    A source of a submitted connector keys by the item's URI: an absolute URI whose scheme that connector owns.
 
     catalogue is the `sources` mapping of the configuration. It says whether the source can hold projects,
-    which decides whether a ragnart:// key is accepted from it.
+    which decides whether a ragnart:// key is accepted from it. submitted is the mapping from
+    ragnart/connector_decl.py submitted_connectors(): each submitted connector type and the schemes it owns.
     """
     connector = source["connector"]
     if connector == CONNECTOR_CLAUDE_CODE:
@@ -282,6 +292,12 @@ def _check_key(source: dict, key: str, catalogue: dict) -> None:
         raise HTTPException(422, f"key {key!r} is outside the {source['id']} namespace: "
                                  f"keys for a filesystem source are absolute paths, or ragnart:// keys "
                                  "from a source with project support")
+    if connector in submitted:
+        if submitted_connector_for_key(key, submitted) == connector:
+            return
+        schemes = ", ".join(f"{scheme}://" for scheme in sorted(submitted[connector])) or "none declared"
+        raise HTTPException(422, f"key {key!r} is outside the {source['id']} namespace: keys for a {connector} "
+                                 f"source are URIs with one of these schemes: {schemes}")
     # Unreachable for the connectors named above. Refusing is the safe answer for any other.
     raise HTTPException(422, f"source {source['id']} has connector {connector!r}, which takes no keys here")
 
@@ -298,7 +314,7 @@ def is_text_like_file_type(file_type: str) -> bool:
     return raw not in _DOCLING_FILE_TYPES and raw not in _NON_TEXT_FILE_TYPES
 
 
-def _check_upsert_metadata(metadata: dict | None, key: str) -> None:
+def _check_upsert_metadata(metadata: dict | None, key: str, submitted_key: bool = False) -> None:
     """
     Refuse upsert metadata with a field the key may not carry, with 422.
 
@@ -306,18 +322,26 @@ def _check_upsert_metadata(metadata: dict | None, key: str) -> None:
     carry its reference label, FIELD_LABEL (design §14 D47), and its origin: FIELD_ORIGIN_URI (the copy's page
     URL or external URI), FIELD_ORIGIN_TITLE and FIELD_ORIGIN_AT (design D72, D78, CF-7). A plain path key may
     not: its label or origin would be a claim the NAS side cannot make.
+
+    A submitted_key (a key of a submitted connector, whose key is its URI) may carry the origin fields but no label.
+    Its origin_uri, when given, must equal the key: the key is the item's identity, so it is also its origin.
     """
     if metadata is None:
         return
     allowed = ALLOWED_UPSERT_METADATA
-    if key.startswith(RAGNART_KEY_PREFIX):
+    if submitted_key:
+        allowed = ALLOWED_UPSERT_METADATA | {FIELD_ORIGIN_URI, FIELD_ORIGIN_TITLE, FIELD_ORIGIN_AT}
+    elif key.startswith(RAGNART_KEY_PREFIX):
         allowed = ALLOWED_UPSERT_METADATA | {FIELD_LABEL, FIELD_ORIGIN_URI, FIELD_ORIGIN_TITLE, FIELD_ORIGIN_AT}
     unknown = set(metadata) - allowed
     if unknown:
         raise HTTPException(422, f"metadata field(s) not allowed on an upsert: {sorted(unknown)}")
+    if submitted_key and FIELD_ORIGIN_URI in metadata and metadata[FIELD_ORIGIN_URI] != key:
+        raise HTTPException(422, f"origin_uri {metadata[FIELD_ORIGIN_URI]!r} must equal the key {key!r}: "
+                                 "the key of a submitted item is its URI")
 
 
-def _parse_metadata_form(raw: str | None, key: str) -> dict | None:
+def _parse_metadata_form(raw: str | None, key: str, submitted_key: bool = False) -> dict | None:
     """Parse the metadata form field (a JSON object string), or refuse it with 422. The key decides the allowed fields."""
     if raw is None:
         return None
@@ -327,7 +351,7 @@ def _parse_metadata_form(raw: str | None, key: str) -> dict | None:
         raise HTTPException(422, f"metadata is not valid JSON: {exc.msg}") from exc
     if not isinstance(value, dict):
         raise HTTPException(422, "metadata must be a JSON object")
-    _check_upsert_metadata(value, key)
+    _check_upsert_metadata(value, key, submitted_key)
     return value
 
 
@@ -534,25 +558,27 @@ async def upsert_bytes(
     source: dict = Depends(authenticated_source),
 ):
     """
-    Accept a file's bytes for a filesystem source. The bytes are spooled, and ingested later.
+    Accept a file's bytes for a filesystem source or a submitted-connector source. The bytes are spooled, and ingested later.
 
     The file type must be an accepted include extension (422 otherwise), and is stored in canonical
     form. A text-like file above rag.admission.max_text_file_size_bytes is refused with 413 and nothing
     is spooled. The cap is checked while the upload streams, and a partial file is removed. Other
     file types have no size cap here: docling files are checked by the worker.
 
-    Only a filesystem source sends bytes (422 for any other connector). The owner, tag and project_id
-    fields are checked before anything is spooled.
+    Only a filesystem source and a submitted-connector source send bytes (422 for any other connector). The owner, tag
+    and project_id fields are checked before anything is spooled.
     """
-    # Only a filesystem source sends bytes. A claude_code or opencode source sends its sessions as text.
-    if source["connector"] != CONNECTOR_FILESYSTEM:
-        raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: only a filesystem "
+    state = request.app.state
+    # A filesystem or submitted-connector source sends bytes. A claude_code or opencode source sends its sessions as text.
+    connector = source["connector"]
+    submitted = state.submitted_connectors
+    if connector != CONNECTOR_FILESYSTEM and connector not in submitted:
+        raise HTTPException(422, f"source {source['id']} is a {connector} source: only a filesystem "
                                  "source sends bytes; send its sessions with POST /v1/upsert/text")
-    _check_key(source, key, request.app.state.catalogue)
-    parsed_metadata = _parse_metadata_form(metadata, key)
+    _check_key(source, key, state.catalogue, submitted)
+    parsed_metadata = _parse_metadata_form(metadata, key, connector in submitted)
     parsed_modified_at = _checked_modified_at(modified_at)
 
-    state = request.app.state
     checked_owner = _checked_owner(state.config, source, owner)
     checked_project_id = _checked_project_id(state.store, project_id)
     _check_ragnart_key(state.store, key, checked_project_id)
@@ -602,7 +628,7 @@ async def upsert_text(
     if source["connector"] not in SESSION_CONNECTORS:
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: send its files as bytes "
                                  "with POST /v1/upsert/bytes, not as text")
-    _check_key(source, body.key, request.app.state.catalogue)
+    _check_key(source, body.key, request.app.state.catalogue, request.app.state.submitted_connectors)
     _check_upsert_metadata(body.metadata, body.key)
     parsed_modified_at = _checked_modified_at(body.modified_at)
     state = request.app.state
@@ -624,7 +650,7 @@ async def delete_item(
     source: dict = Depends(authenticated_source),
 ):
     """Ask the registry to remove one item of this source. The worker deletes its points."""
-    _check_key(source, body.key, request.app.state.catalogue)
+    _check_key(source, body.key, request.app.state.catalogue, request.app.state.submitted_connectors)
     request_id = request.app.state.store.insert_intake(source["id"], "delete", body.key)
     return _accepted(request, source, request_id)
 
@@ -640,8 +666,12 @@ async def change_key(
     if source["connector"] in SESSION_CONNECTORS:
         raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: sessions are keyed by id "
                                  "and never move")
-    _check_key(source, body.key, request.app.state.catalogue)
-    _check_key(source, body.new_key, request.app.state.catalogue)
+    # A submitted item is keyed by its URI, which is also its origin: it never moves either.
+    if source["connector"] in request.app.state.submitted_connectors:
+        raise HTTPException(422, f"source {source['id']} is a {source['connector']} source: items are keyed by their "
+                                 "URI and never move; delete the item and submit it under the new URI")
+    _check_key(source, body.key, request.app.state.catalogue, request.app.state.submitted_connectors)
+    _check_key(source, body.new_key, request.app.state.catalogue, request.app.state.submitted_connectors)
     request_id = request.app.state.store.insert_intake(
         source["id"], "change_key", body.key, new_key=body.new_key,
     )
@@ -655,7 +685,7 @@ async def change_metadata(
     source: dict = Depends(authenticated_source),
 ):
     """Ask the registry to change one item's metadata: `owner` or `project_id` (CHANGEABLE_METADATA); anything else is 422."""
-    _check_key(source, body.key, request.app.state.catalogue)
+    _check_key(source, body.key, request.app.state.catalogue, request.app.state.submitted_connectors)
     unknown = set(body.metadata) - CHANGEABLE_METADATA
     if unknown:
         raise HTTPException(422, f"metadata field(s) not changeable in this API version: {sorted(unknown)}")

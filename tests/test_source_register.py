@@ -397,6 +397,56 @@ def test_register_without_connector_or_owner_is_a_usage_error(tool, env):
     assert exc.value.code == 2
 
 
+# ---------------------------------------------------------------------------
+# Submitted connectors: the web connector, and the ones the configuration declares
+# ---------------------------------------------------------------------------
+
+DECLARED_CONNECTOR = {"type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/examplestore.py:fetch"}
+
+
+def test_the_web_connector_is_registrable_as_an_endpoint_source(tool, env, capsys):
+    """The web connector is a submitted connector, so an endpoint source may be registered with it."""
+    rc = tool.main(_dry_args("web-MBP", connector="web"))
+
+    assert rc == 0
+    assert "would register: id=web-MBP kind=endpoint connector=web owner=owner-a" in capsys.readouterr().out
+
+
+def test_a_declared_connector_is_registrable_when_the_configuration_declares_it(tool, env, ragnart_config, capsys):
+    """A connector the configuration declares may name an endpoint source."""
+    write_test_config(ragnart_config, {"connectors": [DECLARED_CONNECTOR]})
+
+    rc = tool.main(_dry_args("examplestore-MBP", connector="examplestore"))
+
+    assert rc == 0
+    assert "connector=examplestore owner=owner-a" in capsys.readouterr().out
+
+
+def test_an_undeclared_connector_is_a_usage_error(tool, env):
+    """A connector name that the configuration does not declare, and is not built in, is refused as a usage error."""
+    with pytest.raises(SystemExit) as refused:
+        tool.main(_dry_args("examplestore-MBP", connector="examplestore"))
+
+    assert refused.value.code == 2
+
+
+def test_applying_the_web_connector_registers_the_source_with_its_secret(tool, env):
+    """--apply registers a web source as an endpoint source, under the ingestion lock, with a secret file."""
+    secret_file = env["tmp"] / "secrets" / "web-MBP"
+
+    rc = tool.main(_apply_args(env, "web-MBP", secret_file, connector="web"))
+
+    assert rc == 0
+    assert env["lock_calls"]
+    store = _store(env)
+    try:
+        row = store.source_by_id("web-MBP")
+    finally:
+        store.close()
+    assert (row["connector"], row["kind"], row["owner"]) == ("web", "endpoint", "owner-a")
+    assert secret_file.exists()
+
+
 def test_rotate_stdout_and_stderr_never_contain_the_secret(tool, env, capsys):
     """The rotated secret reaches only its file: neither output stream carries it."""
     _seed_endpoint(env)

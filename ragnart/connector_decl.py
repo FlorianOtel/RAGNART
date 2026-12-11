@@ -22,17 +22,24 @@ whose items the connector owns, the http or https host globs it resolves, and th
 An entry has at least one of schemes and hosts. A declared connector's items are submitted, and their payload is
 bytes.
 
-This module imports only the standard library and ragnart.catalogue, so the configuration loader can read it without
-loading any fetcher or the ingestion code.
+Submitted connectors. A declared connector's items are submitted (ragnart/catalogue.py is_submitted_connector), and so
+are the items of the built-in web connector. submitted_connectors() maps each of them to the URI schemes it owns, and
+submitted_connector_for_key() answers which one owns a key. The ingestion API and the intake use these; neither
+reads a fetcher.
+
+This module imports only the standard library, ragnart.catalogue and ragnart.schema, so the configuration loader and
+the ingestion API can read it without loading any fetcher or the ingestion code.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .catalogue import CONNECTOR_TYPES
+from .catalogue import CONNECTOR_TYPES, CONNECTOR_WEB
+from .schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX, RAGNART_KEY_PREFIX
 
 # The top-level key that declares the connectors.
 CONNECTORS_KEY = "connectors"
@@ -49,6 +56,12 @@ _SCHEME_PATTERN = re.compile(r"[a-z][a-z0-9+.-]*")
 
 # The schemes of the built-in web connector. A declared connector may not claim them.
 _WEB_SCHEMES = frozenset({"http", "https"})
+
+# The schemes of the key namespaces the registry already has (ragnart://, claude-session://, opencode://). A declared
+# connector may not claim them, so no key is owned by two connectors.
+_RESERVED_SCHEMES = frozenset(
+    prefix[: -len("://")] for prefix in (RAGNART_KEY_PREFIX, CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX)
+)
 
 
 class DeclarationError(ValueError):
@@ -87,6 +100,8 @@ def _schemes(value: object, label: str) -> tuple[str, ...]:
             )
         if folded in _WEB_SCHEMES:
             raise DeclarationError(f"{label}: scheme {folded!r} belongs to the built-in web connector")
+        if folded in _RESERVED_SCHEMES:
+            raise DeclarationError(f"{label}: scheme {folded!r} is a key namespace of the registry, not a declarable scheme")
         if folded in schemes:
             raise DeclarationError(f"{label}: scheme {folded!r} is listed twice")
         schemes.append(folded)
@@ -206,3 +221,34 @@ def declared_connector_types(cfg: dict) -> frozenset[str]:
 def declared_schemes(cfg: dict) -> frozenset[str]:
     """Return the URI schemes owned by the declared connectors. The configuration's fetcher paths are not resolved."""
     return frozenset(scheme for connector in _parse(cfg, None, resolve=False) for scheme in connector.schemes)
+
+
+def submitted_connectors(cfg: dict) -> dict[str, frozenset[str]]:
+    """
+    Return {connector type: the URI schemes it owns} for every submitted connector: the built-in web connector
+    (http and https), then each declared connector in the order the file lists them.
+
+    A declared connector with hosts only owns no scheme, so its value is an empty set: it takes no keys by scheme.
+    The configuration's fetcher paths are not resolved.
+    """
+    owned: dict[str, frozenset[str]] = {CONNECTOR_WEB: _WEB_SCHEMES}
+    for connector in _parse(cfg, None, resolve=False):
+        owned[connector.type] = frozenset(connector.schemes)
+    return owned
+
+
+def submitted_connector_for_key(key: str, submitted: Mapping[str, frozenset[str]]) -> str | None:
+    """
+    Return the submitted connector type that owns key by its scheme, or None when no submitted connector owns it.
+
+    A key is owned only as an absolute URI: a scheme, then '://', then a non-empty rest (D72). The scheme is compared
+    exactly, because a declared scheme is stored lowercase (_schemes). submitted is the mapping from
+    submitted_connectors().
+    """
+    scheme, separator, rest = key.partition("://")
+    if not separator or not rest:
+        return None
+    for connector_type, schemes in submitted.items():
+        if scheme in schemes:
+            return connector_type
+    return None

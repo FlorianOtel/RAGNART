@@ -71,6 +71,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.catalogue import ENDPOINT_CONNECTORS  # noqa: E402
+from ragnart.connector_decl import submitted_connectors  # noqa: E402
 from ragnart.config import load_config, store_db_path  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
 from ragnart.store import StoreDB, StoreOutdatedError  # noqa: E402
@@ -86,6 +87,16 @@ ENDPOINT_KIND = "endpoint"
 
 # The connectors an endpoint source may use in B1 (ragnart/catalogue.py ENDPOINT_CONNECTORS).
 CONNECTORS = ENDPOINT_CONNECTORS
+
+
+def registrable_connectors(config: dict) -> frozenset[str]:
+    """
+    The connectors an endpoint source may be registered with: the endpoint connectors, and the submitted connectors of
+    the configuration (the web connector and each declared connector, ragnart/connector_decl.py submitted_connectors()).
+
+    Widening ENDPOINT_CONNECTORS itself is not done: that tuple is what the Mac endpoint scanner supports.
+    """
+    return frozenset(CONNECTORS) | frozenset(submitted_connectors(config))
 
 # Bytes of entropy in the generated secret. token_urlsafe(32) gives a 43-character string.
 SECRET_BYTES = 32
@@ -274,7 +285,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--id", required=True, help="The source id, e.g. MBP. Case is kept; comparisons ignore it.")
     # --connector and --owner are needed to register, and must be absent when rotating: a rotation keeps them.
-    parser.add_argument("--connector", choices=CONNECTORS, help="The source's connector (register only).")
+    parser.add_argument(
+        "--connector",
+        help="The source's connector (register only): filesystem or claude_code, or the web connector or a connector "
+             "the configuration declares (checked against the configuration).",
+    )
     parser.add_argument("--owner", help="The fixed owner of the source's items, e.g. <owner> (register only).")
     parser.add_argument(
         "--rotate-secret",
@@ -305,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     config = load_config(args.config)
+    if args.connector is not None and args.connector not in registrable_connectors(config):
+        parser.error(f"--connector must be one of {', '.join(sorted(registrable_connectors(config)))}, not {args.connector!r}")
     registry_name = config["registry"]["name"]
     store_path = store_db_path(config)
     if args.rotate_secret:

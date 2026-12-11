@@ -206,11 +206,12 @@ def _write(tmp_path: Path, data: dict) -> str:
     return str(path)
 
 
-def test_a_declared_connector_loads_and_its_type_may_name_a_source(tmp_path):
+def test_a_declared_connector_loads_and_a_catalogue_source_may_not_name_it(tmp_path):
+    """The declaration loads. Its sources are submitted, so a 'sources' entry naming the declared type is refused."""
     data = _complete_config(connectors=[_entry(fetcher="fetchers/fake.py:fetch")])
     data["sources"] = {"fake-source": {"connector": "fake-store", "projects": False, "owner_binding": "example owner"}}
-    loaded = load_config(_write(tmp_path, data))
-    assert loaded["connectors"][0]["type"] == "fake-store"
+    with pytest.raises(ConfigError, match="registered in the store as an endpoint source"):
+        load_config(_write(tmp_path, data))
 
 
 def test_a_source_of_an_undeclared_type_is_refused_at_load(tmp_path):
@@ -238,17 +239,17 @@ def test_a_nonexistent_fetcher_file_does_not_stop_the_load(tmp_path):
     assert load_config(_write(tmp_path, data))["connectors"]
 
 
-def test_the_catalogue_accepts_a_declared_type_only_when_it_is_declared():
+def test_the_catalogue_refuses_a_declared_type_as_a_source_connector_and_names_the_store():
+    """A declared connector is a submitted connector: its source is an endpoint source in the store, never in 'sources'."""
     entry = {"connector": "fake-store", "projects": False, "owner_binding": "example owner"}
-    validate_catalogue({"fake-source": entry}, frozenset({"fake-store"}))
-    with pytest.raises(CatalogueError, match="must be one of"):
+    with pytest.raises(CatalogueError, match="registered in the store as an endpoint source"):
         validate_catalogue({"fake-source": entry})
 
 
 def test_projects_true_is_still_filesystem_only_for_a_declared_type():
     entry = {"connector": "fake-store", "projects": True, "owner_binding": "example owner"}
     with pytest.raises(CatalogueError, match="projects: true needs connector 'filesystem'"):
-        validate_catalogue({"fake-source": entry}, frozenset({"fake-store"}))
+        validate_catalogue({"fake-source": entry})
 
 
 def test_importing_the_declaration_loads_no_fetcher_or_ingestion_code():

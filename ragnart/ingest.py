@@ -77,7 +77,7 @@ from .capture import build_html_converter
 from .collection import collection_has_sparse
 from .embeddings import embed_batch, embed_sparse
 from .hashing import hash_file, hash_text
-from .catalogue import CONNECTOR_CLAUDE_CODE, CONNECTOR_FILESYSTEM, CONNECTOR_OPENCODE
+from .catalogue import CONNECTOR_CLAUDE_CODE, CONNECTOR_FILESYSTEM, CONNECTOR_OPENCODE, is_submitted_connector
 from .chat_render import _parse_claude_chat
 from .schema import (
     CHUNK_KIND_PICTURE,
@@ -1283,6 +1283,20 @@ async def _admit_and_parse_spool(
     return parsed, None
 
 
+def _uri_file_name(uri: str) -> str:
+    """
+    The name shown on a hit for an item keyed by a URI: the last non-empty segment of its path.
+
+    The path is what follows the authority (the part after 'scheme://host'). A URI with no path names its authority.
+    """
+    rest = uri.partition("://")[2]
+    segments = [segment for segment in rest.split("/")[1:] if segment]
+    if segments:
+        return segments[-1]
+    authority = [segment for segment in rest.split("/") if segment]
+    return authority[0] if authority else uri
+
+
 def _filesystem_source_type(key: str) -> str:
     """
     The source_type of a filesystem item: 'collateral' for a managed piece of collateral, otherwise 'file'.
@@ -1353,6 +1367,11 @@ async def ingest_content(
       opencode    text: an OpenCode session rendered by the sender. Not parsed. Stored with
                   source_type 'opencode_session' and file_type 'opencode'. No content hash, as
                   No hash is stored for OpenCode content (it lives only in OpenCode's DB).
+      a submitted connector (the web connector, or one the configuration declares) spool_path + file_type: uploaded
+                  bytes, as the filesystem sends them.
+                  The item is stored with source_type 'external' and its declared file_type. Its key is its URI,
+                  and the origin_uri of the item is that key unless the request names one (it then equals the
+                  key). The file name is the origin_title when the request gave one, else the last segment of the URI.
 
     Args:
         source_id:   The source the item belongs to, in its stored case. Taken from the
@@ -1361,7 +1380,7 @@ async def ingest_content(
         owner:       The owner written to every point: the item's own owner, or the source's.
         rag_cfg:     config["rag"]: embedding model, Ollama URL and rag.admission caps.
         qdrant_client: Qdrant client for the documents collection.
-        connector:   The source's connector: 'filesystem', 'claude_code' or 'opencode' (see above).
+        connector:   The source's connector: 'filesystem', 'claude_code', 'opencode', or a submitted connector (see above).
                      Default 'filesystem', so a caller that sends bytes need not name it.
         spool_path:  Path of the uploaded bytes (see above). Read, not removed: the caller removes it.
         file_type:   The declared type of the uploaded bytes, e.g. 'pdf', 'md'.
@@ -1394,12 +1413,16 @@ async def ingest_content(
         raise ValueError("ingest_content needs file_type with spool_path")
 
     # The connector decides the content form and the item's type. A mismatch is refused, not guessed.
+    submitted = is_submitted_connector(connector)
     if connector == CONNECTOR_FILESYSTEM:
         if spool_path is None:
             raise ValueError("a filesystem item is uploaded as bytes (spool_path), not as text")
     elif connector in (CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE):
         if text is None:
             raise ValueError(f"a {connector} item is sent as text, not as bytes (spool_path)")
+    elif submitted:
+        if spool_path is None:
+            raise ValueError(f"a {connector} item is submitted as bytes (spool_path), not as text")
     else:
         raise ValueError(f"unknown connector {connector!r}: use 'filesystem', 'claude_code' or 'opencode'")
 
@@ -1409,9 +1432,13 @@ async def ingest_content(
     ollama_url = rag_cfg["ollama_url"]
     max_text_bytes, fffd_threshold, max_chunks = _admission_limits(rag_cfg)
     chat_fields = dict(chat_meta or {})
+    if submitted and chat_fields.get(FIELD_ORIGIN_URI) is None:
+        # A submitted item's key is its URI, so the key is its origin unless the request names it (and then it equals the key).
+        chat_fields[FIELD_ORIGIN_URI] = key
 
     # The type stored on the points. Bytes keep their declared type. The session connectors store
-    # their kind: claude_session/claude_chat, or opencode_session/opencode.
+    # their kind: claude_session/claude_chat, or opencode_session/opencode. A submitted item stores its
+    # declared type, with source_type 'external'.
     if connector == CONNECTOR_FILESYSTEM:
         raw_file_type = _declared_file_type(file_type)
         stored_file_type = raw_file_type
@@ -1420,6 +1447,10 @@ async def ingest_content(
         raw_file_type = None
         stored_file_type = "opencode"
         source_type = "opencode_session"
+    elif submitted:
+        raw_file_type = _declared_file_type(file_type)
+        stored_file_type = raw_file_type
+        source_type = "external"
     else:
         raw_file_type = None
         stored_file_type = "claude_chat"
@@ -1460,6 +1491,9 @@ async def ingest_content(
     file_name = key.rsplit("/", 1)[-1]
     if chat_fields.get(FIELD_SESSION_TITLE):
         file_name = chat_fields[FIELD_SESSION_TITLE]
+    if submitted:
+        # A submitted item is named by its origin title when the request gave one, else by the last segment of its URI.
+        file_name = chat_fields.get(FIELD_ORIGIN_TITLE) or _uri_file_name(key)
 
     # A standalone image has no text, but its picture is content: the item is empty only when it has neither.
     if not item_text.strip() and not parsed.pictures:

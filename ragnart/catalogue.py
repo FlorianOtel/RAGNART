@@ -4,8 +4,9 @@ The per-registry source catalogue (v0.4b, S1, Group D).
 A registry's ragnart.yaml names its sources in one top-level mapping, `sources`. Each key is a source
 id, and each value says three things about that source:
 
-  connector:      which connector type reads it: filesystem | claude_code | opencode | web, or a connector
-                  declared in the configuration (ragnart/connector_decl.py)
+  connector:      which connector type reads it: filesystem | claude_code | opencode. A source of a submitted
+                  connector (the web connector, or one declared in the configuration) is not listed here: it is
+                  registered in the store as an endpoint source (utils/rag_source_register.py)
   projects:       true when the source can hold ragnart projects (project support is built for the
                   filesystem connector only, so only a filesystem source may say true)
   owner_binding:  free text saying where the source's owner mapping is configured, for people
@@ -46,6 +47,9 @@ CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNEC
 # connectors.py would load the ingestion code. tests/test_connectors.py keeps it a subset of CONNECTOR_TYPES.
 ENDPOINT_CONNECTORS = (CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE)
 
+# The connector types whose items the registry's sync crawls from a source (lifecycle crawled, ragnart/connectors.py).
+CRAWLED_CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE})
+
 # The three keys every catalogue entry must have.
 REQUIRED_ENTRY_KEYS = frozenset({"connector", "projects", "owner_binding"})
 # The two keys an entry may add. An absent optional key is never a problem.
@@ -59,18 +63,20 @@ class CatalogueError(ValueError):
     """The sources catalogue is invalid, or a key cannot be mapped to exactly one source. The message names the cause."""
 
 
-def validate_catalogue(catalogue: object, declared_types: frozenset[str] = frozenset()) -> None:
+def validate_catalogue(catalogue: object) -> None:
     """
     Refuse a `sources` catalogue that is not a valid mapping. Every bad entry is named, not just the first.
 
-    declared_types holds the type names of the connectors the configuration declares (ragnart/connector_decl.py).
-
     Checked: the catalogue is a non-empty mapping; each id is a string that passes schema.validate_source_id
     and is not a case-variant of another id; each entry is a mapping with the keys in REQUIRED_ENTRY_KEYS and
-    optionally the keys in OPTIONAL_ENTRY_KEYS, and no others; connector is one of CONNECTOR_TYPES or of
-    declared_types; projects is a bool, and true only for a filesystem connector; owner_binding is a non-empty
+    optionally the keys in OPTIONAL_ENTRY_KEYS, and no others; connector is one of CRAWLED_CONNECTOR_TYPES;
+    projects is a bool, and true only for a filesystem connector; owner_binding is a non-empty
     string; deny_real_paths, when present, is a list of absolute path strings; symlinks_outside_roots, when
     present, is one of ADMISSION_SYMLINK_POLICIES.
+
+    A source of a submitted connector (the web connector, or one the configuration declares) is refused here: such a
+    source is registered in the store as an endpoint source (utils/rag_source_register.py), and is never listed in
+    `sources`, which names only the sources the registry crawls.
 
     Raises:
         CatalogueError: one message naming every problem found.
@@ -78,7 +84,7 @@ def validate_catalogue(catalogue: object, declared_types: frozenset[str] = froze
     if not isinstance(catalogue, dict) or not catalogue:
         raise CatalogueError("the 'sources' catalogue must be a non-empty mapping of source id to entry")
 
-    allowed_connectors = CONNECTOR_TYPES | declared_types
+    allowed_connectors = CRAWLED_CONNECTOR_TYPES
     problems: list[str] = []
     # Casefolded ids seen so far, so that 'MBP' and 'mbp' are refused as one duplicate.
     seen_folded: set[str] = set()
@@ -113,7 +119,9 @@ def validate_catalogue(catalogue: object, declared_types: frozenset[str] = froze
         connector = entry.get("connector")
         if connector not in allowed_connectors:
             problems.append(
-                f"{label}: connector {connector!r} must be one of {sorted(allowed_connectors)}"
+                f"{label}: connector {connector!r} must be one of {sorted(allowed_connectors)}. A source of a submitted "
+                "connector (the web connector, or one the configuration declares) is registered in the store as an "
+                "endpoint source (utils/rag_source_register.py), not listed in 'sources'"
             )
 
         projects = entry.get("projects")
@@ -150,6 +158,19 @@ def validate_catalogue(catalogue: object, declared_types: frozenset[str] = froze
 
     if problems:
         raise CatalogueError("invalid 'sources' catalogue:\n  - " + "\n  - ".join(problems))
+
+
+def is_submitted_connector(connector: str | None) -> bool:
+    """
+    True when the items of this connector type are submitted to the registry, not crawled from a source.
+
+    A submitted item is keyed by its URI, is written by its source's authenticated requests, and is removed only
+    by an explicit delete. Every connector type that is not crawled is submitted: the web connector, and each
+    connector the configuration declares (ragnart/connector_decl.py). This name rule is the one the code uses
+    where the configuration is not at hand (ragnart/ingest.py). The registry's intake and its ingestion API read the
+    connector of a store source, which a registration names from the built-in and declared connectors.
+    """
+    return bool(connector) and connector not in CRAWLED_CONNECTOR_TYPES
 
 
 def source_ids(catalogue: dict) -> list[str]:

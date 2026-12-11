@@ -9,16 +9,19 @@ the lock test).
 
 import asyncio
 import hashlib
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 
-from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL, answer_alias
+from conftest import TEST_ALIAS, TEST_PHYSICAL_COLLECTION, TEST_RAG_MODEL, answer_alias, write_test_config
 
-from ragnart import ingest, intake_worker, store as store_module
+from ragnart import ingest, ingest_api, intake_worker, store as store_module
+from ragnart.config import load_config, store_db_path
 from ragnart.conversion import ConversionAttempt, UnprocessableError
 from ragnart.ingest import IngestResult
 from ragnart.lock import EXIT_LOCK_HELD
@@ -104,6 +107,122 @@ def _set_payload_filter_values(qdrant: MagicMock) -> dict:
 # ---------------------------------------------------------------------------
 # Upserts
 # ---------------------------------------------------------------------------
+
+def _upserted_payloads(qdrant: MagicMock) -> list[dict]:
+    """The payload of every point the worker upserted, across all batches."""
+    return [point.payload for call in qdrant.upsert.call_args_list for point in call.kwargs["points"]]
+
+
+class TestSubmittedThroughTheApi:
+    """
+    A submitted item goes through the real routes and the real worker. POST /v1/upsert/bytes writes the intake row,
+    the worker applies it, and POST /v1/delete removes it by its URI. Qdrant is the mock of this file, so "removed" is
+    the delete filter the worker sent.
+    """
+
+    @pytest.fixture
+    def registry(self, ragnart_config, qdrant, monkeypatch):
+        """A configuration that declares one connector, a store with a declared and a web source, and the API running."""
+        write_test_config(ragnart_config, {
+            "rag": {
+                "admission": {"max_text_file_size_bytes": 5_000_000, "max_chunks_per_item": 5000,
+                              "fffd_ratio_threshold": 0.005},
+                "scanner": {"include_extensions": [".md"]},
+            },
+            "connectors": [{"type": "examplestore", "schemes": ["examplestore"],
+                            "fetcher": "fetchers/examplestore.py:fetch"}],
+        })
+        config = load_config()
+        db = StoreDB(store_db_path(config))
+        db.register_source("examplestore-src", "examplestore", "endpoint", "owner-a",
+                           hashlib.sha256(b"examplestore-secret").hexdigest())
+        db.register_source("web-MBP", "web", "endpoint", "owner-a", hashlib.sha256(b"web-secret").hexdigest())
+        db.close()
+        answer_alias(qdrant)
+        monkeypatch.setattr(ingest_api, "get_client", lambda url, timeout=60: qdrant)
+        with TestClient(ingest_api.app) as client:
+            yield client, config
+
+    @staticmethod
+    def _post_bytes(client, secret: str, key: str, metadata: dict | None = None):
+        data = {"key": key, "file_type": "md"}
+        if metadata is not None:
+            data["metadata"] = json.dumps(metadata)
+        return client.post(
+            "/v1/upsert/bytes",
+            headers={"Authorization": f"Bearer {secret}"},
+            files={"file": ("item.md", b"# Notes\n\nA submitted note, long enough to index.\n", "text/markdown")},
+            data=data,
+        )
+
+    @staticmethod
+    def _work_one_request(config, qdrant) -> None:
+        """Run the worker once over the queue: exactly one request is waiting."""
+        store = StoreDB(store_db_path(config))
+        try:
+            assert _drain(store, qdrant) == 1
+        finally:
+            store.close()
+
+    @staticmethod
+    def _status(config, request_id: str) -> str:
+        store = StoreDB(store_db_path(config), read_only=True)
+        try:
+            return store.intake_by_id(request_id)["status"]
+        finally:
+            store.close()
+
+    def test_a_declared_item_is_indexed_with_its_origin_and_removed_by_its_uri(self, registry, qdrant):
+        client, config = registry
+        key = "examplestore://collection-a/item-1"
+
+        response = self._post_bytes(client, "examplestore-secret", key, {"origin_title": "Item one"})
+        assert response.status_code == 202
+        self._work_one_request(config, qdrant)
+        assert self._status(config, response.json()["request_id"]) == "completed"
+
+        payloads = _upserted_payloads(qdrant)
+        assert payloads
+        for payload in payloads:
+            assert payload["source_id"] == "examplestore-src"
+            assert payload["source_type"] == "external"
+            assert payload["origin_uri"] == key
+            assert payload[FIELD_SOURCE_PATH] == key
+            assert payload[FIELD_FILE_NAME] == "Item one"
+
+        deletes_before = qdrant.delete.call_count
+        response = client.post("/v1/delete", headers={"Authorization": "Bearer examplestore-secret"}, json={"key": key})
+        assert response.status_code == 202
+        self._work_one_request(config, qdrant)
+        assert self._status(config, response.json()["request_id"]) == "completed"
+        assert qdrant.delete.call_count == deletes_before + 1
+        assert _delete_filter_values(qdrant) == {"source_id": "examplestore-src", FIELD_SOURCE_PATH: key}
+
+    def test_a_web_item_is_named_by_the_last_segment_of_its_https_key(self, registry, qdrant):
+        client, config = registry
+        key = "https://www.example.test/docs/guide"
+
+        response = self._post_bytes(client, "web-secret", key)
+        assert response.status_code == 202
+        self._work_one_request(config, qdrant)
+        assert self._status(config, response.json()["request_id"]) == "completed"
+
+        payloads = _upserted_payloads(qdrant)
+        assert payloads
+        for payload in payloads:
+            assert payload["source_id"] == "web-MBP"
+            assert payload["source_type"] == "external"
+            assert payload["origin_uri"] == key
+            assert payload[FIELD_FILE_NAME] == "guide"
+
+        deletes_before = qdrant.delete.call_count
+        response = client.post("/v1/delete", headers={"Authorization": "Bearer web-secret"}, json={"key": key})
+        assert response.status_code == 202
+        self._work_one_request(config, qdrant)
+        assert self._status(config, response.json()["request_id"]) == "completed"
+        assert qdrant.delete.call_count == deletes_before + 1
+        assert _delete_filter_values(qdrant) == {"source_id": "web-MBP", FIELD_SOURCE_PATH: key}
+
 
 class TestUpsert:
     def test_bytes_upsert_completes_with_chunk_count_and_removes_spool(self, store, qdrant, tmp_path):

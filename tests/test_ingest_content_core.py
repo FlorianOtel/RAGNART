@@ -438,10 +438,13 @@ class TestConnectorAndPerItemFields:
         with pytest.raises(ValueError, match="uploaded as bytes"):
             _ingest(connector="filesystem", source_id="MBP", key="/a.md", owner="owner-a", text="x " * 30)
 
-    def test_an_unknown_connector_is_refused(self, tmp_path):
+    def test_a_connector_with_no_name_is_refused(self, tmp_path):
+        # Every name that is not crawled is a submitted connector; ingest_content cannot read the declarations, so
+        # a name is refused here only when it is no name at all. A declared name is checked where it is registered
+        # and where its keys are accepted (ragnart/ingest_api.py), both of which read the configuration.
         spool = _spool(tmp_path, b"# Notes\n")
         with pytest.raises(ValueError, match="unknown connector"):
-            _ingest(connector="ftp", source_id="MBP", key="/a.md", owner="owner-a",
+            _ingest(connector="", source_id="MBP", key="/a.md", owner="owner-a",
                     spool_path=spool, file_type="md")
 
 
@@ -509,3 +512,72 @@ class TestManagedFileSourceTypeAndLabel:
         assert points
         for point in points:
             assert {k: point.payload[k] for k in origin} == origin
+
+
+# ---------------------------------------------------------------------------
+# Submitted connectors (the web connector, and a connector the configuration declares)
+# ---------------------------------------------------------------------------
+
+class TestSubmittedConnector:
+    """
+    A submitted item is uploaded bytes keyed by its URI. It is stored with source_type 'external', its declared file
+    type, its origin_uri (the key unless the request gave one), and a file name taken from its origin title or its URI.
+    """
+
+    @pytest.mark.parametrize(("connector", "source_id", "key", "file_name"), [
+        ("examplestore", "examplestore-src", "examplestore://collection-a/item-1", "item-1"),
+        ("examplestore", "examplestore-src", "examplestore://collection-a/item-1/", "item-1"),
+        ("web", "web-MBP", "https://www.example.test/docs/guide.md", "guide.md"),
+        ("web", "web-MBP", "https://www.example.test", "www.example.test"),
+    ])
+    def test_the_item_is_external_and_named_by_the_last_segment_of_its_uri(
+            self, tmp_path, connector, source_id, key, file_name):
+        result, client = _ingest(connector=connector, source_id=source_id, key=key, owner="owner-a",
+                                 spool_path=_spool(tmp_path, b"# Notes\n"), file_type="md")
+
+        assert result.status == "completed"
+        points = _points(client)
+        assert points
+        for point in points:
+            assert point.payload["source_type"] == "external"
+            assert point.payload["file_type"] == "md"
+            assert point.payload["source_id"] == source_id
+            assert point.payload["source_path"] == key
+            assert point.payload["file_name"] == file_name
+            assert point.payload["origin_uri"] == key
+
+    def test_the_origin_title_names_the_file_when_the_request_gives_one(self, tmp_path):
+        key = "https://www.example.test/docs/guide.md"
+        result, client = _ingest(connector="web", source_id="web-MBP", key=key, owner="owner-a",
+                                 spool_path=_spool(tmp_path, b"# Notes\n"), file_type="md",
+                                 chat_meta={"origin_title": "The guide"})
+
+        assert result.status == "completed"
+        for point in _points(client):
+            assert point.payload["file_name"] == "The guide"
+            assert point.payload["origin_title"] == "The guide"
+
+    def test_an_origin_uri_equal_to_the_key_is_kept_and_an_origin_at_is_stored(self, tmp_path):
+        key = "examplestore://collection-a/item-1"
+        meta = {"origin_uri": key, "origin_at": "2026-12-01T10:00:00+00:00"}
+        result, client = _ingest(connector="examplestore", source_id="examplestore-src", key=key, owner="owner-a",
+                                 spool_path=_spool(tmp_path, b"# Notes\n"), file_type="md", chat_meta=meta)
+
+        assert result.status == "completed"
+        for point in _points(client):
+            assert point.payload["origin_uri"] == key
+            assert point.payload["origin_at"] == "2026-12-01T10:00:00+00:00"
+
+    def test_a_submitted_item_sent_as_text_is_refused(self):
+        with pytest.raises(ValueError, match="submitted as bytes"):
+            _ingest(connector="examplestore", source_id="examplestore-src", key="examplestore://a/b",
+                    owner="owner-a", text="x " * 30)
+
+    def test_a_filesystem_item_keeps_its_source_type_and_has_no_origin_uri(self, tmp_path):
+        result, client = _ingest(connector="filesystem", source_id="MBP", key="/srv/nas/owner-a/a.md",
+                                 owner="owner-a", spool_path=_spool(tmp_path, b"# Notes\n"), file_type="md")
+
+        assert result.status == "completed"
+        for point in _points(client):
+            assert point.payload["source_type"] == "file"
+            assert "origin_uri" not in point.payload

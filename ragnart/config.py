@@ -254,14 +254,14 @@ def load_config(path: str | None = None) -> dict:
     # refuses the start, and the message names every bad entry. CatalogueError is re-raised as ConfigError
     # so that every caller handles one exception type for a bad configuration.
     # The declared connectors (ragnart/connector_decl.py) are checked by shape here, and their fetchers are not
-    # imported. Their type names are the connector types a catalogue source may name. A configuration that still
-    # has rag.url_fetchers is refused here, by name.
+    # imported. A configuration that still has rag.url_fetchers is refused here, by name. A declared connector is
+    # not a catalogue connector: its sources are endpoint sources in the store, so the catalogue does not name it.
     try:
-        declared = declared_connectors(data, base_dir=config_path.parent)
+        declared_connectors(data, base_dir=config_path.parent)
     except DeclarationError as exc:
         raise ConfigError(f"configuration {config_path}: {exc}") from exc
     try:
-        validate_catalogue(data["sources"], frozenset(connector.type for connector in declared))
+        validate_catalogue(data["sources"])
     except CatalogueError as exc:
         raise ConfigError(f"configuration {config_path}: {exc}") from exc
     # rag.opencode_api_url is needed only when a catalogue source is read through the opencode connector.

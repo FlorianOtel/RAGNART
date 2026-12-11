@@ -45,6 +45,9 @@ RAGNART_KEY_PREFIX ('ragnart://') is a file that the notebook commit manages. Th
 tombstones, deletes or re-attaches such a key. reconcile_source() drops these keys from the registry listing before
 any rule sees it, and rebuild_from_registry() skips them, so no rule can act on one.
 
+Submitted sources (the web connector, and the connectors the configuration declares) are not in the catalogue, which
+refuses them (ragnart/catalogue.py validate_catalogue), so this module never sees them.
+
 Rebuild rules (rebuild_from_registry). Each registry item that is restored becomes a completed row, with its key, owner,
 chunk count, content hash, pipeline version, project_id, source_type and file_type. The rebuild is refused
 (nothing read, nothing written) when rag_state.db holds rows, or when a NAS crawl root (the scanner's
@@ -646,7 +649,7 @@ def rebuild_from_registry(
             elif connector == CONNECTOR_FILESYSTEM:
                 row = _restore_file(item, source_id, counts)
             else:
-                # Unreachable: the catalogue validator accepts only the three connector types above.
+                # Unreachable: the catalogue validator accepts only the three crawled connector types above.
                 raise ValueError(f"source {source_id!r} has connector {connector!r}, which cannot be restored")
             if row is not None:
                 rows.append(row)

@@ -92,6 +92,12 @@ def test_a_numeric_id_is_refused():
         validate_catalogue({7: _entry()})
 
 
+def test_a_submitted_connector_is_refused_as_a_catalogue_source_and_the_store_is_named():
+    """The web connector is a submitted connector: its sources are endpoint sources in the store, so 'sources' refuses it."""
+    with pytest.raises(CatalogueError, match="registered in the store as an endpoint source"):
+        validate_catalogue({"web-source": _entry(connector="web")})
+
+
 def test_projects_true_is_accepted_for_the_filesystem_connector_only():
     validate_catalogue({"my-files": _entry(connector=CONNECTOR_FILESYSTEM, projects=True)})
     with pytest.raises(CatalogueError, match="projects: true needs connector 'filesystem'"):
