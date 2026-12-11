@@ -53,6 +53,9 @@ def run_job(job: ConversionJob) -> ConversionResult:
         raise ValueError("boom")
     if command == "memerr":
         raise MemoryError()
+    if command == "cache_env":
+        import os
+        raise ValueError(os.environ.get("TORCHINDUCTOR_CACHE_DIR", "unset"))
     if command == "pipeline":
         try:
             raise ValueError("stage boom")

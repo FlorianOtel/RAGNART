@@ -1,7 +1,7 @@
 """
 Tests for how a failed conversion is described and classed (D88 follow-up): the root cause behind docling's wrapper
-error, a wrapped memory error, docling's "Pipeline ... failed" as a resource failure (so the item is split or its window
-halved), and, in the intake, an empty error message and a transient error that requeues the request once.
+error, a wrapped memory error, docling's "Pipeline ... failed" retried once in a fresh child and then an ordinary failure (never split for), a
+compile cache per child, and, in the intake, an empty error message and a transient error that requeues the request once.
 
 Child-slot tests run real spawn children with the fake runners in tests/conversion_fakes.py; no docling model loads.
 """
@@ -123,26 +123,72 @@ def _window_result() -> ConversionResult:
     )
 
 
-def test_a_pipeline_failure_on_a_window_halves_it_instead_of_failing_the_item(monkeypatch):
-    monkeypatch.setattr(conversion, "page_count", lambda path, file_type: 40)
-    monkeypatch.setattr(conversion, "join_windows", lambda docs: "JOINED")
-    failed_once: set = set()
-
-    def script(job):
-        if job.page_range is None:
-            raise ResourceFailure("pipeline")
-        if job.page_range == (21, 40) and job.page_range not in failed_once:
-            failed_once.add(job.page_range)
-            raise ResourceFailure("pipeline")
-        return _window_result()
-
-    supervisor = _ScriptedSupervisor(script)
-    parsed = convert_item(
+def _item(supervisor):
+    return convert_item(
         supervisor, 0, file_path="f.pdf", file_type="pdf", key="k", size_bytes=1,
         image_description_url=None, where="k", split_min_pages=2,
     )
-    assert parsed.text == "JOINED"
-    assert supervisor.ranges == [None, (1, 20), (21, 40), (21, 30), (31, 40)]
+
+
+def test_a_pipeline_failure_is_retried_once_and_a_success_is_kept(monkeypatch):
+    calls = []
+
+    def script(job):
+        calls.append(job.page_range)
+        if len(calls) == 1:
+            raise ResourceFailure("pipeline", detail="Pipeline StandardPdfPipeline failed; cause: ImportError: x")
+        return ConversionResult(
+            text="whole", doc_json=None, pictures=(), picture_count=0, breaker_tripped=False, peak_rss_bytes=1,
+        )
+
+    parsed = _item(_ScriptedSupervisor(script))
+    assert parsed.text == "whole"
+    assert calls == [None, None]
+
+
+def test_a_pipeline_failure_twice_fails_the_item_with_its_cause_and_does_not_split(monkeypatch):
+    monkeypatch.setattr(conversion, "page_count", lambda path, file_type: 40)
+
+    def script(job):
+        raise ResourceFailure("pipeline", detail="Pipeline StandardPdfPipeline failed; cause: ImportError: x.so")
+
+    supervisor = _ScriptedSupervisor(script)
+    with pytest.raises(conversion.ConversionError) as info:
+        _item(supervisor)
+    assert "docling pipeline failed twice" in str(info.value)
+    assert "ImportError: x.so" in str(info.value)
+    assert supervisor.ranges == [None, None]
+
+
+def test_a_pipeline_failure_twice_on_a_window_fails_the_item_and_keeps_the_window(monkeypatch):
+    monkeypatch.setattr(conversion, "page_count", lambda path, file_type: 40)
+
+    def script(job):
+        if job.page_range is None:
+            raise ResourceFailure("budget")
+        if job.page_range == (21, 40):
+            raise ResourceFailure("pipeline", detail="Pipeline StandardPdfPipeline failed")
+        return _window_result()
+
+    supervisor = _ScriptedSupervisor(script)
+    with pytest.raises(conversion.ConversionError):
+        _item(supervisor)
+    assert supervisor.ranges == [None, (1, 20), (21, 40), (21, 40)]
+
+
+def test_each_child_gets_its_own_compile_cache_removed_on_retire(slot):
+    import os
+
+    with pytest.raises(conversion.ConversionError) as first:
+        slot.run_job(_job("cache_env"), TIMEOUT_S)
+    cache = str(first.value)
+    assert "ragnart-compile-cache-0-" in cache
+    assert os.path.isdir(os.path.dirname(cache))
+    slot.run_job(_job("ok", page_range=(1, 2)), TIMEOUT_S)  # a window job retires the child afterwards
+    assert not os.path.exists(os.path.dirname(cache))
+    with pytest.raises(conversion.ConversionError) as second:
+        slot.run_job(_job("cache_env"), TIMEOUT_S)
+    assert os.path.dirname(str(second.value)) != os.path.dirname(cache)
 
 
 # --- the intake ----------------------------------------------------------------------------------------------------
