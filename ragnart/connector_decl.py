@@ -23,12 +23,16 @@ An entry has at least one of schemes and hosts. A declared connector's items are
 bytes.
 
 The built-in web connector's hosts. The optional top-level `web_connector` key names the http or https host globs the
-web connector claims when a fetch names an item:
+web connector claims when a fetch names an item, and the host globs it never claims:
 
   web_connector:
     hosts: ["*.example.com"]
+    exclude_hosts: ["video.example.com"]
 
-Without the key the web connector claims every host ("*"). `hosts: []` claims none. web_hosts() reads the key.
+Without `hosts` the web connector claims every host ("*"). `hosts: []` claims none. Without `exclude_hosts` nothing is
+excluded. An excluded host is never claimed by the web connector, even when `hosts` or the default matches it; a
+declared connector whose host glob matches it still claims it. web_hosts() reads `hosts`, and web_excluded_hosts()
+reads `exclude_hosts`.
 
 Submitted connectors. A declared connector's items are submitted (ragnart/catalogue.py is_submitted_connector), and so
 are the items of the built-in web connector. submitted_connectors() maps each of them to the URI schemes it owns, and
@@ -60,7 +64,7 @@ WEB_CONNECTOR_KEY = "web_connector"
 DEFAULT_WEB_HOSTS: tuple[str, ...] = ("*",)
 
 # The keys of the web_connector block.
-_WEB_CONNECTOR_KEYS = frozenset({"hosts"})
+_WEB_CONNECTOR_KEYS = frozenset({"hosts", "exclude_hosts"})
 
 # The keys of one declared connector entry.
 _ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher"})
@@ -123,12 +127,12 @@ def _schemes(value: object, label: str) -> tuple[str, ...]:
     return tuple(schemes)
 
 
-def _hosts(value: object, label: str) -> tuple[str, ...]:
-    """Return the lowercased host globs of an entry's hosts list (absent gives none), validated."""
+def _hosts(value: object, label: str, field: str = "hosts") -> tuple[str, ...]:
+    """Return the lowercased host globs of a hosts list (absent gives none), validated. field names the key in the message."""
     if value is None:
         return ()
     if not isinstance(value, list) or not all(isinstance(host, str) and host.strip() for host in value):
-        raise DeclarationError(f"{label}: hosts must be a list of host globs")
+        raise DeclarationError(f"{label}: {field} must be a list of host globs")
     return tuple(host.strip().lower() for host in value)
 
 
@@ -228,25 +232,53 @@ def declared_connectors(cfg: dict, base_dir: Path | None = None) -> list[Declare
     return _parse(cfg, base_dir, resolve=True)
 
 
-def web_hosts(cfg: dict) -> tuple[str, ...]:
+def _web_connector_block(cfg: dict) -> dict | None:
     """
-    Return the host globs the built-in web connector claims: the hosts of the web_connector key, lowercased, or
-    DEFAULT_WEB_HOSTS when the key is absent or null. An empty list claims no host.
+    Return the web_connector block of a configuration, or None when the key is absent or null.
 
-    Raises DeclarationError when the block is not a mapping with a 'hosts' list of host globs, or has another key.
+    Raises DeclarationError when the block is not a mapping, has a key other than hosts and exclude_hosts, or has
+    neither of them present and non-null.
     """
     block = cfg.get(WEB_CONNECTOR_KEY) if isinstance(cfg, dict) else None
     if block is None:
-        return DEFAULT_WEB_HOSTS
+        return None
     label = f"'{WEB_CONNECTOR_KEY}'"
     if not isinstance(block, dict):
-        raise DeclarationError(f"{label} must be a mapping with a 'hosts' list of host globs")
+        raise DeclarationError(f"{label} must be a mapping with a 'hosts' list, an 'exclude_hosts' list, or both")
     unknown = set(block) - _WEB_CONNECTOR_KEYS
     if unknown:
         raise DeclarationError(f"{label}: unknown key(s) {sorted(str(key) for key in unknown)}")
-    if block.get("hosts") is None:
-        raise DeclarationError(f"{label} needs a 'hosts' list of host globs (an empty list claims no host)")
-    return _hosts(block["hosts"], label)
+    if block.get("hosts") is None and block.get("exclude_hosts") is None:
+        raise DeclarationError(
+            f"{label} needs a 'hosts' list, an 'exclude_hosts' list, or both (an empty hosts list claims no host)"
+        )
+    return block
+
+
+def web_hosts(cfg: dict) -> tuple[str, ...]:
+    """
+    Return the host globs the built-in web connector claims: the hosts of the web_connector key, lowercased, or
+    DEFAULT_WEB_HOSTS when the block is absent or has no hosts list. An empty list claims no host.
+
+    Raises DeclarationError when the block is malformed (see _web_connector_block).
+    """
+    block = _web_connector_block(cfg)
+    if block is None or block.get("hosts") is None:
+        return DEFAULT_WEB_HOSTS
+    return _hosts(block["hosts"], f"'{WEB_CONNECTOR_KEY}'")
+
+
+def web_excluded_hosts(cfg: dict) -> tuple[str, ...]:
+    """
+    Return the host globs the built-in web connector never claims: the exclude_hosts list of the web_connector key,
+    lowercased. Empty when the block is absent or has no exclude_hosts list.
+
+    Raises DeclarationError when the block is malformed (see _web_connector_block).
+    """
+    block = _web_connector_block(cfg)
+    if block is None or block.get("exclude_hosts") is None:
+        return ()
+    return _hosts(block["exclude_hosts"], f"'{WEB_CONNECTOR_KEY}'", field="exclude_hosts")
 
 
 def declared_connector_types(cfg: dict) -> frozenset[str]:

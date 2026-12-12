@@ -142,8 +142,9 @@ CLAUDE_CODE = Connector(
 
 # The built-in web connector: public http and https pages and documents, read through ragnart/capture.py.
 # Its items are submitted by URI: the URL is the identity, and the fetch is by key alone, as one part (http_fetcher).
-# It claims the hosts the configuration's web_connector key lists (ragnart/connector_decl.py web_hosts), and every host
-# when the key is absent. A host it does not claim is refused as an unsupported item type, and is not fetched.
+# It claims the hosts the configuration's web_connector key lists (ragnart/connector_decl.py web_hosts), less the hosts
+# its exclude_hosts list names, and every host when the key is absent. A host it does not claim is refused as an
+# unsupported item type, and is not fetched.
 WEB = Connector(
     connector_type="web",
     schemes=frozenset({"http", "https"}),

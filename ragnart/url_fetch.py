@@ -9,8 +9,8 @@ URI. The parser then parses each part by its file type, and the item's URI is it
 and the key of a registry-level add). The fetchers are the only part that differs between instances:
 
   - the built-in http_fetcher gets public http and https items through ragnart/capture.py (fetch_item). It claims the
-    http and https hosts that the top-level web_connector key lists (ragnart/connector_decl.py web_hosts), and every
-    host when the key is absent;
+    http and https hosts that the top-level web_connector key lists (ragnart/connector_decl.py web_hosts), less the
+    hosts its exclude_hosts list names (web_excluded_hosts), and every host when the key is absent;
   - an instance declares its own connectors in the configuration, as the top-level connectors list
     (ragnart/connector_decl.py):
         connectors:
@@ -40,6 +40,12 @@ add keys the item by it, and only a scheme a submitted connector owns can be key
 
 A fetcher raises FetchTransientError for a failure that may pass on its own (a network error, an expired sign-in, HTTP
 429 or 5xx). Any other exception is permanent. The caller records both as ordinary parse failures.
+
+A fetcher may raise ItemGone when the target no longer exists (HTTP 404 or 410, a host name that does not exist), and
+ItemAccessDenied when the target refuses access (HTTP 401 or 403). Both are permanent, and core records the item as
+ignored rather than failed: ItemGone with the exception's text as its reason, ItemAccessDenied with "access denied: "
+and the text. The item stays ignored until its .url file changes. A fetcher raises ValueError for a link form it does
+not support, and core ignores that item too.
 """
 
 from __future__ import annotations
@@ -56,7 +62,13 @@ from typing import Callable
 from urllib.parse import unquote, urlsplit
 
 from . import capture
-from .connector_decl import DEFAULT_WEB_HOSTS, DeclaredConnector, declared_connectors, web_hosts
+from .connector_decl import (
+    DEFAULT_WEB_HOSTS,
+    DeclaredConnector,
+    declared_connectors,
+    web_excluded_hosts,
+    web_hosts,
+)
 
 # The section and key of a Windows internet shortcut.
 _SHORTCUT_SECTION = "InternetShortcut"
@@ -69,6 +81,21 @@ _LOADED: dict[str, "Fetcher"] = {}
 
 class FetchTransientError(Exception):
     """A fetch that failed for a reason that may pass on its own: a network error, or an expired sign-in."""
+
+
+class ItemGone(Exception):
+    """
+    A target that no longer exists: HTTP 404 or 410, or a host name that does not exist. Permanent. Core records the
+    item ignored, with the exception's text as its reason, final until the item's file changes. A connector may raise
+    it.
+    """
+
+
+class ItemAccessDenied(Exception):
+    """
+    A target that refuses access: HTTP 401 or 403. Permanent. Core records the item ignored, with "access denied: " and
+    the exception's text as its reason, final until the item's file changes. A connector may raise it.
+    """
 
 
 class ItemTooLarge(Exception):
@@ -208,10 +235,13 @@ def load_callable(spec: str) -> Fetcher:
 
 def select_fetcher(
     url: str, connectors: list[DeclaredConnector], web_host_globs: tuple[str, ...] = DEFAULT_WEB_HOSTS,
+    exclude_host_globs: tuple[str, ...] = (),
 ) -> Fetcher:
     """
     Return the fetcher for an http or https URL: the first declared connector whose host glob matches the URL's host
-    (lowercased), else http_fetcher when one of web_host_globs matches it. Only the chosen fetcher is loaded.
+    (lowercased), else http_fetcher when one of web_host_globs matches it and none of exclude_host_globs does. Only the
+    chosen fetcher is loaded. An excluded host is never claimed by the web connector, but a declared connector whose
+    host glob matches it still claims it.
 
     Raises ValueError ("unsupported item type: no connector claims ...") when neither claims the host, or the URL has
     none.
@@ -222,6 +252,8 @@ def select_fetcher(
     for connector in connectors:
         if any(fnmatch.fnmatchcase(host, pattern) for pattern in connector.hosts):
             return load_callable(connector.spec)
+    if any(fnmatch.fnmatchcase(host, pattern) for pattern in exclude_host_globs):
+        raise _unclaimed(url)
     if any(fnmatch.fnmatchcase(host, pattern) for pattern in web_host_globs):
         return http_fetcher
     raise _unclaimed(url)
@@ -256,7 +288,8 @@ def declared_connector_for_uri(uri: str, cfg: dict, base_dir: Path | None = None
 def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetcher:
     """
     Return the fetcher for an item's URI. An http or https URI gets the fetcher select_fetcher chooses by its host, from
-    the declared connectors and then the web connector's hosts (web_hosts of the configuration). Any other URI gets the
+    the declared connectors and then the web connector's hosts (web_hosts of the configuration, less the
+    web_excluded_hosts). Any other URI gets the
     fetcher of the declared connector that owns its scheme.
 
     Raises ValueError ("unsupported item type: no connector claims ...") when no connector claims the URI. Nothing is
@@ -265,7 +298,7 @@ def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetche
     scheme = urlsplit(uri).scheme.lower()
     connectors = declared_connectors(cfg, base_dir)
     if scheme in _SHORTCUT_SCHEMES:
-        return select_fetcher(uri, connectors, web_hosts(cfg))
+        return select_fetcher(uri, connectors, web_hosts(cfg), web_excluded_hosts(cfg))
     for connector in connectors:
         if scheme in connector.schemes:
             return load_callable(connector.spec)
@@ -289,14 +322,19 @@ def http_fetcher(url: str, dest_dir: str) -> FetchedItem:
     item under must not change when a page redirects, so a re-add lands on the same item. The final URL is not stored.
 
     capture.UnsupportedTypeError ("unsupported item type: <media type> (<url>)") is raised before anything is written,
-    and is permanent. Raises FetchTransientError for a transport error, a timeout, HTTP 429 or a 5xx answer, and
-    CaptureError (permanent) for every other refusal or failure.
+    and is permanent. Raises FetchTransientError for a transport error, a timeout, HTTP 429 or a 5xx answer, ItemGone
+    for HTTP 404 or 410 and for a host name that does not exist, ItemAccessDenied for HTTP 401 or 403, and CaptureError
+    (permanent) for every other refusal or failure.
     """
     try:
         item = capture.fetch_item(url)
     except capture.CaptureError as exc:
         if exc.transient:
             raise FetchTransientError(str(exc)) from exc
+        if exc.status in (404, 410) or capture.is_nxdomain(exc):
+            raise ItemGone(str(exc)) from exc
+        if exc.status in (401, 403):
+            raise ItemAccessDenied(str(exc)) from exc
         raise
     file_type = item["file_type"]
     path = Path(dest_dir) / f"target.{file_type}"

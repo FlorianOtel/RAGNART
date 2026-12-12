@@ -1139,11 +1139,15 @@ async def _parse_connector_item(
     """
     Parse a .url item: read its target, fetch it through the connector that claims the target, and parse each part.
 
-    The connector is chosen from the target's URI before anything is fetched (url_fetch.fetcher_for_uri). A URI that no
-    connector claims raises ValueError ("unsupported item type: no connector claims ..."). The fetch runs in a thread of
-    this process under rag.conversion.fetch_timeout_s, and writes its parts into a temporary folder that is removed on
-    every path. A timeout raises TimeoutError, and a FetchTransientError is raised as it is; both are transient. Any other
-    fetch error is permanent and propagates.
+    The connector is chosen from the target's URI before anything is fetched (url_fetch.fetcher_for_uri). A shortcut
+    that cannot be read, and a URI that no connector claims ("unsupported item type: no connector claims ..."), ignore
+    the item with that reason (_IgnoredItem). The fetch runs in a thread of this process under
+    rag.conversion.fetch_timeout_s, and writes its parts into a temporary folder that is removed on every path. A
+    timeout raises TimeoutError, and a FetchTransientError is raised as it is; both are transient. A url_fetch.ItemGone
+    or url_fetch.ItemAccessDenied, a capture.UnsupportedTypeError, or a ValueError from the fetcher (an unsupported link
+    form, for example) ignores the item with the exception's text as the reason ("access denied: " is prefixed to an
+    ItemAccessDenied). Any other fetch error is permanent and propagates. The result of the fetch is checked by
+    url_fetch.check_fetched outside that handling, so a fetcher that breaks the connector contract still fails.
 
     Caps, checked right after the fetch: more than rag.admission.max_parts_per_item parts, or more than
     rag.conversion.fetch_max_total_bytes in part files, ignores the item with the reason (_IgnoredItem). A fetcher that
@@ -1160,24 +1164,34 @@ async def _parse_connector_item(
     The origin fields carry the item's URI (FetchedItem.uri: the target URL for the web connector, the connector's canonical
     URI otherwise), the first parsed part's title, and the UTC ISO time of the fetch. The item stays keyed by the .url file.
     """
-    from . import url_fetch
+    from . import capture, url_fetch
     from .config import load_config, resolve_config_path
 
     rag = rag_cfg or {}
     timeout_s, max_parts, max_total_bytes = _connector_limits(rag)
-    url = url_fetch.read_url_shortcut(file_path)
     config_path = resolve_config_path()
-    fetcher = url_fetch.fetcher_for_uri(url, load_config(str(config_path)), base_dir=config_path.parent)
+    config = load_config(str(config_path))
+    try:
+        url = url_fetch.read_url_shortcut(file_path)
+        fetcher = url_fetch.fetcher_for_uri(url, config, base_dir=config_path.parent)
+    except ValueError as exc:
+        # An unreadable shortcut, or a target that no connector claims: ignored with the reason.
+        raise _IgnoredItem(str(exc)) from exc
     with tempfile.TemporaryDirectory(prefix="ragnart-url-", ignore_cleanup_errors=True) as fetch_dir:
         try:
-            item = url_fetch.check_fetched(await asyncio.wait_for(
-                asyncio.to_thread(fetcher, url, fetch_dir), timeout=timeout_s,
-            ), url)
+            raw_item = await asyncio.wait_for(asyncio.to_thread(fetcher, url, fetch_dir), timeout=timeout_s)
         except url_fetch.ItemTooLarge as exc:
             # A connector's listing showed the item over a cap: ignored with the reason, as core's own caps are.
             raise _IgnoredItem(str(exc)) from exc
         except TimeoutError as exc:
             raise TimeoutError(f"the fetch of {url} did not finish within {timeout_s:g} s") from exc
+        except url_fetch.ItemAccessDenied as exc:
+            raise _IgnoredItem(f"access denied: {exc}") from exc
+        except (url_fetch.ItemGone, capture.UnsupportedTypeError, ValueError) as exc:
+            # A target that is gone, an unsupported media type, or a link form the fetcher does not support.
+            raise _IgnoredItem(str(exc)) from exc
+        # Outside the handling above: a fetcher that breaks the connector contract is a failure, not an ignored item.
+        item = url_fetch.check_fetched(raw_item, url)
         fetched_at = datetime.now(timezone.utc).isoformat()
         if not item.parts:
             raise ValueError(f"no part was fetched ({url})")
@@ -1837,7 +1851,8 @@ async def ingest_content(
     # or None for an item with no parts). A connector item chunks each part by the part's own type.
     # ------------------------------------------------------------------
     if parsed.parts is None:
-        entries, strategies = _chunk_entries(item_text, stored_file_type, parsed.pictures, None)
+        entries, strategy = _chunk_entries(item_text, stored_file_type, parsed.pictures, None)
+        strategies = [strategy]
     else:
         entries, strategies = [], []
         for part in parsed.parts:

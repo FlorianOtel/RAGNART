@@ -389,6 +389,51 @@ def test_a_url_no_connector_claims_is_unsupported_and_is_not_fetched(tmp_path, m
     fetched: list[str] = []
     monkeypatch.setattr(url_fetch, "http_fetcher", lambda url, dest_dir: fetched.append(url) or [])
 
-    with pytest.raises(ValueError, match="unsupported item type: no connector claims https://other.example/x"):
-        _ingest(tmp_path, "https://other.example/x")
+    result, client = _ingest(tmp_path, "https://other.example/x")
+
+    assert result.status == "ignored"
+    assert result.reason == "unsupported item type: no connector claims https://other.example/x"
     assert fetched == []
+    client.upsert.assert_not_called()
+
+
+def test_a_connector_reporting_a_gone_target_ignores_the_item_and_deletes_its_old_points(tmp_path, connector):
+    def fetch(url, dest_dir):
+        raise url_fetch.ItemGone("https://files.example.test/mixed answered HTTP 410; nothing was captured")
+
+    connector(fetch)
+    result, client = _ingest(tmp_path)
+
+    assert result.status == "ignored"
+    assert result.reason == "https://files.example.test/mixed answered HTTP 410; nothing was captured"
+    client.upsert.assert_not_called()
+    client.delete.assert_called()
+
+
+def test_a_connector_reporting_an_access_denied_target_ignores_the_item_with_the_reason(tmp_path, connector):
+    def fetch(url, dest_dir):
+        raise url_fetch.ItemAccessDenied("https://files.example.test/mixed answered HTTP 401; nothing was captured")
+
+    connector(fetch)
+    result, client = _ingest(tmp_path)
+
+    assert result.status == "ignored"
+    assert result.reason == (
+        "access denied: https://files.example.test/mixed answered HTTP 401; nothing was captured"
+    )
+    client.upsert.assert_not_called()
+    client.delete.assert_called()
+
+
+def test_the_chunk_log_names_a_single_part_strategy_whole(tmp_path, connector, caplog):
+    """A single-part item logs its strategy by name, not as the letters of the name joined by commas."""
+    def fetch(url, dest_dir):
+        return [Part(path=_write(dest_dir, "long.md", LONG_MD), file_type="md", part_uri="fake://long")]
+
+    connector(fetch)
+    with caplog.at_level("INFO", logger="ragnart.ingest"):
+        result, _ = _ingest(tmp_path)
+
+    assert result.status == "completed"
+    assert "strategy=parent-child  file_type=url" in caplog.text
+    assert "p,a,r" not in caplog.text

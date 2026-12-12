@@ -38,7 +38,7 @@ RAG_CFG = {
 FAKE_FETCHER = '''
 import os
 
-from ragnart.url_fetch import FetchedItem, FetchTransientError, Part
+from ragnart.url_fetch import FetchedItem, FetchTransientError, ItemAccessDenied, ItemGone, Part
 
 BODY =b"# Plan\\n\\nThe shared plan text. " * 20
 
@@ -51,6 +51,12 @@ def _write(dest_dir, name, data):
 def fetch(url, dest_dir):
     if url.endswith("/transient"):
         raise FetchTransientError("sign-in expired")
+    if url.endswith("/gone"):
+        raise ItemGone("https://files.example.test/gone answered HTTP 404; nothing was captured")
+    if url.endswith("/denied"):
+        raise ItemAccessDenied("https://files.example.test/denied answered HTTP 403; nothing was captured")
+    if url.endswith("/link"):
+        raise ValueError("unsupported link form: a share link without a file")
     if url.endswith("/broken"):
         raise RuntimeError("the source refused the request")
     if url.endswith("/empty"):
@@ -215,8 +221,38 @@ def test_a_target_that_gives_no_part_is_a_permanent_error(tmp_path, fetcher_conf
 
 
 def test_a_shortcut_naming_no_http_target_is_refused(tmp_path, fetcher_config):
-    with pytest.raises(ValueError, match="not an http or https URL"):
+    with pytest.raises(ingest._IgnoredItem, match="not an http or https URL") as excinfo:
         _parse_shortcut(tmp_path, "ftp://files.example.test/plan")
+    assert "not an http or https URL with a host" in excinfo.value.reason
+
+
+def test_a_gone_target_is_ignored_with_the_fetchers_reason(tmp_path, fetcher_config):
+    with pytest.raises(ingest._IgnoredItem) as excinfo:
+        _parse_shortcut(tmp_path, "https://files.example.test/gone")
+    assert excinfo.value.reason == (
+        "https://files.example.test/gone answered HTTP 404; nothing was captured"
+    )
+
+
+def test_a_denied_target_is_ignored_with_access_denied_and_the_message(tmp_path, fetcher_config):
+    with pytest.raises(ingest._IgnoredItem) as excinfo:
+        _parse_shortcut(tmp_path, "https://files.example.test/denied")
+    assert excinfo.value.reason == (
+        "access denied: https://files.example.test/denied answered HTTP 403; nothing was captured"
+    )
+
+
+def test_a_fetcher_value_error_is_ignored_with_its_message(tmp_path, fetcher_config):
+    with pytest.raises(ingest._IgnoredItem) as excinfo:
+        _parse_shortcut(tmp_path, "https://files.example.test/link")
+    assert excinfo.value.reason == "unsupported link form: a share link without a file"
+
+
+def test_an_unreadable_shortcut_is_ignored_with_its_reason(tmp_path, fetcher_config):
+    path = tmp_path / "bare.url"
+    path.write_bytes(b"[InternetShortcut]\r\nIconIndex=0\r\n")
+    with pytest.raises(ingest._IgnoredItem, match="has no \\[InternetShortcut\\] URL entry"):
+        asyncio.run(ingest._parse_connector_item(str(path), None, "item", rag_cfg=RAG_CFG))
 
 
 def test_a_url_is_never_read_as_a_file(tmp_path, fetcher_config):

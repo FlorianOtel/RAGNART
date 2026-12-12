@@ -9,15 +9,19 @@ uses the mock transport, and no host is reached.
 
 from __future__ import annotations
 
+import socket
+
 import httpx
 import pytest
 
 from ragnart import capture, intake_worker, url_fetch
-from ragnart.connector_decl import DeclaredConnector, declared_connectors
+from ragnart.connector_decl import DEFAULT_WEB_HOSTS, DeclaredConnector, declared_connectors
 from ragnart.conversion import ConversionError
 from ragnart.url_fetch import (
     FetchedItem,
     FetchTransientError,
+    ItemAccessDenied,
+    ItemGone,
     Part,
     fetch_url,
     fetcher_for_uri,
@@ -237,6 +241,38 @@ def test_a_declared_connector_still_claims_its_host_when_the_web_hosts_are_empty
     assert fetcher_for_uri("https://a.docs.test/x", cfg) is load_callable(f"{path}:fetch")
 
 
+def test_an_excluded_host_is_unsupported_under_the_default_hosts():
+    with pytest.raises(ValueError) as excinfo:
+        select_fetcher("https://video.example.test/x", [], DEFAULT_WEB_HOSTS, ("video.example.test",))
+    assert str(excinfo.value) == _unclaimed("https://video.example.test/x")
+
+
+def test_an_excluded_host_is_unsupported_under_an_explicit_glob_that_matches_it():
+    with pytest.raises(ValueError) as excinfo:
+        select_fetcher("https://a.public.example.test/x", [], ("*.public.example.test",), ("*.public.example.test",))
+    assert str(excinfo.value) == _unclaimed("https://a.public.example.test/x")
+
+
+def test_a_non_excluded_host_still_goes_to_the_http_fetcher():
+    assert select_fetcher("https://b.public.example.test/x", [], ("*",), ("a.public.example.test",)) is http_fetcher
+
+
+def test_a_declared_connector_still_claims_an_excluded_host(tmp_path):
+    path = _fetcher_file(tmp_path)
+    entries = [DeclaredConnector(type="fake-store", schemes=(), hosts=("*.video.example.test",), spec=f"{path}:fetch")]
+    assert select_fetcher("https://www.video.example.test/x", entries, ("*",), ("*.video.example.test",)) is (
+        load_callable(f"{path}:fetch")
+    )
+
+
+def test_fetcher_for_uri_honours_the_excluded_hosts_of_the_configuration():
+    cfg = {"web_connector": {"exclude_hosts": ["video.example.test"]}}
+    assert fetcher_for_uri("https://ok.example.test/x", cfg) is http_fetcher
+    with pytest.raises(ValueError) as excinfo:
+        fetcher_for_uri("https://video.example.test/x", cfg)
+    assert str(excinfo.value) == _unclaimed("https://video.example.test/x")
+
+
 # ---------------------------------------------------------------------------
 # http_fetcher, through httpx.MockTransport
 # ---------------------------------------------------------------------------
@@ -254,6 +290,18 @@ def mock_http(monkeypatch):
         )
 
     return install
+
+
+def test_http_fetcher_asks_only_for_the_encodings_the_stdlib_decodes(mock_http, tmp_path):
+    seen = {}
+
+    def handler(request):
+        seen["accept-encoding"] = request.headers["accept-encoding"]
+        return httpx.Response(200, headers={"content-type": "text/markdown"}, content=b"# Plan\n")
+
+    mock_http(handler)
+    http_fetcher("https://public.example/plan.md", str(tmp_path))
+    assert seen["accept-encoding"] == "gzip, deflate"
 
 
 def test_http_fetcher_writes_text_as_one_markdown_part(mock_http, tmp_path):
@@ -317,11 +365,46 @@ def test_http_fetcher_classes_throttling_and_server_errors_as_transient(mock_htt
         http_fetcher("https://public.example/x.md", str(tmp_path))
 
 
-def test_http_fetcher_classes_a_client_error_as_permanent(mock_http, tmp_path):
-    mock_http(lambda request: httpx.Response(404, content=b"gone"))
+def test_http_fetcher_classes_another_client_error_as_permanent_capture_error(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(400, content=b"bad request"))
     with pytest.raises(capture.CaptureError) as excinfo:
         http_fetcher("https://public.example/x.md", str(tmp_path))
+    assert excinfo.value.status == 400
     assert not isinstance(excinfo.value, FetchTransientError)
+    assert not isinstance(excinfo.value, (ItemGone, ItemAccessDenied))
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_http_fetcher_classes_a_gone_target_as_item_gone(mock_http, tmp_path, status):
+    mock_http(lambda request: httpx.Response(status, content=b"gone"))
+    with pytest.raises(ItemGone, match=f"answered HTTP {status}"):
+        http_fetcher("https://public.example/x.md", str(tmp_path))
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_http_fetcher_classes_a_refused_target_as_item_access_denied(mock_http, tmp_path, status):
+    mock_http(lambda request: httpx.Response(status, content=b"no"))
+    with pytest.raises(ItemAccessDenied, match=f"answered HTTP {status}"):
+        http_fetcher("https://public.example/x.md", str(tmp_path))
+
+
+def test_http_fetcher_classes_a_host_that_does_not_exist_as_item_gone(mock_http, tmp_path):
+    def handler(request):
+        cause = socket.gaierror(socket.EAI_NONAME, "no such host")
+        raise httpx.ConnectError("no such host", request=request) from cause
+
+    mock_http(handler)
+    with pytest.raises(ItemGone, match="could not fetch"):
+        http_fetcher("https://public.example/x.md", str(tmp_path))
+
+
+def test_http_fetcher_classes_a_temporary_resolver_failure_as_transient(mock_http, tmp_path):
+    def handler(request):
+        raise httpx.ConnectError("try again", request=request) from socket.gaierror(socket.EAI_AGAIN, "try again")
+
+    mock_http(handler)
+    with pytest.raises(FetchTransientError):
+        http_fetcher("https://public.example/x.md", str(tmp_path))
 
 
 def test_http_fetcher_classes_a_dropped_connection_as_transient(mock_http, tmp_path):
@@ -331,6 +414,39 @@ def test_http_fetcher_classes_a_dropped_connection_as_transient(mock_http, tmp_p
     mock_http(handler)
     with pytest.raises(FetchTransientError):
         http_fetcher("https://public.example/x.md", str(tmp_path))
+
+
+def test_is_nxdomain_is_true_for_a_no_such_host_anywhere_in_the_cause_chain():
+    cause = socket.gaierror(socket.EAI_NONAME, "x")
+    outer = httpx.ConnectError("no such host")
+    outer.__cause__ = cause
+    assert capture.is_nxdomain(outer)
+    assert capture.is_nxdomain(cause)
+
+
+def test_is_nxdomain_follows_the_context_chain_too():
+    outer = RuntimeError("wrapped")
+    outer.__context__ = socket.gaierror(socket.EAI_NONAME, "x")
+    assert capture.is_nxdomain(outer)
+
+
+def test_is_nxdomain_is_false_for_a_temporary_resolver_failure():
+    outer = httpx.ConnectError("try again")
+    outer.__cause__ = socket.gaierror(socket.EAI_AGAIN, "x")
+    assert not capture.is_nxdomain(outer)
+
+
+def test_is_nxdomain_is_false_for_a_refused_connection_and_for_no_cause():
+    assert not capture.is_nxdomain(httpx.ConnectError("refused", request=None))
+    assert not capture.is_nxdomain(ConnectionRefusedError("refused"))
+
+
+def test_is_nxdomain_terminates_on_a_cycle_in_the_chain():
+    first = RuntimeError("a")
+    second = RuntimeError("b")
+    first.__cause__ = second
+    second.__cause__ = first
+    assert not capture.is_nxdomain(first)
 
 
 @pytest.mark.parametrize(("content_type", "url"), [

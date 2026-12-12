@@ -30,6 +30,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import socket
 from collections.abc import Iterator
 from contextlib import contextmanager
 from html.parser import HTMLParser
@@ -104,12 +105,34 @@ class CaptureError(Exception):
     A capture that was refused or could not be fetched or converted. The message says why, for the operator.
 
     transient is True for a failure that may pass on its own: a transport error or timeout, HTTP 429, or a 5xx answer.
-    ragnart/url_fetch.py turns it into FetchTransientError; every other caller ignores it.
+    A DNS no-such-host is not transient: the name does not exist, and retrying will not make it exist.
+    status is the HTTP status of a non-2xx answer, and None when no answer was received.
+    ragnart/url_fetch.py turns it into FetchTransientError or a permanent error; every other caller ignores it.
     """
 
-    def __init__(self, message: str, *, transient: bool = False) -> None:
+    def __init__(self, message: str, *, transient: bool = False, status: int | None = None) -> None:
         super().__init__(message)
         self.transient = transient
+        self.status = status
+
+
+def is_nxdomain(exc: BaseException) -> bool:
+    """
+    True when the exception chain (__cause__, then __context__) ends in a DNS no-such-host: a socket.gaierror whose
+    errno is EAI_NONAME, or EAI_NODATA where the platform defines it. A temporary resolver failure (EAI_AGAIN) is not.
+    """
+    no_such_host = {socket.EAI_NONAME}
+    nodata = getattr(socket, "EAI_NODATA", None)
+    if nodata is not None:
+        no_such_host.add(nodata)
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, socket.gaierror) and current.errno in no_such_host:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def user_agent() -> str:
@@ -279,7 +302,12 @@ def _stream(
         follow_redirects=True,
         max_redirects=MAX_REDIRECTS,
         timeout=timeout_s,
-        headers={"User-Agent": user_agent()},
+        headers={
+            "User-Agent": user_agent(),
+            # Asked for the encodings the stdlib decodes, so the result is identical whether or not a brotli package is
+            # installed (an installed brotli would otherwise be advertised by httpx and break on some hosts).
+            "Accept-Encoding": "gzip, deflate",
+        },
         event_hooks={"request": [_check_request]},
     )
     try:
@@ -289,13 +317,16 @@ def _stream(
             if not 200 <= response.status_code < 300:
                 status = response.status_code
                 transient = status == 429 or 500 <= status < 600
-                raise CaptureError(f"{url} answered HTTP {status}; nothing was captured", transient=transient)
+                raise CaptureError(
+                    f"{url} answered HTTP {status}; nothing was captured", transient=transient, status=status,
+                )
             yield response, final_url
     except CaptureError:
         raise
     except httpx.HTTPError as exc:
-        # A transport error or a timeout (httpx.TransportError, httpx.TimeoutException) may pass on its own.
-        transient = isinstance(exc, httpx.TransportError)
+        # A transport error or a timeout (httpx.TransportError, httpx.TimeoutException) may pass on its own, except a
+        # DNS no-such-host, which does not.
+        transient = isinstance(exc, httpx.TransportError) and not is_nxdomain(exc)
         raise CaptureError(f"could not fetch {url}: {exc}", transient=transient) from exc
 
 

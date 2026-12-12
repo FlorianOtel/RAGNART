@@ -399,6 +399,36 @@ def test_a_permanent_capture_failure_is_refused(work, fake, monkeypatch, capsys)
     assert fake.calls == []
 
 
+def test_a_gone_target_is_refused(work, fake, monkeypatch, capsys):
+    def gone(url, dest_dir):
+        raise url_fetch.ItemGone(f"{PLAIN_LINK} answered HTTP 404; nothing was captured")
+
+    monkeypatch.setattr(url_fetch, "http_fetcher", gone)
+
+    code, _out, err = _run(capsys, "--origin", PLAIN_LINK, "--registry", "home")
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert err == (
+        f"ragnart: refused: fetching {PLAIN_LINK} failed: {PLAIN_LINK} answered HTTP 404; nothing was captured\n"
+    )
+    assert fake.calls == []
+
+
+def test_an_access_denied_target_is_refused(work, fake, monkeypatch, capsys):
+    def denied(url, dest_dir):
+        raise url_fetch.ItemAccessDenied(f"{PLAIN_LINK} answered HTTP 403; nothing was captured")
+
+    monkeypatch.setattr(url_fetch, "http_fetcher", denied)
+
+    code, _out, err = _run(capsys, "--origin", PLAIN_LINK, "--registry", "home")
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert err == (
+        f"ragnart: refused: fetching {PLAIN_LINK} failed: {PLAIN_LINK} answered HTTP 403; nothing was captured\n"
+    )
+    assert fake.calls == []
+
+
 def test_an_input_no_connector_owns_is_an_error_before_any_fetch(work, fake, capsys):
     code, _out, err = _run(capsys, "--origin", "mail://box/1", "--registry", "home")
 

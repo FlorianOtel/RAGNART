@@ -24,6 +24,7 @@ from ragnart.connector_decl import (
     declared_connector_types,
     declared_connectors,
     declared_schemes,
+    web_excluded_hosts,
     web_hosts,
 )
 
@@ -270,6 +271,46 @@ def test_a_malformed_web_connector_block_is_refused(block):
 def test_a_malformed_web_connector_block_is_refused_at_load(tmp_path):
     data = _complete_config(web_connector={"hosts": "*.example.test"})
     with pytest.raises(ConfigError, match="'web_connector'"):
+        load_config(_write(tmp_path, data))
+
+
+def test_the_web_connector_excludes_no_host_when_the_key_is_absent_or_has_no_exclude_list():
+    assert web_excluded_hosts({}) == ()
+    assert web_excluded_hosts({"web_connector": {"hosts": ["*.example.test"]}}) == ()
+    assert web_excluded_hosts({"web_connector": {"exclude_hosts": []}}) == ()
+
+
+def test_the_excluded_hosts_are_read_lowercased():
+    cfg = {"web_connector": {"exclude_hosts": ["Video.Example.Test", "*.Social.Example.Test"]}}
+    assert web_excluded_hosts(cfg) == ("video.example.test", "*.social.example.test")
+
+
+def test_web_hosts_claims_every_host_when_only_exclude_hosts_is_given():
+    assert web_hosts({"web_connector": {"exclude_hosts": ["video.example.test"]}}) == ("*",)
+
+
+def test_excluded_hosts_are_read_alongside_the_hosts_list():
+    cfg = {"web_connector": {"hosts": ["*.example.test"], "exclude_hosts": ["video.example.test"]}}
+    assert web_hosts(cfg) == ("*.example.test",)
+    assert web_excluded_hosts(cfg) == ("video.example.test",)
+
+
+@pytest.mark.parametrize("block", [
+    {"exclude_hosts": "video.example.test"},
+    {"exclude_hosts": ["video.example.test", ""]},
+    {"exclude_hosts": ["  "]},
+    {"exclude_hosts": [3]},
+    {"exclude_hosts": None},
+    {"hosts": ["*.example.test"], "exclude_hosts": "video.example.test"},
+])
+def test_a_malformed_exclude_hosts_list_is_refused(block):
+    with pytest.raises(DeclarationError, match="'web_connector'"):
+        web_excluded_hosts({"web_connector": block})
+
+
+def test_a_malformed_exclude_hosts_list_is_refused_at_load(tmp_path):
+    data = _complete_config(web_connector={"exclude_hosts": "video.example.test"})
+    with pytest.raises(ConfigError, match="exclude_hosts"):
         load_config(_write(tmp_path, data))
 
 

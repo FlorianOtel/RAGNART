@@ -100,7 +100,15 @@ from .scanner import (
     nfs_roots_from_config,
 )
 from .schema import FIELD_ORIGIN_AT, FIELD_ORIGIN_TITLE
-from .url_fetch import FetchTransientError, ItemTooLarge, check_fetched, declared_connector_for_uri, fetcher_for_uri
+from .url_fetch import (
+    FetchTransientError,
+    ItemAccessDenied,
+    ItemGone,
+    ItemTooLarge,
+    check_fetched,
+    declared_connector_for_uri,
+    fetcher_for_uri,
+)
 from .state import StateDB
 from .status import print_status
 
@@ -1050,7 +1058,7 @@ def _submit_fetched(
         except FetchTransientError as exc:
             print(f"ragnart: retry: fetching {uri} failed ({exc}): run the add again later", file=sys.stderr)
             return EXIT_TRANSIENT
-        except (CaptureError, ItemTooLarge, ValueError) as exc:
+        except (CaptureError, ItemGone, ItemAccessDenied, ItemTooLarge, ValueError) as exc:
             print(f"ragnart: refused: fetching {uri} failed: {exc}", file=sys.stderr)
             return EXIT_NOTEBOOK_REFUSED
         if not item.parts:

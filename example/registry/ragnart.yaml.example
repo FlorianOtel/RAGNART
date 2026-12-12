@@ -55,6 +55,7 @@ auth:
 # Left out, it claims every host; an empty list claims none.
 # web_connector:
 #   hosts: ["*.example.com"]
+#   exclude_hosts: ["videos.example.com"]   # never claimed, even where hosts matches; either key or both
 
 #### -- RAG settings -----------------------------------------------------------------
 rag:

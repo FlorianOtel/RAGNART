@@ -333,3 +333,21 @@ def test_a_card_web_connector_block_with_an_unknown_key_is_refused(tmp_path):
 
     with pytest.raises(ClientCardError, match="'web_connector'"):
         load_client_submission(path)
+
+
+def test_a_card_web_connector_exclude_hosts_is_carried_in_the_submission(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["web_connector"] = {"exclude_hosts": ["video.public.example"]}
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    assert load_client_submission(path).connectors == {"web_connector": {"exclude_hosts": ["video.public.example"]}}
+
+
+@pytest.mark.parametrize("block", [{"exclude_hosts": "video.public.example"}, {"exclude_hosts": [""]}])
+def test_a_card_web_connector_malformed_exclude_hosts_is_refused(tmp_path, block):
+    data = _card_data(tmp_path / "secrets")
+    data["web_connector"] = block
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    with pytest.raises(ClientCardError, match="'web_connector'"):
+        load_client_submission(path)

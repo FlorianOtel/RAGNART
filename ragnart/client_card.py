@@ -38,8 +38,8 @@ submits as, per registry. The fetch of a no-file add runs on this host, so the c
 Rules, fail-closed (design D57):
   - The card is a mapping with a `registries` key, which maps each registry name to an entry, and may have the
     keys `connectors`, the list of declared connectors (ragnart/connector_decl.py, read with the card's folder as base),
-    and `web_connector`, the hosts the web connector claims (`hosts`, the same shape as in ragnart.yaml; absent claims
-    every host).
+    and `web_connector`, the hosts the web connector claims (`hosts`, and `exclude_hosts`, the hosts it never claims,
+    the same shape as in ragnart.yaml; absent `hosts` claims every host).
     The key was `registrars` before the rename; a card that still has it is refused, naming the fix. Any other
     top-level key is refused.
   - Each registry name follows the registry-name rule (ragnart/schema.py): lowercase letters, digits, hyphens,
@@ -81,6 +81,7 @@ from ragnart.connector_decl import (
     DeclarationError,
     declared_connectors,
     submitted_connectors,
+    web_excluded_hosts,
     web_hosts,
 )
 from ragnart.schema import validate_registry_name, validate_source_id
@@ -282,6 +283,7 @@ def _load_card(
     try:
         declared_connectors(connectors, card_dir)
         web_hosts(connectors)
+        web_excluded_hosts(connectors)
     except DeclarationError as exc:
         raise ClientCardError(f"the client card {card_path}: {exc}") from exc
     submitted = submitted_connectors(connectors)
