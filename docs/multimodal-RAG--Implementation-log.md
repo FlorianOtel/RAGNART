@@ -2,8 +2,8 @@
 title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: big-file intake entry, measurement findings, two Open-issues items closed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality)
-updated_at: 2026-12-10--19-36
+updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: big-file intake entry, measurement findings, two Open-issues items closed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality); Claude Code (Claude Opus 5.5, session monitor-pipeline-version-migrations -- S1 migration done on home)
+updated_at: 2026-12-12--19-40
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -283,3 +283,23 @@ Home results only. The aws run is pending model approval.
 - Not covered: the finality of an unprocessable item covers the endpoint and NAS senders only.
 - Commits on the branch: a51ca83 (step 3), cb8ed47 (step 4), 4ab2442 (step 5), 9ec43a4 (phase B), 3192fe8 (phase C),
   4d1949d (phases D and E), bb3e53d (phase F), and the docs commit for this entry.
+
+## S1 migration done on home — 2026-12-12
+
+- The home registry is on p2 for pdf, docx, pptx and images and on p3 for html. At the end, one point remained on p1
+  of the p2 types and none of html. The migration ran from the temporary migrate job, at 50 to 100 items per tick and
+  75 at the end, with the watchdog; the job, the watchdog units and `scripts/ragnart-watchdog.sh` are removed.
+  `rag.nas_ingest.resubmit_batch_size` stays 0 on that registry.
+- What the migration changed in the core along the way:
+  - D88, the large-file intake (2026-12-10), after an intake run took the host out of memory.
+  - 605df9e: the cause chain of a conversion failure is reported, an empty error message is replaced by the exception
+    type, and a transient error is requeued once.
+  - fbc225c: each conversion child has its own torch compile cache (a cache truncated by a killed child failed every
+    later item). A docling pipeline failure is retried once in a fresh child and then fails the item, without
+    splitting.
+  - b2db286 (D89, D90): `_is_transient` matches a child's `type_name`, so a description timeout from a child is
+    requeued.
+- Open after the migration, in `docs/Open-issues.md`: the shared budget splitting or failing a document because of its
+  neighbours; a child's CUDA out-of-memory counted as host memory; one transient requeue not enough for a long,
+  picture-heavy document. The items that failed for these reasons were re-queued at the end, each
+  after checking that no newer request existed for the same key.

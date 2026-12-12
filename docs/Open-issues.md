@@ -3,7 +3,7 @@ title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
 updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added); Claude Code (Claude Opus 5.5, 2026-12-08 -- new item: ask for a notebook from a session outside it); Claude Code (Claude Opus 5.5, 2026-12-08 -- ask-from-outside item tracked as NB-22, NB-B10); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask-from-outside item closed; CF-7 backfill and D80 deferral items added; collateral format item as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- Drafts item, rename label clause as-is (D81 built); badge line without a References line (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 and D83 entry); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- four items closed, the NB-21 item added, CF-8 text as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 as-is wording: normalised text ignores capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 review fix: empty normalised text is no text identity; D84 limitation on capture-only front matter; page-URL open item closed by CF-8 and ls-files --links); Claude Code (Claude Opus 5.5, 2026-12-08 -- CF-2 to CF-5 parked as items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-10 -- intake: a request that kills the worker is retried without limit; intake memory to test); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: the two 2026-12-10 intake items closed, recorded in the multimodal-RAG implementation log); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality); Claude Code (Claude Opus 5.5, 2026-12-10 -- D88 follow-up: budget stops caused by neighbouring conversions); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-11 -- D89 .url parser: connector redesign and the .url page-window limit as §3 items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url as a dispatcher; multi-part items; D91: the resolved .url item removed)
-updated_at: 2026-12-12--00-24
+updated_at: 2026-12-12--19-40
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -64,6 +64,50 @@ resources. Not observed in a run.
 
 **Tracked:** this register; `docs/RAGNART-design.md` D88.
 
+### 2026-12-12 19:40 -- A conversion child's CUDA out-of-memory is counted as host memory
+
+**What it is:** The docling accelerator is set to the CPU, but each conversion child still opens a CUDA context on the
+host's GPU (torch's dynamo touches `torch.cuda` while compiling). On a host whose GPU is shared with a chat model, a
+reranker and the picture-description model, the GPU fills and a child fails with `CUDA error: out of memory`. The
+failure markers class that error as a memory failure, so the item takes the split path: a document of one or two pages
+ends `unprocessable: memory on the whole document; too few pages to split` at a host-memory peak of 1 to 2 GB, and
+a long one is halved, sometimes down to the floor. Unprocessable deletes the item's old points. Fix: hide the GPU from
+the conversion children (`CUDA_VISIBLE_DEVICES=""` set in the child before torch is imported), which matches the CPU
+pin and the parity rule; do not count a CUDA error as a host-memory failure.
+
+**Area:** conversion child and failure classification (`ragnart/conversion.py`)
+
+**Concern:** false unprocessable outcomes; registry parity
+
+**Discovered:** 2026-12-10, during the p2 and p3 migration of a registry with a shared GPU.
+
+**Trigger:** a GPU nearly full with other models while conversion children run.
+
+**Status:** open.
+
+**Tracked:** this register; `docs/RAGNART-design.md` D88.
+
+### 2026-12-12 19:40 -- One transient requeue is not enough for a long, picture-heavy document
+
+**What it is:** A picture-description call that times out reaches the intake as a transient error, and the request is
+requeued once (`MAX_TRANSIENT_REQUEUES = 1`). That allowance also counts in `interrupted_count`. A long document with
+many pictures can time out again on its second attempt and end `failed: ReadTimeout`, although it completes when the
+host is less loaded. The timeouts cluster when the host is short of memory and the description model runs mostly from
+host memory. Options: a transient allowance of its own, separate from `interrupted_count`; a longer description
+timeout for an item already requeued; or keep the descriptions already made across the retry.
+
+**Area:** intake worker (`ragnart/intake_worker.py`), picture descriptions
+
+**Concern:** ingestion robustness under load
+
+**Discovered:** 2026-12-11, during the p2 and p3 migration of a registry.
+
+**Trigger:** a long, picture-heavy document converted while the host is short of memory.
+
+**Status:** open.
+
+**Tracked:** this register.
+
 ## 2. To test
 
 ### 2026-12-10 20:17 -- The shared conversion budget can split a document because of what converts beside it
@@ -88,7 +132,9 @@ count before conversion); or stop the child whose item started last rather than 
 
 **Trigger:** several large documents in the intake queue at the same time, with more than one worker.
 
-**Status:** open; to test (frequency and wasted time per run, from the intake log's budget lines).
+**Status:** open; seen again through the migration that followed. Repeated budget stops can halve a long document
+down to the split floor, so it ends `unprocessable: no window fits under the conversion budget` and its points are
+deleted, although each of its windows converts within the budget on its own.
 
 **Tracked:** this register; `docs/RAGNART-design.md` D88.
 

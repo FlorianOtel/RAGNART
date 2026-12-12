@@ -3,7 +3,7 @@ title: "Multimodal RAG: implementation plan (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-09--23-59
+updated_at: 2026-12-12--19-40
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Operator parked CF-2 on 2026-12-08; this plan is the evaluation track for it.
 ---
@@ -128,8 +128,8 @@ Each session has a scope, a definition of done, and a rollback.
   7. Checkpoints: at the first tick, after about 4 ticks, then about every 12 h, and a final bench and picture query.
      Bench rule: two post-deploy captures are stable at 14/14. Differences from "before" are reported. A lost expected
      file blocks the rollout until it is investigated.
-  8. After the migration: remove the migrate and watchdog units, and restore the NAS run's cap to the value the operator
-     decides.
+  8. After the migration: remove the migrate and watchdog units and `scripts/ragnart-watchdog.sh`, and restore the NAS
+     run's cap to the value the operator decides.
 - **Definition of done.** Bench rule met. An image's OCR text is found by search, and a search on what an image shows
   finds that image with its page. The description model and settings equal the aws registry's.
 - **Rollback.** Light: remove the drop-ins, daemon-reload, restart. `p2` points stay (D30). Heavy: stop the timers and
