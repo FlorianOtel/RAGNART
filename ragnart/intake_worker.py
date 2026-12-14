@@ -217,6 +217,10 @@ async def _apply_upsert(
         "chunk_count": result.chunk_count,
         "content_hash": result.content_hash,
         "pipeline_version": result.pipeline_version,
+        # The .url target check (D92): None for every item the check does not apply to.
+        "target_modified_at": result.target_modified_at,
+        "target_version": result.target_version,
+        "changed": None if result.changed is None else int(result.changed),
     }
     if result.status == "ignored":
         fields["admission_reason"] = result.reason

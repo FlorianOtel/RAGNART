@@ -1028,3 +1028,28 @@ class TestConversionLifecycle:
         assert store.intake_by_id(twice)["status"] == "failed"
         assert store.intake_by_id(twice)["error"] == "unprocessable: interrupted twice"
         assert store.intake_by_id(once)["status"] == "completed"
+
+
+def test_apply_upsert_records_the_target_fields_and_changed_as_an_integer(monkeypatch):
+    """D92: the registry's answer for a .url upsert is recorded on the intake row: changed as 1, 0 or None."""
+    async def fake_ingest(**_kwargs):
+        return IngestResult("completed", None, 3, "abc", CURRENT_PIPELINE_VERSION,
+                            changed=False, target_modified_at="2026-12-10T08:00:00+00:00", target_version='"v-7"')
+
+    monkeypatch.setattr(intake_worker, "ingest_content", fake_ingest)
+    row = {"key": "/mnt/share/a.url", "owner": None, "tag": None, "project_id": None, "metadata": None,
+           "modified_at": None, "spool_path": None, "text": "x", "file_type": None}
+    source = {"id": "registry-a", "owner": "owner-a", "connector": "filesystem"}
+
+    fields = asyncio.run(intake_worker._apply_upsert(row, source, {}, None, TEST_ALIAS))
+
+    assert fields["changed"] == 0
+    assert fields["target_modified_at"] == "2026-12-10T08:00:00+00:00"
+    assert fields["target_version"] == '"v-7"'
+
+    async def changed_none(**_kwargs):
+        return IngestResult("ignored", "too large", 0, None, CURRENT_PIPELINE_VERSION)
+
+    monkeypatch.setattr(intake_worker, "ingest_content", changed_none)
+    fields = asyncio.run(intake_worker._apply_upsert(row, source, {}, None, TEST_ALIAS))
+    assert fields["changed"] is None

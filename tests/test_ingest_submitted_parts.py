@@ -118,3 +118,15 @@ def test_parts_of_a_filesystem_source_are_refused(tmp_path):
 
     with pytest.raises(ValueError, match="uploaded as bytes"):
         _run(parts=parts, parts_dir=str(folder), connector="filesystem", key="/mnt/share/a.md")
+
+
+def test_a_multi_part_upload_reports_changed_true_with_no_target_fields(tmp_path):
+    """A multi-part upload is never fetched, so it reports changed=True and no target time or version (D92)."""
+    folder = tmp_path / "parts"
+    folder.mkdir()
+    parts = [PartSpool(_write(folder, "part-0", SHORT_MD), "md", KEY + "/a", "A")]
+    result, _client = _run(parts=parts, parts_dir=str(folder))
+    assert result.status == "completed"
+    assert result.changed is True
+    assert result.target_modified_at is None
+    assert result.target_version is None

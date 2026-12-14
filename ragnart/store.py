@@ -229,6 +229,13 @@ _MIGRATIONS: list[tuple[int, list[str]]] = [
         # the request unprocessable (StoreDB.reset_processing_intake). Existing rows start at 0.
         "ALTER TABLE intake ADD COLUMN interrupted_count INTEGER NOT NULL DEFAULT 0",
     ]),
+    (11, [
+        # The registry's answer for a .url upsert (D92): the target's modified time and version as its connector
+        # reported them, and whether the item changed (1), was unchanged (0), or the request has no such answer (NULL).
+        "ALTER TABLE intake ADD COLUMN target_modified_at TEXT",
+        "ALTER TABLE intake ADD COLUMN target_version TEXT",
+        "ALTER TABLE intake ADD COLUMN changed INTEGER",
+    ]),
 ]
 
 # The result columns of an intake row that the registry's intake worker may set. The request's own
@@ -241,6 +248,9 @@ _UPDATABLE_INTAKE_FIELDS = frozenset({
     "chunk_count",
     "content_hash",
     "pipeline_version",
+    "target_modified_at",
+    "target_version",
+    "changed",
 })
 
 

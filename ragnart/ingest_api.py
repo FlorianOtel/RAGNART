@@ -115,6 +115,7 @@ CHANGEABLE_METADATA = frozenset({"owner", "project_id"})
 STATUS_FIELDS = (
     "status", "admission_reason", "error", "chunk_count", "content_hash",
     "pipeline_version", "kind", "key", "created_at", "updated_at",
+    "target_modified_at", "target_version", "changed",
 )
 
 # The payload fields that GET /v1/items reads from each point. No vectors are read.
@@ -875,7 +876,10 @@ async def request_status(
     row = request.app.state.store.intake_by_id(request_id)
     if row is None or row["source_id"].casefold() != source["id"].casefold():
         raise HTTPException(404, "no such request")
-    return {field: row[field] for field in STATUS_FIELDS}
+    answer = {field: row[field] for field in STATUS_FIELDS}
+    # changed is stored as 0, 1 or NULL (migration 11); the answer carries True, False or None.
+    answer["changed"] = None if row["changed"] is None else bool(row["changed"])
+    return answer
 
 
 def _scroll_source_points(

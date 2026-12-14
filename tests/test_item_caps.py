@@ -66,6 +66,7 @@ def test_enforcement_uses_the_helper_and_reports_its_values(tmp_path, monkeypatc
     shortcut.write_bytes(b"[InternetShortcut]\r\nURL=https://files.example.test/many\r\n")
 
     client = MagicMock()
+    client.scroll.return_value = ([], None)
     result = asyncio.run(ingest_content(
         source_id="registry-a", key="/mnt/share/many.url", owner="owner-a", rag_cfg=rag, qdrant_client=client,
         collection_name=TEST_ALIAS, spool_path=str(shortcut), file_type="url",

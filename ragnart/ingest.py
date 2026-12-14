@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -109,6 +110,9 @@ from .schema import (
     FIELD_SOURCE_PATH,
     FIELD_SOURCE_TYPE,
     FIELD_TAG,
+    FIELD_TARGET_HASH,
+    FIELD_TARGET_MODIFIED_AT,
+    FIELD_TARGET_VERSION,
     FIELD_TEXT,
     GLOBAL_PROJECT_ID,
     PICTURE_DESCRIPTION_MODEL,
@@ -605,6 +609,9 @@ class ParsedDocument:
     origin_at: str | None = None
     parts: list[DocumentPart] | None = None
     skipped_parts: list[dict] | None = None
+    target_modified_at: str | None = None
+    target_version: str | None = None
+    target_hash: str | None = None
 
 
 def _picture_pil(doc: Any, pic: Any) -> Any | None:
@@ -1017,6 +1024,22 @@ class PartSpool:
     title: str | None = None
 
 
+def _check_part_caps(parts: list[PartSpool], folder: str, *, max_parts: int, max_total_bytes: int) -> None:
+    """
+    The item caps of a multi-part item: more than max_parts parts, or more than max_total_bytes in the part files, raise
+    _IgnoredItem with the reason. Checked before any part is hashed or parsed (_parse_connector_item, _parse_parts).
+    """
+    if len(parts) > max_parts:
+        raise _IgnoredItem(f"too many parts: {len(parts)} > {max_parts} part cap")
+    total_bytes = 0
+    for part in parts:
+        resolved = _path_in_folder(str(part.spool_path), folder)
+        if resolved is not None and resolved.is_file():
+            total_bytes += resolved.stat().st_size
+    if total_bytes > max_total_bytes:
+        raise _IgnoredItem(f"too large: {total_bytes} bytes fetched > {max_total_bytes} byte cap")
+
+
 async def _parse_parts(
     parts: list[PartSpool],
     folder: str,
@@ -1042,15 +1065,7 @@ async def _parse_parts(
     Returns the parsed parts in order, each with part_index its position in parts (so a skipped part leaves a gap), and the
     skipped entries {part_uri, file_type, reason}. When no part parses, raises ValueError("no part could be parsed: ...").
     """
-    if len(parts) > max_parts:
-        raise _IgnoredItem(f"too many parts: {len(parts)} > {max_parts} part cap")
-    total_bytes = 0
-    for part in parts:
-        resolved = _path_in_folder(str(part.spool_path), folder)
-        if resolved is not None and resolved.is_file():
-            total_bytes += resolved.stat().st_size
-    if total_bytes > max_total_bytes:
-        raise _IgnoredItem(f"too large: {total_bytes} bytes fetched > {max_total_bytes} byte cap")
+    _check_part_caps(parts, folder, max_parts=max_parts, max_total_bytes=max_total_bytes)
 
     max_text_bytes, fffd_threshold, _max_chunks = _admission_limits(rag_cfg)
     parsed_parts: list[DocumentPart] = []
@@ -1135,6 +1150,7 @@ async def _parse_connector_item(
     *,
     conversion: "ConversionContext | None" = None,
     rag_cfg: dict | None = None,
+    prior_payload: dict | None = None,
 ) -> ParsedDocument:
     """
     Parse a .url item: read its target, fetch it through the connector that claims the target, and parse each part.
@@ -1163,6 +1179,10 @@ async def _parse_connector_item(
 
     The origin fields carry the item's URI (FetchedItem.uri: the target URL for the web connector, the connector's canonical
     URI otherwise), the first parsed part's title, and the UTC ISO time of the fetch. The item stays keyed by the .url file.
+
+    prior_payload is the stored point of this item (None when it has none). After the fetch, when the target matches it
+    (_target_unchanged, D92), the parse stops with _Unchanged before any part is parsed. The target fields carry the
+    fetched item's modified_at, version and the hash of its parts, for the points and the result.
     """
     from . import capture, url_fetch
     from .config import load_config, resolve_config_path
@@ -1199,6 +1219,11 @@ async def _parse_connector_item(
             PartSpool(str(part.path), part.file_type, part.part_uri if isinstance(part.part_uri, str) else "", part.title)
             for part in item.parts
         ]
+        # The caps come before the hash, so an over-cap fetch is ignored without being read in full (_parse_parts checks again).
+        _check_part_caps(parts, fetch_dir, max_parts=max_parts, max_total_bytes=max_total_bytes)
+        target_hash = await asyncio.to_thread(_target_hash, item.parts)
+        if _target_unchanged(prior_payload, item.uri, target_hash):
+            raise _Unchanged(item.modified_at, item.version)
         parsed_parts, skipped = await _parse_parts(
             parts, fetch_dir, image_description_url, where,
             max_parts=max_parts, max_total_bytes=max_total_bytes, conversion=conversion, rag_cfg=rag,
@@ -1211,6 +1236,9 @@ async def _parse_connector_item(
         origin_at=fetched_at,
         parts=parsed_parts,
         skipped_parts=skipped,
+        target_modified_at=item.modified_at,
+        target_version=item.version,
+        target_hash=target_hash,
     )
 
 
@@ -1423,6 +1451,11 @@ class IngestResult:
     content_hash:     MD5 of the uploaded bytes, or of the text as UTF-8. None when no hash was
                       taken (ignored items and items with no chunks).
     pipeline_version: the pipeline version the points carry.
+    changed:          for a .url item fetched by its connector, and for a multi-part upload (D92): True when the
+                      item was reindexed, False when its target was unchanged (nothing re-chunked or re-embedded).
+                      None for every other item and for an ignored one.
+    target_modified_at, target_version: the fetched target's time and version as its connector reported them
+                      (the fresh fetch, on an unchanged item too); None when there is no fetch or none was reported.
     """
 
     status: Literal["completed", "ignored", "failed"]
@@ -1430,6 +1463,77 @@ class IngestResult:
     chunk_count: int
     content_hash: str | None
     pipeline_version: str
+    changed: bool | None = None
+    target_modified_at: str | None = None
+    target_version: str | None = None
+
+
+class _Unchanged(Exception):
+    """
+    Raised inside a .url parse when the fetched target matches what the registry stored for the item (D92).
+
+    Not an error: ingest_content catches it and returns an unchanged result, so no part is parsed or embedded and no
+    point is written. It carries the fresh fetch's time and version, which the result reports.
+    """
+
+    def __init__(self, modified_at: str | None, version: str | None):
+        super().__init__("target unchanged")
+        self.modified_at = modified_at
+        self.version = version
+
+
+# The stored point fields read to decide whether a .url target is unchanged (D92).
+_STORED_TARGET_FIELDS = [FIELD_ORIGIN_URI, FIELD_PIPELINE_VERSION, FIELD_TARGET_HASH, FIELD_CONTENT_HASH]
+
+
+def _stored_item_payload(qdrant_client: QdrantClient, collection_name: str, source_id: str, key: str) -> dict | None:
+    """
+    The payload of one stored point of the item (item_filter), or None when the item has no points.
+
+    Every point of an item carries the same origin, pipeline version and target hash, so one point is enough.
+    """
+    points, _next_offset = qdrant_client.scroll(
+        collection_name=collection_name,
+        scroll_filter=item_filter(source_id, key),
+        with_payload=_STORED_TARGET_FIELDS,
+        with_vectors=False,
+        limit=1,
+    )
+    return points[0].payload if points else None
+
+
+def _target_hash(parts: list) -> str:
+    """
+    MD5 over a fetched item's parts, in fetch order: each part's identity (its part URI and file type) and its bytes.
+
+    Each piece is length-prefixed, so no two different sequences of parts hash alike. The part's title and the file name
+    in the fetch folder are left out: neither is content of the target. Used only to tell whether a target changed (D92).
+    """
+    digest = hashlib.md5()
+    for part in parts:
+        identity = json.dumps([part.part_uri, part.file_type], ensure_ascii=False).encode("utf-8")
+        digest.update(len(identity).to_bytes(8, "big") + identity)
+        size = os.path.getsize(part.path)
+        digest.update(size.to_bytes(8, "big"))
+        with open(part.path, "rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+    return digest.hexdigest()
+
+
+def _target_unchanged(prior: dict | None, uri: str, target_hash: str) -> bool:
+    """
+    True only when every condition of D92 holds: a stored point exists, its origin is this canonical URI, it was written
+    by the current pipeline, and its target hash equals the fresh one. Anything else is a change (the safe direction).
+    A stored point without a target hash (written before migration 11's payload fields) is always a change.
+    """
+    return (
+        prior is not None
+        and prior.get(FIELD_ORIGIN_URI) == uri
+        and prior.get(FIELD_PIPELINE_VERSION) == CURRENT_PIPELINE_VERSION
+        and prior.get(FIELD_TARGET_HASH) is not None
+        and prior.get(FIELD_TARGET_HASH) == target_hash
+    )
 
 
 def _declared_file_type(file_type: str) -> str:
@@ -1530,6 +1634,7 @@ async def _parse_spool(
     *,
     conversion: "ConversionContext | None" = None,
     rag_cfg: dict | None = None,
+    prior_payload: dict | None = None,
 ) -> ParsedDocument:
     """
     Parse a spool file by its declared file type, not by a file name.
@@ -1542,6 +1647,7 @@ async def _parse_spool(
     if raw_file_type == "url":
         return await _parse_connector_item(
             spool_path, image_description_url, where, conversion=conversion, rag_cfg=rag_cfg,
+            prior_payload=prior_payload,
         )
     # A symlink target is resolved from the link's own directory when it is relative, so the target
     # is made absolute first.
@@ -1564,6 +1670,7 @@ async def _admit_and_parse_spool(
     *,
     conversion: "ConversionContext | None" = None,
     rag_cfg: dict | None = None,
+    prior_payload: dict | None = None,
 ) -> tuple[ParsedDocument | None, str | None]:
     """
     Run the bytes admission checks, and parse the spool file.
@@ -1585,6 +1692,7 @@ async def _admit_and_parse_spool(
     try:
         parsed = await _parse_spool(
             spool_path, raw_file_type, image_description_url, where, conversion=conversion, rag_cfg=rag_cfg,
+            prior_payload=prior_payload,
         )
     except _IgnoredItem as exc:
         return None, exc.reason
@@ -1624,6 +1732,46 @@ def _filesystem_source_type(key: str) -> str:
         if len(parts) == 2 and parts[1].startswith("collateral/"):
             return "collateral"
     return "file"
+
+
+async def _unchanged_result(
+    *,
+    qdrant_client: QdrantClient,
+    collection_name: str,
+    source_id: str,
+    key: str,
+    connector: str,
+    spool_path: str,
+    prior_payload: dict,
+    unchanged: _Unchanged,
+) -> IngestResult:
+    """
+    The result of a .url item whose target is unchanged (D92): no point is written or deleted, except the content hash.
+
+    The item's pointer is the uploaded bytes. When they differ from the stored content hash (the pointer changed, the
+    target did not), the hash on the item's points is set to the new one by a payload-only update, and nothing else is
+    touched. A submitted bytes item has no pointer hash (its result carries none), so it is never updated here.
+    The chunk count is the stored one. The target time and version are the fresh fetch's, not written to the points.
+    """
+    content_hash = None
+    if connector == CONNECTOR_FILESYSTEM:
+        _size_bytes, content_hash = await asyncio.to_thread(hash_file, spool_path)
+        if content_hash != prior_payload.get(FIELD_CONTENT_HASH):
+            qdrant_client.set_payload(
+                collection_name=collection_name,
+                payload={FIELD_CONTENT_HASH: content_hash},
+                points=item_filter(source_id, key),
+                wait=True,
+            )
+    chunk_count = qdrant_client.count(
+        collection_name=collection_name, count_filter=item_filter(source_id, key), exact=True,
+    ).count
+    return IngestResult(
+        "completed", None, chunk_count, content_hash, CURRENT_PIPELINE_VERSION,
+        changed=False,
+        target_modified_at=unchanged.modified_at,
+        target_version=unchanged.version,
+    )
 
 
 async def ingest_content(
@@ -1794,6 +1942,13 @@ async def ingest_content(
     # ------------------------------------------------------------------
     # Admission and parse
     # ------------------------------------------------------------------
+    # A .url item's stored point, read before the fetch, for the target check (D92). Between this read and the upsert
+    # a second request for the same key in the same drain could interleave; that is an accepted risk, not guarded.
+    prior_payload = None
+    if spool_path is not None and raw_file_type == "url":
+        prior_payload = await asyncio.to_thread(
+            _stored_item_payload, qdrant_client, collection_name, source_id, key,
+        )
     if parts is not None or spool_path is not None:
         try:
             if parts is not None:
@@ -1804,7 +1959,13 @@ async def ingest_content(
                 parsed, reason = await _admit_and_parse_spool(
                     spool_path, raw_file_type, max_text_bytes, fffd_threshold,
                     image_description_url=image_description_url, where=key, conversion=conversion, rag_cfg=rag_cfg,
+                    prior_payload=prior_payload,
                 )
+        except _Unchanged as unchanged:
+            return await _unchanged_result(
+                qdrant_client=qdrant_client, collection_name=collection_name, source_id=source_id, key=key,
+                connector=connector, spool_path=spool_path, prior_payload=prior_payload, unchanged=unchanged,
+            )
         except Exception as exc:
             if conversion is not None:
                 # Imported here: ragnart.conversion needs psutil, which the ingestion side does not install.
@@ -1833,10 +1994,18 @@ async def ingest_content(
 
     # A standalone image has no text, but its picture is content: the item is empty only when it has neither.
     has_pictures = bool(parsed.pictures) or any(part.pictures for part in parsed.parts or [])
+    # A reindexed .url item, and a multi-part upload (which is never fetched), report changed=True even when they end with
+    # no points: their old points are deleted below, so the item did change (D92).
+    reindexed = parts is not None or parsed.origin_uri is not None
+    reindexed_fields = dict(
+        changed=True if reindexed else None,
+        target_modified_at=parsed.target_modified_at,
+        target_version=parsed.target_version,
+    )
     if not item_text.strip() and not has_pictures:
         _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("Empty document, skipping: %s", key)
-        return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
+        return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION, **reindexed_fields)
 
     if item_text.strip():
         reason = _printable_reason(item_text)
@@ -1873,7 +2042,7 @@ async def ingest_content(
     if not entries:
         _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("No chunks produced, skipping: %s", key)
-        return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION)
+        return IngestResult("completed", None, 0, None, CURRENT_PIPELINE_VERSION, **reindexed_fields)
 
     # ------------------------------------------------------------------
     # Hash, taken before embedding and before the points are built:
@@ -1943,6 +2112,10 @@ async def ingest_content(
             payload[FIELD_ORIGIN_URI] = parsed.origin_uri
             payload[FIELD_ORIGIN_TITLE] = parsed.origin_title
             payload[FIELD_ORIGIN_AT] = parsed.origin_at
+            # The target's time, version and parts hash, the state the next upsert compares with (D92).
+            payload[FIELD_TARGET_MODIFIED_AT] = parsed.target_modified_at
+            payload[FIELD_TARGET_VERSION] = parsed.target_version
+            payload[FIELD_TARGET_HASH] = parsed.target_hash
         if part is not None:
             # A part of a connector item: its URI, its title ('' when the source gives none) and its index among the
             # fetched parts. Every chunk of such an item carries them, and no other item does.
@@ -1979,4 +2152,6 @@ async def ingest_content(
     logger.info(
         "Ingested %s: %d points  source=%s owner=%s", file_name, len(points), source_id, owner,
     )
-    return IngestResult("completed", None, len(points), content_hash, CURRENT_PIPELINE_VERSION)
+    return IngestResult(
+        "completed", None, len(points), content_hash, CURRENT_PIPELINE_VERSION, **reindexed_fields,
+    )

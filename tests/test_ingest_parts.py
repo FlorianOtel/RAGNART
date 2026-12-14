@@ -90,13 +90,20 @@ def connector(monkeypatch, tmp_path):
 
 def _ingest(tmp_path: Path, url: str = URL, *, client=None, rag=None, conversion_context=None, name="mixed.url"):
     """Run ingest_content() on a .url spool file. Returns (result, client)."""
-    client = client if client is not None else MagicMock()
+    client = client if client is not None else _qdrant_without_points()
     result = asyncio.run(ingest_content(
         source_id="registry-a", key="/mnt/share/mixed.url", owner="owner-a",
         rag_cfg=rag if rag is not None else _rag(), qdrant_client=client, collection_name=TEST_ALIAS,
         spool_path=_shortcut(tmp_path, url, name=name), file_type="url", conversion=conversion_context,
     ))
     return result, client
+
+
+def _qdrant_without_points() -> MagicMock:
+    """A Qdrant client mock that reports no stored points for any item, so every .url target reads as new (D92)."""
+    client = MagicMock()
+    client.scroll.return_value = ([], None)
+    return client
 
 
 def _payloads(client: MagicMock) -> list[dict]:
@@ -153,7 +160,7 @@ def test_every_part_unsupported_fails_the_item_and_writes_nothing(tmp_path, conn
         ]
 
     connector(fetch)
-    client = MagicMock()
+    client = _qdrant_without_points()
     with pytest.raises(ValueError) as excinfo:
         _ingest(tmp_path, client=client)
     assert str(excinfo.value) == (
@@ -285,7 +292,7 @@ def test_more_parts_than_the_cap_ignores_the_item(tmp_path, connector):
         return [Part(path=_write(dest_dir, f"p{i}.md", SHORT_MD), file_type="md", part_uri=f"fake://{i}") for i in range(3)]
 
     connector(fetch)
-    client = MagicMock()
+    client = _qdrant_without_points()
     result, _ = _ingest(tmp_path, client=client, rag=_rag(admission={"max_parts_per_item": 2}))
 
     assert result.status == "ignored"
@@ -328,7 +335,7 @@ def test_more_bytes_than_the_cap_ignores_the_item(tmp_path, connector):
         ]
 
     connector(fetch)
-    client = MagicMock()
+    client = _qdrant_without_points()
     size = len(SHORT_MD) + len(LONG_MD)
     result, _ = _ingest(tmp_path, client=client, rag=_rag(conversion_section={"fetch_max_total_bytes": 100}))
 

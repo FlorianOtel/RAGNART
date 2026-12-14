@@ -11,22 +11,30 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from qdrant_client.models import FieldCondition, HasIdCondition
 
 from conftest import TEST_ALIAS, TEST_RAG_MODEL
 
 from ragnart import ingest, url_fetch
 from ragnart.ingest import ParsedDocument, ingest_content
 from ragnart.schema import (
+    CURRENT_PIPELINE_VERSION,
+    FIELD_CONTENT_HASH,
     FIELD_ORIGIN_AT,
     FIELD_ORIGIN_TITLE,
     FIELD_ORIGIN_URI,
     FIELD_PART_INDEX,
     FIELD_PART_TITLE,
     FIELD_PART_URI,
+    FIELD_PIPELINE_VERSION,
     FIELD_SKIPPED_PARTS,
+    FIELD_TARGET_HASH,
+    FIELD_TARGET_MODIFIED_AT,
+    FIELD_TARGET_VERSION,
 )
 
 RAG_CFG = {
@@ -41,6 +49,7 @@ import os
 from ragnart.url_fetch import FetchedItem, FetchTransientError, ItemAccessDenied, ItemGone, Part
 
 BODY =b"# Plan\\n\\nThe shared plan text. " * 20
+REVISED =b"# Plan\\n\\nThe revised plan text, edited upstream. " * 20
 
 def _write(dest_dir, name, data):
     path = os.path.join(dest_dir, name)
@@ -73,6 +82,16 @@ def fetch(url, dest_dir):
     if url.endswith("/nested"):
         data = b"[InternetShortcut]\\nURL=https://x.test/\\n"
         return FetchedItem(uri=url, parts=[Part(path=_write(dest_dir, "target.url", data), file_type="url", part_uri=url)])
+    if url.endswith("/revised"):
+        path = _write(dest_dir, "target.md", REVISED)
+        return FetchedItem(uri="fake://plan", parts=[Part(path=path, file_type="md", part_uri="fake://plan", title="The plan")])
+    if url.endswith("/blank"):
+        path = _write(dest_dir, "target.md", b" \\n\\n")
+        return FetchedItem(uri=url, parts=[Part(path=path, file_type="md", part_uri="fake://blank")])
+    if url.endswith("/stamped"):
+        path = _write(dest_dir, "target.md", BODY)
+        return FetchedItem(uri="fake://plan", parts=[Part(path=path, file_type="md", part_uri="fake://plan", title="The plan")],
+                           modified_at="2026-12-10T08:00:00+00:00", version='"v-7"')
     if url.endswith("/canonical"):
         path = _write(dest_dir, "target.md", BODY)
         return FetchedItem(uri="fake://item-7", parts=[Part(path=path, file_type="md", part_uri="fake://part-7")])
@@ -117,7 +136,7 @@ def _parse_shortcut(tmp_path: Path, url: str, name: str = "parse.url"):
 
 def _ingest_url(tmp_path: Path, url: str, key: str = "/mnt/share/plan.url"):
     """Run ingest_content() on a .url spool file. Returns (result, mock Qdrant client)."""
-    client = MagicMock()
+    client = _qdrant_without_points()
     result = asyncio.run(ingest_content(
         source_id="registry-a", key=key, owner="owner-a", rag_cfg=RAG_CFG, qdrant_client=client,
         collection_name=TEST_ALIAS, spool_path=_shortcut(tmp_path, url, name="req-1"), file_type="url",
@@ -127,6 +146,13 @@ def _ingest_url(tmp_path: Path, url: str, key: str = "/mnt/share/plan.url"):
 
 def _points(client: MagicMock) -> list:
     return [point for call in client.upsert.call_args_list for point in call.kwargs["points"]]
+
+
+def _qdrant_without_points() -> MagicMock:
+    """A Qdrant client mock that reports no stored points for any item, so every .url target reads as new (D92)."""
+    client = MagicMock()
+    client.scroll.return_value = ([], None)
+    return client
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +328,7 @@ def test_a_url_item_payload_carries_the_origin_and_part_fields(tmp_path, fetcher
 
 
 def test_a_transient_fetch_failure_fails_the_item_and_writes_nothing(tmp_path, fetcher_config):
-    client = MagicMock()
+    client = _qdrant_without_points()
     with pytest.raises(url_fetch.FetchTransientError):
         asyncio.run(ingest_content(
             source_id="registry-a", key="/mnt/share/plan.url", owner="owner-a", rag_cfg=RAG_CFG,
@@ -317,3 +343,200 @@ def test_parsed_document_origin_defaults_to_none():
     parsed = ParsedDocument("text", [])
     assert (parsed.origin_uri, parsed.origin_title, parsed.origin_at) == (None, None, None)
     assert (parsed.parts, parsed.skipped_parts) == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# The target check (D92): an unchanged .url target is not re-chunked, re-embedded or rewritten.
+# ---------------------------------------------------------------------------
+
+class FakeQdrant:
+    """
+    An in-memory stand-in for the Qdrant calls ingest_content makes on one collection. Filters are read the way
+    item_filter and _delete_item_points build them: must conditions match a payload value, must_not HasId excludes ids.
+    """
+
+    def __init__(self):
+        self.points: dict[str, SimpleNamespace] = {}
+        self.upsert_calls = 0
+
+    def upsert(self, collection_name, points, **_kwargs):
+        self.upsert_calls += 1
+        for point in points:
+            self.points[point.id] = SimpleNamespace(id=point.id, payload=dict(point.payload))
+
+    def _matching(self, flt):
+        return [point for point in self.points.values() if _fake_matches(point, flt)]
+
+    def scroll(self, collection_name, scroll_filter, limit=10, **_kwargs):
+        return self._matching(scroll_filter)[:limit], None
+
+    def count(self, collection_name, count_filter, **_kwargs):
+        return SimpleNamespace(count=len(self._matching(count_filter)))
+
+    def set_payload(self, collection_name, payload, points, **_kwargs):
+        for point in self._matching(points):
+            point.payload.update(payload)
+
+    def delete(self, collection_name, points_selector, **_kwargs):
+        for point in self._matching(points_selector.filter):
+            del self.points[point.id]
+
+    def snapshot(self) -> dict:
+        """Every point's id and payload, for a byte-level comparison before and after an upsert."""
+        return {point_id: dict(point.payload) for point_id, point in self.points.items()}
+
+
+def _fake_matches(point, flt) -> bool:
+    for condition in flt.must or []:
+        if not isinstance(condition, FieldCondition):
+            return False
+        if point.payload.get(condition.key) != condition.match.value:
+            return False
+    for condition in flt.must_not or []:
+        if isinstance(condition, HasIdCondition) and point.id in condition.has_id:
+            return False
+    return True
+
+
+def _ingest_bytes(store: FakeQdrant, spool_file: Path, *, key: str = "/mnt/share/plan.url"):
+    return asyncio.run(ingest_content(
+        source_id="registry-a", key=key, owner="owner-a", rag_cfg=RAG_CFG, qdrant_client=store,
+        collection_name=TEST_ALIAS, spool_path=str(spool_file), file_type="url",
+    ))
+
+
+def _pointer(tmp_path: Path, url: str, name: str = "req.url", extra: bytes = b"") -> Path:
+    path = tmp_path / name
+    path.write_bytes(f"[InternetShortcut]\r\nURL={url}\r\n".encode("utf-8") + extra)
+    return path
+
+
+def _stored(store: FakeQdrant) -> list[dict]:
+    return [dict(point.payload) for point in store.points.values()]
+
+
+def test_an_unchanged_target_is_completed_unchanged_and_writes_nothing(tmp_path, fetcher_config):
+    store = FakeQdrant()
+    first = _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/plan"))
+    before = store.snapshot()
+    embeds_before = ingest.embed_batch.await_count
+    upserts_before = store.upsert_calls
+
+    second = _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/plan", name="req.url"))
+
+    assert second.status == "completed"
+    assert second.changed is False
+    assert second.chunk_count == first.chunk_count > 0
+    assert second.content_hash == first.content_hash
+    assert second.pipeline_version == CURRENT_PIPELINE_VERSION
+    assert ingest.embed_batch.await_count == embeds_before
+    assert store.upsert_calls == upserts_before
+    assert store.snapshot() == before
+
+
+def test_a_changed_target_is_reindexed_and_its_points_carry_the_target_fields(tmp_path, fetcher_config):
+    store = FakeQdrant()
+    _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/plan"))
+    old_ids = set(store.points)
+    old_target_hash = _stored(store)[0][FIELD_TARGET_HASH]
+    embeds_before = ingest.embed_batch.await_count
+
+    second = _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/revised"))
+
+    assert second.status == "completed"
+    assert second.changed is True
+    assert ingest.embed_batch.await_count == embeds_before + 1
+    assert set(store.points).isdisjoint(old_ids)
+    assert len(store.points) == second.chunk_count
+    for payload in _stored(store):
+        assert payload[FIELD_ORIGIN_URI] == "fake://plan"
+        assert payload[FIELD_TARGET_HASH] is not None
+        assert payload[FIELD_TARGET_HASH] not in (None, old_target_hash)
+        assert FIELD_TARGET_MODIFIED_AT in payload
+        assert FIELD_TARGET_VERSION in payload
+    assert second.target_modified_at is None and second.target_version is None
+
+
+def test_the_result_and_points_carry_the_fresh_target_time_and_version(tmp_path, fetcher_config):
+    store = FakeQdrant()
+    first = _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/stamped"))
+    assert first.changed is True
+    assert first.target_modified_at == "2026-12-10T08:00:00+00:00"
+    assert first.target_version == '"v-7"'
+    for payload in _stored(store):
+        assert payload[FIELD_TARGET_MODIFIED_AT] == "2026-12-10T08:00:00+00:00"
+        assert payload[FIELD_TARGET_VERSION] == '"v-7"'
+
+    second = _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/stamped", name="again.url"))
+    assert second.changed is False
+    assert second.target_modified_at == "2026-12-10T08:00:00+00:00"
+    assert second.target_version == '"v-7"'
+
+
+def test_a_pointer_only_change_updates_the_content_hash_and_nothing_else(tmp_path, fetcher_config):
+    store = FakeQdrant()
+    _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/plan"))
+    before = store.snapshot()
+    old_hash = _stored(store)[0][FIELD_CONTENT_HASH]
+    embeds_before = ingest.embed_batch.await_count
+
+    # Same target, same URL, different pointer bytes (a trailing comment line in the shortcut).
+    edited = _pointer(tmp_path, "https://files.example.test/plan", name="edited.url", extra=b"; edited note\r\n")
+    second = _ingest_bytes(store, edited)
+
+    assert second.changed is False
+    assert second.content_hash != old_hash
+    assert ingest.embed_batch.await_count == embeds_before
+    after = store.snapshot()
+    assert set(after) == set(before)
+    for point_id, payload in after.items():
+        expected = dict(before[point_id])
+        expected[FIELD_CONTENT_HASH] = second.content_hash
+        assert payload == expected
+
+
+@pytest.mark.parametrize("mismatch", ["origin", "pipeline", "no-target-hash"])
+def test_stored_state_that_does_not_match_reads_as_changed(tmp_path, fetcher_config, mismatch):
+    store = FakeQdrant()
+    _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/plan"))
+    for point in store.points.values():
+        if mismatch == "origin":
+            point.payload[FIELD_ORIGIN_URI] = "fake://some-other-item"
+        elif mismatch == "pipeline":
+            point.payload[FIELD_PIPELINE_VERSION] = "older-pipeline"
+        else:
+            point.payload.pop(FIELD_TARGET_HASH)
+    embeds_before = ingest.embed_batch.await_count
+
+    result = _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/plan", name="again.url"))
+
+    assert result.status == "completed"
+    assert result.changed is True
+    assert ingest.embed_batch.await_count == embeds_before + 1
+
+
+def test_a_plain_upload_reports_no_change_state(tmp_path):
+    """Only a .url item and a multi-part upload carry changed; an ordinary upload reports None (D92)."""
+    spool = tmp_path / "note.md"
+    spool.write_bytes(b"# Note\n\nSome text.\n")
+    result = asyncio.run(ingest_content(
+        source_id="registry-a", key="/mnt/share/note.md", owner="owner-a", rag_cfg=RAG_CFG,
+        qdrant_client=FakeQdrant(), collection_name=TEST_ALIAS, spool_path=str(spool), file_type="md",
+    ))
+    assert result.status == "completed"
+    assert result.changed is None
+    assert result.target_modified_at is None and result.target_version is None
+
+
+def test_a_changed_target_that_ends_empty_reports_changed_and_its_old_points_are_gone(tmp_path, fetcher_config):
+    """A reindexed .url with no text ends with no points, but its old points were deleted, so it still reports changed=True (D92)."""
+    store = FakeQdrant()
+    _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/plan"))
+    assert store.points
+
+    result = _ingest_bytes(store, _pointer(tmp_path, "https://files.example.test/blank", name="blank.url"))
+
+    assert result.status == "completed"
+    assert result.chunk_count == 0
+    assert result.changed is True
+    assert store.points == {}

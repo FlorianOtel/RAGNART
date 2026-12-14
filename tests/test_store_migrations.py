@@ -25,8 +25,8 @@ from ragnart import store as store_module
 from ragnart.store import StoreDB
 from ragnart.schema import SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
 
-# The schema version that the newest store migration produces (migration 10: intake.interrupted_count, D88).
-LATEST_VERSION = 10
+# The schema version that the newest store migration produces (migration 11: intake target fields and changed, D92).
+LATEST_VERSION = 11
 
 # The eight tables: five from migration 1, intake from migration 2, meta from migration 5, and clients from migration 7.
 TABLES = {"sources", "projects", "project_tags", "project_references", "grants", "intake", "meta", "clients"}
@@ -658,5 +658,52 @@ def test_version_nine_store_migrates_with_interrupted_count_zero(tmp_path, monke
         assert _user_version(upgraded) == LATEST_VERSION
         assert _interrupted_count(upgraded, "row-v9") == 0
         assert upgraded.intake_by_id("row-v9")["status"] == "completed"
+    finally:
+        upgraded.close()
+
+
+# ---------------------------------------------------------------------------
+# Migration 11 (D92): intake.target_modified_at, target_version and changed.
+# ---------------------------------------------------------------------------
+
+D92_INTAKE_COLUMNS = ("target_modified_at", "target_version", "changed")
+
+
+def test_fresh_intake_has_the_d92_nullable_columns(tmp_path) -> None:
+    db = StoreDB(str(tmp_path / "store.db"))
+    try:
+        assert _user_version(db) == LATEST_VERSION == 11
+        columns = {column[1]: column for column in _table_columns(db, "intake")}
+        for name in D92_INTAKE_COLUMNS:
+            assert name in columns
+            # PRAGMA table_info: index 3 is notnull. Every new column is nullable.
+            assert columns[name][3] == 0
+    finally:
+        db.close()
+
+
+def test_version_ten_store_migrates_with_the_target_columns_null(tmp_path, monkeypatch) -> None:
+    path = str(tmp_path / "store.db")
+    seed = _open_at_version(path, 10, monkeypatch)
+    seed._conn.execute(
+        "INSERT INTO intake (id, source_id, kind, key, status, created_at, updated_at) "
+        "VALUES ('row-v10', ?, 'delete', '/Users/owner-a/src-a/a.md', 'completed', "
+        "'2026-12-01T00:00:00', '2026-12-01T00:00:00')",
+        (SOURCE_ID_NAS,),
+    )
+    seed._conn.commit()
+    seed.close()
+
+    upgraded = StoreDB(path)
+    try:
+        assert _user_version(upgraded) == LATEST_VERSION == 11
+        row = upgraded.intake_by_id("row-v10")
+        assert row["status"] == "completed"
+        assert row["changed"] is None
+        assert row["target_modified_at"] is None
+        assert row["target_version"] is None
+        upgraded.update_intake("row-v10", changed=0, target_version='"v-7"')
+        assert upgraded.intake_by_id("row-v10")["changed"] == 0
+        assert upgraded.intake_by_id("row-v10")["target_version"] == '"v-7"'
     finally:
         upgraded.close()

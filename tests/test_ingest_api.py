@@ -1556,3 +1556,25 @@ def test_publish_at_the_same_path_is_unaffected_by_the_guard(api, config):
 
     assert response.status_code == 200
     assert response.json() == {"published": True, "id": PROJECT_ID}
+
+
+def test_status_carries_the_target_fields_and_changed_as_a_bool(api):
+    """D92: a .url upsert's target time, version and changed flag come back on GET /v1/status; changed is a bool or None."""
+    posted = api.post("/v1/delete", headers=_auth(MBP_SECRET), json={"key": "/Users/owner-a/src-a/a.md"})
+    request_id = posted.json()["request_id"]
+    store = ingest_api.app.state.store
+    store.update_intake(
+        request_id, status="completed", changed=0,
+        target_modified_at="2026-12-10T08:00:00+00:00", target_version='"v-7"',
+    )
+    unchanged = api.get(f"/v1/status/{request_id}", headers=_auth(MBP_SECRET)).json()
+    assert unchanged["changed"] is False
+    assert unchanged["target_modified_at"] == "2026-12-10T08:00:00+00:00"
+    assert unchanged["target_version"] == '"v-7"'
+    assert unchanged["status"] == "completed"
+
+    store.update_intake(request_id, changed=1)
+    assert api.get(f"/v1/status/{request_id}", headers=_auth(MBP_SECRET)).json()["changed"] is True
+
+    store.update_intake(request_id, changed=None)
+    assert api.get(f"/v1/status/{request_id}", headers=_auth(MBP_SECRET)).json()["changed"] is None

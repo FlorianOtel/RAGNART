@@ -38,6 +38,12 @@ FIELD_LABEL = "label"                       # a managed file's reference label, 
 FIELD_ORIGIN_URI = "origin_uri"             # a copy's page URL or external-system URI (design D72, D78, CF-7)
 FIELD_ORIGIN_TITLE = "origin_title"         # external origin: its title, when the external system gives one (CF-7)
 FIELD_ORIGIN_AT = "origin_at"               # page fetched_at or external accessed_at, unified (CF-7)
+# The three fields below are written on every point of a reindexed .url item (ragnart/ingest.py, D92): the target
+# time and version its connector reported, and the MD5 of the fetched parts. A later upsert compares them with the target
+# it fetches; a point without FIELD_TARGET_HASH is never unchanged.
+FIELD_TARGET_MODIFIED_AT = "target_modified_at"  # the fetched target's own last-modified time (UTC ISO-8601), or None
+FIELD_TARGET_VERSION = "target_version"          # the fetched target's version tag (an ETag or change tag), or None
+FIELD_TARGET_HASH = "target_hash"               # MD5 over the fetched parts, in order: their identities and bytes (D92)
 # The four fields below are written on the chunks of a .url item fetched by its connector (ragnart/ingest.py,
 # _parse_connector_item). No other item carries them.
 FIELD_PART_URI = "part_uri"                 # a part of the item: its URI, as its connector defines it (opaque to core)
