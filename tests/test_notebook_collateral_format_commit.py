@@ -118,3 +118,15 @@ def test_the_refusal_applies_to_a_file_placed_in_collateral_by_hand_with_a_fence
     [refusal] = result["format_refused"]
     assert refusal["findings"][0]["text"] == "Resource-1 inside a code fence"
     assert _labels(nb.root).get("collateral/summary.md") is None
+
+
+def test_a_non_markdown_collateral_file_is_committed_with_no_format_check_and_no_cited_key(nb):
+    # The text would be refused as Markdown (a bare label, a bold Coverage line); as a .pdf it is submitted as it is.
+    write_text(nb.root / "collateral" / "brief.pdf", "%PDF-1.4 Resource-1 **Coverage:** Resource-9\n")
+
+    result = commit(nb.root, nb.registry, nb.config)
+
+    assert result["format_refused"] == []
+    item = next(i for i in read_index(nb.root)["items"] if i["path"] == "collateral/brief.pdf")
+    assert item["outcome"] == "indexed"
+    assert "cited" not in item

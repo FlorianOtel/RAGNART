@@ -989,3 +989,64 @@ def test_commit_records_the_labels_a_collateral_cites(nb):
     [item] = [i for i in read_index(nb.root)["items"] if i["label"] == "Collateral-1"]
 
     assert item["cited"] == ["Resource-1", "Resource-2"]
+
+
+# ---------------------------------------------------------------------------
+# A collateral file that is not Markdown (Decision E): no text shown, staleness not tracked
+# ---------------------------------------------------------------------------
+
+BRIEF_BYTES = "%PDF-1.4 Alpha Resource-1 **Coverage:** Resource-1\n"
+
+
+def test_a_non_markdown_collateral_is_shown_with_no_text_and_staleness_not_tracked(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("brief.pdf", BRIEF_BYTES)
+
+    shown = _collateral_item(collateral_show(nb.root), "Collateral-1")
+
+    assert shown["path"] == "collateral/brief.pdf"
+    assert shown["text"] is None
+    assert shown["committed"] is True
+    assert shown["stale"] == "not tracked"
+    assert shown["changed"] == []
+
+
+def test_a_resource_change_after_a_non_markdown_collateral_is_not_stale(nb):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("brief.pdf", BRIEF_BYTES)
+    _write(nb.root / "resources" / "a.md", "alpha launch, revised\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    shown = _collateral_item(collateral_show(nb.root), "Collateral-1")
+
+    assert shown["stale"] == "not tracked"
+    assert shown["changed"] == []
+
+
+def test_cli_shows_a_non_markdown_collateral_as_text_not_shown_with_staleness_not_tracked(nb, at, capsys):
+    nb.add_resource("a.md", "alpha launch\n")
+    nb.write_collateral("brief.pdf", BRIEF_BYTES)
+    at(nb.root / "resources")
+    capsys.readouterr()
+
+    code = cli.main(["collateral", "show"])
+
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_OK
+    assert out.splitlines() == [
+        f"[ragnart · {REGISTRY} · {PROJECT_NAME} · summary from brief.pdf (Collateral-1) · committed · "
+        "staleness: not tracked]",
+        "",
+        "text not shown (not Markdown)",
+    ]
+
+
+def test_a_markdown_collateral_is_still_judged_by_its_cited_resources(nb):
+    _two_resources_and_a_summary(nb, "Alpha [Resource-1]. Beta [Resource-2].\n")
+    _write(nb.root / "resources" / "a.md", "alpha launch, revised\n")
+    commit(nb.root, nb.registry, nb.config)
+
+    shown = _collateral_item(collateral_show(nb.root), "Collateral-1")
+
+    assert shown["stale"] is True
+    assert shown["text"] is not None

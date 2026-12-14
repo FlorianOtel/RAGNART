@@ -276,3 +276,13 @@ def test_confirming_while_the_commit_lock_is_held_exits_75(nb):
     finally:
         holder.terminate()
         holder.join(timeout=10)
+
+
+def test_confirming_a_non_markdown_collateral_is_refused_because_staleness_is_not_tracked(nb):
+    nb.write_collateral("brief.pdf", "%PDF-1.4 Alpha Resource-1\n")
+    before = read_index(nb.root)
+
+    with pytest.raises(NotebookError, match="staleness is not tracked for this file; nothing to confirm"):
+        collateral_confirm(nb.root, "collateral/brief.pdf")
+
+    assert read_index(nb.root) == before

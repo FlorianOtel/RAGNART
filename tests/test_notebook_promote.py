@@ -355,10 +355,123 @@ def test_a_folder_under_drafts_is_not_a_draft_file(nb):
         promote(nb.root, str(nb.root / "drafts" / "sub"), nb.registry, nb.config)
 
 
-def test_a_non_markdown_draft_is_refused(nb):
-    write_text(nb.root / "drafts" / "notes.txt", "plain\n")
-    with pytest.raises(NotebookError, match="is not a Markdown file"):
-        promote(nb.root, str(nb.root / "drafts" / "notes.txt"), nb.registry, nb.config)
+# A pdf is not text: its bytes include NUL and non-UTF-8 bytes, and a bare label and a bold Coverage line that the
+# format check would refuse in Markdown. Promoted as it is, none of that is read.
+PDF_BYTES = b"%PDF-1.4\n\x00\xff\xfe Resource-1 **Coverage:** Resource-1\n\x89PNG-like \xc3\x28\n"
+PDF_PATH = "drafts/brief.pdf"
+PDF_COLLATERAL = "collateral/brief.pdf"
+
+
+def _binary_draft(nb: Notebook, name: str = "brief.pdf", data: bytes = PDF_BYTES):
+    """Write a non-Markdown draft with these exact bytes, and pin its mtime."""
+    path = nb.root / "drafts" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+    return path
+
+
+def test_a_pdf_draft_is_promoted_byte_for_byte_with_no_front_matter(nb):
+    draft = _binary_draft(nb)
+    draft_mtime = os.stat(draft).st_mtime_ns
+
+    result = _promote(nb, draft=draft)
+
+    assert result["kept"] is True
+    assert result["label"] == "Collateral-1"
+    assert result["path"] == PDF_COLLATERAL
+    target = nb.root / PDF_COLLATERAL
+    assert target.read_bytes() == PDF_BYTES
+    assert b"ragnart_label" not in target.read_bytes()
+    # The draft is only read.
+    assert draft.read_bytes() == PDF_BYTES
+    assert os.stat(draft).st_mtime_ns == draft_mtime
+
+
+def test_a_non_markdown_promote_keeps_its_label_in_the_provenance_and_the_index_only(nb):
+    draft = _binary_draft(nb)
+
+    _promote(nb, draft=draft)
+
+    provenance = _provenance(nb, "Collateral-1")
+    assert provenance["label"] == "Collateral-1"
+    assert provenance["path"] == PDF_COLLATERAL
+    assert provenance["origin"] == draft_origin(PDF_PATH, _md5(PDF_BYTES), provenance["origin"]["promoted_at"])
+    item = _item(nb, PDF_COLLATERAL)
+    assert item["label"] == "Collateral-1"
+    assert item["outcome"] == "indexed"
+    assert item["content_hash"] == hash_file(str(nb.root / PDF_COLLATERAL))[1]
+    # Not Markdown: no cited labels are recorded, so the key is absent (the "not tracked" sentinel).
+    assert "cited" not in item
+
+
+def test_a_text_draft_that_is_not_markdown_is_promoted_without_the_format_check(nb):
+    # A .txt draft with a bare label and a bold Coverage line is not Markdown: no format check refuses it.
+    text = b"Tides per Resource-1.\n**Coverage:** Resource-1\n"
+    draft = _binary_draft(nb, name="notes.txt", data=text)
+
+    result = _promote(nb, draft=draft)
+
+    assert result["kept"] is True
+    assert result["commit"]["format_refused"] == []
+    assert (nb.root / "collateral" / "notes.txt").read_bytes() == text
+    assert "cited" not in _item(nb, "collateral/notes.txt")
+
+
+@pytest.mark.parametrize("name", ["data.bin", "table.jsonl", "page.htm"])
+def test_a_draft_of_a_type_the_registry_does_not_take_is_refused(nb, name):
+    _binary_draft(nb, name=name)
+    with pytest.raises(NotebookError, match="the registry does not take"):
+        promote(nb.root, str(nb.root / "drafts" / name), nb.registry, nb.config)
+    assert not (nb.root / "collateral" / name).exists()
+
+
+def test_a_url_draft_is_refused_with_the_snapshot_message(nb):
+    _binary_draft(nb, name="remote.url", data=b"[InternetShortcut]\nURL=https://example.org/x.pdf\n")
+    with pytest.raises(NotebookError, match="is a .url draft: it is not promoted directly"):
+        promote(nb.root, str(nb.root / "drafts" / "remote.url"), nb.registry, nb.config)
+    assert not (nb.root / "collateral" / "remote.url").exists()
+
+
+def test_a_supported_type_list_is_the_registry_list_and_excludes_url(nb):
+    from ragnart.ingest import _URL_TARGET_TYPES
+    from ragnart.schema import URL_TARGET_TYPES
+
+    assert _URL_TARGET_TYPES is URL_TARGET_TYPES
+    assert {"pdf", "docx", "pptx", "xlsx", "png", "txt", "html", "ipynb"} <= URL_TARGET_TYPES
+    assert "url" not in URL_TARGET_TYPES
+
+
+@pytest.mark.parametrize("as_name", ["x.md", "x.pdf.md", "x"])
+def test_as_must_keep_the_suffix_of_a_non_markdown_draft(nb, as_name):
+    _binary_draft(nb, name="brief.docx", data=b"PK\x03\x04 docx bytes")
+    with pytest.raises(NotebookError, match="must keep the draft's suffix"):
+        promote(nb.root, str(nb.root / "drafts" / "brief.docx"), nb.registry, nb.config, as_name=as_name)
+    assert not (nb.root / "collateral").exists() or not any((nb.root / "collateral").iterdir())
+
+
+def test_as_keeping_the_suffix_of_a_non_markdown_draft_is_used_as_given(nb):
+    _binary_draft(nb, name="brief.docx", data=b"PK\x03\x04 docx bytes")
+    result = promote(nb.root, str(nb.root / "drafts" / "brief.docx"), nb.registry, nb.config, as_name="summary.docx")
+    assert result["path"] == "collateral/summary.docx"
+    assert (nb.root / "collateral" / "summary.docx").read_bytes() == b"PK\x03\x04 docx bytes"
+
+
+def test_replace_of_a_non_markdown_collateral_keeps_its_label_and_takes_the_new_bytes(nb):
+    draft = _binary_draft(nb)
+    _promote(nb, draft=draft)
+    new_bytes = PDF_BYTES + b"\nrevised\n"
+    _binary_draft(nb, data=new_bytes)
+
+    with pytest.raises(NotebookError, match="already exists"):
+        _promote(nb, draft=draft)
+    result = _promote(nb, draft=draft, replace=True)
+
+    assert result["replaced"] is True
+    assert result["label"] == "Collateral-1"
+    assert (nb.root / PDF_COLLATERAL).read_bytes() == new_bytes
+    assert _item(nb, PDF_COLLATERAL)["label"] == "Collateral-1"
+    assert _provenance(nb, "Collateral-1")["origin"]["hash"] == _md5(new_bytes)
 
 
 @pytest.mark.parametrize("as_name", ["sub/x.md", "..", ".", "a\\b.md"])

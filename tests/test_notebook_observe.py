@@ -73,7 +73,7 @@ def test_a_later_observation_replaces_the_earlier_one(nb):
 def test_a_resource_with_no_external_origin_and_no_url_is_refused_and_nothing_is_written(nb):
     rel = _plain_resource(nb)
     before = read_index(nb.root)
-    with pytest.raises(NotebookError, match="no external origin"):
+    with pytest.raises(NotebookError, match="no external or page origin"):
         notebook.observe(nb.root, rel, MODIFIED)
     assert read_index(nb.root) == before
 

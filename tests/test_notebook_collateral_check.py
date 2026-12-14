@@ -455,3 +455,13 @@ def test_ls_links_shows_an_external_uri_as_the_origin(nb):
 
 def test_ls_links_of_a_notebook_with_no_resources_is_empty(nb):
     assert ls_links(nb.root) == []
+
+
+def test_collateral_check_has_no_findings_for_a_non_markdown_collateral_file(nb):
+    _two_resources(nb)
+    # A bare label and a bold Coverage line: a Markdown file would be refused; a non-Markdown file is not checked.
+    nb.write_collateral("brief.pdf", "%PDF-1.4 Resource-1 **Coverage:** Resource-9\n")
+
+    result = collateral_check(nb.root)
+
+    assert result == {"files": [{"path": "collateral/brief.pdf", "label": "Collateral-1", "findings": []}]}

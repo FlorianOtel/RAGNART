@@ -451,3 +451,24 @@ def derive_owner(file_path: str, user_config: dict) -> str:
         f"Users: {list(user_config.get('users', {}).keys())}, "
         f"Shared: {shared.get('nfs_roots', [])}"
     )
+
+
+# ---------------------------------------------------------------------------
+# File types the registry takes (D86, D88, D92). Kept here, dependency-free, so the CLI's notebook code can name the
+# same list without importing ragnart/ingest.py (which loads docling and the registry's stack). ragnart/ingest.py
+# aliases these names.
+# ---------------------------------------------------------------------------
+
+# Types that docling converts. ipynb is read by its own parser and html by _html_markdown; neither is listed here.
+DOCLING_TYPES = frozenset({"pdf", "docx", "pptx", "xlsx"})
+
+# Standalone image files. A registry admits them through include_extensions; each is one picture, on page 0.
+IMAGE_TYPES = frozenset({"png", "jpg", "jpeg"})
+
+# The text types a .url part may be, once fetched, besides the docling, image, html and ipynb types.
+URL_TARGET_TEXT_TYPES = frozenset({"txt", "md", "csv", "json", "yaml", "yml", "xml"})
+
+# The types a .url part may be, once fetched (_parse_connector_item). A fetched 'url' part is refused (no chains of
+# shortcuts), and so is any other type not listed here. A draft or collateral file of any of these types is promotable
+# (D92(f)); a .url file is not (it is fetched first).
+URL_TARGET_TYPES = DOCLING_TYPES | IMAGE_TYPES | URL_TARGET_TEXT_TYPES | {"html", "ipynb"}

@@ -81,6 +81,9 @@ from .hashing import hash_file, hash_text
 from .catalogue import CONNECTOR_CLAUDE_CODE, CONNECTOR_FILESYSTEM, CONNECTOR_OPENCODE, is_submitted_connector
 from .chat_render import _parse_claude_chat
 from .schema import (
+    DOCLING_TYPES as _DOCLING_TYPES,
+    IMAGE_TYPES as _IMAGE_TYPES,
+    URL_TARGET_TYPES as _URL_TARGET_TYPES,
     CHUNK_KIND_PICTURE,
     CHUNK_KIND_TEXT,
     CURRENT_PIPELINE_VERSION,
@@ -194,7 +197,7 @@ _SHORT_DOC_TOKENS = 600
 # Structured formats that go through docling; everything else is direct text read.
 # "html" is docling-parsed too (_html_markdown) but is deliberately NOT in this set: admission keys on this set, and an
 # .html file must stay text-like for admission (size cap, NUL sniff, U+FFFD check).
-_DOCLING_TYPES = {"pdf", "docx", "pptx", "xlsx"}   # ipynb handled by _parse_ipynb(); html handled by _html_markdown()
+# _DOCLING_TYPES (ipynb handled by _parse_ipynb(); html by _html_markdown()) is ragnart/schema.py DOCLING_TYPES.
 
 # The docling meta fields the markdown export leaves out. The picture classification is one of them: it is used by
 # the picture filter and is not written into the text. Shared by _docling_markdown and the big-file join (conversion.py).
@@ -550,7 +553,7 @@ def _parse_to_text(file_path: str, file_type: str) -> str:
 # ---------------------------------------------------------------------------
 
 # Standalone image files. A registry admits them through include_extensions; each is one picture, on page 0.
-_IMAGE_TYPES = frozenset({"png", "jpg", "jpeg"})
+# _IMAGE_TYPES is ragnart/schema.py IMAGE_TYPES.
 
 
 @dataclass(frozen=True)
@@ -946,8 +949,7 @@ def _is_text_like_type(raw_file_type: str) -> bool:
 
 # The types a .url part may be, once fetched (_parse_connector_item). The docling and image types, html and ipynb, and the
 # text types. A fetched 'url' part is refused (no chains of shortcuts), and so is any other type not listed here.
-_URL_TARGET_TEXT_TYPES = frozenset({"txt", "md", "csv", "json", "yaml", "yml", "xml"})
-_URL_TARGET_TYPES = _DOCLING_TYPES | _IMAGE_TYPES | _URL_TARGET_TEXT_TYPES | {"html", "ipynb"}
+# _URL_TARGET_TEXT_TYPES and _URL_TARGET_TYPES are ragnart/schema.py URL_TARGET_TEXT_TYPES and URL_TARGET_TYPES.
 
 
 class _IgnoredItem(Exception):

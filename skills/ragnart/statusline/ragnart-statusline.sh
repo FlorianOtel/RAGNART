@@ -38,7 +38,9 @@ KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 #   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
 #   I|registry                                 the index's registry
 #   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order (the status
-#                                              line shows the path's basename, not the label). An item is stale when
+#                                              line shows the path's basename, not the label). stale is 1 (stale),
+#                                              0 (fresh), or 2 (not tracked: a collateral file that is not Markdown,
+#                                              Decision E; its staleness is not tracked). An item is stale when
 #                                              a resource it cites (its `cited` labels, recorded at commit, D79)
 #                                              changed or was removed after its validated_at; an item with no `cited`
 #                                              list (an index written before D79) counts every resource.
@@ -85,13 +87,14 @@ def cites($cited; $label): $cited == null or any($cited[]; . == $label);
   ( $coll | sort_by(.label | lnum) | .[] as $c
     | (($c.validated_at // "") | if . == "" then ($c.updated_at // "") else . end) as $v
     | ($v | tk) as $vk
+    | ($c.path | ascii_downcase | (endswith(".md") or endswith(".markdown"))) as $md
     | ($c.cited) as $cited
-    | (if $vk == null then 0 else
+    | (if ($md | not) then 0 elif $vk == null then 0 else
          ([ $res[] | (.updated_at | tk) as $u | select($u != null and $u > $vk and cites($cited; .label)) ] | length)
          + ([ $gone[] | (.removed_at | tk) as $r | select($r != null and $r > $vk and cites($cited; .label)) ] | length)
        end) as $chg
-    | (($vk == null) or ($chg > 0)) as $stale
-    | "C|\($c.label | clean)|\(($c.outcome // "") | clean)|\(($c.content_hash // "") | clean)|\(if $stale then 1 else 0 end)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path | clean)" ),
+    | (if ($md | not) then 2 elif (($vk == null) or ($chg > 0)) then 1 else 0 end) as $stale
+    | "C|\($c.label | clean)|\(($c.outcome // "") | clean)|\(($c.content_hash // "") | clean)|\($stale)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path | clean)" ),
   ( $dr[] | "D|\(if $re != null and $re > .e then "stale" else "fresh" end)|\(.e | todate | .[11:16])Z|\(.n)" )
 JQ
 
@@ -426,6 +429,8 @@ build_notebook() {
           else
             fresh="${C_DIM}stale, advisory${C_RST}"
           fi
+        elif [ "$d" = 2 ]; then
+          fresh="not tracked"
         else
           fresh="fresh"
         fi

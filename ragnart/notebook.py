@@ -70,7 +70,7 @@ from .moves import detect_moves
 from .ragignore import RAGIGNORE_FILENAME, RagIgnoreMatcher, append_pattern
 from .projects import parse_project_toml
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id, source_id_for_key
-from .schema import RAGNART_KEY_PREFIX, project_name_is_valid
+from .schema import RAGNART_KEY_PREFIX, URL_TARGET_TYPES, project_name_is_valid
 from .scanner import PROJECT_MARKER_FILENAME, RAGNART_DIRNAME, filesystem_path_refusal, nfs_roots_from_config
 
 # The format version of every file that `init` and the notebook commands write (design §14 D43).
@@ -1628,9 +1628,13 @@ def _submit_candidates(
             item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None, keep_stamp=keep_stamp,
         )
         item.pop("request_id", None)
-        if _in_folder(item, "collateral"):
+        if _is_collateral_markdown(cand.rel):
             # The labels this version cites (D79), recorded so the status line decides staleness from the index alone.
             item["cited"] = sorted(_cited_labels(cand.path.read_text(encoding="utf-8", errors="replace")))
+        elif _in_folder(item, "collateral"):
+            # Decision E: a non-Markdown collateral item has no cited labels. The key is absent (not []), which is the
+            # "not tracked" sentinel for the status line and collateral show.
+            item.pop("cited", None)
         write_index(root, index)
         metadata = {"label": item["label"]}
         origin = _item_origin(root, item["label"])
@@ -2102,6 +2106,8 @@ def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
 # they are copied byte for byte, so their hash is the hash of the original file.
 FRONT_MATTER_LABEL_KEY = "ragnart_label"
 MARKDOWN_SUFFIXES = (".md", ".markdown")
+# The staleness of a collateral file that is not Markdown: no cited labels are tracked for it (Decision E, D92(g)).
+NOT_TRACKED = "not tracked"
 # The files whose normalised text takes part in add's matching (CF-8). A binary matches by its bytes only.
 TEXT_IDENTITY_SUFFIXES = (".md", ".markdown", ".txt")
 _LABEL_LINE_RE = re.compile(rf"^{FRONT_MATTER_LABEL_KEY}\s*:")
@@ -2110,6 +2116,12 @@ _LABEL_LINE_RE = re.compile(rf"^{FRONT_MATTER_LABEL_KEY}\s*:")
 def _is_markdown(rel: str) -> bool:
     """True when the file at `rel` is Markdown by its extension (.md or .markdown, any case)."""
     return rel.lower().endswith(MARKDOWN_SUFFIXES)
+
+
+def _is_collateral_markdown(rel: str) -> bool:
+    """True when `rel` is a collateral file that is Markdown: the only collateral the format check, cited labels and
+    staleness apply to (Decision E, D92(g)). Any other collateral file is "not tracked"."""
+    return rel.startswith(f"{COLLATERAL_FOLDER}/") and _is_markdown(rel)
 
 
 def with_front_matter_label(text: str, label: str) -> str:
@@ -3172,7 +3184,7 @@ def observe(project_root: Path, rel: str, modified_at: str, version: str | None 
                 raise NotebookError(f"{rel} is not an indexed resource; nothing was observed")
             if _file_type(rel) != "url" and not _has_target_origin(root, item["label"]):
                 raise NotebookError(
-                    f"{rel} has no external origin and is not a .url, so its target is not observed; "
+                    f"{rel} has no external or page origin and is not a .url, so its target is not observed; "
                     "nothing was observed"
                 )
             kind, label, target = "resource", item["label"], item
@@ -3712,9 +3724,11 @@ def _collateral_view(root: Path, item: dict) -> dict:
         NotebookError: the collateral file cannot be read.
     """
     path = root / item["path"]
+    markdown = _is_markdown(item["path"])
     try:
         _size, digest = hash_file(str(path))
-        text = path.read_text(encoding="utf-8", errors="replace")
+        # A non-Markdown file's bytes are never decoded as text (Decision E): its text is None, not a replaced decode.
+        text = path.read_text(encoding="utf-8", errors="replace") if markdown else None
     except OSError as exc:
         raise NotebookError(
             f"{item['label']} ({item['path']}) cannot be read ({exc}); `ragnart status` shows the notebook's files"
@@ -3807,7 +3821,11 @@ def collateral_show(project_root: Path, choice: str | None = None) -> dict:
     views = []
     for item in _choose_collateral(collateral, choice):
         view = _collateral_view(root, item)
-        freshness = _item_freshness(index, resources, item, _cited_labels(view["text"]))
+        if view["text"] is None:
+            # Not Markdown: no cited labels are tracked, so staleness is NOT_TRACKED (Decision E).
+            freshness = {"stale": NOT_TRACKED, "validated_at": _item_validated_at(item), "changed": []}
+        else:
+            freshness = _item_freshness(index, resources, item, _cited_labels(view["text"]))
         view["stale"] = freshness["stale"]
         view["stale_since"] = freshness["validated_at"]
         view["changed"] = freshness["changed"]
@@ -3853,6 +3871,11 @@ def collateral_confirm(project_root: Path, choice: str) -> dict:
         items = index.get("items", [])
         collateral = sorted((i for i in items if _in_folder(i, "collateral")), key=lambda i: _label_number(i["label"]))
         [item] = _choose_collateral(collateral, choice)
+        if not _is_markdown(item["path"]):
+            raise NotebookError(
+                f"{item['label']} ({item['path']}) is not Markdown: staleness is not tracked for this file; "
+                "nothing to confirm"
+            )
         resources = sorted((i for i in items if _in_folder(i, "resources")), key=lambda i: _label_number(i["label"]))
 
         try:
@@ -4180,7 +4203,8 @@ def _format_gate(candidates: list[_Candidate], root: Path, index: dict, result: 
     targets, removed = _format_references(index, root)
     proceed: list[_Candidate] = []
     for cand in candidates:
-        if not cand.rel.startswith("collateral/"):
+        if not _is_collateral_markdown(cand.rel):
+            # Decision E: the format check is Markdown-only. Any other collateral file is submitted as it is.
             proceed.append(cand)
             continue
         try:
@@ -4265,6 +4289,10 @@ def collateral_check(project_root: Path, choice: str | None = None) -> dict:
         paths = [_collateral_file_for(root, label_of, choice)]
     files = []
     for rel in paths:
+        if not _is_collateral_markdown(rel):
+            # Decision E: the format check is Markdown-only; a non-Markdown file has no findings.
+            files.append({"path": rel, "label": label_of.get(rel), "findings": []})
+            continue
         try:
             text = (root / rel).read_bytes().decode("utf-8", errors="replace")
         except OSError as exc:
@@ -4315,11 +4343,16 @@ COLLATERAL_FOLDER = "collateral"
 
 def _draft_checked(root: Path, draft_path: str) -> tuple[str, Path]:
     """
-    Check that `draft_path` names a Markdown file under drafts/ of the notebook. Return (its path relative to the
-    notebook, its absolute path). A relative path is taken from the working directory, as `add` takes its paths.
+    Check that `draft_path` names a file under drafts/ of the notebook that promote takes (D92(f)): a Markdown file, or
+    a file of a type the registry takes (URL_TARGET_TYPES). Return (its path relative to the notebook, its absolute
+    path). A relative path is taken from the working directory, as `add` takes its paths.
+
+    A .url draft is refused: it is not promotable (D92(a)); the skill downloads a snapshot of its target first, and that
+    snapshot is what is promoted.
 
     Raises:
-        NotebookError: the path is not under drafts/, does not exist, is not a file, or is not Markdown.
+        NotebookError: the path is not under drafts/, does not exist, is not a file, is a .url, or is of a type the
+            registry does not take.
     """
     absolute = Path(os.path.abspath(draft_path))
     try:
@@ -4332,23 +4365,39 @@ def _draft_checked(root: Path, draft_path: str) -> tuple[str, Path]:
         raise NotebookError(f"{draft_path} does not exist")
     if not absolute.is_file():
         raise NotebookError(f"{draft_path} is not a file")
-    if not _is_markdown(rel):
-        raise NotebookError(f"{draft_path} is not a Markdown file (.md or .markdown); only Markdown drafts are promoted")
+    if _file_type(rel) == "url":
+        raise NotebookError(
+            f"{draft_path} is a .url draft: it is not promoted directly; download a snapshot of its target first, "
+            "and promote that file"
+        )
+    if not _is_markdown(rel) and _file_type(rel) not in URL_TARGET_TYPES:
+        raise NotebookError(
+            f"{draft_path} is of a type the registry does not take; only Markdown and the registry's file types "
+            "are promoted"
+        )
     return rel, absolute
 
 
-def _checked_as_name(as_name: str) -> str:
+def _checked_as_name(as_name: str, draft_rel: str) -> str:
     """
-    Check the `--as` name: a file name in collateral/ (no path separator, not '.' or '..'), and a Markdown file name.
-    The name is used as it is given; no suffix is added.
+    Check the `--as` name: a file name in collateral/ (no path separator, not '.' or '..'), and, for a Markdown draft, a
+    Markdown file name. A draft of any other type keeps its suffix: the name must end in the draft's own suffix (a .docx
+    cannot be promoted as .md). The name is used as it is given; no suffix is added.
 
     Raises:
-        NotebookError: the name is a path, or is not Markdown.
+        NotebookError: the name is a path, is not Markdown for a Markdown draft, or does not keep the draft's suffix.
     """
     if not as_name or as_name in (".", "..") or "/" in as_name or "\\" in as_name or as_name.startswith(TEMP_PREFIX):
         raise NotebookError(f"--as must be a file name in {COLLATERAL_FOLDER}/, not a path: {as_name!r}")
-    if not _is_markdown(as_name):
-        raise NotebookError(f"--as must name a Markdown file (.md or .markdown): {as_name!r}")
+    if _is_markdown(draft_rel):
+        if not _is_markdown(as_name):
+            raise NotebookError(f"--as must name a Markdown file (.md or .markdown): {as_name!r}")
+        return as_name
+    draft_suffix = os.path.splitext(draft_rel)[1].lower()
+    if os.path.splitext(as_name)[1].lower() != draft_suffix:
+        raise NotebookError(
+            f"--as must keep the draft's suffix ({draft_suffix}): {as_name!r} would not be a {draft_suffix} file"
+        )
     return as_name
 
 
@@ -4510,11 +4559,13 @@ def promote(
     """
     Make a draft into collateral (D69, `ragnart promote`): the only way a draft becomes collateral.
 
-    The draft is a Markdown file under drafts/. Its bytes are copied to collateral/ as a snapshot whose YAML front matter
-    carries `ragnart_label: <label>` (with_front_matter_label); the draft itself is only read, never changed. The
-    snapshot's provenance is written with the draft's origin (draft_origin: the draft's path, the md5 of the bytes copied,
-    and the promotion time). Then commit runs for that one file alone (`only`), so the format check of collateral (D69)
-    applies, and every other pending change stays pending.
+    The draft is a file under drafts/ of a registry-supported type, and not a .url (D92(a), (f)). A Markdown draft's bytes
+    are copied to collateral/ as a snapshot whose YAML front matter carries `ragnart_label: <label>`
+    (with_front_matter_label). Any other type is copied byte for byte, its label kept only in the index and provenance
+    (D69(h)). The draft itself is only read, never changed. The snapshot's provenance is written with the draft's origin
+    (draft_origin: the draft's path, the md5 of the bytes copied, and the promotion time). Then commit runs for that one
+    file alone (`only`), so the format check of collateral (D69) applies to a Markdown snapshot, and every other pending
+    change stays pending.
 
     A promote is a one-off copy: once written, the collateral file is the operator's, like any other collateral, and
     nothing links the draft to it afterwards. The provenance's draft origin is a record of where the copy came from, not
@@ -4583,7 +4634,7 @@ def promote(
             raw = draft_file.read_bytes()
         except OSError as exc:
             raise NotebookError(f"{draft_path} cannot be read ({exc})") from exc
-        name = _checked_as_name(as_name) if as_name is not None else None
+        name = _checked_as_name(as_name, draft_rel) if as_name is not None else None
 
         target_rel = f"{COLLATERAL_FOLDER}/{name if name is not None else draft_file.name}"
         target_file = root / target_rel
@@ -4648,9 +4699,15 @@ def promote(
         # Publish the project record before anything is written, as commit does, so a refused record leaves nothing behind.
         _publish_record_for_commit(registry_client, marker, root, owner)
         promoted_at = _utc_now()
-        snapshot = with_front_matter_label(raw.decode("utf-8", errors="surrogateescape"), label)
+        if _is_markdown(draft_rel):
+            snapshot_bytes = with_front_matter_label(raw.decode("utf-8", errors="surrogateescape"), label).encode(
+                "utf-8", errors="surrogateescape"
+            )
+        else:
+            # Any other type is copied byte for byte: no front matter; its label is in the provenance and index (D69(h)).
+            snapshot_bytes = raw
         try:
-            _write_bytes_atomic(target_file, snapshot.encode("utf-8", errors="surrogateescape"), stat_from=draft_file)
+            _write_bytes_atomic(target_file, snapshot_bytes, stat_from=draft_file)
             write_provenance(
                 root,
                 label,

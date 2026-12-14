@@ -1025,3 +1025,56 @@ def test_inbox_subfolders_are_not_counted(box):
     (root / "inbox" / "one.md").write_text("o", encoding="utf-8")
 
     assert plain_lines(box, cwd=root)[5] == "Inbox-1"
+
+
+# ---------------------------------------------------------------------------
+# A collateral file that is not Markdown (Decision E): "not tracked", never fresh or stale
+# ---------------------------------------------------------------------------
+
+def _drop_cited(box: Home, rel: str) -> None:
+    """Remove the `cited` key of one index item, as a non-Markdown collateral item has none (D3 of batch D)."""
+    index_file = box.notebook / ".ragnart" / "index.json"
+    index = json.loads(index_file.read_text(encoding="utf-8"))
+    for item in index["items"]:
+        if item["path"] == rel:
+            item.pop("cited", None)
+    index_file.write_text(json.dumps(index), encoding="utf-8")
+
+
+def test_a_non_markdown_collateral_reads_not_tracked_and_is_not_stale(box):
+    resources, _ = two_resources_and_a_summary()
+    brief = [{
+        "file": "brief.pdf", "label": "Collateral-1", "text": "%PDF-1.4 Alpha Resource-1\n",
+        "updated_at": ts(11), "validated_at": ts(11),
+    }]
+    box.make_notebook(resources, brief)
+    _drop_cited(box, "collateral/brief.pdf")
+
+    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- brief.pdf: committed · not tracked"
+
+
+def test_a_resource_change_after_a_non_markdown_collateral_still_reads_not_tracked(box):
+    resources, _ = two_resources_and_a_summary()
+    resources[0]["updated_at"] = ts(12)
+    brief = [{
+        "file": "brief.pdf", "label": "Collateral-1", "text": "%PDF-1.4 Alpha Resource-1\n",
+        "updated_at": ts(11), "validated_at": ts(11),
+    }]
+    box.make_notebook(resources, brief, changed_at=ts(12))
+    _drop_cited(box, "collateral/brief.pdf")
+
+    assert plain_lines(box, cwd=box.notebook)[3] == "Collateral: 1 -- brief.pdf: committed · not tracked"
+
+
+def test_a_non_markdown_collateral_is_not_tracked_in_the_ansi_form_without_the_advisory_colour(box):
+    resources, _ = two_resources_and_a_summary()
+    brief = [{
+        "file": "brief.pdf", "label": "Collateral-1", "text": "%PDF-1.4 Alpha\n",
+        "updated_at": ts(11), "validated_at": ts(11),
+    }]
+    box.make_notebook(resources, brief)
+    _drop_cited(box, "collateral/brief.pdf")
+
+    out = render(box, cwd=box.notebook, fmt="ansi").stdout
+    assert "not tracked" in out
+    assert DIM not in out.split("Collateral")[1].splitlines()[0]

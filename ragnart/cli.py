@@ -1639,6 +1639,8 @@ def _changed_clause(item: dict) -> str:
     The staleness of one collateral item, for its own status line (D67): 'fresh', or 'stale' with the resources that
     changed since the item was validated. Up to three are named; a removed one reads 'Resource-N (removed)'.
     """
+    if item["stale"] == notebook.NOT_TRACKED:
+        return "staleness: not tracked"
     if not item["stale"]:
         return "fresh"
     if item["stale_since"] is None:
@@ -1691,7 +1693,11 @@ def cmd_collateral_show(args: argparse.Namespace) -> int:
         )
         print()
         text = item["text"]
-        print(text, end="" if text.endswith("\n") else "\n")
+        if text is None:
+            # Not Markdown (Decision E): the bytes are not shown as text.
+            print("text not shown (not Markdown)")
+        else:
+            print(text, end="" if text.endswith("\n") else "\n")
     return EXIT_OK
 
 
@@ -2100,9 +2106,11 @@ def build_parser() -> argparse.ArgumentParser:
         "promote",
         help="make a draft in drafts/ into collateral/, and commit that one file",
         description=(
-            "Promote a Markdown draft under drafts/ into collateral/. A snapshot of the draft, with its ragnart_label in "
-            "the front matter, is written to collateral/ (the draft itself is not changed), its provenance records the "
-            "draft, and only that file is committed, through the format check. A promote is a one-off copy: the collateral "
+            "Promote a draft under drafts/ into collateral/. A Markdown draft's snapshot gets its ragnart_label in the front "
+            "matter and goes through the format check. Any other registry-supported type is copied byte for byte, with its "
+            "label only in the index and the provenance. A .url draft is not promoted directly: download a snapshot of its "
+            "target and promote that. The draft itself is not changed, its provenance records the draft, and only that file "
+            "is committed. A promote is a one-off copy: the collateral "
             "file is then the operator's, and nothing links it to the draft. An existing collateral file is refused unless "
             "--replace is given; a replaced file keeps its label, so updating a collateral file from a draft is a promote "
             "onto its name with --replace. A snapshot the format check refuses is taken back out, and the previous "
@@ -2111,7 +2119,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     promote_cmd.add_argument(
-        "draft", metavar="drafts/<file>", help="the draft to promote: a Markdown file under the notebook's drafts/",
+        "draft", metavar="drafts/<file>",
+        help="the draft to promote: a file under the notebook's drafts/ of a registry-supported type (not a .url)",
     )
     promote_cmd.add_argument(
         "--as", dest="as_name", metavar="NAME",
