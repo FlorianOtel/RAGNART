@@ -532,38 +532,55 @@ fetches for.
 
 ## drafts: the agent's working documents
 
-The notebook's `drafts/` folder holds the agent's working documents: Markdown files for the operator, which are not
-collateral and are not indexed. The agent writes and updates them. `ragnart promote` is the only way a draft becomes
-collateral, and the operator decides when.
+The notebook's `drafts/` folder holds the agent's working documents, which are not collateral and are not indexed. The agent
+writes and updates them. `ragnart promote` is the only way a draft becomes collateral, and the operator decides when.
 
-1. A draft is `drafts/<file>.md`: Markdown, with YAML front matter that has a `title`.
-2. Citations use the collateral format, so that `promote` accepts the draft. Every resource is cited as a link,
+1. A draft is a file of any type the registry supports, under `drafts/`, or a `.url` that points at a remote item: a remote
+   draft, such as a document co-edited live on a document library.
+2. The agent edits each kind as follows:
+   - A Markdown draft: write the file, with YAML front matter that has a `title`.
+   - An Office document open in the desktop app: edit it through the host's office co-editing add-on, when the host has one;
+     otherwise with file tooling.
+   - A remote draft: edit it through the harness. The add-on does not report the document's address, so get the URL from the
+     operator and write `drafts/<name>.url` in InternetShortcut format, with the URL under its `URL=` key. After each editing
+     round, and when refreshing, read the target's last-modified time, and its version tag where it has one, through the
+     harness, and run `ragnart observe drafts/<name>.url --modified-at <time> [--version <tag>]`, with `<time>` an ISO-8601
+     time with a UTC offset. Until it is observed, the status line reads the draft as `unknown`.
+3. Citations in a Markdown draft use the collateral format, so that `promote` accepts it. Every resource is cited as a link,
    `[Resource-N](<target>)`. The target is always the resource's local file: `../` followed by the resource's path in
-   `ragnart ls-files --links` (`resources/x.md` becomes `../resources/x.md`). When that listing gives an origin for the
-   label (a page URL or an external URI, not empty), write it after the link as ` — <origin>`, outside the link text.
-   A path with spaces or parentheses is written in the angle form, and percent-encoding is accepted.
-   Never guess a URL. A draft cites resources, not other collateral items.
-3. Every label in the file, inside a fenced code block too, must be a link, except in the YAML front matter and on
-   the one `Coverage:` line, which may list resources in plain text (`Coverage: Resource-1–Resource-12, Resource-15`,
-   ranges with `–`, `-` or `..`). Write no other plain label, and name no label the notebook does not hold.
-4. Before saving a draft, check its citations yourself against `ragnart ls-files --links`: each label must be one it
-   lists, and each target must be the one it gives. `promote` runs the authoritative check, and refuses a draft that
-   fails it.
-5. A draft is never evidence under `strict`, and `ask` or `search` read it only when the operator names it.
-6. The skill may offer "Should I start a draft on <topic>?". The operator decides; the agent does not start one unasked.
+   `ragnart ls-files --links` (`resources/x.md` becomes `../resources/x.md`). When that listing gives an origin for the label
+   (a page URL or an external URI, not empty), write it after the link as ` — <origin>`, outside the link text. A path with
+   spaces or parentheses is written in the angle form, and percent-encoding is accepted. Never guess a URL. A draft cites
+   resources, not other collateral items.
+4. In a Markdown draft, every label in the file, inside a fenced code block too, must be a link, except in the YAML front
+   matter and on the one `Coverage:` line, which may list resources in plain text (`Coverage: Resource-1–Resource-12,
+   Resource-15`, ranges with `–`, `-` or `..`). Write no other plain label, and name no label the notebook does not hold.
+5. Before saving a Markdown draft, check its citations yourself against `ragnart ls-files --links`: each label must be one it
+   lists, and each target must be the one it gives. `promote` runs the authoritative check, and refuses a draft that fails it.
+6. In a draft of another type, cite a resource as `Resource-N`, as a link to the resource's origin when `ragnart ls-files
+   --links` gives one. The citation links, the format check, cited labels, coverage and collateral staleness apply to Markdown
+   only: nothing tracks the citations of another type. The extension to other types is an open item in `docs/Open-issues.md`.
+7. A draft is never evidence under `strict`, and `ask` or `search` read it only when the operator names it.
+8. The skill may offer "Should I start a draft on <topic>?". The operator decides; the agent does not start one unasked.
 
 ### promote: the operator's command
 
 Run `ragnart promote drafts/<file> [--as <name>] [--replace]` only when the operator asks for it. It copies the draft
 into `collateral/` as a snapshot (the draft itself is not changed), records the draft in the snapshot's provenance, and
-commits that one file through the format check. Other pending changes stay pending. A promotion is a one-off copy: the
+commits that one file. Other pending changes stay pending.
+
+A draft of any supported type can be promoted. A Markdown snapshot goes through the format check and gets its label in its
+front matter. Any other type is copied byte for byte, with no format check, and its label is kept in the index and the
+provenance only; with `--as`, its name keeps the draft's suffix. A `.url` draft is not promoted: download a snapshot of its
+target into `drafts/` through the harness, and promote that file. A promotion is a one-off copy: the
 collateral is then the operator's, and nothing links it to the draft. Updating a collateral file from its draft is
 `ragnart promote drafts/<file> --replace` (with `--as <name>` when the names differ). Its outcomes:
 
 - Promoted: `promoted drafts/<file> → collateral/<file> (<label>)`, ending `, replacing the previous file` with
   `--replace`, then the commit's rows and summary. Exit 0.
-- Refused, exit 1: `ragnart: refused: …` for a path that is not under `drafts/`, a missing file, or an existing
-  collateral file (`--replace` overwrites it and keeps its label, and is given only when the operator asks).
+- Refused, exit 1: `ragnart: refused: …` for a path that is not under `drafts/`, a missing file, a `.url` draft, an `--as`
+  name that is a path or does not keep the draft's suffix, or an existing collateral file (`--replace` overwrites it and
+  keeps its label, and is given only when the operator asks).
 - Format refused, exit 1: `not promoted drafts/<file> → collateral/<file> (the format check refused the snapshot; nothing
   was kept)`, then one row per finding. The draft stays as it was. The agent may correct the draft's citations; it does
   not promote again unless the operator asks.
@@ -582,23 +599,50 @@ unless the operator asks.
 
 Report the output as the CLI prints it.
 
+## resource refresh: changed targets, run before the drafts refresh
+
+Use this on the same triggers as the drafts refresh: the operator asks, or a scheduled task invokes the skill after the
+notebook's resources were committed. It refreshes the resources whose targets changed, and never touches collateral. Run
+it from the notebook folder.
+
+1. For each resource whose origin only the harness can reach (an external origin and no `.url`; `ragnart ls-files --links`
+   gives the origin), read its target's last-modified time over MCP, with its version tag where the system reports one.
+   Compare that time with the `target_modified_at` recorded for the resource in `.ragnart/index.json`. Where it is later,
+   or none is recorded, fetch the target to a new temporary file outside the notebook and run `ragnart add --origin <uri>
+   <file>` again (with `--accessed-at <time>` when the read was earlier than now). The same URI with a changed body is
+   `updated`, in place, under the same label.
+   Then, on every check, changed or not, record the time you read: `ragnart observe <resources/file> --modified-at <time>
+   [--version <tag>]`.
+2. Run `ragnart commit`. It resubmits every `.url` resource and checks its target: a changed target is fetched again and
+   indexed (`changed true`), an unchanged one completes with `changed false` and is not indexed again. The commit's result
+   is the recorded target time of a `.url` resource, so do not `observe` one.
+3. Report what changed, from the outcome lines the CLI prints, verbatim: each resource indexed as changed, each unchanged,
+   and each refused or failed. `resources_changed_at` moves only when a target changed, and the status line's Resources
+   row shows it as `Resources (updated: <date time>Z)`. If nothing changed, say so.
+4. Then run the drafts refresh below.
+
 ## refresh: stale drafts, run unattended
 
-Use this when the operator asks to refresh the notebook's drafts, or when a scheduled task invokes the skill after the
-notebook's resources were committed. It updates drafts only. It never writes into `collateral/`, never runs
-`ragnart promote` or `ragnart collateral confirm`, and never acts on collateral staleness. Run it from the notebook folder.
+Use this after the resource refresh above, on the same triggers. It updates drafts only. It never writes into
+`collateral/`, never runs `ragnart promote` or `ragnart collateral confirm`, and never acts on collateral staleness. Run it
+from the notebook folder.
 
-1. Find the stale drafts. A draft is stale when a resource changed after the draft was last updated: compare the draft
-   file's mtime, as epoch seconds, with the notebook's `resources_changed_at` in `.ragnart/index.json` and with the
-   mtime of each resource file (its path from `ragnart ls-files --links`). Compare instants, never text. This is the
-   status line's rule. A fresh draft is left untouched: no read, no write.
-2. For each stale draft, read only the resources whose files are newer than the draft, and nothing else in the notebook.
-   If a resource cannot be read, say so for that draft and leave the draft as it is.
-3. Update the draft where the changed resources bear on it, keeping the drafts format above. Saving the file updates its
-   mtime, so the draft is fresh again. When no change belongs in the draft, leave its text as it is and run
-   `touch drafts/<file>` instead, so it shows fresh without a content change.
-4. Collateral is never touched. `ragnart collateral show` may report a collateral item as `stale`; report that, with
-   its changed resources, and do not regenerate, confirm or commit collateral because of it.
+1. Find the stale drafts. A draft is stale when the notebook's `resources_changed_at` in `.ragnart/index.json` is newer than
+   the draft's time: a local draft's file mtime, as epoch seconds, or a remote draft's `target_modified_at` in
+   `index["drafts"]` for its `.url` path. Compare instants, never text. This is the status line's rule. A remote draft with
+   no observed time reads `unknown`: observe its target first (the drafts section), then compare. A fresh draft is left
+   untouched: no read, no write.
+2. For each stale draft, read only the resources that changed (the resource refresh and the commit report them) and that
+   bear on the draft's topic, and nothing else in the notebook. If a resource cannot be read, say so for that draft and
+   leave the draft as it is.
+3. Update the draft where the changed resources bear on it, keeping the drafts format above. Saving a local draft updates
+   its mtime, so it is fresh again. When no change belongs in a local draft, leave its text as it is and run
+   `touch drafts/<file>` instead, so it shows fresh without a content change. A remote draft's time is its target's: after
+   an update, observe the target's time again (the drafts section). With no change to the target, a remote draft stays
+   stale until its target changes, and the report says so.
+4. Collateral is never touched. `ragnart collateral show` may report a Markdown collateral item as `stale`; report that, with
+   its changed resources, and do not regenerate, confirm or commit collateral because of it. A non-Markdown collateral item
+   is shown as `text not shown (not Markdown)` with `staleness: not tracked`: report it as not tracked, never as fresh.
 
 ## notebook-specific tools (suggested)
 

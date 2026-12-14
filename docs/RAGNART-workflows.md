@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-09 -- CF-9 follow-up: citation targets as CommonMark, angle form for a path with spaces or parentheses); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88: the failed outcome of an unprocessable file); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url as a dispatcher; multi-part items; D91); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url outcomes: gone, denied and unclaimed targets ignored; web_connector exclude_hosts (D89, D91))
-updated_at: 2026-12-12--17-42
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-09 -- CF-9 follow-up: citation targets as CommonMark, angle form for a path with spaces or parentheses); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88: the failed outcome of an unprocessable file); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url as a dispatcher; multi-part items; D91); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url outcomes: gone, denied and unclaimed targets ignored; web_connector exclude_hosts (D89, D91)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-14 -- CF-10 F2: drafts of any supported type and remote drafts, ragnart observe, the resource refresh, promote of any type, Markdown-only citations, the status line's Resources and Drafts rows)
+updated_at: 2026-12-14--18-40
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -659,7 +659,7 @@ Notebook, while an answer is being made (the stages of `ask`):
 ```
 RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: strict (sources only)
 Workflow: init ✓ · add ✓ · commit ✓ · ask ▶ [query ✓ → search ▶ → collateral → answer]
-Resources: 23 -- indexed: 23 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0
+Resources (updated: 2026-11-14 09:12Z): 23 -- indexed: 23 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0
 Collateral: 2 -- summary.md: committed · fresh ‖ launch-notes.md: committed · fresh
 Drafts: 1 -- pricing.md: fresh · updated 11:40Z
 ```
@@ -669,7 +669,7 @@ Notebook, when idle, after an answer (`ask ✓`, the good hits and the route of 
 ```
 RAGNART · Notebook ACME-Q2 (~/Notebooks/ACME-Q2) · @<registry> · searching: this notebook · answers: strict (sources only)
 Workflow: init ✓ · add ✓ · commit ✓ · ask ✓ · good_hits 2 · via Collateral-1
-Resources: 23 -- indexed: 23 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0
+Resources (updated: 2026-11-14 09:12Z): 23 -- indexed: 23 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0
 Collateral: 2 -- summary.md: committed · fresh ‖ launch-notes.md: committed · fresh
 Drafts: 0
 ```
@@ -699,13 +699,19 @@ collateral is not regenerated or confirmed by the status line; updating it is th
 Collateral: 2 -- summary.md: committed · stale, advisory (1 changed since 14:45Z) ‖ launch-notes.md: committed · fresh
 ```
 
-Notebook, with drafts: one item per draft, newest first by its update time, then by file name, each fresh or stale (§2.4.4). A draft is stale when a
-resource changed after the draft's file was last written (the file's modification time), and fresh otherwise. With no
-drafts the row is `Drafts: 0`:
+Notebook, with drafts: one item per draft, newest first by its update time, then by file name, each fresh, stale or unknown
+(§2.4.4). A draft is stale when the notebook's resources changed after the draft's time, and fresh otherwise. A local
+draft's time is its file's modification time; a remote draft (a `.url` draft) has its observed target time, and one with
+no observation reads `unknown` and sorts last. With no drafts the row is `Drafts: 0`:
 
 ```
 Drafts: 3 -- launch-notes.md: stale · updated 14:45Z ‖ pricing.md: fresh · updated 14:45Z ‖ old-outline.md: stale · updated 12:45Z
+Drafts: 1 -- budget.url: unknown · updated unknown
 ```
+
+The Resources row's `(updated: <YYYY-MM-DD HH:MM>Z)` is the notebook's `resources_changed_at`: the last change of any
+resource, local or target (§2.4.4). When the index holds no such time, the newest resource's update time is used instead.
+The date is shown in full, since it can be days old.
 
 Registry search workflow, while a search runs, then idle (its first row is the same, with the registry names and the scope
 the registry echoes):
@@ -947,26 +953,57 @@ runs the same check without committing (§2.6).
 `ragnart status` and `ragnart ls-files` list each one as `not indexed (draft)`. `collateral show` does not read them, and
 `/ragnart ask` does not read them unless the operator names one.
 
-A draft is shown on the status line in the Drafts row (§2.3.3): the number of drafts, and each draft's file name, with
-`fresh` or `stale` and the time its file was last written (UTC to the minute). A draft is **stale** when a resource
-changed after its file was last written, and **fresh** otherwise. The comparison is by time, in whole seconds, against
-the notebook's last resource change, so with no resources every draft is fresh. The status is display only: nothing
-acts on it, and no index field holds it.
+A draft is a file of any type the registry supports (the types its parsers accept, D86, D88), under `drafts/`, or a `.url`
+that points at a remote item: a remote draft, such as a document co-edited live on a document library. A `.url` draft is
+never submitted to a registry, so the target check of a commit never runs on it (D92(a)).
 
-The status depends on the file's modification time, not its content. A copy of a draft made without preserving its
-modification time (for example `cp` without `-p`) shows as `fresh`, whatever its content. Editing a draft refreshes its
-time, and so does a promotion onto an existing collateral file (below).
+Each item has one target time (D92(b)). For a local file it is the file's modification time. For an item whose target is
+external, it is the target's own last-modified time (`target_modified_at`), its version tag where the target has one
+(`target_version`), and the time RAGNART last observed it (`observed_at`, internal). The times are recorded in
+`.ragnart/index.json`, under the commit lock.
+
+`ragnart observe <path> --modified-at <time> [--version <tag>]` records a target time as the harness read it over MCP.
+It applies to a `.url` draft, and to a resource in `resources/` with an external or page origin, or a `.url`. `<time>` is
+an ISO-8601 time with a UTC offset, recorded as given and trusted as `add --origin`'s accessed time is; nothing is fetched.
+A local draft is refused, since its time is its mtime. `observe` does not move `resources_changed_at`. For a `.url`
+resource whose target a connector claims, the result of the next full `commit` replaces the recorded time (D92(e)).
+
+A draft is shown on the status line in the Drafts row (§2.3.3): the number of drafts, and each draft's file name, with
+`fresh`, `stale` or `unknown` and its time (UTC to the minute). A draft is **stale** when the notebook's
+`resources_changed_at` is newer than the draft's time, and **fresh** otherwise. The comparison is by instant, in whole
+seconds. A remote draft's time is its observed target time; a `.url` draft with none is `unknown`, shown as
+`unknown · updated unknown`. With no resource change every draft is fresh. The status is display only: nothing acts on it,
+and no index field holds it.
+
+The status of a local draft depends on the file's modification time, not its content. A copy of a local draft made without
+preserving its modification time (for example `cp` without `-p`) shows as `fresh`, whatever its content. Editing a local
+draft refreshes its time, and so does a promotion onto an existing collateral file (below). A remote draft's time changes
+only when its target is observed again.
+
+How the agent edits each kind is set out in the skill (`skills/ragnart/SKILL.md`, "drafts"). A Markdown draft is written
+as a file. An Office document open in the desktop app is edited through the host's office co-editing add-on, when the host
+has one, and otherwise with file tooling. A remote draft is edited through the harness, and its URL comes from the operator.
+
+Citations are tracked for Markdown only. The citation links, the format check, cited labels, coverage and collateral
+staleness apply to `.md` and `.markdown` files, the files Claude Code reads natively (D92(g)). A draft of another type
+cites a resource as `Resource-N`, as a link to the resource's origin when it has one, and nothing tracks that citation.
+Extending the citation references to other types is an open item (`docs/Open-issues.md`, "Evaluate how / if to extend
+citation references for other file types, e.g. via docling").
 
 ##### Promotion: `ragnart promote`
 
 `ragnart promote drafts/<file> [--as <name>] [--replace]` is the only way a draft becomes collateral. The operator runs it.
 The agent runs it only when the operator asks it to. It does, in order:
 
-1. Copies the draft's bytes to `collateral/<file>` (or to `collateral/<name>` with `--as`, a Markdown file name in
-   `collateral/`, not a path). The draft is only read: it is not changed, and it keeps evolving. The copy's front matter
-   gets `ragnart_label: <label>`.
+1. Copies the draft's bytes to `collateral/<file>` (or to `collateral/<name>` with `--as`, a file name in `collateral/`, not
+   a path; for a draft of a type other than Markdown, the name keeps the draft's suffix). The draft is only read: it is not
+   changed, and it keeps evolving. A Markdown copy's front matter gets `ragnart_label: <label>`. A copy of any other type is
+   byte for byte, and its label is kept in the index and the provenance only (D92(f), D69(h)).
 2. Writes the provenance of the collateral: the draft's path, the MD5 of the bytes copied, and the time of promotion.
-3. Commits that one file, so the format check applies, and every other pending change stays pending.
+3. Commits that one file. The format check applies to a Markdown copy, and every other pending change stays pending.
+
+Any supported type can be promoted. A `.url` draft cannot: the agent downloads a snapshot of its target into `drafts/`
+through the harness, and promotes that file.
 
 A promotion is a one-off copy. Once written, the collateral file is the operator's, like any other collateral, and
 nothing links it to the draft: the draft's path in the provenance records where the copy came from, and no later command
@@ -1018,20 +1055,44 @@ The stale status is advisory. The status line shows it in a dim colour, not a wa
 (`stale, advisory`). Nothing regenerates, drops or confirms collateral on its own. Updating a stale item is the
 operator's decision: edit the file and commit it, promote a draft over it, or confirm it with `ragnart collateral confirm`.
 
-**Unattended refresh.** After a pull that changes the resources, a scheduled task or an operator's request runs this from
-the notebook folder. It updates drafts and never touches collateral:
+Citation tracking is Markdown only (D92(g)). A collateral item that is not Markdown records no cited labels, so its
+staleness is **not tracked**: `ragnart collateral show` prints `text not shown (not Markdown)`
+and `staleness: not tracked` for it, the status line says `not tracked`, and `ragnart collateral confirm` refuses it. Its
+state is not reported as fresh.
 
-1. After `ragnart commit` has changed the resources, find the drafts that are stale (their file is older than the last
-   change to the resources, the rule of the status line above).
-2. For each stale draft, read only the resources its own topic names, and update the draft in the format of the
-   collateral (every label a link). Saving the draft refreshes its time, so it shows `fresh`. When no change belongs in
-   the draft, leave its text as it is and run `touch drafts/<file>` instead, so it shows `fresh` without a content change.
+**Unattended refresh.** After a pull that changes the resources, a scheduled task or an operator's request runs the two
+procedures below from the notebook folder, in this order. Neither touches collateral.
+
+**Resource refresh** (the canonical statement the skill follows, `skills/ragnart/SKILL.md`, "resource refresh"):
+
+1. For each resource with an external origin and no `.url`, whose target only the harness can reach, read the target's
+   last-modified time over MCP, with its version tag where the system reports one. Where that time is later than the
+   `target_modified_at` recorded for the resource, or none is recorded, fetch the target and run `ragnart add --origin
+   <uri> <file>` again: the same URI with a changed body is `updated`, in place, under the same label (D84(4)).
+   Then, on every check, changed or not, record the time read with `ragnart observe`.
+2. Run `ragnart commit`. It resubmits every `.url` resource. The registry compares each target's modified time and version,
+   or the hash of the fetched content when neither is reported: an unchanged target completes with `changed false` and is
+   not indexed again; a changed one is indexed, with `changed true`. The commit's result is the recorded target time of a
+   `.url` resource.
+3. Report what changed. `resources_changed_at` moves only when a target changed (D92(d)), and the status line's Resources
+   row shows it.
+
+**Drafts refresh** (`skills/ragnart/SKILL.md`, "refresh"):
+
+1. Find the stale drafts by the status line's rule: a draft is stale when the notebook's `resources_changed_at` is newer
+   than the draft's time, which is its file's mtime or, for a remote draft, its observed target time. A remote draft with no
+   observed time is `unknown`: observe its target first, then compare.
+2. For each stale draft, read the changed resources that bear on its topic, and update the draft in the format of the
+   collateral (every label a link, for a Markdown draft). Saving a local draft refreshes its time, so it shows `fresh`. When
+   no change belongs in a local draft, leave its text as it is and run `touch drafts/<file>` instead. A remote draft's time
+   is its target's, so with no change to the target it stays stale.
 3. Leave collateral alone: no regeneration, no commit of a collateral file, and no `collateral confirm`. A stale collateral
-   item stays stale, advisory, until the operator acts on it.
+   item stays stale, advisory, until the operator acts on it. A collateral item that is not Markdown is `not tracked`, not
+   stale.
 
-The skill follows this procedure (`skills/ragnart/SKILL.md`, "refresh"); this section is its canonical statement. Because
-the refresh does not call `collateral confirm`, a scheduled refresh is not blocked by the auto-mode check on that command
-(`docs/Open-issues.md`).
+The skill follows these procedures (`skills/ragnart/SKILL.md`, "resource refresh" and "refresh"); this section is their
+canonical statement. Because the refresh does not call `collateral confirm`, a scheduled refresh is not blocked by the
+auto-mode check on that command (`docs/Open-issues.md`).
 
 `ragnart add collateral/<file>` is refused: a collateral file does not become evidence again (D80).
 
@@ -1210,15 +1271,16 @@ The commands that create, read and index a notebook. They need the instance's co
 | `ragnart drop <path>` | Sets an inbox item, or a resource, aside in `.ragnart/dropped/`; a resource is committed (§2.4.6) | Yes |
 | `ragnart gc` | Deletes the expired inbox items and the dropped items past their grace period; also runs at the start of every commit (§2.4.6) | Yes |
 | `ragnart note <file\|->` | Saves the operator's own words as a Markdown resource in `resources/`, then commits (§2.4.6) | Yes |
-| `ragnart commit` | Indexes the notebook's current files; refuses a collateral file that fails the format check, on its own row | Yes |
+| `ragnart commit` | Indexes the notebook's current files; refuses a collateral file that fails the format check, on its own row; resubmits every `.url` resource and records the result's target time (§2.4.4) | Yes |
+| `ragnart observe <path> --modified-at <time> [--version <tag>]` | Records a target's last-modified time (and its version tag) as the harness read it, for a `.url` draft (`drafts/<file>.url`) or a resource in `resources/` with an external or page origin, or a `.url`; fetches nothing, does not move `resources_changed_at`. A local draft and a resource with neither origin are refused (exit 1); exit 75 when the commit lock is held (§2.4.4) | Yes (`index.json`) |
 | `ragnart mv <src> <dst>` | Moves a file within its content folder, or the notebook folder, then commits; for a folder, prints the project-memory hand step | Yes |
 | `ragnart rm <path>` | Stops indexing a file or folder of a content folder: appends its rule to the `.ragignore` beside it; deletes nothing | Yes (`.ragignore`) |
 | `ragnart fsck` | Reports what does not agree in the notebook: six checks, one line each with its fix; changes nothing | No |
-| `ragnart promote drafts/<file> [--as <name>] [--replace]` | Makes a draft into collateral: a snapshot in `collateral/`, with its provenance, committed as that one file | Yes |
+| `ragnart promote drafts/<file> [--as <name>] [--replace]` | Makes a draft of any supported type (not a `.url`) into collateral: a snapshot in `collateral/`, with its provenance, committed as that one file | Yes |
 | `ragnart where [<name>] [@<registry>] [--json]` | Names the notebook the working directory is in, or the notebook called `<name>` on a registry: its folder (on this host), its index registry, its scope, this host's registry and its grounding; `--json` prints them as one object | No |
-| `ragnart collateral show [<label-or-path>] [--notebook <name>]` | Prints the collateral items (all, or the one named): each item's committed state and its fresh or stale state; `--notebook` reads the named notebook on this host's registry, from any folder | No |
+| `ragnart collateral show [<label-or-path>] [--notebook <name>]` | Prints the collateral items (all, or the one named): each item's committed state and its fresh or stale state (`staleness: not tracked` for a non-Markdown item, whose text is not shown); `--notebook` reads the named notebook on this host's registry, from any folder | No |
 | `ragnart collateral check [<label-or-path>]` | Checks the links of the collateral: every file, or the one named; prints each finding (exit 1) | No |
-| `ragnart collateral confirm <label-or-path>` | Resets one committed collateral item to fresh after its resources changed, and names those resources | Yes (`index.json`) |
+| `ragnart collateral confirm <label-or-path>` | Resets one committed collateral item to fresh after its resources changed, and names those resources; refused for a non-Markdown item | Yes (`index.json`) |
 | `ragnart status` | Inside a notebook: the files not indexed, and a count line. Elsewhere: queue and index counts | No |
 | `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed filesystem files | No |
 | `ragnart ls-files --links` | Inside a notebook: each resource's label, path and origin (page URL or external URI; empty when it has none) | No |
@@ -1575,15 +1637,17 @@ answer.
 
 #### `ragnart promote drafts/<file> [--as <name>] [--replace]`
 
-Makes a draft into collateral (§2.4.4): the only way a draft becomes collateral. The draft is a Markdown file under
-`drafts/`. Its bytes are copied to `collateral/` as a snapshot, the draft is only read, and the snapshot's front matter
-gets `ragnart_label: <label>`. Its provenance records the draft's path, the MD5 of the bytes copied and the time of
-promotion. Then `commit` runs for that one file: the format check applies, and every other pending change stays pending.
-The output and the exit code are those of that commit.
+Makes a draft into collateral (§2.4.4): the only way a draft becomes collateral. The draft is a file of a type the registry
+supports, under `drafts/` (a `.url` draft is refused: download a snapshot of its target into `drafts/` and promote that
+file). Its bytes are copied to `collateral/` as a snapshot, the draft is only read, and a Markdown snapshot's front matter
+gets `ragnart_label: <label>`; any other type is copied byte for byte, with its label kept in the index and the provenance
+only. Its provenance records the draft's path, the MD5 of the bytes copied and the time of promotion. Then `commit` runs
+for that one file: the format check applies to a Markdown snapshot, and every other pending change stays pending. The
+output and the exit code are those of that commit.
 
 | Option | Effect |
 |---|---|
-| `--as <name>` | The collateral file name in `collateral/`, instead of the draft's own file name. A Markdown file name, not a path |
+| `--as <name>` | The collateral file name in `collateral/`, instead of the draft's own file name. A file name, not a path; for a Markdown draft it must be a Markdown name, and for another type it must keep the draft's suffix |
 | `--replace` | Overwrites an existing collateral file. The replaced file keeps its label |
 
 A promotion is a one-off copy (§2.4.4): nothing links the draft to the collateral afterwards. Updating a collateral file
@@ -1658,8 +1722,8 @@ ragnart: another writer holds the ingestion lock (<notebook folder>/.ragnart/com
 
 Exit codes for `promote`: 0 promoted and committed; 1 refused, or the format check refused the snapshot, or the registry
 did not take or did not confirm the file (the file is rolled back, as above); 75 another writer holds the lock. Refused without a commit: a path that is not under
-`drafts/`, a file that does not exist, a file that is not Markdown (`.md` or `.markdown`), an `--as` that is a path or not
-Markdown, an existing collateral file without `--replace`, and a replacement of a file left by an interrupted promotion
+`drafts/`, a file that does not exist, a `.url` draft, a file of a type the registry does not take, an `--as` that is a path,
+an `--as` that does not keep the draft's suffix (a Markdown name for a Markdown draft), an existing collateral file without `--replace`, and a replacement of a file left by an interrupted promotion
 whose recorded label cannot be kept.
 
 A promotion that does not end as collateral is rolled back on disk, as described in §2.4.4 (Promotion): the definitive
