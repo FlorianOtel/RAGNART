@@ -200,7 +200,7 @@ def two_resources_and_a_summary() -> tuple[list[dict], list[dict]]:
 
 
 HEADER = "RAGNART · Notebook ACME-Q2 (~/work/ACME-Q2) · @home · searching: this notebook · answers: strict (sources only)"
-RESOURCES_2 = "Resources: 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+RESOURCES_2 = "Resources (updated: 2026-12-01 10:00Z): 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
 
 
 # ---------------------------------------------------------------------------
@@ -517,7 +517,7 @@ def test_an_edited_collateral_is_uncommitted_and_its_edit_counts_as_uncommitted(
     touch_newer(summary)
     lines = plain_lines(box, cwd=root)
     assert lines[1] == "Workflow: init ✓ · add ✓ · commit"
-    assert lines[2] == "Resources: 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1"
+    assert lines[2] == "Resources (updated: 2026-12-01 10:00Z): 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1"
     assert lines[3] == "Collateral: 1 -- summary.md: uncommitted · fresh"
 
 
@@ -528,7 +528,7 @@ def test_a_file_not_in_the_index_is_uncommitted_and_a_missing_file_is_removed(bo
     (root / "resources" / "a.md").unlink()
     lines = plain_lines(box, cwd=root)
     assert lines[2] == (
-        "Resources: 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1 · removed: 1"
+        "Resources (updated: 2026-12-01 10:00Z): 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 1 · removed: 1"
     )
 
 
@@ -538,7 +538,7 @@ def test_resource_outcomes_are_counted_by_kind(box):
     resources.append({"file": "d.md", "label": "Resource-4", "text": "d\n", "updated_at": ts(10), "outcome": "pending"})
     box.make_notebook(resources, collateral, changed_at=ts(10))
     assert plain_lines(box, cwd=box.notebook)[2] == (
-        "Resources: 4 -- indexed: 2 · pending: 1 · refused: 1 · failed: 0 · uncommitted: 0"
+        "Resources (updated: 2026-12-01 10:00Z): 4 -- indexed: 2 · pending: 1 · refused: 1 · failed: 0 · uncommitted: 0"
     )
 
 
@@ -716,7 +716,7 @@ def test_each_kind_of_content_is_exactly_one_row_with_no_leading_whitespace(box)
         raw = render(box, cwd=root, fmt=fmt).stdout.splitlines()
         assert len(raw) == 5, raw
         assert not any(line[:1].isspace() for line in raw), raw
-        labels = [re.sub(r"\x1b\[[0-9;]*m", "", line).split(":")[0] for line in raw[1:]]
+        labels = [re.sub(r"\x1b\[[0-9;]*m", "", line).split(":")[0].split(" (")[0] for line in raw[1:]]
         assert labels == ["Workflow", "Resources", "Collateral", "Drafts"]
 
 
@@ -967,7 +967,7 @@ def test_one_render_of_a_hundred_resource_notebook_is_fast(box):
     baseline, _ = best_render(box, cwd=elsewhere, sid=None)
     best, proc = best_render(box, cwd=box.notebook, sid="sess1")
     lines = proc.stdout.splitlines()
-    assert lines[2] == "Resources: 100 -- indexed: 100 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+    assert lines[2] == "Resources (updated: 2026-12-01 08:59Z): 100 -- indexed: 100 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
     print(f"\nrender time (best of 5, 100 resources): {best * 1000:.1f} ms; baseline: {baseline * 1000:.1f} ms")
     assert best - baseline < PERF_BUDGET_SECONDS
 
@@ -1078,3 +1078,147 @@ def test_a_non_markdown_collateral_is_not_tracked_in_the_ansi_form_without_the_a
     out = render(box, cwd=box.notebook, fmt="ansi").stdout
     assert "not tracked" in out
     assert DIM not in out.split("Collateral")[1].splitlines()[0]
+
+
+# ---------------------------------------------------------------------------
+# The change time on the Resources row (E1) and remote drafts (E2, D92)
+# ---------------------------------------------------------------------------
+
+def add_drafts_map(root: Path, drafts: dict) -> None:
+    """index["drafts"] as `ragnart observe` writes it: keys drafts/<file>, values target_modified_at and the rest."""
+    index_path = root / ".ragnart" / "index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    index["drafts"] = drafts
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    settle(root)
+
+
+def test_the_resources_row_shows_the_recorded_change_time_not_the_newest_resource(box):
+    resources, collateral = two_resources_and_a_summary()  # the newest resource is updated at 10:00
+    root = box.make_notebook(resources, collateral, changed_at=ts(9, 30))
+    assert plain_lines(box, cwd=root)[2].startswith("Resources (updated: 2026-12-01 09:30Z): 2 -- ")
+
+
+def test_without_a_recorded_change_time_the_row_falls_back_to_the_newest_resource(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=None)
+    assert plain_lines(box, cwd=root)[2].startswith("Resources (updated: 2026-12-01 10:00Z): 2 -- ")
+
+
+def test_a_notebook_that_never_had_a_resource_keeps_today_s_resources_row(box):
+    root = box.make_notebook([], [], changed_at=None)
+    assert plain_lines(box, cwd=root)[2] == (
+        "Resources: 0 -- indexed: 0 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+    )
+
+
+def test_the_json_form_carries_the_change_time_as_a_field_and_the_same_lines(box):
+    resources, collateral = two_resources_and_a_summary()
+    box.make_notebook(resources, collateral, changed_at=ts(10))
+    data = json.loads(render(box, cwd=box.notebook, fmt="json").stdout)
+    assert data["resources_changed_at"] == "2026-12-01T10:00:00Z"
+    assert data["lines"] == plain_lines(box, cwd=box.notebook)
+    assert data["lines"][2] == "Resources (updated: 2026-12-01 10:00Z): 2 -- indexed: 2 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+
+
+def test_the_json_form_has_no_change_time_field_when_there_is_none(box):
+    root = box.make_notebook([], [], changed_at=None)
+    data = json.loads(render(box, cwd=root, fmt="json").stdout)
+    assert "resources_changed_at" not in data
+    assert data["lines"][2] == "Resources: 0 -- indexed: 0 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
+
+
+def test_a_remote_draft_fresh_when_its_target_is_not_older_than_the_change(box):
+    resources, collateral = two_resources_and_a_summary()  # changed at 10:00
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "page.url", utc_epoch(9))  # the local mtime is older: it must not be used
+    add_drafts_map(root, {"drafts/page.url": {"target_modified_at": "2026-12-01T11:40:00Z", "observed_at": ts(12)}})
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- page.url: fresh · updated 11:40Z"
+
+
+def test_a_remote_draft_stale_when_its_target_is_older_than_the_change_even_if_the_file_is_newer(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "page.url", utc_epoch(11, 40))  # the local mtime is newer: it must not be used
+    add_drafts_map(root, {"drafts/page.url": {"target_modified_at": "2026-12-01T09:15:00Z", "observed_at": ts(12)}})
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- page.url: stale · updated 09:15Z"
+
+
+def test_a_remote_draft_with_no_entry_is_unknown_never_fresh_or_stale(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "page.url", utc_epoch(11, 40))
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- page.url: unknown · updated unknown"
+
+
+def test_a_remote_draft_entry_without_a_target_time_is_unknown(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "page.url", utc_epoch(11, 40))
+    add_drafts_map(root, {"drafts/page.url": {"target_version": "v9", "observed_at": ts(12)}})
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- page.url: unknown · updated unknown"
+
+
+def test_a_resource_target_record_is_never_read_for_a_draft_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    index_path = root / ".ragnart" / "index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    index["items"][0]["target_modified_at"] = "2026-12-01T11:50:00Z"  # a commit's result on a resource, not a draft
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    settle(root)
+    write_draft(root, "page.url", utc_epoch(9))
+    assert plain_lines(box, cwd=root)[4] == "Drafts: 1 -- page.url: unknown · updated unknown"
+
+
+def test_a_local_draft_is_still_judged_by_its_mtime_beside_a_remote_one(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "notes.md", utc_epoch(9, 15))
+    write_draft(root, "page.url", utc_epoch(9))
+    add_drafts_map(root, {"drafts/page.url": {"target_modified_at": "2026-12-01T11:40:00Z", "observed_at": ts(12)}})
+    assert plain_lines(box, cwd=root)[4] == (
+        "Drafts: 2 -- page.url: fresh · updated 11:40Z ‖ notes.md: stale · updated 09:15Z"
+    )
+
+
+def test_drafts_are_ordered_by_effective_time_and_unknown_ones_last(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "notes.md", utc_epoch(11))  # local, 11:00
+    write_draft(root, "page.url", utc_epoch(9))  # remote, target 11:40 despite the older file
+    write_draft(root, "ref.url", utc_epoch(12))  # no entry: unknown, sorted last whatever its mtime
+    add_drafts_map(root, {"drafts/page.url": {"target_modified_at": "2026-12-01T11:40:00Z", "observed_at": ts(12)}})
+    assert plain_lines(box, cwd=root)[4] == (
+        "Drafts: 3 -- page.url: fresh · updated 11:40Z ‖ notes.md: fresh · updated 11:00Z ‖ "
+        "ref.url: unknown · updated unknown"
+    )
+
+
+def test_a_remote_draft_is_compared_in_whole_epoch_seconds(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "same.url", utc_epoch(9))
+    write_draft(root, "earlier.url", utc_epoch(9))
+    add_drafts_map(root, {
+        "drafts/same.url": {"target_modified_at": "2026-12-01T10:00:00Z", "observed_at": ts(12)},
+        "drafts/earlier.url": {"target_modified_at": "2026-12-01T09:59:59Z", "observed_at": ts(12)},
+    })
+    assert plain_lines(box, cwd=root)[4] == (
+        "Drafts: 2 -- same.url: fresh · updated 10:00Z ‖ earlier.url: stale · updated 09:59Z"
+    )
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the BSD stat branch needs BSD stat (macOS)")
+def test_remote_drafts_on_the_bsd_branch_match_the_gnu_result(box, tmp_path):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(10))
+    write_draft(root, "page.url", utc_epoch(9))
+    write_draft(root, "ref.url", utc_epoch(12))
+    add_drafts_map(root, {"drafts/page.url": {"target_modified_at": "2026-12-01T11:40:00Z", "observed_at": ts(12)}})
+    env = bsd_env(box, tmp_path)
+    proc = render_with_env(box, root, env)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines()[4] == (
+        "Drafts: 2 -- page.url: fresh · updated 11:40Z ‖ ref.url: unknown · updated unknown"
+    )

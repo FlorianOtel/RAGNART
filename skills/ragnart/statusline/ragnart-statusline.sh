@@ -34,7 +34,10 @@ KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 # The index fields in one pass. Input: index.json. Arguments: --rawfile disk (the files under resources/ and collateral/)
 # --rawfile newer (the same, newer than index.json) and --rawfile drafts (the drafts/ files as NUL-terminated records
 # "mtime-epoch<TAB>name"). Every list is NUL-terminated, since a name may hold a newline. Output: '|'-separated lines, one kind letter each:
-#   R|count|indexed|pending|refused|failed     resources/ items and their outcomes
+#   R|count|indexed|pending|refused|failed|YYYY-MM-DD HH:MMZ|YYYY-MM-DDTHH:MM:SSZ
+#                                              resources/ items and their outcomes, then the notebook's change time
+#                                              (resources_changed_at, else the newest resource updated_at); both
+#                                              time fields are empty when there is no time
 #   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
 #   I|registry                                 the index's registry
 #   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order (the status
@@ -45,7 +48,15 @@ KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 #                                              changed or was removed after its validated_at; an item with no `cited`
 #                                              list (an index written before D79) counts every resource.
 #   D|fresh-or-stale|HH:MMZ|name               one per draft, newest first, then by name (a draft is stale when the
-#                                              notebook's resources changed after its mtime; no resources change: fresh)
+#                                              notebook's resources changed after its time; no resources change: fresh).
+#                                              A draft's time is its file mtime, except for a remote draft (a .url
+#                                              with an index["drafts"] entry that has target_modified_at), whose time is
+#                                              that target time. A .url draft with no such entry is unknown (its row
+#                                              reads "unknown" for both fields, never fresh or stale); unknown drafts
+#                                              sort after the dated ones.
+# Remote drafts' target times are written by `ragnart observe` (harness-supplied, D92(c)), never observed here. A
+# resource's target_modified_at, target_version and observed_at (its commit's result for a .url, D92(d)) are never read
+# for a draft row: drafts and resources are distinct index structures.
 # Inbox-<n> is not from this program: find counts the files directly in <root>/inbox, and the row shows when n > 0.
 # A timestamp is compared as a fixed-width key (seconds, then microseconds), the same order as the CLI's datetime
 # comparison. The writers always write UTC, so anything else is an error and the block is not printed. Draft mtimes and
@@ -77,11 +88,18 @@ def cites($cited; $label): $cited == null or any($cited[]; . == $label);
 | ([ $dl[] | select($idx[.] == null) ] + $nl | unique | length) as $unc
 | ([ $items[] | select(.path | test("^(resources|collateral)/")) | select($dset[.path] == null) ] | length) as $rem
 | ($rca | if . == null then null else (.[0:19] + "Z" | fromdateiso8601) end) as $re
+| (($ix.drafts // {})) as $dm
 | ($drafts | split("\u0000") | map(select(contains("\t")) | split("\t") as $p
-    | {e: (($p[0] | split(".") | .[0] | tonumber?) // 0), n: ($p[1:] | join("\t") | (if startswith("./") then .[2:] else . end) | clean)}
-    | select((.n | split("/") | last | startswith(".ragnart-tmp-")) | not))
-  | sort_by(-.e, .n)) as $dr
-| ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)"),
+    | ($p[1:] | join("\t") | (if startswith("./") then .[2:] else . end) | clean) as $n
+    | select(($n | split("/") | last | startswith(".ragnart-tmp-")) | not)
+    | ($dm["drafts/" + $n].target_modified_at | tk) as $tk
+    | (if $tk != null then "remote" elif ($n | ascii_downcase | endswith(".url")) then "unknown" else "local" end) as $kind
+    | {kind: $kind, n: $n,
+       e: (if $kind == "remote" then ($tk[0:19] + "Z" | fromdateiso8601)
+           elif $kind == "local" then (($p[0] | split(".") | .[0] | tonumber?) // 0)
+           else 0 end)})
+  | sort_by((if .kind == "unknown" then 1 else 0 end), -.e, .n)) as $dr
+| ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)|\(if $rca == null then "" else ($rca[0:10] + " " + $rca[11:16] + "Z") end)|\(if $rca == null then "" else ($rca[0:19] + "Z") end)"),
   ("U|\($unc)|\($rem)"),
   ("I|\(($ix.registry // "") | clean)"),
   ( $coll | sort_by(.label | lnum) | .[] as $c
@@ -95,7 +113,7 @@ def cites($cited; $label): $cited == null or any($cited[]; . == $label);
        end) as $chg
     | (if ($md | not) then 2 elif (($vk == null) or ($chg > 0)) then 1 else 0 end) as $stale
     | "C|\($c.label | clean)|\(($c.outcome // "") | clean)|\(($c.content_hash // "") | clean)|\($stale)|\($chg)|\(if $v == "" then "" else $v[11:16] + "Z" end)|\($c.path | clean)" ),
-  ( $dr[] | "D|\(if $re != null and $re > .e then "stale" else "fresh" end)|\(.e | todate | .[11:16])Z|\(.n)" )
+  ( $dr[] | "D|\(if .kind == "unknown" then "unknown" elif $re != null and $re > .e then "stale" else "fresh" end)|\(if .kind == "unknown" then "unknown" else ((.e | todate | .[11:16]) + "Z") end)|\(.n)" )
 JQ
 
 FORMAT=ansi
@@ -107,6 +125,7 @@ MODE_NAME=""
 OUT=()
 CHAIN=""
 CHAIN_HEADS=""
+RCA_ISO=""
 
 # CLEAN = $1 with every control byte (0x00-0x1F and 0x7F) replaced by a space. Applied to every value the renderer did
 # not compose itself (the state file, project.toml, index.json, paths) before it is placed in output. The renderer's own
@@ -393,6 +412,7 @@ build_notebook() {
   local root="$1" name reg="" gproject="" disp line kind a b c d e f g rest fw hm dn
   local data committed word fresh ok trailer wf inbox lines=() coll=() drafts=()
   local count=0 indexed=0 pending=0 refused=0 failed=0 total=0 uncommitted=0 removed=0 nindex="" committed=0
+  local rca_text=""
   local project="$root/.ragnart/project.toml" index="$root/.ragnart/index.json"
   [ -f "$project" ] && [ -f "$index" ] || return 1
   name=$(toml_value name "$project")
@@ -410,6 +430,9 @@ build_notebook() {
       R)
         count=$a; indexed=$b; pending=$c; refused=$d; failed=$e
         total=$((indexed + pending + refused + failed))
+        # The change time: rca_text for the Resources row (empty when there is none), RCA_ISO for the json field.
+        rca_text=$f
+        RCA_ISO=$g
         ;;
       U)
         uncommitted=$a; removed=$b
@@ -475,6 +498,7 @@ build_notebook() {
   lines[${#lines[@]}]="$wf"
 
   line="Resources: $total -- indexed: $indexed · pending: $pending · refused: $refused · failed: $failed · uncommitted: $uncommitted"
+  [ -n "$rca_text" ] && line="Resources (updated: $rca_text): $total -- indexed: $indexed · pending: $pending · refused: $refused · failed: $failed · uncommitted: $uncommitted"
   [ "$removed" -gt 0 ] && line="$line · removed: $removed"
   lines[${#lines[@]}]="$line"
 
@@ -513,8 +537,10 @@ join_items() {
 emit() {
   [ "${#OUT[@]}" -gt 0 ] || return 0
   if [ "$FORMAT" = json ]; then
-    printf '%s\n' "${OUT[@]}" | jq -R -s -c --arg mode "$MODE_NAME" --arg grounding "$GROUND" \
-      '{mode: $mode, grounding: $grounding, lines: (split("\n") | map(select(length > 0)))}'
+    # The lines are the plain form's lines; the notebook's change time (UTC, to the second) is a field, present only when known.
+    printf '%s\n' "${OUT[@]}" | jq -R -s -c --arg mode "$MODE_NAME" --arg grounding "$GROUND" --arg rca "$RCA_ISO" \
+      '{mode: $mode, grounding: $grounding, lines: (split("\n") | map(select(length > 0)))}
+       + (if $rca == "" then {} else {resources_changed_at: $rca} end)'
   else
     printf '%s\n' "${OUT[@]}"
   fi
