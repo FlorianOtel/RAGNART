@@ -559,6 +559,8 @@ def test_fetch_item_returns_the_raw_bytes_and_the_media_type_without_parameters(
         "content": b"<title>T</title><p>x</p>",
         "title": "T",
         "final_url": "https://public.example/page",
+        "modified_at": None,
+        "version": None,
     }
 
 
@@ -639,3 +641,34 @@ def test_the_declared_claimant_is_the_connector_fetcher_for_uri_would_choose():
     assert url_fetch.declared_connector_for_uri("https://a.test/x", cfg).type == "hosts-only"
     assert url_fetch.declared_connector_for_uri("fakestore://a/1", cfg).type == "fake-store"
     assert url_fetch.declared_connector_for_uri("https://public.example/x", cfg) is None
+
+
+def test_http_fetcher_passes_the_target_time_and_version_on_the_item(mock_http, tmp_path):
+    mock_http(lambda request: httpx.Response(
+        200, headers={
+            "content-type": "text/markdown",
+            "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            "etag": '"v7"',
+        }, content=b"# Plan\n",
+    ))
+    item = http_fetcher("https://public.example/plan.md", str(tmp_path))
+    assert item.modified_at == "2015-10-21T07:28:00+00:00"
+    assert item.version == '"v7"'
+
+
+def test_a_fetched_item_without_a_target_time_or_version_has_none():
+    item = FetchedItem(uri="x://a", parts=[])
+    assert item.modified_at is None
+    assert item.version is None
+
+
+def test_check_fetched_refuses_a_target_time_or_version_that_is_not_a_string(tmp_path):
+    with pytest.raises(ValueError, match="modified_at"):
+        url_fetch.check_fetched(FetchedItem(uri="x://a", parts=[], modified_at=1700000000), "x://a")
+    with pytest.raises(ValueError, match="version"):
+        url_fetch.check_fetched(FetchedItem(uri="x://a", parts=[], version=3), "x://a")
+
+
+def test_check_fetched_accepts_a_target_time_and_version_as_strings():
+    item = FetchedItem(uri="x://a", parts=[], modified_at="2026-01-01T00:00:00+00:00", version="v1")
+    assert url_fetch.check_fetched(item, "x://a") is item

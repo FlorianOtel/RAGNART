@@ -124,11 +124,15 @@ class Part:
 class FetchedItem:
     """
     One fetched item: uri is the item's canonical identity (see the connector contract above), parts its parts in fetch
-    order, each written into the fetch's dest_dir.
+    order, each written into the fetch's dest_dir. modified_at (a UTC ISO-8601 string) and version (an ETag or change
+    tag) are the target's own time and version as its source reports them, None when the source reports none; the
+    registry compares them with what it stored for the item (D92).
     """
 
     uri: str
     parts: list[Part]
+    modified_at: str | None = None
+    version: str | None = None
 
 
 # A fetcher: fetch(uri, dest_dir) -> the item fetched, its parts written into dest_dir.
@@ -340,7 +344,10 @@ def http_fetcher(url: str, dest_dir: str) -> FetchedItem:
     path = Path(dest_dir) / f"target.{file_type}"
     path.write_bytes(item["content"])
     title = item["title"] or _last_segment(url)
-    return FetchedItem(uri=url, parts=[Part(path=str(path), file_type=file_type, part_uri=url, title=title)])
+    return FetchedItem(
+        uri=url, parts=[Part(path=str(path), file_type=file_type, part_uri=url, title=title)],
+        modified_at=item["modified_at"], version=item["version"],
+    )
 
 
 def check_fetched(result: object, uri: str) -> FetchedItem:
@@ -353,6 +360,10 @@ def check_fetched(result: object, uri: str) -> FetchedItem:
         raise ValueError(f"the fetcher of {uri} did not return a FetchedItem (returned {type(result).__name__})")
     if not isinstance(result.uri, str) or not result.uri:
         raise ValueError(f"the fetcher of {uri} returned an item without a URI")
+    for name in ("modified_at", "version"):
+        value = getattr(result, name)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"the fetcher of {uri} returned a {name} that is not a string")
     return result
 
 

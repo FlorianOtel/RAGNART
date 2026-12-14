@@ -33,6 +33,8 @@ import re
 import socket
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
@@ -330,6 +332,22 @@ def _stream(
         raise CaptureError(f"could not fetch {url}: {exc}", transient=transient) from exc
 
 
+def _last_modified_iso(value: str | None) -> str | None:
+    """
+    The Last-Modified header as a UTC ISO-8601 string, or None when the header is absent or is not an HTTP date. A bad
+    header never fails the fetch: the item is then simply unobserved for its target time.
+    """
+    if not value:
+        return None
+    try:
+        moment = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if moment is None or moment.tzinfo is None:
+        return None
+    return moment.astimezone(timezone.utc).isoformat()
+
+
 def fetch_item(
     url: str,
     *,
@@ -339,8 +357,10 @@ def fetch_item(
 ) -> dict:
     """
     Fetch `url` as one item and return {"file_type": str, "media_type": str, "content": bytes, "title": str | None,
-    "final_url": str}. media_type is the server's media type without its parameters ('' when there is none). title is
-    the HTML title of an html item, else None. See the module docstring for the rules.
+    "final_url": str, "modified_at": str | None, "version": str | None}. media_type is the server's media type without
+    its parameters ('' when there is none). title is the HTML title of an html item, else None. modified_at is the
+    Last-Modified header as a UTC ISO-8601 string and version the ETag header as sent, each None when absent. See the
+    module docstring for the rules.
 
     The type is decided after the response headers and before the body is read. Raises:
         UnsupportedTypeError: no file type fits the media type or, when it is missing or generic, the URL's extension.
@@ -353,6 +373,8 @@ def fetch_item(
         if file_type is None:
             raise UnsupportedTypeError(f"unsupported item type: {media_type or 'none'} ({url})")
         content = _read_body(response, max_bytes)
+        modified_at = _last_modified_iso(response.headers.get("last-modified"))
+        version = response.headers.get("etag") or None
     if file_type == "pdf" and not content.startswith(PDF_MAGIC):
         raise CaptureError(f"{url} is not a PDF (its body does not start with %PDF); nothing was captured")
     return {
@@ -361,6 +383,8 @@ def fetch_item(
         "content": content,
         "title": html_title(content) if file_type == "html" else None,
         "final_url": final_url,
+        "modified_at": modified_at,
+        "version": version,
     }
 
 

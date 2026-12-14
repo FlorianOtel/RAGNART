@@ -628,13 +628,14 @@ def _empty_index(registry: str | None = None) -> dict:
     The index `init` writes: no items, the label counters at 1 (design §4.5), and the index registry.
 
     `registry` is the name of the registry the notebook's index belongs to (config registry.name). It is None only for a
-    skeleton that is filled in later.
+    skeleton that is filled in later. `drafts` maps the relative path of a draft to its target-time record (D92(b)).
     """
     return {
         "format": INDEX_FORMAT_VERSION,
         "registry": registry,
         "next": {kind: 1 for kind in LABEL_KINDS},
         "items": [],
+        "drafts": {},
     }
 
 
@@ -2178,6 +2179,14 @@ def _item_for_path(index: dict, rel: str) -> dict | None:
     return next((item for item in index["items"] if item["path"] == rel), None)
 
 
+def _draft_target(index: dict, rel: str) -> dict | None:
+    """
+    The target-time record of the draft at `rel` (index["drafts"], D92(b)), or None when none was recorded. An index
+    written before the key existed has no "drafts", which reads as no records.
+    """
+    return index.get("drafts", {}).get(rel)
+
+
 def _read_provenance_or_none(project_root: Path, label: str) -> dict | None:
     """
     The provenance data of the copy with this label, or None when it has no provenance file.
@@ -3065,6 +3074,91 @@ def _move_into_dropped(
         new_dropped_sidecar(rel, origins, label, dropped_at, captured_at=captured_at),
     )
     os.unlink(source)
+
+
+# The origin kinds whose target only the harness can reach (D72-D74, D92(e)): a saved web page and an external file.
+TARGET_OBSERVED_ORIGIN_KINDS = ("external", "page")
+
+
+def _has_target_origin(project_root: Path, label: str) -> bool:
+    """True when the copy with this label has an origin whose target is outside the notebook (see the kinds above)."""
+    data = _read_provenance_or_none(project_root, label)
+    if data is None:
+        return False
+    return any(
+        isinstance(origin, dict) and origin.get("kind") in TARGET_OBSERVED_ORIGIN_KINDS
+        for origin in _read_origins(data)
+    )
+
+
+def observe(project_root: Path, rel: str, modified_at: str, version: str | None = None) -> dict:
+    """
+    Record the target time of a resource or a draft, as the harness read it (D92(b), (c), (e)): `ragnart observe`.
+
+    `rel` is the path relative to the notebook folder: resources/<file> or drafts/<file>. `modified_at` is the target's
+    own last-modified time as a UTC ISO-8601 string (the CLI validates it), and `version` its ETag or change tag, or
+    None.
+    They are recorded as given, never verified; the trust is the same as `add --origin`'s accessed_at. The record is
+    target_modified_at, target_version and observed_at on a resource's index item, and index["drafts"][rel] for a draft.
+    The write takes the commit lock. A resource's file time does not move: resources_changed_at moves only on a commit
+    that changes content (D92(d)).
+
+    Precedence (D92(e)): observe is the only writer of these fields for a resource with an external or page origin and
+    no .url, and for every .url draft. For a resource whose .url target a connector claims, the full commit's result is
+    the authoritative writer, and it runs on every full commit and overwrites what observe recorded, so an observation
+    of such a resource is transient until the next commit. Do not refuse observe on a connector-claimed .url: the CLI
+    loads no connectors, so it cannot know.
+
+    Refusals (NotebookError, nothing written): the path is neither an indexed resource nor a draft; a resource with no
+    external or page origin and no .url content; a local draft that is not a .url (its time is its mtime); a draft that
+    is not a file. Raises SystemExit with EXIT_LOCK_HELD (75) when another commit holds the lock.
+
+    Returns:
+        A dict: kind ('resource' or 'draft'), path (rel), label (the resource's label, None for a draft), and the
+        recorded target_modified_at and target_version.
+    """
+    root = Path(os.path.abspath(project_root))
+    if _read_marker_or_none(root) is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; observe needs a notebook")
+    rel = posixpath.normpath(rel.replace(os.sep, "/"))
+    folder = _top_folder(rel)
+    lock_fd = acquire_commit_lock(root)
+    try:
+        index = read_index(root)
+        if folder == ADD_FOLDER:
+            item = _item_for_path(index, rel)
+            if item is None:
+                raise NotebookError(f"{rel} is not an indexed resource; nothing was observed")
+            if _file_type(rel) != "url" and not _has_target_origin(root, item["label"]):
+                raise NotebookError(
+                    f"{rel} has no external origin and is not a .url, so its target is not observed; "
+                    "nothing was observed"
+                )
+            kind, label, target = "resource", item["label"], item
+        elif folder == DRAFTS_FOLDER:
+            if _file_type(rel) != "url":
+                raise NotebookError(
+                    f"{rel} is a local draft: its time is its modification time, so it is not observed; "
+                    "only a .url draft is"
+                )
+            if not (root / rel).is_file():
+                raise NotebookError(f"{rel} is not a file in the notebook; nothing was observed")
+            kind, label = "draft", None
+            target = index.setdefault("drafts", {}).setdefault(rel, {})
+        else:
+            raise NotebookError(
+                f"{rel} is neither a resource nor a draft: observe takes resources/<file> or drafts/<file>"
+            )
+        target["target_modified_at"] = modified_at
+        target["target_version"] = version
+        target["observed_at"] = _utc_now()
+        write_index(root, index)
+    finally:
+        _release_lock(lock_fd)
+    return {
+        "kind": kind, "path": rel, "label": label,
+        "target_modified_at": modified_at, "target_version": version,
+    }
 
 
 def drop(project_root: Path, rel: str, registry_client, config: dict) -> dict:

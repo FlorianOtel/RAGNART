@@ -129,3 +129,15 @@ def test_next_label_counter_survives_a_write_and_read(notebook_root):
 def test_next_label_refuses_an_unknown_kind():
     with pytest.raises(ValueError, match="unknown label kind"):
         next_label(_skeleton(), "Inbox")
+
+
+def test_a_fresh_index_has_an_empty_drafts_map():
+    assert notebook._empty_index("home")["drafts"] == {}
+
+
+def test_a_format_2_index_without_drafts_reads_back_with_no_drafts(notebook_root):
+    index = _skeleton()
+    write_index(notebook_root, index)
+    read_back = read_index(notebook_root)
+    assert read_back.get("drafts", {}) == {}
+    assert notebook._draft_target(read_back, "drafts/x.url") is None

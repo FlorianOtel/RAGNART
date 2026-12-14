@@ -93,6 +93,7 @@ def test_init_writes_the_empty_index_for_its_registry_and_indexes_nothing(crawl_
         "registry": "home",
         "next": {"Resource": 1, "Collateral": 1},
         "items": [],
+        "drafts": {},
     }
     assert list((crawl_root / "ACME-Q2" / "resources").iterdir()) == []
 

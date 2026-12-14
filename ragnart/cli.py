@@ -1475,6 +1475,28 @@ def cmd_drop(args: argparse.Namespace) -> int:
     return EXIT_NOTEBOOK_REFUSED if _print_commit_result(result["commit"]) else EXIT_OK
 
 
+def cmd_observe(args: argparse.Namespace) -> int:
+    """
+    Record the target time of a resource or a draft, as the harness read it (ragnart/notebook.py observe, D92).
+
+    Prints `observed <path> (<label>): target modified <UTC time>`, with `(draft)` for a draft. A refusal exits 1 with
+    nothing written; exit 75 when another commit holds the lock.
+    """
+    root = _notebook_here()
+    modified_at = _origin_time(args.modified_at)
+    if modified_at is None:
+        print(
+            f"ragnart: refused: --modified-at {args.modified_at!r} is not an ISO-8601 time with a UTC offset; "
+            "nothing was observed",
+            file=sys.stderr,
+        )
+        return EXIT_NOTEBOOK_REFUSED
+    rel = os.path.relpath(_resolve_logical(args.path), root)
+    result = notebook.observe(root, rel, modified_at, args.version or None)
+    print(f"observed {result['path']} ({result['label'] or 'draft'}): target modified {result['target_modified_at']}")
+    return EXIT_OK
+
+
 def cmd_capture(args: argparse.Namespace) -> int:
     """
     Fetch a web page into the notebook's inbox/ (ragnart/notebook.py capture). Prints `captured <url> -> inbox/<name>
@@ -2165,6 +2187,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     drop_cmd.add_argument("path", metavar="<path>", help="an inbox/ item, or a resources/ file that is indexed")
     drop_cmd.set_defaults(handler=cmd_drop)
+
+    observe_cmd = sub.add_parser(
+        "observe",
+        help="record a resource's or a draft's target time, as the harness read it",
+        description=(
+            "Record the target's last-modified time (and its version tag, when it has one) of a resources/ file with "
+            "an external origin or a .url, or of a drafts/ .url, as the harness read it over MCP. The time is trusted "
+            "as given, as with add --origin's --accessed-at. A commit of a .url resource whose target a connector "
+            "claims overwrites it. Exit 1 on a refusal (a path that is neither an indexed resource nor a draft, a "
+            "resource with no external origin and no .url, a local draft, an unparsable time); exit 75 when another "
+            "commit holds the lock."
+        ),
+    )
+    observe_cmd.add_argument("path", metavar="<path>", help="a resources/ file or a drafts/ .url")
+    observe_cmd.add_argument(
+        "--modified-at", metavar="TIME", required=True,
+        help="the target's last-modified time, as an ISO-8601 time with a UTC offset",
+    )
+    observe_cmd.add_argument("--version", metavar="V", help="the target's version tag (an ETag or change tag)")
+    observe_cmd.set_defaults(handler=cmd_observe)
 
     gc_cmd = sub.add_parser(
         "gc",
