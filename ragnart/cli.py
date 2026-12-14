@@ -2193,10 +2193,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="record a resource's or a draft's target time, as the harness read it",
         description=(
             "Record the target's last-modified time (and its version tag, when it has one) of a resources/ file with "
-            "an external origin or a .url, or of a drafts/ .url, as the harness read it over MCP. The time is trusted "
-            "as given, as with add --origin's --accessed-at. A commit of a .url resource whose target a connector "
+            "an external or page origin, or a .url, or of a drafts/ .url, as the harness read it over MCP. The time is "
+            "trusted as given, as with add --origin's --accessed-at. A commit of a .url resource whose target a connector "
             "claims overwrites it. Exit 1 on a refusal (a path that is neither an indexed resource nor a draft, a "
-            "resource with no external origin and no .url, a local draft, an unparsable time); exit 75 when another "
+            "resource with no external or page origin and no .url, a local draft, an unparsable time); exit 75 when another "
             "commit holds the lock."
         ),
     )

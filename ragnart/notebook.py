@@ -1091,7 +1091,9 @@ def _commit_locked(
     polled = _poll_pending(registry_client, root, index, plan_files, project_id, renamed)
     polled_rels = {item["path"] for item in polled}
     plan_files = {rel: path for rel, path in plan_files.items() if rel not in polled_rels}
-    candidates = _plan_submissions(plan_files, index, registry_hashes, project_id, result)
+    candidates = _plan_submissions(
+        plan_files, index, registry_hashes, project_id, result, full_commit=(only is None),
+    )
     # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
     # below sees it (and its provenance origin). Then the collateral, format-checked against that index.
     resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
@@ -1368,17 +1370,28 @@ def _managed_rel(key: str, project_id: str) -> str | None:
     return rel if rel.split("/", 1)[0] in CONTENT_FOLDERS else None
 
 
+def _is_url_resource(rel: str) -> bool:
+    """True for a resources/ .url: a pointer whose target a connector may claim and re-check (D92)."""
+    return _top_folder(rel) == "resources" and _file_type(rel) == "url"
+
+
 def _plan_submissions(
     files: dict[str, Path],
     index: dict,
     registry_hashes: dict[str, str | None],
     project_id: str,
     result: dict,
+    *,
+    full_commit: bool = False,
 ) -> list[_Candidate]:
     """
     Hash each file and return the ones this run must submit. Unchanged files are counted; skipped files are listed.
 
     A file that could not be hashed unchanged goes to result["skipped"] and is not submitted.
+
+    A full commit (`full_commit`) also submits every resources/ .url, whatever _needs_submit says, including one the
+    index recorded as refused, so the registry checks its target again (D92). A partial commit (commit(only=...)) does
+    not. Other files keep _needs_submit's refusal rule.
     """
     items_by_path = {item["path"]: item for item in index["items"]}
     candidates: list[_Candidate] = []
@@ -1389,7 +1402,8 @@ def _plan_submissions(
             continue
         digest, modified_at = stable
         item = items_by_path.get(rel)
-        if _needs_submit(item, digest, registry_hashes.get(_key_for(project_id, rel))):
+        recheck = full_commit and _is_url_resource(rel)
+        if recheck or _needs_submit(item, digest, registry_hashes.get(_key_for(project_id, rel))):
             candidates.append(_Candidate(rel, files[rel], digest, modified_at, item))
         else:
             result["unchanged"] += 1
@@ -1604,8 +1618,12 @@ def _submit_candidates(
     for cand in candidates:
         key = _key_for(project_id, cand.rel)
         item = cand.item if cand.item is not None else _new_item(index, cand.rel, labels.get(cand.rel))
-        _touch_resources_changed(index, item, cand.content_hash)
-        keep_stamp = item["label"] in renamed
+        # A .url resource's change is stamped from the registry's result (_record_status, D92), not from its pointer
+        # bytes: a pointer edit whose target is unchanged is not a change. Its updated_at is kept until then too.
+        url_recheck = cand.item is not None and _is_url_resource(cand.rel)
+        if not _is_url_resource(cand.rel):
+            _touch_resources_changed(index, item, cand.content_hash)
+        keep_stamp = item["label"] in renamed or url_recheck
         _set_fields(
             item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None, keep_stamp=keep_stamp,
         )
@@ -1644,7 +1662,7 @@ def _submit_candidates(
     return submissions
 
 
-def _record_status(item: dict, status: dict, keep_stamp: bool = False) -> None:
+def _record_status(item: dict, status: dict, index: dict, keep_stamp: bool = False) -> None:
     """
     Record one terminal registry status on its item (design C3: the outcome mapping).
 
@@ -1653,11 +1671,28 @@ def _record_status(item: dict, status: dict, keep_stamp: bool = False) -> None:
     ignored → refused, with the registry's admission_reason. failed → failed, with the registry's error.
     Any other status (not reached: wait() returns only terminal statuses) is recorded as pending.
 
+    A resources/ .url (D92) takes its target's time and version from the result, and observed_at = now, when it
+    completes. The result is the authoritative writer of these fields for a connector-claimed .url, overwriting what
+    `ragnart observe` recorded. resources_changed_at moves unless the result says the target is unchanged
+    (changed false); a result without the field (an older registry) counts as changed. A renamed item is not a change.
+
     `keep_stamp` True (a renamed item, _apply_renames) keeps updated_at and, for a collateral, its validated_at.
     """
     state = status["status"]
     if state in TERMINAL_STATUSES:
         item.pop("request_id", None)
+    url_resource = _is_url_resource(item["path"])
+    # A .url's change moves resources_changed_at and updated_at only on a completed or ignored result (the target is
+    # new, or gone and its points removed) that the registry does not call unchanged. A failed result changed nothing
+    # in the index, and changed false keeps updated_at: D79's collateral staleness reads it (a collateral citing an
+    # unchanged .url stays fresh).
+    url_changed = (
+        url_resource and not keep_stamp and state in ("completed", "ignored") and status.get("changed") is not False
+    )
+    if url_changed:
+        index["resources_changed_at"] = _utc_now()
+    elif url_resource:
+        keep_stamp = True
     if state == "completed":
         stamp = _utc_now()
         _set_fields(
@@ -1668,6 +1703,10 @@ def _record_status(item: dict, status: dict, keep_stamp: bool = False) -> None:
             reason=None,
             content_hash=status.get("content_hash") or item["content_hash"],
         )
+        if url_resource:
+            item["target_modified_at"] = status.get("target_modified_at")
+            item["target_version"] = status.get("target_version")
+            item["observed_at"] = stamp
         if _in_folder(item, "collateral") and not keep_stamp:
             item["validated_at"] = stamp
     elif state == "ignored":
@@ -1724,7 +1763,7 @@ def _poll_pending(
             polled.append(item)
             continue
         if status["status"] in TERMINAL_STATUSES:
-            _record_status(item, status)
+            _record_status(item, status, index)
         else:
             _set_fields(
                 item,
@@ -1763,9 +1802,11 @@ def _settle_submissions(
         try:
             status = registry_client.wait(request_id)
         except TimeoutError as exc:
-            _set_fields(item, outcome="pending", reason=str(exc), keep_stamp=keep_stamp)
+            # A .url's updated_at waits for its result (_record_status), as it does at submit (_submit_candidates).
+            pending_keep = keep_stamp or _is_url_resource(item["path"])
+            _set_fields(item, outcome="pending", reason=str(exc), keep_stamp=pending_keep)
             continue
-        _record_status(item, status, keep_stamp=keep_stamp)
+        _record_status(item, status, index, keep_stamp=keep_stamp)
     # A collateral indexed by this commit is validated after the last wait, so no resource of the same commit (settled
     # in submission order, after a collateral when its path sorts first) can be newer than its validated_at (D79). That
     # holds only when every resource it cites that this commit submitted ended indexed: one that ended otherwise changed

@@ -1753,6 +1753,7 @@ async def _unchanged_result(
     touched. A submitted bytes item has no pointer hash (its result carries none), so it is never updated here.
     The chunk count is the stored one. The target time and version are the fresh fetch's, not written to the points.
     """
+    # Accepted: only a filesystem-connector pointer refreshes its stored hash (notebook and NAS .url uploads use it).
     content_hash = None
     if connector == CONNECTOR_FILESYSTEM:
         _size_bytes, content_hash = await asyncio.to_thread(hash_file, spool_path)
