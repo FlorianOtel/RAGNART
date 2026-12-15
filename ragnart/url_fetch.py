@@ -183,6 +183,12 @@ def _decode_shortcut(raw: bytes) -> str:
         return raw.decode("latin-1")
 
 
+def is_shortcut_target(url: str) -> bool:
+    """True when the URL is an http or https URL with a host: the only kind a .url shortcut may name."""
+    parts = urlsplit(url)
+    return parts.scheme.lower() in _SHORTCUT_SCHEMES and bool(parts.hostname)
+
+
 def read_url_shortcut(path: str | Path) -> str:
     """
     Return the target URL of a .url file: the URL key of its [InternetShortcut] section.
@@ -199,8 +205,7 @@ def read_url_shortcut(path: str | Path) -> str:
     url = parser.get(_SHORTCUT_SECTION, _SHORTCUT_KEY, fallback="").strip()
     if not url:
         raise ValueError(f"{Path(path).name} has no [{_SHORTCUT_SECTION}] {_SHORTCUT_KEY} entry")
-    parts = urlsplit(url)
-    if parts.scheme.lower() not in _SHORTCUT_SCHEMES or not parts.hostname:
+    if not is_shortcut_target(url):
         raise ValueError(f"{Path(path).name} names {url!r}, which is not an http or https URL with a host")
     return url
 
@@ -348,8 +353,9 @@ def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetche
     raise _unclaimed(uri)
 
 
-def _last_segment(url: str) -> str | None:
-    """The last non-empty segment of the URL's path, decoded: the title of a part that gives none."""
+def last_path_segment(url: str) -> str | None:
+    """The last non-empty segment of the URL's path, decoded: the title of a part that gives none, and the default
+    file name of a link written by add --url."""
     segments = [segment for segment in urlsplit(url).path.split("/") if segment]
     return unquote(segments[-1]) if segments else None
 
@@ -382,7 +388,7 @@ def http_fetcher(url: str, dest_dir: str) -> FetchedItem:
     file_type = item["file_type"]
     path = Path(dest_dir) / f"target.{file_type}"
     path.write_bytes(item["content"])
-    title = item["title"] or _last_segment(url)
+    title = item["title"] or last_path_segment(url)
     return FetchedItem(
         uri=url, parts=[Part(path=str(path), file_type=file_type, part_uri=url, title=title)],
         modified_at=item["modified_at"], version=item["version"],

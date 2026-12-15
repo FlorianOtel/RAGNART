@@ -2024,6 +2024,7 @@ def _check_add_arguments(
     accessed_at: str | None = None,
     allowed_schemes: frozenset[str] = frozenset(),
     primary: bool = False,
+    url: str | None = None,
 ) -> None:
     """
     Refuse an add whose arguments do not make sense, before anything is copied.
@@ -2034,13 +2035,21 @@ def _check_add_arguments(
     An external file is added with --origin, which takes exactly one path that is a file, and is exclusive with
     --page-url. --parent, --title and --accessed-at go only with --origin. The origin and parent URIs must be
     well-formed, and the origin's scheme must be in allowed_schemes (D73, D74).
+
+    A .url resource is added with --url (D94), which takes exactly one path that is a file, the shortcut file --url
+    writes, and is exclusive with --origin and --page-url. --title and --accessed-at go with --url as with --origin;
+    --parent does not.
     """
     if not paths:
         raise NotebookError("add needs at least one path")
     if origin is not None and page_url is not None:
         raise NotebookError("--origin and --page-url are two routes for a file: give one of them, not both")
-    if origin is None and any(value is not None for value in (parent, title, accessed_at)):
-        raise NotebookError("--parent, --title and --accessed-at go only with --origin")
+    if url is not None and (origin is not None or page_url is not None):
+        raise NotebookError("--url is its own route for a file: give it alone, not with --origin or --page-url")
+    if parent is not None and origin is None:
+        raise NotebookError("--parent goes only with --origin")
+    if (title is not None or accessed_at is not None) and origin is None and url is None:
+        raise NotebookError("--title and --accessed-at go only with --origin or --url")
     if primary and origin is None:
         raise NotebookError("--primary goes only with --origin")
     if (page_url is None) != (fetched_at is None):
@@ -2051,6 +2060,11 @@ def _check_add_arguments(
             raise NotebookError("an external file is added one file at a time: give exactly one path with --origin")
         if not os.path.isfile(paths[0]):
             raise NotebookError(f"{paths[0]} is not a file: an external file is one file taken from outside the notebook")
+    if url is not None:
+        if len(paths) != 1:
+            raise NotebookError("a .url resource is added one file at a time: give exactly one path with --url")
+        if not os.path.isfile(paths[0]):
+            raise NotebookError(f"{paths[0]} is not a file: a .url resource is the shortcut file --url writes")
     if page_url is not None:
         if len(paths) != 1:
             raise NotebookError("a web page is added one saved file at a time: give exactly one path with --page-url")
@@ -2863,6 +2877,7 @@ def add(
     title: str | None = None,
     accessed_at: str | None = None,
     primary: bool = False,
+    url: str | None = None,
 ) -> dict:
     """
     Copy files or folders into the notebook's resources/ folder, and by default commit them (design §7.3, §10.6 R3).
@@ -2896,6 +2911,10 @@ def add(
             then; the default is the time of this add.
         primary: With origin, True to make it the primary origin of the copy it matches (an origin added to a resource
             is appended unless this is given; an origin already held is moved to the front). Given with origin only.
+        url: The URI the one file in `paths` already is: a .url shortcut the caller wrote and validated as a link a
+            connector claims (add does not re-validate its form or claim here). Its origin is the external origin of
+            that URI (kind external, uri the link). Exclusive with origin and page_url; title and accessed_at go with it
+            as with origin, parent does not.
 
     Returns:
         A dict: copies (one row per file: path, label, outcome, reason), and commit (the commit result, or None when
@@ -2915,7 +2934,7 @@ def add(
     _check_add_arguments(
         paths, page_url, fetched_at, origin, parent, title, accessed_at,
         external_origin_schemes(config) if origin is not None else frozenset(),
-        primary=primary,
+        primary=primary, url=url,
     )
     _refuse_off_host(config)
     marker = _read_marker_or_none(root)
@@ -2926,12 +2945,16 @@ def add(
     external = None
     if origin is not None:
         external = external_origin(origin, parent, title, accessed_at if accessed_at is not None else added_at)
+    elif url is not None:
+        external = external_origin(url, None, title, accessed_at if accessed_at is not None else added_at)
 
     rows: list[dict] = []
-    if (page_url is not None or origin is not None) and any(keep_kind(root, original) for original, _rel in planned):
+    if (page_url is not None or origin is not None or url is not None) and any(
+        keep_kind(root, original) for original, _rel in planned
+    ):
         raise NotebookError(
-            "an inbox or dropped item keeps the origin it was captured or dropped with; add it without --origin "
-            "or --page-url"
+            "an inbox or dropped item keeps the origin it was captured or dropped with; add it without --origin, "
+            "--page-url or --url"
         )
     lock_fd = acquire_commit_lock(root)
     try:
@@ -2953,7 +2976,7 @@ def add(
             # but a denied real path. Files under another registry's crawl roots are refused by listing them in the
             # sources' deny_real_paths (D59).
             refusal = filesystem_path_refusal(
-                str(original), config, under_crawl_root=page_url is None and origin is None,
+                str(original), config, under_crawl_root=page_url is None and origin is None and url is None,
             )
             if refusal is not None:
                 rows.append(_refused_by_admission(index, original, rel, refusal, config))

@@ -29,6 +29,8 @@ from ragnart.url_fetch import (
     fetcher_for_uri,
     http_fetcher,
     load_callable,
+    is_shortcut_target,
+    last_path_segment,
     read_url_shortcut,
     select_fetcher,
 )
@@ -90,6 +92,29 @@ def test_non_http_targets_are_refused(tmp_path, target):
     path = _shortcut(tmp_path, f"[InternetShortcut]\nURL={target}\n".encode())
     with pytest.raises(ValueError, match="not an http or https URL"):
         read_url_shortcut(path)
+
+
+@pytest.mark.parametrize("url", ["https://x.test/a", "HTTP://x.test/a", "http://x.test"])
+def test_is_shortcut_target_accepts_http_and_https_with_a_host(url):
+    assert is_shortcut_target(url) is True
+
+
+@pytest.mark.parametrize("url", ["ftp://x.test/a", "file:///etc/passwd", "https:///a", "notaurl", ""])
+def test_is_shortcut_target_refuses_other_schemes_and_a_missing_host(url):
+    assert is_shortcut_target(url) is False
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("https://x.test/docs/report%20one.pdf", "report one.pdf"),
+        ("https://x.test/a/b/", "b"),
+        ("https://x.test/", None),
+        ("https://x.test", None),
+    ],
+)
+def test_last_path_segment_is_the_decoded_last_segment_of_the_path(url, expected):
+    assert last_path_segment(url) == expected
 
 
 # ---------------------------------------------------------------------------

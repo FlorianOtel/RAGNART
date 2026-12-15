@@ -620,7 +620,7 @@ def test_origin_and_page_url_together_are_refused(nb):
 def test_parent_title_and_accessed_at_go_only_with_origin(nb, extra):
     report = _outside_every_crawl_root(nb, "report.md")
 
-    with pytest.raises(NotebookError, match="go only with --origin"):
+    with pytest.raises(NotebookError, match="only with --origin"):
         add([str(report)], nb.root, nb.registry, _external_config(nb), no_commit=True, **extra)
     assert read_index(nb.root)["items"] == []
 
@@ -849,3 +849,96 @@ def test_an_unreadable_provenance_file_is_refused_and_not_overwritten(nb):
         _again_external(nb, no_commit=True)
 
     assert provenance.read_text(encoding="utf-8") == "{not json"
+
+
+# --url (D94): the .url shortcut the caller wrote is added with its external origin and no crawl-root admission.
+
+URL_LINK = "https://example.invalid/reports/q2"
+
+
+def _shortcut_file(tmp_path, link: str = URL_LINK, name: str = "q2.url") -> Path:
+    """A .url shortcut outside every crawl root, as the CLI writes it."""
+    folder = tmp_path / "shortcuts"
+    folder.mkdir(parents=True, exist_ok=True)
+    return _write(folder / name, f"[InternetShortcut]\nURL={link}\n")
+
+
+def test_url_with_origin_or_page_url_is_refused(nb, tmp_path):
+    shortcut = _shortcut_file(tmp_path)
+
+    with pytest.raises(NotebookError, match="is its own route"):
+        add([str(shortcut)], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK, origin=EXTERNAL_URI)
+    with pytest.raises(NotebookError, match="is its own route"):
+        add([str(shortcut)], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK,
+            page_url="https://example.invalid/", fetched_at="2026-12-05T10:00:00+00:00")
+    assert read_index(nb.root)["items"] == []
+
+
+def test_url_with_parent_is_refused(nb, tmp_path):
+    shortcut = _shortcut_file(tmp_path)
+
+    with pytest.raises(NotebookError, match="--parent goes only with --origin"):
+        add([str(shortcut)], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK, parent=EXTERNAL_PARENT)
+    assert read_index(nb.root)["items"] == []
+
+
+def test_url_takes_title_and_accessed_at(nb, tmp_path):
+    shortcut = _shortcut_file(tmp_path)
+
+    result = add(
+        [str(shortcut)], nb.root, nb.registry, nb.config, no_commit=True,
+        url=URL_LINK, title="Q2 reports", accessed_at="2026-12-05T10:00:00+00:00",
+    )
+
+    assert result["copies"][0]["outcome"] == "pending"
+
+
+def test_url_needs_exactly_one_file_that_is_a_file(nb, tmp_path):
+    first = _shortcut_file(tmp_path, name="a.url")
+    second = _shortcut_file(tmp_path, name="b.url")
+
+    with pytest.raises(NotebookError, match="one file at a time: give exactly one path with --url"):
+        add([str(first), str(second)], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK)
+    with pytest.raises(NotebookError, match="is not a file: a .url resource is the shortcut file --url writes"):
+        add([str(tmp_path / "shortcuts")], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK)
+
+
+def test_a_url_add_records_the_link_as_its_external_origin(nb, tmp_path):
+    shortcut = _shortcut_file(tmp_path)
+
+    result = add(
+        [str(shortcut)], nb.root, nb.registry, nb.config, no_commit=True,
+        url=URL_LINK, title="Q2 reports", accessed_at="2026-12-05T10:00:00+00:00",
+    )
+
+    [row] = result["copies"]
+    assert (nb.root / "resources" / "q2.url").read_text(encoding="utf-8") == f"[InternetShortcut]\nURL={URL_LINK}\n"
+    record = json.loads(provenance_path(nb.root, row["label"]).read_text(encoding="utf-8"))
+    assert record["origins"][0]["kind"] == "external"
+    assert record["origins"][0]["uri"] == URL_LINK
+    assert record["origins"][0]["title"] == "Q2 reports"
+    assert record["origins"][0]["accessed_at"] == "2026-12-05T10:00:00+00:00"
+
+
+def test_the_same_link_added_again_is_already_present(nb, tmp_path):
+    first = _shortcut_file(tmp_path)
+    add([str(first)], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK)
+    again = _shortcut_file(tmp_path / "again", name="q2.url")
+
+    result = add([str(again)], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK)
+
+    assert result["copies"][0]["outcome"] == "already present"
+    assert len(read_index(nb.root)["items"]) == 1
+
+
+def test_a_different_link_under_the_same_name_is_refused_and_nothing_is_replaced(nb, tmp_path):
+    first = _shortcut_file(tmp_path)
+    add([str(first)], nb.root, nb.registry, nb.config, no_commit=True, url=URL_LINK)
+    other = _shortcut_file(tmp_path / "other", link="https://example.invalid/other", name="q2.url")
+
+    result = add([str(other)], nb.root, nb.registry, nb.config, no_commit=True, url="https://example.invalid/other")
+
+    [row] = result["copies"]
+    assert row["outcome"] == "refused"
+    assert "Resource-1" in row["reason"]
+    assert (nb.root / "resources" / "q2.url").read_text(encoding="utf-8") == f"[InternetShortcut]\nURL={URL_LINK}\n"

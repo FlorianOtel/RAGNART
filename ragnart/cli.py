@@ -67,6 +67,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -121,8 +122,11 @@ from .url_fetch import (
     ItemGone,
     ItemTooLarge,
     check_fetched,
+    claim_connector_type,
     declared_connector_for_uri,
     fetcher_for_uri,
+    is_shortcut_target,
+    last_path_segment,
 )
 from .state import StateDB
 from .status import print_status
@@ -846,8 +850,12 @@ def cmd_add(args: argparse.Namespace) -> int:
     Outside a notebook, only `add --origin <uri> [file]` is served: the item goes to a registry named in the client card
     (_add_outside_notebook). Every other form is refused as it was before: there is nothing to copy into.
     """
-    if not args.paths and args.origin is None:
+    if not args.paths and args.origin is None and args.url is None:
         return _usage_error(ADD_PATH_REQUIRED)
+    if args.url is not None:
+        if args.origin is None and _notebook_at_cwd() is None:
+            return _usage_error("--url goes only inside a notebook; add --origin <uri> works outside one")
+        return _add_url(args)
     if args.origin is not None and _notebook_at_cwd() is None:
         return _add_outside_notebook(args)
     if not args.paths:
@@ -874,6 +882,80 @@ def cmd_add(args: argparse.Namespace) -> int:
     code = _print_add_result(result)
     session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
     return code
+
+
+def _add_url(args: argparse.Namespace) -> int:
+    """
+    `ragnart add --url <link>` inside a notebook (D94): write the link as a .url resource and add it.
+
+    The shortcut file is written here, under a temporary folder, and the notebook add takes it as its one file with the
+    link as its external origin, so the copy is matched, named and committed like any other file. The link must be an
+    http or https URL with a host, and a connector of the registry's configuration must claim it: the same claim check
+    the registry applies to a .url at commit (url_fetch.claim_connector_type on the configuration alone). A refusal is
+    raised as NotebookError, which main prints as `ragnart: refused: ...` with exit EXIT_NOTEBOOK_REFUSED.
+    """
+    link = args.url
+    if args.paths:
+        raise notebook.NotebookError("--url writes the .url file itself: give no <path> with --url")
+    for flag, attribute in _URL_CONFLICTING_FLAGS:
+        if getattr(args, attribute) not in (None, False):
+            raise notebook.NotebookError(f"--url is its own route for a file: give it alone, not with {flag}")
+    if not is_shortcut_target(link):
+        raise notebook.NotebookError(f"--url {link!r} is not an http or https URL with a host")
+    config = load_config(args.config)
+    config_dir = Path(os.path.abspath(resolve_config_path(args.config))).parent
+    if claim_connector_type(link, config, config_dir) is None:
+        raise notebook.NotebookError(f"unsupported item type: no connector claims {link}")
+    name = _url_resource_name(args.name, args.title, link)
+    with tempfile.TemporaryDirectory(prefix="ragnart-add-url-") as staging:
+        shortcut = Path(staging) / name
+        shortcut.write_bytes(f"[InternetShortcut]\nURL={link}\n".encode("utf-8"))
+        result = notebook.add(
+            [str(shortcut)],
+            _notebook_here(),
+            None if args.no_commit else build_registry_client(config),
+            config,
+            no_commit=args.no_commit,
+            url=link,
+            title=args.title,
+            accessed_at=args.accessed_at,
+        )
+    code = _print_add_result(result)
+    session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
+    return code
+
+
+# The file-name characters a derived .url name keeps; every other run becomes one '-'.
+_UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+# The flags that cannot go with --url, by the name the refusal prints.
+_URL_CONFLICTING_FLAGS = (
+    ("--origin", "origin"),
+    ("--page-url", "page_url"),
+    ("--fetched-at", "fetched_at"),
+    ("--parent", "parent"),
+    ("--primary", "primary"),
+)
+
+
+def _url_resource_name(name: str | None, title: str | None, link: str) -> str:
+    """
+    Return the file name of the .url resource --url writes (under resources/).
+
+    A given name (--name) must be a plain file name ending in .url, with no path separator. Without one, the name comes
+    from the title, else the link's last path segment, else its host, else 'link', with every run of characters outside
+    [A-Za-z0-9._-] folded to '-', and '.url' appended.
+    """
+    if name is not None:
+        if (
+            os.sep in name or (os.altsep is not None and os.altsep in name) or name in (".", "..")
+            or not name.lower().endswith(".url")
+        ):
+            raise notebook.NotebookError("--name must be a plain file name ending in .url, with no path separator")
+        return name
+    base = title or last_path_segment(link) or urlsplit(link).hostname or "link"
+    stem = _UNSAFE_NAME_CHARS.sub("-", base).strip("-._") or "link"
+    return stem if stem.lower().endswith(".url") else f"{stem}.url"
 
 
 ADD_PATH_REQUIRED = "the following arguments are required: <path>"
@@ -2174,6 +2256,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--primary", action="store_true",
         help="make --origin the primary origin of the file it matches: the one citations use (with --origin): a new "
         "origin goes first, an origin already held moves to the front",
+    )
+    add_cmd.add_argument(
+        "--url", metavar="LINK",
+        help="the http(s) link to write as a .url resource in the notebook; exclusive with <path>, --origin and "
+        "--page-url",
+    )
+    add_cmd.add_argument(
+        "--name", metavar="<file>.url",
+        help="the resource's file name under resources/ (with --url); default: derived from --title or the link",
     )
     add_cmd.set_defaults(handler=cmd_add)
 
