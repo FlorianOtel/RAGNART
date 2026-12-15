@@ -455,3 +455,55 @@ def test_a_capabilities_key_on_a_registry_connector_is_still_refused_by_the_regi
             "type": "examplestore", "schemes": ["examplestore"], "fetcher": "/abs/f.py:fetch",
             "capabilities": [{"operation": "edit", "types": ["docx"], "provider": {"cli": "x"}}],
         }]})
+
+
+def test_a_capability_only_entry_for_a_non_builtin_type_loads_and_is_never_a_declared_connector(tmp_path):
+    # G1: the configuration declares the connector; the card gives only what this host can do with it.
+    data = _card_data(tmp_path / "secrets")
+    data["connectors"] = [{"type": "examplestore", "capabilities": [
+        {"operation": "read", "types": ["pdf"], "provider": {"mcp": "example-reader"}},
+    ]}]
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    submission = load_client_submission(path)
+    assert set(submission.capabilities) == {"examplestore"}
+    assert submission.capabilities["examplestore"][0].provider == {"mcp": "example-reader"}
+    assert submission.connectors == {}
+    assert "examplestore" not in submission.submitted
+    assert load_client_card(path) == _BASE_REGISTRIES_EXPECTED(tmp_path / "secrets")
+
+
+def test_a_capability_only_entry_beside_a_full_entry_of_another_type_is_kept_in_the_fragment(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["connectors"] = [
+        {"type": "examplestore", "capabilities": [{"operation": "read", "types": ["pdf"], "provider": {"cli": "x-read"}}]},
+        {"type": "otherstore", "schemes": ["otherstore"], "fetcher": "fetchers/o.py:fetch"},
+    ]
+    path = _write_card(tmp_path / "card" / "client.yaml", data)
+
+    submission = load_client_submission(path)
+    assert [entry["type"] for entry in submission.connectors["connectors"]] == ["otherstore"]
+    assert submission.submitted["otherstore"] == frozenset({"otherstore"})
+    assert "examplestore" not in submission.submitted
+
+
+def test_a_duplicate_capability_only_entry_is_refused_at_load(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    entry = {"type": "examplestore", "capabilities": [{"operation": "read", "types": ["pdf"], "provider": {"cli": "x"}}]}
+    data["connectors"] = [dict(entry), dict(entry)]
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    with pytest.raises(ClientCardError, match="'examplestore' is declared twice as capability-only"):
+        load_client_submission(path)
+
+
+def test_a_full_entry_and_a_capability_only_entry_for_one_type_are_refused_at_load(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["connectors"] = [
+        {"type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/e.py:fetch"},
+        {"type": "examplestore", "capabilities": [{"operation": "read", "types": ["pdf"], "provider": {"cli": "x"}}]},
+    ]
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    with pytest.raises(ClientCardError, match="put its capabilities on that full entry"):
+        load_client_submission(path)

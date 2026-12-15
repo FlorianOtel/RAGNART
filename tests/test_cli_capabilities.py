@@ -359,3 +359,38 @@ def test_b3_a_notebook_resource_without_an_origin_is_not_observable(tmp_path, ho
     lines = _lines(capsys)
     assert not any(line.startswith("origin:") for line in lines)
     assert lines[8] == "observe: not available on this host (no connector on this host enables observe for md)"
+
+
+def test_g1_a_capability_only_card_entry_for_a_configured_connector_enables_its_operation(
+    tmp_path, home, empty_path, capsys, monkeypatch, config_loader,
+):
+    # The configuration claims the host; the card's capability-only entry says what this host can do with the type.
+    _executable(tmp_path / "bin", "fake-config-read")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    _write_config(tmp_path, monkeypatch, {"connectors": [{
+        "type": "examplestore", "hosts": [CONFIG_HOST], "fetcher": "fetchers/examplestore.py:fetch",
+        "item_type": _hook_spec(tmp_path),
+    }]})
+    _card(tmp_path, monkeypatch, capabilities=[{"type": "examplestore", "capabilities": [
+        {"operation": "read", "types": ["docx"], "provider": {"cli": "fake-config-read"}},
+    ]}])
+
+    assert cli.main(["capabilities", CONFIG_URI, "--json"]) == 0
+
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["connector"] == "examplestore"
+    assert listing["operations"]["read"] == {
+        "available": True, "detail": "the examplestore connector's cli fake-config-read",
+    }
+
+
+def test_g1_registries_loads_a_card_with_a_capability_only_entry_for_an_undeclared_type(
+    tmp_path, home, empty_path, capsys, monkeypatch,
+):
+    _card(tmp_path, monkeypatch, capabilities=[{"type": "ghoststore", "capabilities": [
+        {"operation": "read", "types": ["pdf"], "provider": {"mcp": "example-reader"}},
+    ]}])
+
+    # The card loads: a capability-only entry is never a declared connector, so no other command refuses it.
+    assert cli.main(["capabilities", "/nonexistent/file.pdf"]) == 1
+    assert cli.load_client_card() is not None

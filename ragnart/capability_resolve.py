@@ -16,7 +16,8 @@ used) or a URI, and reports, for each operation in OPERATIONS, whether it is ava
   hook gives a value, else from the extension of the URI's last path segment, else html for the web connector; for any
   other connector the type is unknown and every typed operation is not available, with the reason in its detail;
 - the client card's capability entries (connector_decl.Capability) for the claiming connector and the item type, each
-  checked against its provider on this host: cli on PATH, skill folder present, mcp never checked. observe is also
+  checked against its provider on this host: cli on PATH, skill folder with a SKILL.md found in this host's skill
+  folders (_SKILL_ROOTS), mcp never checked. observe is also
   available for any URI, as ragnart observe, harness-reported, unless the card gives its own observe provider. A local
   resource of a notebook (under resources/) whose index records an external or page origin gets the same observe
   availability, for the connector and type of that origin.
@@ -55,7 +56,15 @@ _URI_DEFAULT_TYPE = "html"
 _EXTENSION_PATTERN = re.compile(r"[a-z0-9]+")
 _URI_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 _SHORTCUT_SUFFIX = ".url"
-_SKILL_DIRS = (Path(".claude") / "skills", Path(".config") / "opencode" / "skills")
+# The skill folders of this host, each under the home folder: (folder, deepest level a skill folder may sit at below it,
+# the name its parent must have or None). A level is a folder's depth below the folder: ~/.claude/skills/<name> is level
+# 1, a synced skill ~/.claude/skills/synced/<id>/<name> is level 3. A plugin's skill is ~/.claude/plugins/**/skills/<name>,
+# within six levels. The walk does not follow symbolic links, and stops at the first hit.
+_SKILL_ROOTS: tuple[tuple[Path, int, str | None], ...] = (
+    (Path(".claude") / "skills", 3, None),
+    (Path(".config") / "opencode" / "skills", 3, None),
+    (Path(".claude") / "plugins", 6, "skills"),
+)
 
 _NATIVE_DETAIL = "native"
 _NATIVE_NOT_APPLICABLE = "does not apply to a Markdown or text item; the harness's native tools cover it"
@@ -172,10 +181,31 @@ def _local_item_type(path: Path) -> _ItemType:
     return _ItemType(suffix or None, True)
 
 
-def _skill_installed(name: str) -> bool:
-    """A skill is installed when its folder exists in one of the two fixed skill locations (existence only)."""
+def _skill_folder_under(root: Path, name: str, max_depth: int, parent_name: str | None) -> bool:
+    """
+    True when a folder named name, holding a SKILL.md, sits under root at most max_depth levels down. With parent_name,
+    the folder's own parent must have that name. A bounded walk: a folder at the deepest level is not descended into.
+    """
+    if not root.is_dir():
+        return False
+    root_depth = len(root.parts)
+    for dirpath, dirnames, _filenames in os.walk(root):
+        here = Path(dirpath)
+        level = len(here.parts) - root_depth
+        if level >= max_depth:
+            dirnames[:] = []
+            continue
+        if parent_name is not None and here.name != parent_name:
+            continue
+        if name in dirnames and (here / name / "SKILL.md").is_file():
+            return True
+    return False
+
+
+def _skill_found(name: str) -> bool:
+    """A skill is found when its folder with a SKILL.md is in one of this host's skill folders (_SKILL_ROOTS)."""
     home = Path.home()
-    return any((home / folder / name).exists() for folder in _SKILL_DIRS)
+    return any(_skill_folder_under(home / folder, name, depth, parent) for folder, depth, parent in _SKILL_ROOTS)
 
 
 def _provider_name(provider: dict[str, str]) -> str:
@@ -195,9 +225,9 @@ def _provider_availability(connector_type: str, capability: Capability) -> Avail
         detail = f"{named}; MCP registration is this session's to see"
         return Availability(True, detail)
     if "skill" in provider:
-        if _skill_installed(provider["skill"]):
+        if _skill_found(provider["skill"]):
             return Availability(True, named)
-        return Availability(False, f"{named} is not installed on this host")
+        return Availability(False, f"{named} is not found in this host's skill folders")
     words = provider["cli"].split()
     if words and shutil.which(words[0]) is not None:
         return Availability(True, named)

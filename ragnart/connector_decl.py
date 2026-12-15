@@ -95,8 +95,10 @@ _REQUIRED_CAPABILITY_KEYS = frozenset({"operation", "types", "provider"})
 # The provider forms of a capability entry (D93): an MCP server, optionally with a tool name, a skill, or a CLI.
 _PROVIDER_FORMS = (frozenset({"mcp"}), frozenset({"mcp", "tool"}), frozenset({"skill"}), frozenset({"cli"}))
 
-# The keys a built-in-type capability-only entry may have (D93): its type and its capabilities.
-_BUILTIN_CAPABILITY_ENTRY_KEYS = frozenset({"type", CAPABILITIES_KEY})
+# The keys of a capability-only entry (D93): its type and its capabilities, and no declaration key. Such an entry,
+# for a built-in type or for a connector declared in the configuration or elsewhere on the card, enables operations on
+# this host; it never declares a connector.
+_CAPABILITY_ONLY_KEYS = frozenset({"type", CAPABILITIES_KEY})
 _CONNECTOR_ONLY_KEYS = ("schemes", "hosts", "fetcher", "item_type")
 
 _TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_-]*")
@@ -383,57 +385,85 @@ def declared_connectors(
     return _parse(cfg, base_dir, resolve=True, allow_capabilities=allow_capabilities)
 
 
-def builtin_connector_capabilities(cfg: object) -> dict[str, tuple[Capability, ...]]:
+def _is_capability_only(entry: object) -> bool:
     """
-    Return {built-in connector type: its capabilities} for the capability-only entries of a client card's connectors
-    list (D93). Such an entry names a built-in type (filesystem, claude_code, opencode, web) and has exactly the keys
-    type and capabilities; it declares no schemes, hosts, or fetcher, because the built-in connector keeps its own.
+    True for a client-card entry that only enables capabilities (D93): its type is a built-in type, or its keys are
+    exactly type and capabilities. A built-in type with more keys counts too, so capability_only_entries() refuses it by
+    name. A non-mapping entry, or one without a string type, is not capability-only.
+    """
+    if not isinstance(entry, dict) or not isinstance(entry.get("type"), str):
+        return False
+    return entry["type"] in CONNECTOR_TYPES or set(entry) == _CAPABILITY_ONLY_KEYS
 
-    A built-in type declared twice is refused; so is an entry with a connector-only key or without capabilities.
-    A connectors value that is not a list, and an entry that is not a mapping or names no built-in type, is left to
-    declared_connectors() to refuse, and is ignored here. A configuration without a connectors list gives {}.
+
+def capability_only_entries(cfg: object) -> dict[str, tuple[Capability, ...]]:
+    """
+    Return {connector type: its capabilities} for the capability-only entries of a client card's connectors list (D93).
+    Such an entry has exactly the keys type and capabilities, for any connector type: a built-in type (filesystem,
+    claude_code, opencode, web), or a connector declared in the configuration or on the card. It declares no schemes,
+    hosts, or fetcher, so it never claims an item and is never submitted; the declaration keeps the connector's own.
+
+    Refused: a built-in type with a connector-only key (schemes, hosts, fetcher, item_type); a missing or empty
+    capabilities list; a non-built-in type that is not a declarable name; a type listed twice as capability-only; a type
+    that is both a full declared entry and a capability-only entry in the same list (the capabilities go on the full
+    entry). A capability-only entry for a type that no source declares is kept here and ignored by resolution.
+    A connectors value that is not a list is left to declared_connectors() to refuse, and gives {}.
     """
     if not isinstance(cfg, dict):
         return {}
     block = cfg.get(CONNECTORS_KEY)
     if not isinstance(block, list):
         return {}
+    full_types = {
+        entry["type"]
+        for entry in block
+        if isinstance(entry, dict) and isinstance(entry.get("type"), str) and not _is_capability_only(entry)
+    }
     found: dict[str, tuple[Capability, ...]] = {}
     for index, entry in enumerate(block, start=1):
-        if not isinstance(entry, dict) or entry.get("type") not in CONNECTOR_TYPES:
+        if not _is_capability_only(entry):
             continue
         name = entry["type"]
-        label = f"'{CONNECTORS_KEY}' entry {index} (built-in connector {name!r})"
+        if name in CONNECTOR_TYPES:
+            label = f"'{CONNECTORS_KEY}' entry {index} (built-in connector {name!r})"
+        else:
+            label = f"'{CONNECTORS_KEY}' entry {index} (capability-only entry for type {name!r})"
         present = [key for key in _CONNECTOR_ONLY_KEYS if key in entry]
         if present:
+            where = 'for a built-in connector' if name in CONNECTOR_TYPES else 'on a capability-only entry'
             raise DeclarationError(
-                f"{label}: {', '.join(present)} cannot be declared for a built-in connector; "
-                f"it takes only {CAPABILITIES_KEY}"
+                f"{label}: {', '.join(present)} cannot be declared {where}; "
+                f"it takes only {CAPABILITIES_KEY}, and a declared connector's claim fields go on its full entry"
             )
-        unknown = set(entry) - _BUILTIN_CAPABILITY_ENTRY_KEYS
+        unknown = set(entry) - _CAPABILITY_ONLY_KEYS
         if unknown:
             raise DeclarationError(f"{label}: unknown key(s) {sorted(str(key) for key in unknown)}")
         if CAPABILITIES_KEY not in entry:
             raise DeclarationError(f"{label}: missing key(s) ['{CAPABILITIES_KEY}']")
+        if name not in CONNECTOR_TYPES and not _TYPE_PATTERN.fullmatch(name):
+            raise DeclarationError(
+                f"{label}: type {name!r} must be lowercase letters, digits, '-' or '_', starting with a letter"
+            )
+        if name in full_types:
+            raise DeclarationError(
+                f"{label}: type {name!r} is also declared as a full connector entry on this card; "
+                f"put its {CAPABILITIES_KEY} on that full entry and remove this capability-only entry"
+            )
         if name in found:
-            raise DeclarationError(f"{label}: built-in connector {name!r} is declared twice")
+            raise DeclarationError(f"{label}: {name!r} is declared twice as capability-only")
         found[name] = connector_capabilities(entry[CAPABILITIES_KEY], label)
     return found
 
 
-def strip_builtin_capability_entries(cfg: dict) -> dict:
+def strip_capability_only_entries(cfg: dict) -> dict:
     """
-    Return a shallow copy of a client card's configuration whose connectors list has no built-in-type entry (the ones
-    builtin_connector_capabilities reads); the key is dropped when no entry remains. Any other value passes through
-    unchanged, so a malformed list is still refused by declared_connectors().
+    Return a shallow copy of a client card's configuration whose connectors list has no capability-only entry (the ones
+    capability_only_entries reads); the key is dropped when no entry remains. Any other value passes through unchanged,
+    so a malformed list is still refused by declared_connectors().
     """
     if not isinstance(cfg, dict) or not isinstance(cfg.get(CONNECTORS_KEY), list):
         return cfg
-    kept = [
-        entry
-        for entry in cfg[CONNECTORS_KEY]
-        if not (isinstance(entry, dict) and entry.get("type") in CONNECTOR_TYPES)
-    ]
+    kept = [entry for entry in cfg[CONNECTORS_KEY] if not _is_capability_only(entry)]
     stripped = {key: value for key, value in cfg.items() if key != CONNECTORS_KEY}
     if kept:
         stripped[CONNECTORS_KEY] = kept

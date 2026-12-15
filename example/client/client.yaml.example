@@ -44,6 +44,16 @@
 #         types: ["html"]
 #         provider: {mcp: "markitdown-mcp"}
 #
+# A capability-only entry for a connector the registry configuration declares (D93): the configuration supplies its
+# schemes, hosts and fetcher, and this card names only what this host can do with its items. It is an entry of its own,
+# not a second full entry: a type with both a full entry and a capability-only entry on one card is refused. Uncomment
+# it under the connectors list above, when the configuration declares the connector:
+#   - type: examplestore
+#     capabilities:
+#       - operation: read
+#         types: ["pdf"]
+#         provider: {cli: "examplestore-read"}
+#
 # web_connector:                       # optional; the http and https hosts the built-in web connector claims on this host
 #   hosts: ["*.example.invalid"]       # left out, every host; an empty list claims none
 #   exclude_hosts: ["video.example.invalid"]   # never claimed, even where hosts matches

@@ -21,7 +21,7 @@ from ragnart.config import ConfigError, load_config
 from ragnart.connector_decl import (
     DeclaredConnector,
     DeclarationError,
-    builtin_connector_capabilities,
+    capability_only_entries,
     declared_connector_types,
     declared_connectors,
     declared_schemes,
@@ -359,9 +359,9 @@ def test_importing_the_declaration_loads_no_fetcher_or_ingestion_code():
 
 from ragnart.connector_decl import (  # noqa: E402
     Capability,
-    builtin_connector_capabilities,
+    capability_only_entries,
     connector_capabilities,
-    strip_builtin_capability_entries,
+    strip_capability_only_entries,
     submitted_connectors,
 )
 
@@ -449,10 +449,10 @@ def test_builtin_capability_only_entry_is_collected_and_stripped() -> None:
             {"type": "examplestore", "schemes": ["examplestore"], "fetcher": "/abs/f.py:fetch"},
         ]
     }
-    found = builtin_connector_capabilities(cfg)
+    found = capability_only_entries(cfg)
     assert set(found) == {"web"}
     assert found["web"][0].operation == "read"
-    stripped = strip_builtin_capability_entries(cfg)
+    stripped = strip_capability_only_entries(cfg)
     assert [entry["type"] for entry in stripped["connectors"]] == ["examplestore"]
     assert [entry["type"] for entry in cfg["connectors"]] == ["web", "examplestore"]
     assert declared_connectors(stripped)[0].type == "examplestore"
@@ -462,18 +462,18 @@ def test_builtin_capability_only_entry_is_collected_and_stripped() -> None:
 def test_builtin_entry_refuses_connector_only_keys(extra: dict) -> None:
     cfg = {"connectors": [{"type": "web", "capabilities": [_cap("read", ("pdf",))], **extra}]}
     with pytest.raises(DeclarationError, match="cannot be declared for a built-in connector"):
-        builtin_connector_capabilities(cfg)
+        capability_only_entries(cfg)
 
 
 def test_builtin_entry_refuses_missing_capabilities_and_duplicates() -> None:
     with pytest.raises(DeclarationError, match="missing key"):
-        builtin_connector_capabilities({"connectors": [{"type": "web"}]})
+        capability_only_entries({"connectors": [{"type": "web"}]})
     with pytest.raises(DeclarationError, match="declared twice"):
-        builtin_connector_capabilities(
+        capability_only_entries(
             {"connectors": [{"type": "web", "capabilities": [_cap()]}, {"type": "web", "capabilities": [_cap()]}]}
         )
     with pytest.raises(DeclarationError, match="non-empty list"):
-        builtin_connector_capabilities({"connectors": [{"type": "web", "capabilities": []}]})
+        capability_only_entries({"connectors": [{"type": "web", "capabilities": []}]})
 
 
 def test_builtin_entry_refused_by_plain_declaration_loader() -> None:
@@ -484,11 +484,11 @@ def test_builtin_entry_refused_by_plain_declaration_loader() -> None:
         )
 
 
-def test_no_connectors_list_gives_no_builtin_capabilities() -> None:
-    assert builtin_connector_capabilities({}) == {}
-    assert builtin_connector_capabilities({"connectors": "nope"}) == {}
+def test_no_connectors_list_gives_no_capability_only_entries() -> None:
+    assert capability_only_entries({}) == {}
+    assert capability_only_entries({"connectors": "nope"}) == {}
     cfg = {"connectors": "nope"}
-    assert strip_builtin_capability_entries(cfg) is cfg
+    assert strip_capability_only_entries(cfg) is cfg
 
 
 def test_regression_plain_declared_connectors_unchanged() -> None:
@@ -565,7 +565,7 @@ def test_item_type_is_refused_on_a_built_in_capability_only_entry():
     }]}
 
     with pytest.raises(DeclarationError, match="item_type cannot be declared for a built-in connector"):
-        builtin_connector_capabilities(cfg)
+        capability_only_entries(cfg)
 
 
 def test_item_type_is_accepted_on_a_client_card_entry_with_capabilities(tmp_path):
@@ -579,3 +579,72 @@ def test_item_type_is_accepted_on_a_client_card_entry_with_capabilities(tmp_path
 
     assert declared[0].item_spec == f"{tmp_path / 'fetchers/x.py'}:item_type"
     assert declared[0].capabilities[0].operation == "read"
+
+
+# ---------------------------------------------------------------------------
+# D93 fix 2 (G1): a capability-only entry is type and capabilities, for any connector type, never a declared connector.
+# ---------------------------------------------------------------------------
+
+
+def test_capability_only_entry_for_a_declared_non_builtin_type_is_collected_not_declared() -> None:
+    cfg = {
+        "connectors": [
+            {"type": "examplestore", "capabilities": [_cap("read", ("pdf",))]},
+        ]
+    }
+    found = capability_only_entries(cfg)
+    assert set(found) == {"examplestore"}
+    assert found["examplestore"][0].operation == "read"
+    stripped = strip_capability_only_entries(cfg)
+    assert "connectors" not in stripped
+    assert declared_connectors(stripped) == []
+    assert submitted_connectors(stripped, allow_capabilities=True) == {"web": frozenset({"http", "https"})}
+    assert cfg["connectors"][0]["type"] == "examplestore"
+
+
+def test_capability_only_entry_for_a_non_builtin_type_is_kept_beside_full_entries() -> None:
+    cfg = {
+        "connectors": [
+            {"type": "examplestore", "capabilities": [_cap("read", ("pdf",))]},
+            {"type": "otherstore", "schemes": ["otherstore"], "fetcher": "/abs/f.py:fetch"},
+        ]
+    }
+    stripped = strip_capability_only_entries(cfg)
+    assert [entry["type"] for entry in stripped["connectors"]] == ["otherstore"]
+    assert [c.type for c in declared_connectors(stripped)] == ["otherstore"]
+
+
+def test_capability_only_entry_for_a_non_builtin_type_refuses_connector_only_keys() -> None:
+    cfg = {"connectors": [{"type": "examplestore", "schemes": ["examplestore"], "capabilities": [_cap()]}]}
+    # Not capability-only (its keys are not exactly type and capabilities): the declaration loader refuses it as a
+    # declared entry without a fetcher.
+    assert capability_only_entries(cfg) == {}
+    with pytest.raises(DeclarationError, match="missing key"):
+        declared_connectors(cfg, allow_capabilities=True)
+
+
+def test_duplicate_capability_only_entry_for_one_type_is_refused() -> None:
+    cfg = {"connectors": [
+        {"type": "examplestore", "capabilities": [_cap()]},
+        {"type": "examplestore", "capabilities": [_cap("read", ("pdf",))]},
+    ]}
+    with pytest.raises(DeclarationError, match="'examplestore' is declared twice as capability-only"):
+        capability_only_entries(cfg)
+
+
+def test_full_entry_and_capability_only_entry_for_one_type_are_refused_naming_the_fix() -> None:
+    cfg = {"connectors": [
+        {"type": "examplestore", "schemes": ["examplestore"], "fetcher": "/abs/f.py:fetch"},
+        {"type": "examplestore", "capabilities": [_cap()]},
+    ]}
+    with pytest.raises(DeclarationError, match="put its capabilities on that full entry"):
+        capability_only_entries(cfg)
+    reversed_cfg = {"connectors": list(reversed(cfg["connectors"]))}
+    with pytest.raises(DeclarationError, match="put its capabilities on that full entry"):
+        capability_only_entries(reversed_cfg)
+
+
+def test_capability_only_entry_with_an_invalid_type_name_is_refused() -> None:
+    cfg = {"connectors": [{"type": "Bad Type", "capabilities": [_cap()]}]}
+    with pytest.raises(DeclarationError, match="must be lowercase letters"):
+        capability_only_entries(cfg)

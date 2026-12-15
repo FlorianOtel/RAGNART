@@ -80,9 +80,9 @@ from ragnart.connector_decl import (
     WEB_CONNECTOR_KEY,
     Capability,
     DeclarationError,
-    builtin_connector_capabilities,
+    capability_only_entries,
     declared_connectors,
-    strip_builtin_capability_entries,
+    strip_capability_only_entries,
     submitted_connectors,
     web_excluded_hosts,
     web_hosts,
@@ -287,17 +287,17 @@ def _load_card(
         if data.get(key) is not None:
             raw[key] = data[key]
     try:
-        # Capability-only entries of built-in types (D93) are read and removed first, so the declaration loader sees
-        # only the declared connectors and the web hosts, as before.
-        builtin_caps = builtin_connector_capabilities(raw)
-        connectors = strip_builtin_capability_entries(raw)
+        # Capability-only entries (D93: type and capabilities, for a built-in or any other connector type) are read and
+        # removed first, so the declaration loader sees only the declared connectors and the web hosts, as before.
+        only_caps = capability_only_entries(raw)
+        connectors = strip_capability_only_entries(raw)
         declared = declared_connectors(connectors, card_dir, allow_capabilities=True)
         web_hosts(connectors)
         web_excluded_hosts(connectors)
     except DeclarationError as exc:
         raise ClientCardError(f"the client card {card_path}: {exc}") from exc
     submitted = submitted_connectors(connectors, allow_capabilities=True)
-    capabilities = {**builtin_caps, **{c.type: c.capabilities for c in declared if c.capabilities}}
+    capabilities = {**only_caps, **{c.type: c.capabilities for c in declared if c.capabilities}}
 
     registries = data["registries"]
     if not isinstance(registries, dict) or not registries:

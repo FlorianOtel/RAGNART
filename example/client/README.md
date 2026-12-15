@@ -43,15 +43,18 @@ types it enables them for. Each entry names one `operation` (`read`, `edit`, `li
 comes from the connector's own fetcher), its `types` (the capability types of `ragnart/schema.py`; Markdown and text need
 no entry, because the harness's native tools enable every operation on them), and its `provider`: `mcp` with the server's
 name and an optional `tool`, `skill` with the skill's name, or `cli` with the command. An optional `notes` names prose the
-skill follows, such as a host add-on's file. A built-in connector (`filesystem`, `claude_code`, `opencode`, `web`) takes
-the list as a capability-only entry on the same `connectors` list: its `type` and `capabilities`, with no `schemes`,
-`hosts` or `fetcher`. `ragnart capabilities <path|uri> [--json]` prints, for one local file, `.url` shortcut or URI, each
+skill follows, such as a host add-on's file. A connector whose claim fields are not on this card, a built-in one
+(`filesystem`, `claude_code`, `opencode`, `web`) or one declared in the host's `ragnart.yaml`, takes the list as a
+capability-only entry on the same `connectors` list: its `type` and `capabilities`, with no `schemes`, `hosts` or
+`fetcher`. A capability-only entry for a type that neither this card nor the configuration declares is kept and never
+applies, since no connector of that type claims an item. `ragnart capabilities <path|uri> [--json]` prints, for one local file, `.url` shortcut or URI, each
 operation as available with the provider that enables it, or as not available on this host. A `cli` provider is checked on
-the host's PATH, a `skill` provider by its folder under `~/.claude/skills` or `~/.config/opencode/skills`, and an `mcp`
-provider is reported available without a check, since the CLI cannot see the session's MCP servers. The verb reads only
-this card, and needs no `ragnart.yaml`.
+the host's PATH, a `skill` provider by a folder of its name holding a `SKILL.md` under `~/.claude/skills` or
+`~/.config/opencode/skills` (up to three levels down) or under `~/.claude/plugins`, and an `mcp` provider is reported
+available without a check, since the CLI cannot see the session's MCP servers. The verb takes the connectors from the
+host's `ragnart.yaml` when one resolves and from this card, and needs no `ragnart.yaml`.
 
-Anything else is refused, so a typo is reported rather than ignored. The order of the entries is the order
+Any other key is refused, so a typo in a key is reported rather than ignored. The order of the entries is the order
 `ragnart registries` prints them in. The card never names a registry that is not on it: a registry absent from the
 card is never queried, even with `@all`, which means every registry on the card.
 

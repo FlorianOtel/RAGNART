@@ -44,6 +44,11 @@ def _url(path: Path, target: str) -> Path:
     return path
 
 
+def _skill(folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SKILL.md").write_text("---\nname: office-skill\n---\n", encoding="utf-8")
+
+
 def _executable(folder: Path, name: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / name
@@ -192,7 +197,7 @@ def test_a_cli_provider_absent_from_path_is_reported_not_available_with_the_reas
 def test_a_skill_provider_is_available_when_its_folder_exists_under_claude_skills(tmp_path, empty_path, home):
     doc = tmp_path / "plan.docx"
     doc.write_bytes(b"x")
-    (home / ".claude" / "skills" / "office-skill").mkdir(parents=True)
+    _skill(home / ".claude" / "skills" / "office-skill")
     capabilities = {"filesystem": (_cap("read", {"docx"}, {"skill": "office-skill"}),)}
 
     resolution = resolve(str(doc), _sub(tmp_path, capabilities=capabilities))
@@ -204,7 +209,7 @@ def test_a_skill_provider_is_available_when_its_folder_exists_under_claude_skill
 def test_a_skill_provider_is_found_under_the_opencode_skill_folder(tmp_path, empty_path, home):
     doc = tmp_path / "plan.docx"
     doc.write_bytes(b"x")
-    (home / ".config" / "opencode" / "skills" / "office-skill").mkdir(parents=True)
+    _skill(home / ".config" / "opencode" / "skills" / "office-skill")
     capabilities = {"filesystem": (_cap("read", {"docx"}, {"skill": "office-skill"}),)}
 
     resolution = resolve(str(doc), _sub(tmp_path, capabilities=capabilities))
@@ -212,7 +217,7 @@ def test_a_skill_provider_is_found_under_the_opencode_skill_folder(tmp_path, emp
     assert resolution.operations["read"].available is True
 
 
-def test_a_skill_provider_is_not_available_when_no_skill_folder_exists(tmp_path, empty_path, home):
+def test_a_skill_provider_is_not_found_when_no_skill_folder_exists(tmp_path, empty_path, home):
     doc = tmp_path / "plan.docx"
     doc.write_bytes(b"x")
     capabilities = {"filesystem": (_cap("read", {"docx"}, {"skill": "office-skill"}),)}
@@ -221,7 +226,7 @@ def test_a_skill_provider_is_not_available_when_no_skill_folder_exists(tmp_path,
 
     assert resolution.operations["read"].available is False
     assert resolution.operations["read"].detail == (
-        "the filesystem connector's skill office-skill is not installed on this host"
+        "the filesystem connector's skill office-skill is not found in this host's skill folders"
     )
 
 
@@ -656,4 +661,97 @@ def test_b3_a_card_observe_provider_for_the_origin_connector_applies(tmp_path, m
 
     assert resolution.operations["observe"] == Availability(
         True, "the examplestore connector's cli fake-observer",
+    )
+
+
+# ---------------------------------------------------------------------------
+# D93 fix 2 (G1): a capability-only card entry for a configured connector enables its operations; an undeclared type
+# never claims an item, so its entry is ignored by resolution.
+# ---------------------------------------------------------------------------
+
+
+def test_g1_a_capability_only_card_entry_enables_a_configured_connectors_operation(tmp_path, monkeypatch):
+    _executable(tmp_path / "bin", "fake-slide-read")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    capabilities = {"examplestore": (_cap("read", {"pptx"}, {"cli": "fake-slide-read"}),)}
+
+    resolution = resolve(DECLARED_URI, _sub(tmp_path, capabilities=capabilities), {"connectors": [EXAMPLE_HOST_CONNECTOR]}, tmp_path)
+
+    assert resolution.connector_type == "examplestore"
+    assert resolution.operations["fetch"].detail == "the examplestore connector's fetcher"
+    assert resolution.operations["read"] == Availability(True, "the examplestore connector's cli fake-slide-read")
+
+
+def test_g1_a_capability_only_entry_for_an_undeclared_type_never_claims_or_enables_anything(tmp_path, empty_path):
+    capabilities = {"ghoststore": (_cap("read", {"pptx"}, {"cli": "fake-slide-read"}),)}
+
+    resolution = resolve(DECLARED_URI, _sub(tmp_path, capabilities=capabilities), {"connectors": [EXAMPLE_HOST_CONNECTOR]}, tmp_path)
+
+    assert resolution.connector_type == "examplestore"
+    assert resolution.operations["read"].available is False
+    assert resolution.operations["read"].detail == "no connector on this host enables read for pptx"
+
+
+# ---------------------------------------------------------------------------
+# D93 fix 2 (G2): the skill lookup finds a skill folder with a SKILL.md at the fixed places and in nested layouts.
+# ---------------------------------------------------------------------------
+
+
+def _read_docx(tmp_path: Path, capabilities_skill: str = "office-skill"):
+    doc = tmp_path / "plan.docx"
+    doc.write_bytes(b"x")
+    capabilities = {"filesystem": (_cap("read", {"docx"}, {"skill": capabilities_skill}),)}
+    return resolve(str(doc), _sub(tmp_path, capabilities=capabilities)).operations["read"]
+
+
+def test_g2_a_skill_at_the_fixed_claude_location_is_found(tmp_path, empty_path, home):
+    _skill(home / ".claude" / "skills" / "office-skill")
+    assert _read_docx(tmp_path).available is True
+
+
+def test_g2_a_synced_skill_nested_under_claude_skills_is_found(tmp_path, empty_path, home):
+    _skill(home / ".claude" / "skills" / "synced" / "a1b2c3" / "office-skill")
+    found = _read_docx(tmp_path)
+    assert found == Availability(True, "the filesystem connector's skill office-skill")
+
+
+def test_g2_a_skill_three_levels_below_claude_skills_is_found_and_four_is_not(tmp_path, empty_path, home):
+    _skill(home / ".claude" / "skills" / "one" / "two" / "office-skill")
+    assert _read_docx(tmp_path).available is True
+    (home / ".claude" / "skills" / "one" / "two" / "office-skill" / "SKILL.md").unlink()
+    (home / ".claude" / "skills" / "one" / "two" / "office-skill").rmdir()
+    _skill(home / ".claude" / "skills" / "one" / "two" / "three" / "office-skill")
+    assert _read_docx(tmp_path).available is False
+
+
+def test_g2_a_skill_nested_under_the_opencode_folder_is_found(tmp_path, empty_path, home):
+    _skill(home / ".config" / "opencode" / "skills" / "synced" / "office-skill")
+    assert _read_docx(tmp_path).available is True
+
+
+def test_g2_a_plugin_skill_under_its_skills_folder_is_found(tmp_path, empty_path, home):
+    _skill(home / ".claude" / "plugins" / "marketplace" / "example-plugin" / "skills" / "office-skill")
+    assert _read_docx(tmp_path).available is True
+
+
+def test_g2_a_plugin_skill_within_six_levels_is_found(tmp_path, empty_path, home):
+    _skill(home / ".claude" / "plugins" / "a" / "b" / "c" / "d" / "skills" / "office-skill")
+    assert _read_docx(tmp_path).available is True
+
+
+def test_g2_a_plugin_skill_deeper_than_six_levels_is_not_found(tmp_path, empty_path, home):
+    _skill(home / ".claude" / "plugins" / "a" / "b" / "c" / "d" / "e" / "skills" / "office-skill")
+    assert _read_docx(tmp_path).available is False
+
+
+def test_g2_a_plugin_folder_without_a_skills_parent_is_not_a_skill(tmp_path, empty_path, home):
+    _skill(home / ".claude" / "plugins" / "marketplace" / "example-plugin" / "office-skill")
+    assert _read_docx(tmp_path).available is False
+
+
+def test_g2_a_folder_without_a_skill_md_is_not_found(tmp_path, empty_path, home):
+    (home / ".claude" / "skills" / "office-skill").mkdir(parents=True)
+    found = _read_docx(tmp_path)
+    assert found == Availability(
+        False, "the filesystem connector's skill office-skill is not found in this host's skill folders"
     )
