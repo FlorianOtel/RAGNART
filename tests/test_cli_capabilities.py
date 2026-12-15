@@ -30,6 +30,7 @@ def home(tmp_path, monkeypatch) -> Path:
     folder.mkdir()
     monkeypatch.setenv("HOME", str(folder))
     monkeypatch.delenv("RAGNART_CLIENT_CARD", raising=False)
+    monkeypatch.delenv("RAGNART_CONFIG", raising=False)
     return folder
 
 
@@ -199,3 +200,162 @@ def test_the_help_text_says_enables_and_available_and_never_gate_or_restrict(cap
     assert "not available on this host" in text
     for word in ("gate", "restrict"):
         assert word not in text
+
+
+# F1 to F3: the configuration's connectors, the item type hook, and a notebook resource's origin.
+
+CONFIG_HOST = "files.example.invalid"
+CONFIG_URI = f"https://{CONFIG_HOST}/shared/Doc.aspx?file=Report.docx&action=default"
+CONFIG_SCHEME_URI = "examplestore://collection/item-1"
+
+
+def _write_config(tmp_path: Path, monkeypatch, data: dict, name: str = "ragnart.yaml", env: bool = True) -> Path:
+    """Write a configuration mapping (not a full registry configuration) and point RAGNART_CONFIG at it."""
+    path = tmp_path / "config" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    if env:
+        monkeypatch.setenv("RAGNART_CONFIG", str(path))
+    return path
+
+
+@pytest.fixture
+def config_loader(monkeypatch):
+    """Stand the configuration loader in for load_config's required-key checks: the file is read as its mapping."""
+    def load(path=None):
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(cli, "load_config", load)
+
+
+def _hook_spec(tmp_path: Path) -> str:
+    hook = tmp_path / "hooks" / "item_hooks.py"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("def item_type(uri):\n    return 'docx' if 'file=' in uri else None\n", encoding="utf-8")
+    return f"{hook}:item_type"
+
+
+def _notebook_resource(tmp_path: Path, origins: list | None) -> Path:
+    root = tmp_path / "notebook"
+    (root / ".ragnart" / "provenance").mkdir(parents=True)
+    (root / ".ragnart" / "project.toml").write_text('format = 1\nname = "example"\n', encoding="utf-8")
+    (root / "resources").mkdir()
+    path = root / "resources" / "meeting.md"
+    path.write_text("# meeting\n", encoding="utf-8")
+    index = {"format": 2, "items": [{"label": "Resource-1", "path": "resources/meeting.md"}], "drafts": {}}
+    (root / ".ragnart" / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    if origins is not None:
+        data = {"format": 1, "origins": origins}
+        (root / ".ragnart" / "provenance" / "Resource-1.json").write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_b1_a_configured_connector_claims_the_host_and_its_type_comes_from_the_hook(
+    tmp_path, home, empty_path, capsys, monkeypatch, config_loader,
+):
+    _write_config(tmp_path, monkeypatch, {"connectors": [{
+        "type": "examplestore", "hosts": [CONFIG_HOST], "fetcher": "fetchers/examplestore.py:fetch",
+        "item_type": _hook_spec(tmp_path),
+    }]})
+
+    assert cli.main(["capabilities", CONFIG_URI, "--json"]) == 0
+
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["connector"] == "examplestore"
+    assert listing["type"] == "docx"
+    assert listing["operations"]["fetch"] == {"available": True, "detail": "the examplestore connector's fetcher"}
+
+
+def test_b1_an_explicit_config_flag_names_the_configuration(tmp_path, home, empty_path, capsys, monkeypatch, config_loader):
+    monkeypatch.setenv("RAGNART_CONFIG", str(tmp_path / "no-such-config.yaml"))
+    config = _write_config(tmp_path, monkeypatch, {"connectors": [{
+        "type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/examplestore.py:fetch",
+    }]}, env=False)
+
+    assert cli.main(["capabilities", CONFIG_SCHEME_URI, "--config", str(config)]) == 0
+
+    assert _lines(capsys)[1] == "connector: examplestore"
+
+
+def test_b2_a_configured_scheme_is_not_refused_and_its_untyped_item_is_unknown(
+    tmp_path, home, empty_path, capsys, monkeypatch, config_loader,
+):
+    _write_config(tmp_path, monkeypatch, {"connectors": [{
+        "type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/examplestore.py:fetch",
+    }]})
+
+    assert cli.main(["capabilities", CONFIG_SCHEME_URI]) == 0
+
+    lines = _lines(capsys)
+    assert lines[1] == "connector: examplestore"
+    assert lines[2] == (
+        "type: unknown (the path has no extension and the examplestore connector's item_type hook gives none)"
+    )
+    assert lines[3].startswith("read: not available on this host (the item type is unknown: ")
+    assert lines[7] == "fetch: available (the examplestore connector's fetcher)"
+
+
+def test_b2_the_json_of_an_unknown_type_gives_null_and_the_reason(tmp_path, home, empty_path, capsys, monkeypatch, config_loader):
+    _write_config(tmp_path, monkeypatch, {"connectors": [{
+        "type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/examplestore.py:fetch",
+    }]})
+
+    assert cli.main(["capabilities", CONFIG_SCHEME_URI, "--json"]) == 0
+
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["type"] is None
+    assert listing["type_detail"] == "the path has no extension and the examplestore connector's item_type hook gives none"
+    assert "origin" not in listing
+
+
+def test_b2_a_web_page_with_no_extension_is_typed_html_with_no_configuration(tmp_path, home, empty_path, capsys):
+    # no configuration and no card: the web connector's default hosts
+    assert cli.main(["capabilities", "https://docs.example.invalid/notes/page"]) == 0
+
+    lines = _lines(capsys)
+    assert lines[1] == "connector: web"
+    assert lines[2] == "type: html"
+
+
+def test_a_malformed_configuration_fails_as_other_commands_do(tmp_path, home, empty_path, capsys, monkeypatch):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("- not a mapping\n", encoding="utf-8")
+    monkeypatch.setenv("RAGNART_CONFIG", str(bad))
+
+    assert cli.main(["capabilities", CONFIG_URI]) == 128
+
+    assert "ragnart: fatal: config:" in capsys.readouterr().err
+
+
+def test_b3_a_notebook_resource_with_an_external_origin_is_observable_and_names_its_origin(
+    tmp_path, home, empty_path, capsys,
+):
+    path = _notebook_resource(tmp_path, [{"kind": "external", "uri": CONFIG_SCHEME_URI, "title": None, "accessed_at": "x"}])
+
+    assert cli.main(["capabilities", str(path)]) == 0
+
+    lines = _lines(capsys)
+    assert lines[1] == "connector: filesystem"
+    assert lines[2] == "type: md (native)"
+    assert lines[3] == f"origin: {CONFIG_SCHEME_URI}"
+    assert "observe: available (ragnart observe, harness-reported)" in lines
+
+
+def test_b3_the_json_of_a_notebook_resource_names_its_origin(tmp_path, home, empty_path, capsys):
+    path = _notebook_resource(tmp_path, [{"kind": "page", "url": "https://docs.example.invalid/notes/page", "fetched_at": "x"}])
+
+    assert cli.main(["capabilities", str(path), "--json"]) == 0
+
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["origin"] == "https://docs.example.invalid/notes/page"
+    assert listing["operations"]["observe"] == {"available": True, "detail": "ragnart observe, harness-reported"}
+
+
+def test_b3_a_notebook_resource_without_an_origin_is_not_observable(tmp_path, home, empty_path, capsys):
+    path = _notebook_resource(tmp_path, None)
+
+    assert cli.main(["capabilities", str(path)]) == 0
+
+    lines = _lines(capsys)
+    assert not any(line.startswith("origin:") for line in lines)
+    assert lines[8] == "observe: not available on this host (no connector on this host enables observe for md)"

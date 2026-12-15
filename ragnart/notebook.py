@@ -3133,15 +3133,43 @@ def _move_into_dropped(
 TARGET_OBSERVED_ORIGIN_KINDS = ("external", "page")
 
 
-def _has_target_origin(project_root: Path, label: str) -> bool:
-    """True when the copy with this label has an origin whose target is outside the notebook (see the kinds above)."""
+def _target_origin(project_root: Path, label: str) -> dict | None:
+    """The first origin of the copy with this label whose target is outside the notebook (see the kinds above), or None."""
     data = _read_provenance_or_none(project_root, label)
     if data is None:
-        return False
-    return any(
-        isinstance(origin, dict) and origin.get("kind") in TARGET_OBSERVED_ORIGIN_KINDS
-        for origin in _read_origins(data)
+        return None
+    return next(
+        (
+            origin
+            for origin in _read_origins(data)
+            if isinstance(origin, dict) and origin.get("kind") in TARGET_OBSERVED_ORIGIN_KINDS
+        ),
+        None,
     )
+
+
+def _has_target_origin(project_root: Path, label: str) -> bool:
+    """True when the copy with this label has an origin whose target is outside the notebook (see the kinds above)."""
+    return _target_origin(project_root, label) is not None
+
+
+def observable_resource_origin(project_root: Path, rel: str) -> str | None:
+    """
+    The URI of the external or page origin of the resource at `rel` (relative to the notebook folder), when `observe`
+    accepts that resource for its target time (the same check as observe, D92(e)); None otherwise.
+
+    None when `rel` is not an indexed resource under resources/, or its copy has no external or page origin. A .url
+    resource is not answered here: the caller reads its target as a URI. Read only: nothing is written and no lock is
+    taken. A provenance file that cannot be read raises NotebookError, as it does for observe.
+    """
+    rel = posixpath.normpath(rel.replace(os.sep, "/"))
+    if _top_folder(rel) != ADD_FOLDER:
+        return None
+    index = read_index(Path(project_root))
+    item = _item_for_path(index, rel)
+    if item is None:
+        return None
+    return _origin_uri(_target_origin(Path(project_root), item["label"]))
 
 
 def observe(project_root: Path, rel: str, modified_at: str, version: str | None = None) -> dict:

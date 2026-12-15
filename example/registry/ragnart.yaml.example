@@ -39,6 +39,9 @@ auth:
 # optional: connectors this instance declares, beyond the built-in ones. A declared connector owns the items of its
 # URI schemes (schemes), resolves the http or https links of its host globs (hosts; the first entry whose glob matches
 # a .url target's host fetches it, and a host that matches none gets the built-in public http(s) fetcher), or both.
+# item_type is optional (D93): a callable item_type(uri) that returns the lower-case extension of an item the connector
+# claims, or None. It is loaded only when a capabilities check needs the item's type; without it, or when it gives None,
+# the type is the extension of the path. Named as fetcher is.
 # fetcher is a callable fetch(uri, dest_dir) that returns a FetchedItem (its canonical uri and its parts, D91), named as "<file.py>:<callable>" or "<package.module>:<callable>"; a
 # relative file path resolves against the folder of this configuration file. The fetcher is loaded when it is first
 # needed, not when this file is read. A fetcher raises FetchTransientError for a failure that may pass on its own.
@@ -50,6 +53,7 @@ auth:
 #     schemes: ["examplestore"]
 #     hosts: ["*.example.com"]
 #     fetcher: "/path/to/fetchers/examplestore.py:fetch"
+#     item_type: "/path/to/fetchers/examplestore.py:item_type"   # optional: the item's type hook (D93)
 
 # optional: the http and https hosts the built-in web connector claims (a .url target's host, and a registry-level add).
 # Left out, it claims every host; an empty list claims none.

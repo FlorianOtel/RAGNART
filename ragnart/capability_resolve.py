@@ -1,19 +1,28 @@
 """
 Capability resolution (D93): what the operations on one item are, on this host.
 
-`resolve(path_or_uri, submission)` takes a local path (a file, or a .url shortcut whose target is then used) or a URI,
-and reports, for each operation in OPERATIONS, whether it is available and why. The table is built from three sources:
+`resolve(path_or_uri, submission, config, config_dir)` takes a local path (a file, or a .url shortcut whose target is then
+used) or a URI, and reports, for each operation in OPERATIONS, whether it is available and why. The table is built from:
 
+- the connectors this host declares: the configuration's connectors (ragnart.yaml, when one resolves) merged with the
+  client card's connectors. A type both files declare takes the configuration's claim fields (schemes, hosts, fetcher,
+  item_type); the card's entry keeps its capabilities. web_connector hosts come from the configuration when it has the
+  key, else from the card (declarations());
 - the native tools of the harness: a Markdown or text item (schema.URL_TARGET_TEXT_TYPES) and a local file with no
   extension need no connector; read and edit are available on them, the same model as a declared connector enabling
   an operation. live_edit and render do not apply to them;
 - the connector that claims the item: fetch is available for a URI that a connector claims, from that connector's own
-  fetcher (D91), and never comes from a capability entry;
+  fetcher (D91), and never comes from a capability entry. Its type comes from its item_type hook when it has one and the
+  hook gives a value, else from the extension of the URI's last path segment, else html for the web connector; for any
+  other connector the type is unknown and every typed operation is not available, with the reason in its detail;
 - the client card's capability entries (connector_decl.Capability) for the claiming connector and the item type, each
   checked against its provider on this host: cli on PATH, skill folder present, mcp never checked. observe is also
-  available for any URI, as ragnart observe, harness-reported, unless the card gives its own observe provider.
+  available for any URI, as ragnart observe, harness-reported, unless the card gives its own observe provider. A local
+  resource of a notebook (under resources/) whose index records an external or page origin gets the same observe
+  availability, for the connector and type of that origin.
 
-Nothing here imports a connector, fetches an item or reads a secret. The provider checks are read-only.
+Nothing here imports a connector module at claim time, fetches an item or reads a secret. An item_type hook is loaded
+only when a type is needed, and it is called once per resolution. The provider checks are read-only.
 """
 
 from __future__ import annotations
@@ -25,15 +34,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import url_fetch
-from .catalogue import CONNECTOR_FILESYSTEM
+from . import notebook, url_fetch
+from .catalogue import CONNECTOR_FILESYSTEM, CONNECTOR_WEB
 from .client_card import ClientSubmission
-from .connector_decl import Capability
+from .connector_decl import (
+    WEB_CONNECTOR_KEY,
+    Capability,
+    DeclaredConnector,
+    DeclarationError,
+    declared_connectors,
+    web_excluded_hosts,
+    web_hosts,
+)
 from .schema import URL_TARGET_TEXT_TYPES
 
 OPERATIONS = ("read", "edit", "live_edit", "render", "fetch", "observe")
 
-# The item type of a URI with no extension in its path: a web page, which the http fetcher stores as HTML.
+# The item type of a web URI with no extension in its path: a web page, which the http fetcher stores as HTML.
 _URI_DEFAULT_TYPE = "html"
 _EXTENSION_PATTERN = re.compile(r"[a-z0-9]+")
 _URI_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
@@ -42,6 +59,7 @@ _SKILL_DIRS = (Path(".claude") / "skills", Path(".config") / "opencode" / "skill
 
 _NATIVE_DETAIL = "native"
 _NATIVE_NOT_APPLICABLE = "does not apply to a Markdown or text item; the harness's native tools cover it"
+_HARNESS_OBSERVE = "ragnart observe, harness-reported"
 
 
 class CapabilityResolveError(ValueError):
@@ -57,11 +75,25 @@ class Availability:
 
 
 @dataclass(frozen=True)
+class Declarations:
+    """
+    The connectors this host declares, for the claim of an item (D93, F1): connectors is the configuration's and the
+    card's declared connectors, merged; web_hosts and web_excluded are the built-in web connector's host globs.
+    """
+
+    connectors: tuple[DeclaredConnector, ...]
+    web_hosts: tuple[str, ...]
+    web_excluded: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Resolution:
     """
     The resolved item: target (the URI, or the local path), connector_type (the connector that claims it), item_type
-    (the lower-case extension, None when there is none), native (True for a type the harness's native tools cover), and
-    operations: {operation: Availability} for every name in OPERATIONS, in that order.
+    (the lower-case extension, None when there is none or it is unknown), native (True for a type the harness's native
+    tools cover), operations: {operation: Availability} for every name in OPERATIONS, in that order, type_detail (why the
+    type is unknown, None when it is known) and origin (the recorded external or page origin of a notebook resource,
+    None when there is none).
     """
 
     target: str
@@ -69,25 +101,75 @@ class Resolution:
     item_type: str | None
     native: bool
     operations: dict[str, Availability] = field(default_factory=dict)
+    type_detail: str | None = None
+    origin: str | None = None
+
+    @property
+    def type_known(self) -> bool:
+        return self.type_detail is None
 
 
-def _is_uri(text: str) -> bool:
+@dataclass(frozen=True)
+class _ItemType:
+    """An item's type: value is the lower-case extension (None for none), known is False when it cannot be told."""
+
+    value: str | None
+    known: bool
+    detail: str | None = None
+
+
+def is_uri(text: str) -> bool:
     return _URI_PATTERN.match(text) is not None
 
 
-def _uri_item_type(uri: str) -> str:
-    """The item type of a URI: the extension of the last segment of its path, else HTML."""
+def _last_segment_extension(uri: str) -> str | None:
+    """The lower-case extension of the last segment of the URI's path, or None when it has none."""
     name = urlsplit(uri).path.rstrip("/").rsplit("/", 1)[-1]
     if "." in name:
         extension = name.rsplit(".", 1)[1].lower()
         if _EXTENSION_PATTERN.fullmatch(extension):
             return extension
-    return _URI_DEFAULT_TYPE
+    return None
 
 
-def _local_item_type(path: Path) -> str | None:
+def _describe(exc: BaseException) -> str:
+    text = str(exc)
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def _uri_item_type(uri: str, claimant: DeclaredConnector | None, connector_type: str) -> _ItemType:
+    """
+    The item type of a URI a connector claims. The claimant's item_type hook is called first, when it has one: a
+    value is the type; None falls through to the extension of the last path segment, then to html for the web connector.
+    A hook that fails, or returns a value that is not a lower-case extension, makes the type unknown, with the reason.
+    """
+    if claimant is not None and claimant.item_spec is not None:
+        try:
+            hook = url_fetch.load_callable(claimant.item_spec)
+            value = hook(uri)
+        except Exception as exc:  # the hook is the connector's code: any failure is reported, never raised
+            return _ItemType(None, False, f"the {connector_type} connector's item_type hook failed: {_describe(exc)}")
+        if value is not None:
+            folded = value.lower() if isinstance(value, str) else None
+            if folded is None or _EXTENSION_PATTERN.fullmatch(folded) is None:
+                return _ItemType(
+                    None, False,
+                    f"the {connector_type} connector's item_type hook returned {value!r}, not a lower-case extension",
+                )
+            return _ItemType(folded, True)
+    extension = _last_segment_extension(uri)
+    if extension is not None:
+        return _ItemType(extension, True)
+    if connector_type == CONNECTOR_WEB:
+        return _ItemType(_URI_DEFAULT_TYPE, True)
+    return _ItemType(
+        None, False, f"the path has no extension and the {connector_type} connector's item_type hook gives none",
+    )
+
+
+def _local_item_type(path: Path) -> _ItemType:
     suffix = path.suffix.lower().lstrip(".")
-    return suffix or None
+    return _ItemType(suffix or None, True)
 
 
 def _skill_installed(name: str) -> bool:
@@ -143,7 +225,7 @@ def _operation(
     *,
     submission: ClientSubmission,
     connector_type: str,
-    item_type: str | None,
+    typed: _ItemType,
     native: bool,
     is_uri: bool,
 ) -> Availability:
@@ -151,60 +233,154 @@ def _operation(
         if is_uri:
             return Availability(True, f"the {connector_type} connector's fetcher")
         return Availability(False, "a local file is read in place; fetch applies to a URI")
+    if not typed.known and operation != "observe":
+        return Availability(False, f"the item type is unknown: {typed.detail}")
     if native and operation in ("read", "edit"):
         return Availability(True, _NATIVE_DETAIL)
     if native and operation in ("live_edit", "render"):
         return Availability(False, _NATIVE_NOT_APPLICABLE)
-    capability = _declared(submission, connector_type, operation, item_type)
+    capability = _declared(submission, connector_type, operation, typed.value)
     if capability is not None:
         return _with_notes(_provider_availability(connector_type, capability), capability)
     if operation == "observe" and is_uri:
-        return Availability(True, "ragnart observe, harness-reported")
-    return Availability(False, f"no connector on this host enables {operation} for {item_type or 'this item'}")
+        return Availability(True, _HARNESS_OBSERVE)
+    return Availability(False, f"no connector on this host enables {operation} for {typed.value or 'this item'}")
 
 
 def _resolved(
-    target: str, connector_type: str, item_type: str | None, submission: ClientSubmission, is_uri: bool
+    target: str,
+    connector_type: str,
+    typed: _ItemType,
+    submission: ClientSubmission,
+    *,
+    is_uri: bool,
+    observe: Availability | None = None,
+    origin: str | None = None,
 ) -> Resolution:
-    native = item_type is None or item_type in URL_TARGET_TEXT_TYPES
-    operations = {
-        name: _operation(
+    native = typed.known and (typed.value is None or typed.value in URL_TARGET_TEXT_TYPES)
+    operations: dict[str, Availability] = {}
+    for name in OPERATIONS:
+        if name == "observe" and observe is not None:
+            operations[name] = observe
+            continue
+        operations[name] = _operation(
             name,
             submission=submission,
             connector_type=connector_type,
-            item_type=item_type,
+            typed=typed,
             native=native,
             is_uri=is_uri,
         )
-        for name in OPERATIONS
-    }
     return Resolution(
         target=target,
         connector_type=connector_type,
-        item_type=item_type,
+        item_type=typed.value,
         native=native,
         operations=operations,
+        type_detail=None if typed.known else typed.detail,
+        origin=origin,
     )
 
 
-def _resolve_uri(uri: str, submission: ClientSubmission) -> Resolution:
-    connector_type = url_fetch.claim_connector_type(uri, submission.connectors, submission.card_dir)
+def declarations(
+    submission: ClientSubmission, config: dict | None = None, config_dir: Path | None = None,
+) -> Declarations:
+    """
+    The declared connectors for the claim (F1). Without a configuration, the card's alone, as before. With one, the
+    configuration's declared connectors, then each card connector whose type the configuration does not declare. A
+    scheme owned by two different types is refused (DeclarationError). config_dir is the configuration's folder, for a
+    relative fetcher or item_type path of the configuration; the card's paths are resolved against the card's folder.
+    """
+    card = tuple(declared_connectors(submission.connectors, submission.card_dir, allow_capabilities=True))
+    card_web = web_hosts(submission.connectors)
+    card_excluded = web_excluded_hosts(submission.connectors)
+    if config is None:
+        return Declarations(card, card_web, card_excluded)
+    configured = tuple(declared_connectors(config, config_dir, allow_capabilities=False))
+    configured_types = {connector.type for connector in configured}
+    merged = configured + tuple(connector for connector in card if connector.type not in configured_types)
+    owner: dict[str, str] = {}
+    for connector in merged:
+        for scheme in connector.schemes:
+            if owner.get(scheme, connector.type) != connector.type:
+                raise DeclarationError(
+                    f"scheme {scheme!r} is claimed by connector {owner[scheme]!r} and by connector {connector.type!r}"
+                )
+            owner[scheme] = connector.type
+    if config.get(WEB_CONNECTOR_KEY) is not None:
+        return Declarations(merged, web_hosts(config), web_excluded_hosts(config))
+    return Declarations(merged, card_web, card_excluded)
+
+
+def _claim(uri: str, decl: Declarations) -> tuple[str | None, DeclaredConnector | None]:
+    """The connector type that claims the URI, and its declared connector (None for the built-in web connector)."""
+    claimant = url_fetch.claimant_among(uri, list(decl.connectors))
+    if claimant is not None:
+        return claimant.type, claimant
+    if url_fetch.web_claims(uri, decl.web_hosts, decl.web_excluded):
+        return CONNECTOR_WEB, None
+    return None, None
+
+
+def _resolve_uri(uri: str, submission: ClientSubmission, decl: Declarations) -> Resolution:
+    connector_type, claimant = _claim(uri, decl)
     if connector_type is None:
         raise CapabilityResolveError(f"unsupported item type: no connector claims {uri}")
-    return _resolved(uri, connector_type, _uri_item_type(uri), submission, is_uri=True)
+    typed = _uri_item_type(uri, claimant, connector_type)
+    return _resolved(uri, connector_type, typed, submission, is_uri=True)
 
 
-def resolve(path_or_uri: str, submission: ClientSubmission) -> Resolution:
+def _origin_observe(origin: str, submission: ClientSubmission, decl: Declarations) -> Availability:
+    """
+    observe for a notebook resource whose recorded origin is `origin` (F3): the connector and type of that origin decide
+    a card's observe provider; without one, observe is harness-reported, as ragnart observe accepts the resource.
+    """
+    connector_type, claimant = _claim(origin, decl)
+    if connector_type is not None:
+        typed = _uri_item_type(origin, claimant, connector_type)
+        capability = _declared(submission, connector_type, "observe", typed.value)
+        if capability is not None:
+            return _with_notes(_provider_availability(connector_type, capability), capability)
+    return Availability(True, _HARNESS_OBSERVE)
+
+
+def _notebook_origin(path: Path) -> str | None:
+    """The recorded external or page origin of a local file that is a resource of a notebook, or None."""
+    absolute = Path(os.path.abspath(path))
+    root = notebook.find_project_root(absolute.parent)
+    if root is None:
+        return None
+    return notebook.observable_resource_origin(root, os.path.relpath(absolute, root))
+
+
+def _resolve_local(local: Path, submission: ClientSubmission, decl: Declarations) -> Resolution:
+    origin = _notebook_origin(local)
+    observe = _origin_observe(origin, submission, decl) if origin is not None else None
+    return _resolved(
+        str(local), CONNECTOR_FILESYSTEM, _local_item_type(local), submission,
+        is_uri=False, observe=observe, origin=origin,
+    )
+
+
+def resolve(
+    path_or_uri: str,
+    submission: ClientSubmission,
+    config: dict | None = None,
+    config_dir: Path | None = None,
+) -> Resolution:
     """
     Resolve one input to its item and the availability of each operation on this host.
 
-    An existing local .url file is read, and its target URI is resolved as a URI. Any other existing local file is the
-    filesystem connector's item, typed by its extension. Anything else must be a URI (scheme://...) that a connector
-    claims.
+    `config` is the configuration of the registry when one resolves (the loaded ragnart.yaml), and config_dir its folder;
+    without it only the client card's connectors are declared (see declarations()). An existing local .url file is read,
+    and its target URI is resolved as a URI. Any other existing local file is the filesystem connector's item, typed by
+    its extension, and when it is a resource of a notebook with a recorded external or page origin, observable as that
+    origin (F3). Anything else must be a URI (scheme://...) that a connector claims.
 
     Raises CapabilityResolveError naming the input when it is neither an existing file nor a URI, when a .url file
     cannot be read, or when no connector claims the URI.
     """
+    decl = declarations(submission, config, config_dir)
     local = Path(os.path.expanduser(path_or_uri))
     if local.is_file():
         if local.suffix.lower() == _SHORTCUT_SUFFIX:
@@ -212,8 +388,8 @@ def resolve(path_or_uri: str, submission: ClientSubmission) -> Resolution:
                 target = url_fetch.read_url_shortcut(local)
             except ValueError as exc:
                 raise CapabilityResolveError(str(exc)) from exc
-            return _resolve_uri(target, submission)
-        return _resolved(str(local), CONNECTOR_FILESYSTEM, _local_item_type(local), submission, is_uri=False)
-    if _is_uri(path_or_uri):
-        return _resolve_uri(path_or_uri, submission)
+            return _resolve_uri(target, submission, decl)
+        return _resolve_local(local, submission, decl)
+    if is_uri(path_or_uri):
+        return _resolve_uri(path_or_uri, submission, decl)
     raise CapabilityResolveError(f"{path_or_uri}: not an existing file and not a URI (scheme://...)")

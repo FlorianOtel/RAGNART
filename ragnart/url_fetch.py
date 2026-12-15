@@ -290,6 +290,29 @@ def declared_connector_for_uri(uri: str, cfg: dict, base_dir: Path | None = None
     return _claimant(uri, declared_connectors(cfg, base_dir, allow_capabilities=True))
 
 
+def claimant_among(uri: str, connectors: list[DeclaredConnector]) -> DeclaredConnector | None:
+    """
+    The declared connector that claims the URI among the given ones: by host glob for http or https, else by scheme.
+    None when none of them claims it (the built-in web connector is not among them; see web_claims).
+    """
+    return _claimant(uri, list(connectors))
+
+
+def web_claims(uri: str, web_host_globs: tuple[str, ...], exclude_host_globs: tuple[str, ...]) -> bool:
+    """
+    True when the built-in web connector claims the URI: an http or https URI whose host matches one of web_host_globs
+    and none of exclude_host_globs (an excluded host is never claimed by it).
+    """
+    if urlsplit(uri).scheme.lower() not in _SHORTCUT_SCHEMES:
+        return False
+    host = (urlsplit(uri).hostname or "").lower()
+    if not host:
+        return False
+    if any(fnmatch.fnmatchcase(host, pattern) for pattern in exclude_host_globs):
+        return False
+    return any(fnmatch.fnmatchcase(host, pattern) for pattern in web_host_globs)
+
+
 def claim_connector_type(uri: str, cfg: dict, base_dir: Path | None = None) -> str | None:
     """
     Return the type of the connector that fetcher_for_uri would choose for the URI, or None when no connector claims it.
@@ -297,17 +320,10 @@ def claim_connector_type(uri: str, cfg: dict, base_dir: Path | None = None) -> s
     web connector for an http or https host it claims (web_hosts, less web_excluded_hosts). Nothing is imported,
     loaded or fetched, so it works for a connector whose fetcher is not on this host.
     """
-    claimant = _claimant(uri, declared_connectors(cfg, base_dir, allow_capabilities=True))
+    claimant = claimant_among(uri, declared_connectors(cfg, base_dir, allow_capabilities=True))
     if claimant is not None:
         return claimant.type
-    if urlsplit(uri).scheme.lower() not in _SHORTCUT_SCHEMES:
-        return None
-    host = (urlsplit(uri).hostname or "").lower()
-    if not host:
-        return None
-    if any(fnmatch.fnmatchcase(host, pattern) for pattern in web_excluded_hosts(cfg)):
-        return None
-    if any(fnmatch.fnmatchcase(host, pattern) for pattern in web_hosts(cfg)):
+    if web_claims(uri, web_hosts(cfg), web_excluded_hosts(cfg)):
         return CONNECTOR_WEB
     return None
 

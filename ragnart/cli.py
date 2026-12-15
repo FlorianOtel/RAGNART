@@ -90,7 +90,15 @@ from .client_card import (
     resolve_client_card_path,
 )
 from .collection import alias_name
-from .config import ConfigError, load_config, resolve_config_path, store_db_path, state_db_path
+from .config import (
+    CONFIG_POINTER_PATH,
+    RAGNART_CONFIG_ENV,
+    ConfigError,
+    load_config,
+    resolve_config_path,
+    store_db_path,
+    state_db_path,
+)
 from .connector_decl import submitted_connector_for_key
 from .endpoint_client import RegistryClient, RegistryError
 from .identity import RegistryIdentityError
@@ -1916,14 +1924,30 @@ def _capability_submission() -> ClientSubmission:
     return load_client_submission()
 
 
+def _capability_configuration(explicit: str | None) -> tuple[dict | None, Path | None]:
+    """
+    The configuration `capabilities` declares connectors from (F1), and its folder: the same resolution as every other
+    command (--config, then RAGNART_CONFIG, then the pointer file), loaded by the same loader. With none of the three
+    given, it is (None, None) and the verb reads the client card alone; a configuration that is named but cannot be
+    loaded fails as it does for every other command.
+    """
+    pointer = Path(CONFIG_POINTER_PATH).expanduser()
+    if not (explicit or os.environ.get(RAGNART_CONFIG_ENV) or pointer.exists()):
+        return None, None
+    path = Path(os.path.abspath(resolve_config_path(explicit)))
+    return load_config(str(path)), path.parent
+
+
 def cmd_capabilities(args: argparse.Namespace) -> int:
     """
     Print which operations on one item are available on this host, and by what: a connector on this host enables an
     operation for an item type through its capability entry on the client card, and the harness's native tools enable
     read and edit on Markdown and text. An operation nothing enables is reported as not available on this host.
+    The connectors come from the configuration when one resolves, merged with the client card (D93, F1).
     """
+    config, config_dir = _capability_configuration(args.config)
     try:
-        resolution = capability_resolve.resolve(args.target, _capability_submission())
+        resolution = capability_resolve.resolve(args.target, _capability_submission(), config, config_dir)
     except capability_resolve.CapabilityResolveError as exc:
         print(f"ragnart: refused: {exc}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
@@ -1938,12 +1962,20 @@ def cmd_capabilities(args: argparse.Namespace) -> int:
                 for name, found in resolution.operations.items()
             },
         }
+        if not resolution.type_known:
+            listing["type_detail"] = resolution.type_detail
+        if resolution.origin is not None:
+            listing["origin"] = resolution.origin
         print(json.dumps(listing, ensure_ascii=False, indent=2))
         return EXIT_OK
     kind = resolution.item_type or "none"
+    if not resolution.type_known:
+        kind = f"unknown ({resolution.type_detail})"
     print(f"target: {resolution.target}")
     print(f"connector: {resolution.connector_type}")
     print(f"type: {kind}{' (native)' if resolution.native else ''}")
+    if resolution.origin is not None:
+        print(f"origin: {resolution.origin}")
     for name in capability_resolve.OPERATIONS:
         found = resolution.operations[name]
         state = "available" if found.available else "not available on this host"
@@ -2495,22 +2527,29 @@ def build_parser() -> argparse.ArgumentParser:
             "says why. A connector on this host enables an operation for an item type through its capability entry on "
             "the client card; the harness's native tools enable read and edit on Markdown and text, the same model. "
             "fetch comes from the connector that claims a URI; observe is available for a URI, as ragnart observe. "
-            "A cli provider is checked on PATH, a skill provider by its folder, an mcp provider is not checked. Exit 0 "
-            "when the item resolves, 1 when no connector claims the URI. Reads only the client card "
-            "(RAGNART_CLIENT_CARD, or ~/.ragnart/client.yaml); with no card, only the native tools and the web "
-            "connector's default hosts apply, and needs no ragnart.yaml."
+            "A cli provider is checked on PATH, a skill provider by its folder, an mcp provider is not checked. The "
+            "connectors are the configuration's (--config, RAGNART_CONFIG, or the pointer file, when one resolves) merged "
+            "with the client card's (RAGNART_CLIENT_CARD, or ~/.ragnart/client.yaml); the capability entries come from the "
+            "card only. Exit 0 when the item resolves, 1 when no connector claims the URI. With no configuration and no "
+            "card, only the native tools and the web connector's default hosts apply, and neither file is needed."
         ),
     )
     capabilities_cmd.add_argument(
         "target", metavar="<path|uri>", help="a local file, a .url shortcut, or a URI a connector claims",
     )
     capabilities_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the lines")
+    capabilities_cmd.add_argument(
+        "--config",
+        metavar="PATH",
+        default=None,
+        help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path); optional for this command",
+    )
     capabilities_cmd.set_defaults(handler=cmd_capabilities)
 
-    # Every command except `where`, `collateral`, `search`, `registries` and `capabilities` reads the configuration, so
-    # each of them takes --config. `where` and `collateral show` stay config-free: they read only the notebook folder,
-    # and work with neither --config nor RAGNART_CONFIG set. `search`, `registries` and `capabilities` read only the
-    # client card, so they take no --config either.
+    # Every command except `where`, `collateral`, `search` and `registries` reads the configuration, so each of them
+    # takes --config. `where` and `collateral show` stay config-free: they read only the notebook folder, and work with
+    # neither --config nor RAGNART_CONFIG set. `search` and `registries` read only the client card, so they take no
+    # --config either. `capabilities` takes --config itself (optional: it runs without one).
     for name, subparser in sub.choices.items():
         if name in ("where", "collateral", "search", "registries", "capabilities"):
             continue

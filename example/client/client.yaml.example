@@ -12,13 +12,16 @@
 # Submission (optional): `ragnart add --origin <uri>` and `ragnart remove --origin <uri>` outside a notebook. The
 # connectors this host submits for, and for each registry the endpoint source it submits as. Uncomment to use them.
 # The connectors list has the same shape as the one in ragnart.yaml; a relative fetcher path is taken from this
-# card's folder. "examplestore" is a placeholder for an instance's connector.
+# card's folder. "examplestore" is a placeholder for an instance's connector. A connector may also take an optional
+# item_type hook (D93), item_type(uri) -> the lower-case extension or None, named like fetcher. The registry configuration's
+# connectors are read too by `ragnart capabilities`; a type both declare takes the configuration's claim fields.
 #
 # connectors:
 #   - type: examplestore
 #     schemes: ["examplestore"]
 #     hosts: ["share.example.invalid"]
 #     fetcher: "fetchers/examplestore.py:fetch"
+#     item_type: "fetchers/examplestore.py:item_type"   # optional: the item type hook (D93)
 #     capabilities:                    # optional: what this connector enables on this host (D93); see below
 #       - operation: read              # read, edit, live_edit, render or observe (fetch comes from the fetcher)
 #         types: ["pdf", "docx"]       # capability types only; Markdown and text need no entry

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from ragnart import capability_resolve
-from ragnart.capability_resolve import OPERATIONS, CapabilityResolveError, resolve
+from ragnart.capability_resolve import OPERATIONS, Availability, CapabilityResolveError, resolve
 from ragnart.client_card import ClientSubmission
 from ragnart.connector_decl import Capability
 
@@ -362,3 +362,298 @@ def test_the_home_relative_path_of_an_existing_file_is_expanded(tmp_path, empty_
     assert resolution.target == str(note)
     assert resolution.item_type == "md"
 
+
+
+# ---------------------------------------------------------------------------
+# F1 (declarations from the configuration and the card), F2 (item type hook), F3 (notebook resource origin).
+# The configuration is a dict as load_config gives it; the hooks are small modules written under tmp_path.
+# ---------------------------------------------------------------------------
+
+import json  # noqa: E402
+
+from ragnart import notebook  # noqa: E402
+from ragnart.connector_decl import DeclarationError  # noqa: E402
+
+EXAMPLE_HOST_CONNECTOR = {"type": "examplestore", "hosts": [DECLARED_HOST], "fetcher": "fetchers/examplestore.py:fetch"}
+EXAMPLE_SCHEME_CONNECTOR = {
+    "type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/examplestore.py:fetch",
+}
+EXAMPLE_ITEM_URI = "examplestore://collection/item-1"
+ORIGIN_URI = "examplestore://collection/item-9"
+
+
+def _hook(folder: Path, body: str, name: str = "item_hooks.py") -> str:
+    """Write a module with an item_type hook under folder, and return its '<file.py>:item_type' spec."""
+    path = folder / name
+    path.write_text(body, encoding="utf-8")
+    return f"{path}:item_type"
+
+
+def _with_hook(connector: dict, spec: str) -> dict:
+    return {**connector, "item_type": spec}
+
+
+def _notebook(tmp_path: Path) -> Path:
+    root = tmp_path / "notebook"
+    (root / ".ragnart" / "provenance").mkdir(parents=True)
+    (root / ".ragnart" / "project.toml").write_text('format = 1\nname = "example"\n', encoding="utf-8")
+    (root / "resources").mkdir()
+    return root
+
+
+def _index_resource(root: Path, rel: str, label: str, origins: list | None) -> Path:
+    """Index one resource file under resources/ with a label; write its provenance when origins are given."""
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# note\n", encoding="utf-8")
+    index = {"format": notebook.INDEX_FORMAT_VERSION, "items": [{"label": label, "path": rel}], "drafts": {}}
+    (root / ".ragnart" / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    if origins is not None:
+        data = {"format": notebook.PROJECT_FORMAT_VERSION, "origins": origins}
+        (root / ".ragnart" / "provenance" / f"{label}.json").write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+# B1: connectors declared in the configuration are claimed, and the card's own connectors still are.
+
+
+def test_b1_a_configured_connector_claims_its_https_host(tmp_path, empty_path):
+    config = {"connectors": [EXAMPLE_HOST_CONNECTOR]}
+
+    resolution = resolve(DECLARED_URI, _sub(tmp_path), config, tmp_path)
+
+    assert resolution.connector_type == "examplestore"
+    assert resolution.item_type == "pptx"
+    assert resolution.operations["fetch"] == Availability(True, "the examplestore connector's fetcher")
+
+
+def test_b1_a_configured_scheme_is_claimed_and_refused_nothing(tmp_path, empty_path):
+    config = {"connectors": [EXAMPLE_SCHEME_CONNECTOR]}
+
+    resolution = resolve(EXAMPLE_ITEM_URI, _sub(tmp_path), config, tmp_path)
+
+    assert resolution.connector_type == "examplestore"
+    assert resolution.operations["fetch"].available
+
+
+def test_b1_without_a_configuration_the_card_alone_claims_as_before(tmp_path, empty_path):
+    sub = _sub(tmp_path, connectors={"connectors": [dict(DECLARED_CONNECTOR)]})
+
+    assert resolve(DECLARED_URI, sub).connector_type == "examplestore"
+    assert resolve(DECLARED_URI, sub, None, None).connector_type == "examplestore"
+
+
+def test_b1_a_type_in_both_files_takes_the_configured_claim_fields(tmp_path, empty_path):
+    card = {"connectors": [{"type": "examplestore", "hosts": ["old.example.invalid"], "fetcher": "fetchers/old.py:fetch"}]}
+    config = {"connectors": [EXAMPLE_HOST_CONNECTOR]}
+    sub = _sub(tmp_path, connectors=card)
+
+    assert resolve(DECLARED_URI, sub, config, tmp_path).connector_type == "examplestore"
+    assert resolve("https://old.example.invalid/notes.pdf", sub, config, tmp_path).connector_type == "web"
+
+
+def test_b1_card_capabilities_of_a_type_declared_in_both_files_still_apply(tmp_path, monkeypatch):
+    _executable(tmp_path / "bin", "fake-slide-edit")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    card = {"connectors": [{"type": "examplestore", "hosts": [DECLARED_HOST], "fetcher": "fetchers/x.py:fetch"}]}
+    capability = _cap("edit", ["pptx"], {"cli": "fake-slide-edit"})
+    sub = _sub(tmp_path, connectors=card, capabilities={"examplestore": (capability,)})
+
+    resolution = resolve(DECLARED_URI, sub, {"connectors": [EXAMPLE_HOST_CONNECTOR]}, tmp_path)
+
+    assert resolution.operations["edit"] == Availability(True, "the examplestore connector's cli fake-slide-edit")
+
+
+def test_b1_web_hosts_come_from_the_configuration_when_it_has_the_key(tmp_path, empty_path):
+    config = {"web_connector": {"hosts": ["web.example.invalid"]}}
+    sub = _sub(tmp_path, connectors={"web_connector": {"hosts": ["card.example.invalid"]}})
+
+    assert resolve("https://web.example.invalid/a.pdf", sub, config, tmp_path).connector_type == "web"
+    with pytest.raises(CapabilityResolveError, match="no connector claims https://card.example.invalid/a.pdf"):
+        resolve("https://card.example.invalid/a.pdf", sub, config, tmp_path)
+
+
+def test_b1_web_hosts_come_from_the_card_when_the_configuration_has_no_key(tmp_path, empty_path):
+    config = {"connectors": [EXAMPLE_HOST_CONNECTOR]}
+    sub = _sub(tmp_path, connectors={"web_connector": {"hosts": ["card.example.invalid"]}})
+
+    assert resolve("https://card.example.invalid/a.pdf", sub, config, tmp_path).connector_type == "web"
+    with pytest.raises(CapabilityResolveError):
+        resolve("https://other.example.invalid/a.pdf", sub, config, tmp_path)
+
+
+def test_b1_a_scheme_owned_by_two_types_is_refused(tmp_path):
+    config = {"connectors": [{"type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/a.py:fetch"}]}
+    card = {"connectors": [{"type": "otherstore", "schemes": ["examplestore"], "fetcher": "fetchers/b.py:fetch"}]}
+
+    with pytest.raises(DeclarationError, match="examplestore"):
+        resolve(EXAMPLE_ITEM_URI, _sub(tmp_path, connectors=card), config, tmp_path)
+
+
+# B2: the item type, from the connector's item_type hook, then the extension, then html for the web connector only.
+
+
+def test_b2_the_item_type_hook_gives_the_type(tmp_path, empty_path):
+    spec = _hook(tmp_path, "def item_type(uri):\n    return 'docx' if 'file=' in uri else None\n")
+    config = {"connectors": [_with_hook(EXAMPLE_HOST_CONNECTOR, spec)]}
+    uri = "https://files.example.invalid/shared/Doc.aspx?file=Report.docx&action=default"
+
+    resolution = resolve(uri, _sub(tmp_path), config, tmp_path)
+
+    assert resolution.connector_type == "examplestore"
+    assert resolution.item_type == "docx"
+    assert resolution.type_known
+    assert resolution.operations["fetch"].available
+
+
+def test_b2_the_hook_value_is_lower_cased(tmp_path, empty_path):
+    spec = _hook(tmp_path, "def item_type(uri):\n    return 'DOCX'\n")
+    config = {"connectors": [_with_hook(EXAMPLE_HOST_CONNECTOR, spec)]}
+
+    assert resolve(DECLARED_URI, _sub(tmp_path), config, tmp_path).item_type == "docx"
+
+
+def test_b2_a_hook_returning_none_falls_back_to_the_path_extension(tmp_path, empty_path):
+    spec = _hook(tmp_path, "def item_type(uri):\n    return None\n")
+    config = {"connectors": [_with_hook(EXAMPLE_HOST_CONNECTOR, spec)]}
+
+    assert resolve(DECLARED_URI, _sub(tmp_path), config, tmp_path).item_type == "pptx"
+
+
+def test_b2_a_hook_that_raises_makes_the_type_unknown_with_the_reason(tmp_path, empty_path):
+    spec = _hook(tmp_path, "def item_type(uri):\n    raise RuntimeError('boom')\n")
+    config = {"connectors": [_with_hook(EXAMPLE_HOST_CONNECTOR, spec)]}
+
+    resolution = resolve(DECLARED_URI, _sub(tmp_path), config, tmp_path)
+
+    assert resolution.item_type is None
+    assert not resolution.type_known
+    assert resolution.type_detail == "the examplestore connector's item_type hook failed: RuntimeError: boom"
+    assert resolution.operations["read"].available is False
+    assert resolution.operations["read"].detail.startswith("the item type is unknown: ")
+    assert resolution.operations["fetch"].available
+
+
+def test_b2_a_hook_that_cannot_be_loaded_makes_the_type_unknown(tmp_path, empty_path):
+    config = {"connectors": [_with_hook(EXAMPLE_HOST_CONNECTOR, f"{tmp_path}/missing.py:item_type")]}
+
+    resolution = resolve(DECLARED_URI, _sub(tmp_path), config, tmp_path)
+
+    assert not resolution.type_known
+    assert "item_type hook failed" in resolution.type_detail
+
+
+def test_b2_a_hook_returning_a_non_extension_makes_the_type_unknown(tmp_path, empty_path):
+    spec = _hook(tmp_path, "def item_type(uri):\n    return 'not a type'\n")
+    config = {"connectors": [_with_hook(EXAMPLE_HOST_CONNECTOR, spec)]}
+
+    resolution = resolve(DECLARED_URI, _sub(tmp_path), config, tmp_path)
+
+    assert not resolution.type_known
+    assert "not a lower-case extension" in resolution.type_detail
+
+
+def test_b2_a_non_web_connector_without_an_extension_is_unknown(tmp_path, empty_path):
+    config = {"connectors": [EXAMPLE_SCHEME_CONNECTOR]}
+
+    resolution = resolve(EXAMPLE_ITEM_URI, _sub(tmp_path), config, tmp_path)
+
+    assert resolution.item_type is None
+    assert not resolution.type_known
+    assert not resolution.native
+    for name in ("read", "edit", "live_edit", "render"):
+        assert not resolution.operations[name].available
+        assert resolution.operations[name].detail.startswith("the item type is unknown: ")
+    assert resolution.operations["observe"] == Availability(True, "ragnart observe, harness-reported")
+
+
+def test_b2_a_web_link_without_an_extension_is_html(tmp_path, empty_path):
+    resolution = resolve(PAGE_URI, _sub(tmp_path))
+
+    assert resolution.connector_type == "web"
+    assert resolution.item_type == "html"
+    assert resolution.type_known
+
+
+def test_b2_a_hook_is_not_loaded_for_a_local_file(tmp_path, empty_path):
+    note = tmp_path / "note.md"
+    note.write_text("# note\n", encoding="utf-8")
+    config = {"connectors": [_with_hook(EXAMPLE_HOST_CONNECTOR, f"{tmp_path}/missing.py:item_type")]}
+
+    resolution = resolve(str(note), _sub(tmp_path), config, tmp_path)
+
+    assert resolution.native
+    assert resolution.type_known
+
+
+# B3: a notebook resource whose index records an external or page origin is observable, as ragnart observe accepts it.
+
+
+def test_b3_a_notebook_resource_with_an_external_origin_is_observable(tmp_path, empty_path):
+    root = _notebook(tmp_path)
+    origins = [{"kind": "external", "uri": ORIGIN_URI, "title": None, "accessed_at": "2026-12-14T13:00:00Z"}]
+    path = _index_resource(root, "resources/meeting.md", "Resource-1", origins)
+
+    resolution = resolve(str(path), _sub(tmp_path))
+
+    assert resolution.connector_type == "filesystem"
+    assert resolution.origin == ORIGIN_URI
+    assert resolution.operations["observe"] == Availability(True, "ragnart observe, harness-reported")
+
+
+def test_b3_a_notebook_resource_with_a_page_origin_is_observable(tmp_path, empty_path):
+    root = _notebook(tmp_path)
+    origins = [{"kind": "page", "url": PAGE_URI, "fetched_at": "2026-12-14T13:00:00Z"}]
+    path = _index_resource(root, "resources/page.md", "Resource-2", origins)
+
+    resolution = resolve(str(path), _sub(tmp_path))
+
+    assert resolution.origin == PAGE_URI
+    assert resolution.operations["observe"].available
+
+
+def test_b3_a_notebook_resource_without_an_external_or_page_origin_is_not_observable(tmp_path, empty_path):
+    root = _notebook(tmp_path)
+    origins = [{"kind": "path", "original": "/elsewhere/meeting.md"}]
+    path = _index_resource(root, "resources/meeting.md", "Resource-3", origins)
+
+    resolution = resolve(str(path), _sub(tmp_path))
+
+    assert resolution.origin is None
+    assert resolution.operations["observe"].available is False
+
+
+def test_b3_a_notebook_resource_with_no_provenance_is_not_observable(tmp_path, empty_path):
+    root = _notebook(tmp_path)
+    path = _index_resource(root, "resources/meeting.md", "Resource-4", None)
+
+    resolution = resolve(str(path), _sub(tmp_path))
+
+    assert resolution.operations["observe"].available is False
+
+
+def test_b3_a_file_outside_resources_is_not_observable_as_a_resource(tmp_path, empty_path):
+    root = _notebook(tmp_path)
+    path = _index_resource(root, "resources/meeting.md", "Resource-5", [{"kind": "page", "url": PAGE_URI, "fetched_at": "x"}])
+    draft = root / "drafts" / "plan.md"
+    draft.parent.mkdir()
+    draft.write_text("# plan\n", encoding="utf-8")
+
+    assert resolve(str(path), _sub(tmp_path)).origin == PAGE_URI
+    assert resolve(str(draft), _sub(tmp_path)).origin is None
+
+
+def test_b3_a_card_observe_provider_for_the_origin_connector_applies(tmp_path, monkeypatch):
+    _executable(tmp_path / "bin", "fake-observer")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    root = _notebook(tmp_path)
+    origins = [{"kind": "external", "uri": DECLARED_URI, "title": None, "accessed_at": "2026-12-14T13:00:00Z"}]
+    path = _index_resource(root, "resources/brief.md", "Resource-6", origins)
+    capability = _cap("observe", ["pptx"], {"cli": "fake-observer"})
+    sub = _sub(tmp_path, connectors={"connectors": [dict(DECLARED_CONNECTOR)]}, capabilities={"examplestore": (capability,)})
+
+    resolution = resolve(str(path), sub, None, None)
+
+    assert resolution.operations["observe"] == Availability(
+        True, "the examplestore connector's cli fake-observer",
+    )

@@ -21,6 +21,7 @@ from ragnart.config import ConfigError, load_config
 from ragnart.connector_decl import (
     DeclaredConnector,
     DeclarationError,
+    builtin_connector_capabilities,
     declared_connector_types,
     declared_connectors,
     declared_schemes,
@@ -505,3 +506,76 @@ def test_regression_plain_declared_connectors_unchanged() -> None:
         )
     ]
     assert submitted_connectors(cfg)["examplestore"] == frozenset({"examplestore"})
+
+
+# item_type (D93, F2): the optional item type hook of a declared connector, validated like fetcher.
+
+
+def test_item_type_is_optional_and_absent_gives_no_hook(tmp_path):
+    cfg = {"connectors": [{"type": "examplestore", "hosts": ["*.example.invalid"], "fetcher": "/x/fetch.py:fetch"}]}
+
+    declared = declared_connectors(cfg, tmp_path)
+
+    assert declared[0].item_spec is None
+
+
+def test_item_type_of_a_declared_entry_is_resolved_against_the_configuration_folder(tmp_path):
+    cfg = {"connectors": [{
+        "type": "examplestore", "hosts": ["*.example.invalid"], "fetcher": "fetchers/x.py:fetch",
+        "item_type": "fetchers/x.py:item_type",
+    }]}
+
+    declared = declared_connectors(cfg, tmp_path)
+
+    assert declared[0].item_spec == f"{tmp_path / 'fetchers/x.py'}:item_type"
+
+
+def test_item_type_accepts_a_module_reference(tmp_path):
+    cfg = {"connectors": [{
+        "type": "examplestore", "hosts": ["*.example.invalid"], "fetcher": "pkg.mod:fetch",
+        "item_type": "pkg.mod:item_type",
+    }]}
+
+    assert declared_connectors(cfg, tmp_path)[0].item_spec == "pkg.mod:item_type"
+
+
+def test_item_type_is_checked_like_fetcher(tmp_path):
+    cfg = {"connectors": [{
+        "type": "examplestore", "hosts": ["*.example.invalid"], "fetcher": "/x/fetch.py:fetch", "item_type": "no-callable",
+    }]}
+
+    with pytest.raises(DeclarationError, match="item_type 'no-callable' must be"):
+        declared_connectors(cfg, tmp_path)
+
+
+def test_item_type_with_a_relative_file_and_no_folder_is_refused(tmp_path):
+    cfg = {"connectors": [{
+        "type": "examplestore", "hosts": ["*.example.invalid"], "fetcher": "/x/fetch.py:fetch",
+        "item_type": "fetchers/x.py:item_type",
+    }]}
+
+    with pytest.raises(DeclarationError, match="item_type 'fetchers/x.py:item_type' has a relative file path"):
+        declared_connectors(cfg)
+
+
+def test_item_type_is_refused_on_a_built_in_capability_only_entry():
+    cfg = {"connectors": [{
+        "type": "web", "item_type": "/x/hook.py:item_type",
+        "capabilities": [{"operation": "read", "types": ["pdf"], "provider": {"cli": "pdf-read"}}],
+    }]}
+
+    with pytest.raises(DeclarationError, match="item_type cannot be declared for a built-in connector"):
+        builtin_connector_capabilities(cfg)
+
+
+def test_item_type_is_accepted_on_a_client_card_entry_with_capabilities(tmp_path):
+    cfg = {"connectors": [{
+        "type": "examplestore", "hosts": ["*.example.invalid"], "fetcher": "fetchers/x.py:fetch",
+        "item_type": "fetchers/x.py:item_type",
+        "capabilities": [{"operation": "read", "types": ["pdf"], "provider": {"cli": "pdf-read"}}],
+    }]}
+
+    declared = declared_connectors(cfg, tmp_path, allow_capabilities=True)
+
+    assert declared[0].item_spec == f"{tmp_path / 'fetchers/x.py'}:item_type"
+    assert declared[0].capabilities[0].operation == "read"

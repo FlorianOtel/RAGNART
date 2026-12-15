@@ -18,6 +18,10 @@ whose items the connector owns, the http or https host globs it resolves, and th
   fetcher:  "<file.py>:<callable>" or "<package.module>:<callable>". A relative file path resolves against the folder
             of the configuration file. The callable is loaded when it is first needed (ragnart/url_fetch.py
             load_callable), not when the configuration is read.
+  item_type: optional, the same reference form as fetcher. The callable is item_type(uri) -> str | None: a lower-case
+            extension ("docx") of an item this connector claims, or None when it does not know. It is loaded only when
+            a capability check needs the item's type (ragnart/capability_resolve.py). Without it, or when it returns
+            None, the type is the extension of the URI's last path segment.
 
 An entry has at least one of schemes and hosts. A declared connector's items are submitted, and their payload is
 bytes.
@@ -72,8 +76,8 @@ DEFAULT_WEB_HOSTS: tuple[str, ...] = ("*",)
 # The keys of the web_connector block.
 _WEB_CONNECTOR_KEYS = frozenset({"hosts", "exclude_hosts"})
 
-# The keys of one declared connector entry.
-_ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher"})
+# The keys of one declared connector entry. item_type is optional (the item type hook, D93).
+_ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher", "item_type"})
 _REQUIRED_ENTRY_KEYS = frozenset({"type", "fetcher"})
 
 # The key of a connector's capabilities (D93). Accepted only in the client card (allow_capabilities below); a
@@ -93,7 +97,7 @@ _PROVIDER_FORMS = (frozenset({"mcp"}), frozenset({"mcp", "tool"}), frozenset({"s
 
 # The keys a built-in-type capability-only entry may have (D93): its type and its capabilities.
 _BUILTIN_CAPABILITY_ENTRY_KEYS = frozenset({"type", CAPABILITIES_KEY})
-_CONNECTOR_ONLY_KEYS = ("schemes", "hosts", "fetcher")
+_CONNECTOR_ONLY_KEYS = ("schemes", "hosts", "fetcher", "item_type")
 
 _TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_-]*")
 _SCHEME_PATTERN = re.compile(r"[a-z][a-z0-9+.-]*")
@@ -118,7 +122,8 @@ class DeclaredConnector:
     One declared connector: its type, the lowercased schemes and host globs it owns, and its fetcher spec.
 
     spec is the '<path>:<callable>' or '<module>:<callable>' string, with a relative file path made absolute against
-    the configuration's folder when declared_connectors() is given that folder.
+    the configuration's folder when declared_connectors() is given that folder. item_spec is the same form of the
+    optional item_type hook (None when the entry has none).
     """
 
     type: str
@@ -126,6 +131,7 @@ class DeclaredConnector:
     hosts: tuple[str, ...]
     spec: str
     capabilities: tuple[Capability, ...] = ()
+    item_spec: str | None = None
 
 
 @dataclass(frozen=True)
@@ -262,17 +268,17 @@ def _hosts(value: object, label: str, field: str = "hosts") -> tuple[str, ...]:
     return tuple(host.strip().lower() for host in value)
 
 
-def _check_spec(spec: object, label: str) -> str:
-    """Check the shape of a fetcher spec: a string with a ':' and a Python identifier after the last one."""
+def _check_spec(spec: object, label: str, field: str = "fetcher") -> str:
+    """Check the shape of a callable spec: a string with a ':' and a Python identifier after the last one."""
     if not isinstance(spec, str):
-        raise DeclarationError(f"{label}: fetcher must be a '<file.py>:<callable>' string")
+        raise DeclarationError(f"{label}: {field} must be a '<file.py>:<callable>' string")
     module, separator, name = spec.rpartition(":")
     if not separator or not module or not name.isidentifier():
-        raise DeclarationError(f"{label}: fetcher {spec!r} must be '<file.py>:<callable>' or '<module>:<callable>'")
+        raise DeclarationError(f"{label}: {field} {spec!r} must be '<file.py>:<callable>' or '<module>:<callable>'")
     return spec
 
 
-def _resolve(spec: str, base_dir: Path | None, label: str) -> str:
+def _resolve(spec: str, base_dir: Path | None, label: str, field: str = "fetcher") -> str:
     """Make a relative file path of a spec absolute against base_dir. Without base_dir it is refused."""
     module, _, name = spec.rpartition(":")
     if not module.endswith(".py"):
@@ -281,7 +287,7 @@ def _resolve(spec: str, base_dir: Path | None, label: str) -> str:
     if path.is_absolute():
         return spec
     if base_dir is None:
-        raise DeclarationError(f"{label}: fetcher {spec!r} has a relative file path, which needs the configuration's folder")
+        raise DeclarationError(f"{label}: {field} {spec!r} has a relative file path, which needs the configuration's folder")
     return f"{base_dir / path}:{name}"
 
 
@@ -344,13 +350,18 @@ def _parse(
             scheme_owner[scheme] = name
 
         spec = _check_spec(entry["fetcher"], label)
+        item_spec = _check_spec(entry["item_type"], label, "item_type") if entry.get("item_type") is not None else None
         if resolve:
             spec = _resolve(spec, base_dir, label)
+            if item_spec is not None:
+                item_spec = _resolve(item_spec, base_dir, label, "item_type")
         capabilities: tuple[Capability, ...] = ()
         if allow_capabilities and CAPABILITIES_KEY in entry:
             capabilities = connector_capabilities(entry[CAPABILITIES_KEY], label)
         declared.append(
-            DeclaredConnector(type=name, schemes=schemes, hosts=hosts, spec=spec, capabilities=capabilities)
+            DeclaredConnector(
+                type=name, schemes=schemes, hosts=hosts, spec=spec, capabilities=capabilities, item_spec=item_spec,
+            )
         )
     return declared
 
