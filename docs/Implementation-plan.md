@@ -1553,7 +1553,7 @@ need no entry, because the harness's native tools enable every operation on them
   `ragnart.yaml`);
 - the skill (`skills/ragnart/SKILL.md`), `docs/RAGNART-workflows.md` §2.4.4 and §2.6, `example/client/client.yaml.example`
   and `example/client/README.md`, with the examples commented out.
-Built: <filled in at commit>. Not built: citations for non-Markdown items (`docs/Open-issues.md`); a connector
+Built: `7b2c2ae`. Not built: citations for non-Markdown items (`docs/Open-issues.md`); a connector
 for a synced folder, claimed by path prefix (deferred, `docs/Open-issues.md`); the capabilities of a host's own client
 card in its private instance repository (a follow-up there). Not deployed: the code is on the worktree branch, not merged
 into `main`.
@@ -1734,7 +1734,7 @@ registries, main `00456d0`), then NB-B10 (`3c7ef3c`) and NB-B5 with CF-7 (2026-1
 2026-12-09, `0fed80d`; merged and deployed in the order of the deploy
 rule). The N checkpoint
 (2026-12-07) decided NB-B4, NB-B5 and NB-B6 by design (D77 to D83). Next: NB-21 when a labelled set exists (deferred by
-the operator, 2026-12-08); CF-2 built as pipelines p2 and p3 (2026-12-09, D86, D87; both live on `aws` and `home`; the `home` migration of existing items runs until about 2026-12-11); CF-3 to CF-5 parked by the operator (2026-12-08, `docs/Open-issues.md`); NB-13 watched. The connector-based redesign (D90, on D89) is built (2026-12-11): declared connectors, submitted items at registry level, `add --origin` and `remove --origin` outside a notebook. CF-10 (D92) is built after CF-9, in batches B to G of its entry (`6b0482c`, `b5842c9`, `27c15a3`, `b3210ab`, `d0627d9`, `dfb81ca`, and the commit of batch G); it is not merged into `main`, so not deployed. CF-11 (D93, connector capabilities) is built after CF-10, as one batch (Built: <filled in at commit>, see its entry); it is not merged into `main`, so not deployed.
+the operator, 2026-12-08); CF-2 built as pipelines p2 and p3 (2026-12-09, D86, D87; both live on `aws` and `home`; the `home` migration of existing items runs until about 2026-12-11); CF-3 to CF-5 parked by the operator (2026-12-08, `docs/Open-issues.md`); NB-13 watched. The connector-based redesign (D90, on D89) is built (2026-12-11): declared connectors, submitted items at registry level, `add --origin` and `remove --origin` outside a notebook. CF-10 (D92) is built after CF-9, in batches B to G of its entry (`6b0482c`, `b5842c9`, `27c15a3`, `b3210ab`, `d0627d9`, `dfb81ca`, and the commit of batch G); it is not merged into `main`, so not deployed. CF-11 (D93, connector capabilities) is built after CF-10, as one batch (Built: `7b2c2ae`, see its entry); it is not merged into `main`, so not deployed.
 Deploy rule for every batch: aws first, then home with the operator's confirmation; home runs its code from the
 NAS checkout of `main`, so a batch that changes ingestion is merged into `main` only with home's timers stopped.
 
