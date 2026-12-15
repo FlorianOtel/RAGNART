@@ -1571,7 +1571,7 @@ card). Built as:
 - the skill (`skills/ragnart/SKILL.md`), `docs/RAGNART-workflows.md` (the command table), `docs/Open-issues.md` (the
   in-notebook `add --origin` gap found while reading D90, logged and not built);
 - tests: `tests/test_url_fetch.py`, `tests/test_notebook_add.py`, `tests/test_cli_add_url.py`.
-Built: <filled in at commit>. Not built: D90's in-notebook `add --origin` without a file, which fetches nothing
+Built: `504d7b9`. Not built: D90's in-notebook `add --origin` without a file, which fetches nothing
 (`docs/Open-issues.md`). Not deployed: the code is on the worktree branch `add-url`, not merged into `main`.
 
 ### NB — Notebook thread (open-ended)

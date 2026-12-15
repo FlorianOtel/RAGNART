@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-15--19-19 -- CF-12: `ragnart add --url`, a link kept as a notebook resource (D94)
 
-**What was done.** One batch, commit `<filled in at commit>` (branch `add-url`, from `main` at `072fe0a`). A notebook session
+**What was done.** One batch, commit ``504d7b9`` (branch `add-url`, from `main` at `072fe0a`). A notebook session
 keeps a link as a resource with `ragnart add --url <link>`: the verb writes the `.url` shortcut file, records the link as
 its external origin, and adds it through the normal add, with the claim check the registry applies at commit. Files
 touched: `ragnart/url_fetch.py` (`is_shortcut_target`; `_last_segment` renamed `last_path_segment`), `ragnart/notebook.py`
