@@ -29,11 +29,11 @@ from .ingest import _parse_to_text
 from .scanner import scan_claude_chats, scan_nfs_roots, scan_opencode_sessions
 from .url_fetch import FetchedItem, http_fetcher
 
-# Capability name for a connector that can hold ragnart projects: it needs a tree
+# Trait name for a connector that can hold ragnart projects: it needs a tree
 # and write access (design §4.5). Only the filesystem connector has it in v0.3.
 # Whether a configured source may hold projects is decided by its catalogue entry's `projects`
-# flag (ragnart/catalogue.py has_projects), not by this name; this name documents the capability.
-CAPABILITY_RAGNART_PROJECTS = "ragnart_projects"
+# flag (ragnart/catalogue.py has_projects), not by this name; this name documents the trait.
+TRAIT_RAGNART_PROJECTS = "ragnart_projects"
 
 
 @dataclass(frozen=True)
@@ -71,8 +71,8 @@ class Connector:
     # Element 3: the display label for people. No guarantee.
     display_format: str
 
-    # Element 6: optional capabilities, as names from this module or from the design.
-    capabilities: frozenset[str]
+    # Element 6: optional traits, as names from this module or from the design.
+    traits: frozenset[str]
 
     # Element 7: the connector's own rule for several copies of one item. Text only.
     duplicate_rule: str
@@ -110,9 +110,9 @@ FILESYSTEM = Connector(
     ),
     # Submits bytes: the registry parses them by file type (_parse_to_text).
     fetch=_parse_to_text,
-    capabilities=frozenset({
+    traits=frozenset({
         "exclusion",                    # .ragignore files (design §1.2)
-        CAPABILITY_RAGNART_PROJECTS,    # can hold ragnart projects (design §4.5)
+        TRAIT_RAGNART_PROJECTS,    # can hold ragnart projects (design §4.5)
         "location",                     # resolves a location to its ragnart project (design §7.4)
     }),
     duplicate_rule=(
@@ -136,7 +136,7 @@ CLAUDE_CODE = Connector(
     ),
     # Submits text: the connector renders user and assistant turns (_parse_claude_chat).
     fetch=_parse_claude_chat,
-    capabilities=frozenset(),
+    traits=frozenset(),
     duplicate_rule="One session uuid is one item; the newest copy wins (design §4.2)",
 )
 
@@ -154,7 +154,7 @@ WEB = Connector(
     locator_format="The same URL",
     display_format="The page title, or the URL when the page gives none",
     fetch_by_uri=http_fetcher,
-    capabilities=frozenset(),
+    traits=frozenset(),
     duplicate_rule="One URL is one item; the URL is its identity",
 )
 
@@ -172,7 +172,7 @@ OPENCODE = Connector(
     completeness_signal="Incomplete when the OpenCode API cannot be read",
     # Submits text: the connector reads user and assistant turns from the API (_parse_opencode_session).
     fetch=_parse_opencode_session,
-    capabilities=frozenset(),
+    traits=frozenset(),
     duplicate_rule="None",
 )
 

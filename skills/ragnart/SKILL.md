@@ -539,13 +539,16 @@ writes and updates them. `ragnart promote` is the only way a draft becomes colla
    draft, such as a document co-edited live on a document library.
 2. The agent edits each kind as follows:
    - A Markdown draft: write the file, with YAML front matter that has a `title`.
-   - An Office document open in the desktop app: edit it through the host's office co-editing add-on, when the host has one;
-     otherwise with file tooling.
-   - A remote draft: edit it through the harness. The add-on does not report the document's address, so get the URL from the
-     operator and write `drafts/<name>.url` in InternetShortcut format, with the URL under its `URL=` key. After each editing
-     round, and when refreshing, read the target's last-modified time, and its version tag where it has one, through the
-     harness, and run `ragnart observe drafts/<name>.url --modified-at <time> [--version <tag>]`, with `<time>` an ISO-8601
-     time with a UTC offset. Until it is observed, the status line reads the draft as `unknown`.
+   - A draft of a type other than Markdown, or a remote draft: run `ragnart capabilities <path>` before working it. Its output
+     says which operations are available on this host, and by which connector or provider. Follow the text logic for each
+     available operation: edit the draft through the connector that enables `edit` or `live_edit` for its type on this host.
+     While a document is open under `live_edit`, edit it live and never rewrite the file on disk. An operation reported as
+     not available on this host is not performed: say so to the operator, and ask how to proceed.
+   - A remote draft's URL comes from the operator, since the document's address is not given to the agent: write
+     `drafts/<name>.url` in InternetShortcut format, with the URL under its `URL=` key. After each editing round, and when
+     refreshing, read the target's last-modified time, and its version tag where it has one, through the harness, and run
+     `ragnart observe drafts/<name>.url --modified-at <time> [--version <tag>]`, with `<time>` an ISO-8601 time with a UTC
+     offset. Until it is observed, the status line reads the draft as `unknown`.
 3. Citations in a Markdown draft use the collateral format, so that `promote` accepts it. Every resource is cited as a link,
    `[Resource-N](<target>)`. The target is always the resource's local file: `../` followed by the resource's path in
    `ragnart ls-files --links` (`resources/x.md` becomes `../resources/x.md`). When that listing gives an origin for the label

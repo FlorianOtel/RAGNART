@@ -351,3 +351,107 @@ def test_a_card_web_connector_malformed_exclude_hosts_is_refused(tmp_path, block
 
     with pytest.raises(ClientCardError, match="'web_connector'"):
         load_client_submission(path)
+
+
+# ---------------------------------------------------------------------------
+# D93: connector capabilities in the client card. Existing cards load with the same result; the capabilities are
+# carried only in the submission.
+# ---------------------------------------------------------------------------
+
+_BASE_REGISTRIES_EXPECTED = (
+    lambda secrets: {
+        "home": {"url": "http://127.0.0.1:8100", "secret_file": str(secrets / "home")},
+        "aws": {"url": "https://registry.example.invalid:8100", "secret_file": str(secrets / "aws")},
+    }
+)
+
+
+def test_regression_base_card_loads_with_the_same_registries_and_no_capabilities(tmp_path):
+    path = _write_card(tmp_path / "client.yaml", _card_data(tmp_path / "secrets"))
+
+    assert load_client_card(path) == _BASE_REGISTRIES_EXPECTED(tmp_path / "secrets")
+    submission = load_client_submission(path)
+    assert submission.capabilities == {}
+    assert submission.connectors == {}
+
+
+def test_regression_web_hosts_card_loads_with_the_same_result_and_no_capabilities(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["web_connector"] = {"hosts": ["*.public.example"]}
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    assert load_client_card(path) == _BASE_REGISTRIES_EXPECTED(tmp_path / "secrets")
+    submission = load_client_submission(path)
+    assert submission.capabilities == {}
+    assert submission.connectors == {"web_connector": {"hosts": ["*.public.example"]}}
+
+
+def test_regression_web_exclude_hosts_card_loads_with_the_same_result_and_no_capabilities(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["web_connector"] = {"exclude_hosts": ["video.public.example"]}
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    assert load_client_card(path) == _BASE_REGISTRIES_EXPECTED(tmp_path / "secrets")
+    submission = load_client_submission(path)
+    assert submission.capabilities == {}
+    assert submission.connectors == {"web_connector": {"exclude_hosts": ["video.public.example"]}}
+
+
+def test_a_builtin_capability_only_entry_gives_the_web_connector_capabilities(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["connectors"] = [{"type": "web", "capabilities": [
+        {"operation": "read", "types": ["pdf"], "provider": {"mcp": "example-reader", "tool": "convert"}},
+    ]}]
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    submission = load_client_submission(path)
+    assert set(submission.capabilities) == {"web"}
+    assert submission.capabilities["web"][0].operation == "read"
+    assert submission.capabilities["web"][0].provider == {"mcp": "example-reader", "tool": "convert"}
+    # The built-in entry is removed from the fragment, so no declaration or fetcher lookup ever sees it.
+    assert submission.connectors == {}
+    assert "web" in submission.submitted
+    assert load_client_card(path) == _BASE_REGISTRIES_EXPECTED(tmp_path / "secrets")
+
+
+def test_a_declared_connector_with_fetcher_and_capabilities_is_carried_in_the_submission(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["connectors"] = [{
+        "type": "examplestore",
+        "schemes": ["examplestore"],
+        "fetcher": "fetchers/examplestore.py:fetch",
+        "capabilities": [
+            {"operation": "edit", "types": ["docx"], "provider": {"skill": "example-docx"}, "notes": "see the add-on"},
+            {"operation": "observe", "types": ["pdf"], "provider": {"cli": "example-tool"}},
+        ],
+    }]
+    path = _write_card(tmp_path / "card" / "client.yaml", data)
+
+    submission = load_client_submission(path)
+    assert [c.operation for c in submission.capabilities["examplestore"]] == ["edit", "observe"]
+    assert submission.capabilities["examplestore"][0].notes == "see the add-on"
+    assert submission.connectors["connectors"][0]["type"] == "examplestore"
+    assert submission.submitted["examplestore"] == frozenset({"examplestore"})
+    assert load_client_card(path) == _BASE_REGISTRIES_EXPECTED(tmp_path / "secrets")
+
+
+def test_a_builtin_capability_entry_naming_a_native_type_is_refused_at_load(tmp_path):
+    data = _card_data(tmp_path / "secrets")
+    data["connectors"] = [{"type": "filesystem", "capabilities": [
+        {"operation": "edit", "types": ["md"], "provider": {"cli": "example-tool"}},
+    ]}]
+    path = _write_card(tmp_path / "client.yaml", data)
+
+    with pytest.raises(ClientCardError, match="native tools already enable edit on it"):
+        load_client_submission(path)
+
+
+def test_a_capabilities_key_on_a_registry_connector_is_still_refused_by_the_registry_loader(tmp_path):
+    # The registry configuration (ragnart.yaml) refuses the key: capabilities are client-card only (D93).
+    from ragnart.connector_decl import DeclarationError, declared_connectors
+
+    with pytest.raises(DeclarationError, match="unknown key"):
+        declared_connectors({"connectors": [{
+            "type": "examplestore", "schemes": ["examplestore"], "fetcher": "/abs/f.py:fetch",
+            "capabilities": [{"operation": "edit", "types": ["docx"], "provider": {"cli": "x"}}],
+        }]})

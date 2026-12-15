@@ -62,6 +62,7 @@ from typing import Callable
 from urllib.parse import unquote, urlsplit
 
 from . import capture
+from .catalogue import CONNECTOR_WEB
 from .connector_decl import (
     DEFAULT_WEB_HOSTS,
     DeclaredConnector,
@@ -286,7 +287,29 @@ def declared_connector_for_uri(uri: str, cfg: dict, base_dir: Path | None = None
     (or no connector) claims it. Nothing is loaded or fetched. It is the rule fetcher_for_uri applies, so a caller can name
     the connector that fetches an item before it fetches.
     """
-    return _claimant(uri, declared_connectors(cfg, base_dir))
+    return _claimant(uri, declared_connectors(cfg, base_dir, allow_capabilities=True))
+
+
+def claim_connector_type(uri: str, cfg: dict, base_dir: Path | None = None) -> str | None:
+    """
+    Return the type of the connector that fetcher_for_uri would choose for the URI, or None when no connector claims it.
+    It follows the same claim order: a declared connector by host glob (http or https) or by scheme, then the built-in
+    web connector for an http or https host it claims (web_hosts, less web_excluded_hosts). Nothing is imported,
+    loaded or fetched, so it works for a connector whose fetcher is not on this host.
+    """
+    claimant = _claimant(uri, declared_connectors(cfg, base_dir, allow_capabilities=True))
+    if claimant is not None:
+        return claimant.type
+    if urlsplit(uri).scheme.lower() not in _SHORTCUT_SCHEMES:
+        return None
+    host = (urlsplit(uri).hostname or "").lower()
+    if not host:
+        return None
+    if any(fnmatch.fnmatchcase(host, pattern) for pattern in web_excluded_hosts(cfg)):
+        return None
+    if any(fnmatch.fnmatchcase(host, pattern) for pattern in web_hosts(cfg)):
+        return CONNECTOR_WEB
+    return None
 
 
 def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetcher:
@@ -300,7 +323,7 @@ def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetche
     fetched by this function.
     """
     scheme = urlsplit(uri).scheme.lower()
-    connectors = declared_connectors(cfg, base_dir)
+    connectors = declared_connectors(cfg, base_dir, allow_capabilities=True)
     if scheme in _SHORTCUT_SCHEMES:
         return select_fetcher(uri, connectors, web_hosts(cfg), web_excluded_hosts(cfg))
     for connector in connectors:

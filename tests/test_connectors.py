@@ -1,5 +1,5 @@
 """
-Tests for ragnart/connectors.py: ids, the capability table, function identity,
+Tests for ragnart/connectors.py: ids, the trait table, function identity,
 the one-directional import rule, and the connector names every other module uses.
 
 No database, Qdrant or OpenCode is contacted. The import-rule test runs in a
@@ -22,7 +22,7 @@ from ragnart import catalogue, endpoint, ingest_api
 from ragnart.catalogue import CONNECTOR_FILESYSTEM
 from ragnart.connectors import (
     BY_CONNECTOR_TYPE,
-    CAPABILITY_RAGNART_PROJECTS,
+    TRAIT_RAGNART_PROJECTS,
     CLAUDE_CODE,
     CONNECTOR_TYPE_NAMES,
     FILESYSTEM,
@@ -72,7 +72,7 @@ def test_web_connector_fields_are_the_http_and_https_submitted_connector():
     assert WEB.enumerate is None
     assert WEB.completeness_signal is None
     assert WEB.fetch is None
-    assert WEB.capabilities == frozenset()
+    assert WEB.traits == frozenset()
 
 
 def test_web_connector_owns_no_scheme_of_a_filesystem_or_session_key():
@@ -81,15 +81,15 @@ def test_web_connector_owns_no_scheme_of_a_filesystem_or_session_key():
     assert not (schemes_of("web") & (schemes_of("claude_code") | schemes_of("opencode")))
 
 
-def test_capability_table_only_the_filesystem_connector_holds_projects():
-    assert FILESYSTEM.capabilities == frozenset({"exclusion", "ragnart_projects", "location"})
-    assert CLAUDE_CODE.capabilities == frozenset()
-    assert OPENCODE.capabilities == frozenset()
+def test_trait_table_only_the_filesystem_connector_holds_projects():
+    assert FILESYSTEM.traits == frozenset({"exclusion", "ragnart_projects", "location"})
+    assert CLAUDE_CODE.traits == frozenset()
+    assert OPENCODE.traits == frozenset()
 
 
-def test_ragnart_projects_capability_constant_matches_its_name():
-    assert CAPABILITY_RAGNART_PROJECTS == "ragnart_projects"
-    assert CAPABILITY_RAGNART_PROJECTS in FILESYSTEM.capabilities
+def test_ragnart_projects_trait_constant_matches_its_name():
+    assert TRAIT_RAGNART_PROJECTS == "ragnart_projects"
+    assert TRAIT_RAGNART_PROJECTS in FILESYSTEM.traits
 
 
 def test_connector_enumerate_and_fetch_are_the_existing_functions_by_reference():
@@ -140,13 +140,13 @@ def test_importing_scanner_or_ingest_does_not_import_connectors():
     assert result.returncode == 0, result.stderr
 
 
-def test_only_the_filesystem_connector_has_the_projects_capability():
+def test_only_the_filesystem_connector_has_the_projects_trait():
     # The catalogue validator accepts `projects: true` only for the filesystem connector (ragnart/catalogue.py).
-    # The connector table's capability must agree with that rule, or the two would drift apart.
+    # The connector table's trait must agree with that rule, or the two would drift apart.
     holders = {
         connector.connector_type
         for connector in BY_CONNECTOR_TYPE.values()
-        if CAPABILITY_RAGNART_PROJECTS in connector.capabilities
+        if TRAIT_RAGNART_PROJECTS in connector.traits
     }
     assert holders == {CONNECTOR_FILESYSTEM}
 

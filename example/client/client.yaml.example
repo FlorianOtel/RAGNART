@@ -19,6 +19,27 @@
 #     schemes: ["examplestore"]
 #     hosts: ["share.example.invalid"]
 #     fetcher: "fetchers/examplestore.py:fetch"
+#     capabilities:                    # optional: what this connector enables on this host (D93); see below
+#       - operation: read              # read, edit, live_edit, render or observe (fetch comes from the fetcher)
+#         types: ["pdf", "docx"]       # capability types only; Markdown and text need no entry
+#         provider: {mcp: "markitdown-mcp"}   # or {skill: "<name>"}, {cli: "<command>"}; mcp takes an optional tool
+#         notes: "Read the converted text; the host add-on names its quirks."   # optional
+#
+# An operation a connector enables is available on this host for the item types listed; an operation nothing enables is
+# reported as not available on this host (`ragnart capabilities <path|uri>`). Markdown and text need no entry: the
+# harness's native tools enable every operation on them. The providers above are examples of freely available tools, not
+# a configuration: uncomment only what this host has.
+#
+# A built-in connector (filesystem, claude_code, opencode, web) takes capabilities as a capability-only entry on the same
+# connectors list: its type and its capabilities, and no schemes, hosts or fetcher, since the built-in connector keeps its
+# own. For example, a web page read by a freely available MCP server:
+#
+# connectors:
+#   - type: web
+#     capabilities:
+#       - operation: read
+#         types: ["html"]
+#         provider: {mcp: "markitdown-mcp"}
 #
 # web_connector:                       # optional; the http and https hosts the built-in web connector claims on this host
 #   hosts: ["*.example.invalid"]       # left out, every host; an empty list claims none

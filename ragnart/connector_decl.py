@@ -51,7 +51,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .catalogue import CONNECTOR_TYPES, CONNECTOR_WEB
-from .schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX, RAGNART_KEY_PREFIX
+from .schema import (
+    CAPABILITY_TYPES,
+    CLAUDE_KEY_PREFIX,
+    OPENCODE_KEY_PREFIX,
+    RAGNART_KEY_PREFIX,
+    URL_TARGET_TEXT_TYPES,
+)
 
 # The top-level key that declares the connectors.
 CONNECTORS_KEY = "connectors"
@@ -69,6 +75,25 @@ _WEB_CONNECTOR_KEYS = frozenset({"hosts", "exclude_hosts"})
 # The keys of one declared connector entry.
 _ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher"})
 _REQUIRED_ENTRY_KEYS = frozenset({"type", "fetcher"})
+
+# The key of a connector's capabilities (D93). Accepted only in the client card (allow_capabilities below); a
+# registry configuration refuses it as an unknown key.
+CAPABILITIES_KEY = "capabilities"
+
+# The operations a capability may name (D93). fetch is never declared: it is derived from the connector's own fetcher
+# (D91). cite is reserved for a later capability.
+CAPABILITY_OPERATIONS = frozenset({"read", "edit", "live_edit", "render", "observe"})
+
+# The keys of one capability entry, and those it must have.
+_CAPABILITY_ENTRY_KEYS = frozenset({"operation", "types", "provider", "notes"})
+_REQUIRED_CAPABILITY_KEYS = frozenset({"operation", "types", "provider"})
+
+# The provider forms of a capability entry (D93): an MCP server, optionally with a tool name, a skill, or a CLI.
+_PROVIDER_FORMS = (frozenset({"mcp"}), frozenset({"mcp", "tool"}), frozenset({"skill"}), frozenset({"cli"}))
+
+# The keys a built-in-type capability-only entry may have (D93): its type and its capabilities.
+_BUILTIN_CAPABILITY_ENTRY_KEYS = frozenset({"type", CAPABILITIES_KEY})
+_CONNECTOR_ONLY_KEYS = ("schemes", "hosts", "fetcher")
 
 _TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_-]*")
 _SCHEME_PATTERN = re.compile(r"[a-z][a-z0-9+.-]*")
@@ -100,6 +125,107 @@ class DeclaredConnector:
     schemes: tuple[str, ...]
     hosts: tuple[str, ...]
     spec: str
+    capabilities: tuple[Capability, ...] = ()
+
+
+@dataclass(frozen=True)
+class Capability:
+    """
+    One capability a connector enables on this host (D93): an operation, for the item types it enables it on, performed
+    by a named provider. provider is {"mcp": name} (with an optional "tool"), {"skill": name} or {"cli": command}.
+    """
+
+    operation: str
+    types: frozenset[str]
+    provider: dict[str, str]
+    notes: str | None
+
+
+def _capability(entry: object, label: str) -> Capability:
+    """Validate one capability entry of a client card's connector (D93) and return it."""
+    if not isinstance(entry, dict):
+        raise DeclarationError(f"{label} must be a mapping with an operation, types, and a provider")
+    unknown = set(entry) - _CAPABILITY_ENTRY_KEYS
+    if unknown:
+        raise DeclarationError(f"{label}: unknown key(s) {sorted(str(key) for key in unknown)}")
+    missing = _REQUIRED_CAPABILITY_KEYS - set(entry)
+    if missing:
+        raise DeclarationError(f"{label}: missing key(s) {sorted(missing)}")
+
+    operation = entry["operation"]
+    if operation == "fetch":
+        raise DeclarationError(
+            f"{label}: operation 'fetch' is not declared: a connector's fetch is derived from its own fetcher (D91)"
+        )
+    if operation == "cite":
+        raise DeclarationError(f"{label}: operation 'cite' is reserved for a later capability; not yet accepted")
+    if not isinstance(operation, str) or operation not in CAPABILITY_OPERATIONS:
+        raise DeclarationError(
+            f"{label}: operation {operation!r} is not one of {', '.join(sorted(CAPABILITY_OPERATIONS))}"
+        )
+
+    types = entry["types"]
+    if not isinstance(types, list) or not types:
+        raise DeclarationError(f"{label}: types must be a non-empty list of item types")
+    listed: list[str] = []
+    for item_type in types:
+        if not isinstance(item_type, str):
+            raise DeclarationError(f"{label}: type {item_type!r} is not a string")
+        folded = item_type.strip().lower()
+        if folded in URL_TARGET_TEXT_TYPES:
+            raise DeclarationError(
+                f"{label}: type {folded!r} is Markdown/text: the harness's native tools already enable {operation} "
+                "on it; omit it from types"
+            )
+        if folded not in CAPABILITY_TYPES:
+            raise DeclarationError(
+                f"{label}: type {folded!r} is not a capability type (one of {', '.join(sorted(CAPABILITY_TYPES))})"
+            )
+        if folded in listed:
+            raise DeclarationError(f"{label}: type {folded!r} is listed twice")
+        listed.append(folded)
+
+    provider = entry["provider"]
+    if not isinstance(provider, dict) or frozenset(provider) not in _PROVIDER_FORMS:
+        raise DeclarationError(
+            f"{label}: provider must be one of {{mcp: <name>}} (with an optional tool: <name>), {{skill: <name>}}, "
+            "or {cli: <command>}"
+        )
+    for key, value in provider.items():
+        if not isinstance(value, str) or not value.strip():
+            raise DeclarationError(f"{label}: provider {key} must be a non-empty string")
+    notes = entry.get("notes")
+    if notes is not None and (not isinstance(notes, str) or not notes.strip()):
+        raise DeclarationError(f"{label}: notes must be a non-empty string when present")
+
+    return Capability(
+        operation=operation,
+        types=frozenset(listed),
+        provider={key: value.strip() for key, value in provider.items()},
+        notes=notes.strip() if notes is not None else None,
+    )
+
+
+def connector_capabilities(value: object, label: str) -> tuple[Capability, ...]:
+    """
+    Validate the capabilities list of one connector entry (D93) and return it. The list is non-empty; each entry is
+    checked by _capability, and a (operation, type) pair may appear once.
+    """
+    if not isinstance(value, list) or not value:
+        raise DeclarationError(f"{label}: {CAPABILITIES_KEY} must be a non-empty list of capability entries")
+    capabilities: list[Capability] = []
+    pairs: set[tuple[str, str]] = set()
+    for index, entry in enumerate(value, start=1):
+        capability = _capability(entry, f"{label} {CAPABILITIES_KEY} entry {index}")
+        for item_type in sorted(capability.types):
+            pair = (capability.operation, item_type)
+            if pair in pairs:
+                raise DeclarationError(
+                    f"{label}: {CAPABILITIES_KEY} names the operation {capability.operation!r} for type {item_type!r} twice"
+                )
+            pairs.add(pair)
+        capabilities.append(capability)
+    return tuple(capabilities)
 
 
 def _schemes(value: object, label: str) -> tuple[str, ...]:
@@ -159,8 +285,13 @@ def _resolve(spec: str, base_dir: Path | None, label: str) -> str:
     return f"{base_dir / path}:{name}"
 
 
-def _parse(cfg: object, base_dir: Path | None, resolve: bool) -> list[DeclaredConnector]:
-    """Validate the declaration of a configuration; resolve the fetcher paths only when asked."""
+def _parse(
+    cfg: object, base_dir: Path | None, resolve: bool, *, allow_capabilities: bool = False
+) -> list[DeclaredConnector]:
+    """
+    Validate the declaration of a configuration; resolve the fetcher paths only when asked. allow_capabilities accepts
+    an optional capabilities key on each non-built-in entry (D93, client card only); without it the key is refused.
+    """
     if not isinstance(cfg, dict):
         return []
     rag = cfg.get("rag")
@@ -182,7 +313,8 @@ def _parse(cfg: object, base_dir: Path | None, resolve: bool) -> list[DeclaredCo
         label = f"'{CONNECTORS_KEY}' entry {index}"
         if not isinstance(entry, dict):
             raise DeclarationError(f"{label} must be a mapping with a type, a fetcher, and schemes or hosts")
-        unknown = set(entry) - _ENTRY_KEYS
+        allowed_keys = _ENTRY_KEYS | {CAPABILITIES_KEY} if allow_capabilities else _ENTRY_KEYS
+        unknown = set(entry) - allowed_keys
         if unknown:
             raise DeclarationError(f"{label}: unknown key(s) {sorted(str(key) for key in unknown)}")
         missing = _REQUIRED_ENTRY_KEYS - set(entry)
@@ -214,22 +346,87 @@ def _parse(cfg: object, base_dir: Path | None, resolve: bool) -> list[DeclaredCo
         spec = _check_spec(entry["fetcher"], label)
         if resolve:
             spec = _resolve(spec, base_dir, label)
-        declared.append(DeclaredConnector(type=name, schemes=schemes, hosts=hosts, spec=spec))
+        capabilities: tuple[Capability, ...] = ()
+        if allow_capabilities and CAPABILITIES_KEY in entry:
+            capabilities = connector_capabilities(entry[CAPABILITIES_KEY], label)
+        declared.append(
+            DeclaredConnector(type=name, schemes=schemes, hosts=hosts, spec=spec, capabilities=capabilities)
+        )
     return declared
 
 
-def declared_connectors(cfg: dict, base_dir: Path | None = None) -> list[DeclaredConnector]:
+def declared_connectors(
+    cfg: dict, base_dir: Path | None = None, *, allow_capabilities: bool = False
+) -> list[DeclaredConnector]:
     """
     Return the declared connectors of a configuration, in the order the file lists them. An absent or empty list gives none.
 
     Each entry is checked: its shape, its type (a built-in name or a duplicate is refused), its schemes and hosts, and
     its fetcher's shape. The fetcher is not imported here. base_dir is the folder of the configuration file, for a
-    relative fetcher path; without it a relative path is refused.
+    relative fetcher path; without it a relative path is refused. allow_capabilities (D93, client card only) accepts a
+    capabilities key on an entry; without it the key is refused as unknown.
 
     Raises DeclarationError, naming the entry, when a declaration is malformed. A configuration that still has
     rag.url_fetchers is refused, with a message that names 'connectors'.
     """
-    return _parse(cfg, base_dir, resolve=True)
+    return _parse(cfg, base_dir, resolve=True, allow_capabilities=allow_capabilities)
+
+
+def builtin_connector_capabilities(cfg: object) -> dict[str, tuple[Capability, ...]]:
+    """
+    Return {built-in connector type: its capabilities} for the capability-only entries of a client card's connectors
+    list (D93). Such an entry names a built-in type (filesystem, claude_code, opencode, web) and has exactly the keys
+    type and capabilities; it declares no schemes, hosts, or fetcher, because the built-in connector keeps its own.
+
+    A built-in type declared twice is refused; so is an entry with a connector-only key or without capabilities.
+    A connectors value that is not a list, and an entry that is not a mapping or names no built-in type, is left to
+    declared_connectors() to refuse, and is ignored here. A configuration without a connectors list gives {}.
+    """
+    if not isinstance(cfg, dict):
+        return {}
+    block = cfg.get(CONNECTORS_KEY)
+    if not isinstance(block, list):
+        return {}
+    found: dict[str, tuple[Capability, ...]] = {}
+    for index, entry in enumerate(block, start=1):
+        if not isinstance(entry, dict) or entry.get("type") not in CONNECTOR_TYPES:
+            continue
+        name = entry["type"]
+        label = f"'{CONNECTORS_KEY}' entry {index} (built-in connector {name!r})"
+        present = [key for key in _CONNECTOR_ONLY_KEYS if key in entry]
+        if present:
+            raise DeclarationError(
+                f"{label}: {', '.join(present)} cannot be declared for a built-in connector; "
+                f"it takes only {CAPABILITIES_KEY}"
+            )
+        unknown = set(entry) - _BUILTIN_CAPABILITY_ENTRY_KEYS
+        if unknown:
+            raise DeclarationError(f"{label}: unknown key(s) {sorted(str(key) for key in unknown)}")
+        if CAPABILITIES_KEY not in entry:
+            raise DeclarationError(f"{label}: missing key(s) ['{CAPABILITIES_KEY}']")
+        if name in found:
+            raise DeclarationError(f"{label}: built-in connector {name!r} is declared twice")
+        found[name] = connector_capabilities(entry[CAPABILITIES_KEY], label)
+    return found
+
+
+def strip_builtin_capability_entries(cfg: dict) -> dict:
+    """
+    Return a shallow copy of a client card's configuration whose connectors list has no built-in-type entry (the ones
+    builtin_connector_capabilities reads); the key is dropped when no entry remains. Any other value passes through
+    unchanged, so a malformed list is still refused by declared_connectors().
+    """
+    if not isinstance(cfg, dict) or not isinstance(cfg.get(CONNECTORS_KEY), list):
+        return cfg
+    kept = [
+        entry
+        for entry in cfg[CONNECTORS_KEY]
+        if not (isinstance(entry, dict) and entry.get("type") in CONNECTOR_TYPES)
+    ]
+    stripped = {key: value for key, value in cfg.items() if key != CONNECTORS_KEY}
+    if kept:
+        stripped[CONNECTORS_KEY] = kept
+    return stripped
 
 
 def _web_connector_block(cfg: dict) -> dict | None:
@@ -291,16 +488,16 @@ def declared_schemes(cfg: dict) -> frozenset[str]:
     return frozenset(scheme for connector in _parse(cfg, None, resolve=False) for scheme in connector.schemes)
 
 
-def submitted_connectors(cfg: dict) -> dict[str, frozenset[str]]:
+def submitted_connectors(cfg: dict, *, allow_capabilities: bool = False) -> dict[str, frozenset[str]]:
     """
     Return {connector type: the URI schemes it owns} for every submitted connector: the built-in web connector
     (http and https), then each declared connector in the order the file lists them.
 
     A declared connector with hosts only owns no scheme, so its value is an empty set: it takes no keys by scheme.
-    The configuration's fetcher paths are not resolved.
+    The configuration's fetcher paths are not resolved. allow_capabilities as in declared_connectors().
     """
     owned: dict[str, frozenset[str]] = {CONNECTOR_WEB: _WEB_SCHEMES}
-    for connector in _parse(cfg, None, resolve=False):
+    for connector in _parse(cfg, None, resolve=False, allow_capabilities=allow_capabilities):
         owned[connector.type] = frozenset(connector.schemes)
     return owned
 

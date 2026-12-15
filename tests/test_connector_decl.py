@@ -349,3 +349,159 @@ def test_importing_the_declaration_loads_no_fetcher_or_ingestion_code():
         timeout=180,
     )
     assert result.returncode == 0, result.stderr
+
+
+# ---------------------------------------------------------------------------
+# D93: connector capabilities (client card only). A capability names an operation, the item types it is enabled for,
+# and the provider that performs it on this host.
+# ---------------------------------------------------------------------------
+
+from ragnart.connector_decl import (  # noqa: E402
+    Capability,
+    builtin_connector_capabilities,
+    connector_capabilities,
+    strip_builtin_capability_entries,
+    submitted_connectors,
+)
+
+
+def _cap(operation: str = "edit", types=("docx",), provider=None, **extra) -> dict:
+    entry = {"operation": operation, "types": list(types), "provider": provider or {"cli": "example-tool"}}
+    entry.update(extra)
+    return entry
+
+
+def _card_with(entry: dict) -> dict:
+    return {"connectors": [{"type": "examplestore", "schemes": ["examplestore"], "fetcher": "/abs/f.py:fetch", **entry}]}
+
+
+def test_capability_entry_parses_into_a_capability() -> None:
+    caps = connector_capabilities([_cap("live_edit", ("DOCX", "pptx"), {"mcp": "office", "tool": "open"}, notes="x")], "c")
+    assert caps == (
+        Capability(
+            operation="live_edit",
+            types=frozenset({"docx", "pptx"}),
+            provider={"mcp": "office", "tool": "open"},
+            notes="x",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "entry, message",
+    [
+        (_cap("fetch"), "derived from its own fetcher"),
+        (_cap("cite"), "reserved for a later capability"),
+        (_cap("publish"), "is not one of"),
+        (_cap(types=("md",)), "Markdown/text: the harness's native tools already enable edit on it"),
+        (_cap(types=("txt",)), "Markdown/text"),
+        (_cap(types=("zip",)), "is not a capability type"),
+        (_cap(types=()), "non-empty list"),
+        (_cap(types=("docx", "DOCX")), "listed twice"),
+        (_cap(provider={"tool": "x"}), "provider must be one of"),
+        (_cap(provider={"mcp": "a", "skill": "b"}), "provider must be one of"),
+        (_cap(provider={"cli": ""}), "provider cli must be a non-empty string"),
+        (_cap(notes="  "), "notes must be a non-empty string"),
+        ({"operation": "edit", "types": ["docx"], "provider": {"cli": "t"}, "extra": 1}, "unknown key"),
+        ({"operation": "edit", "types": ["docx"]}, "missing key"),
+    ],
+)
+def test_capability_entry_refusals(entry: dict, message: str) -> None:
+    with pytest.raises(DeclarationError, match=re.escape(message)):
+        connector_capabilities([entry], "connector 'examplestore'")
+
+
+def test_capability_list_refuses_empty_and_duplicate_pairs() -> None:
+    with pytest.raises(DeclarationError, match="non-empty list"):
+        connector_capabilities([], "c")
+    with pytest.raises(DeclarationError, match="non-empty list"):
+        connector_capabilities("edit", "c")
+    with pytest.raises(DeclarationError, match="twice"):
+        connector_capabilities([_cap("edit", ("docx",)), _cap("edit", ("docx", "pdf"))], "c")
+
+
+def test_capabilities_key_accepted_only_with_allow_capabilities() -> None:
+    cfg = _card_with({"capabilities": [_cap()]})
+    connectors = declared_connectors(cfg, allow_capabilities=True)
+    assert connectors[0].capabilities[0].operation == "edit"
+    assert connectors[0].capabilities[0].types == frozenset({"docx"})
+    with pytest.raises(DeclarationError, match="unknown key"):
+        declared_connectors(cfg)
+    with pytest.raises(DeclarationError, match="unknown key"):
+        submitted_connectors(cfg)
+
+
+def test_declared_connector_without_capabilities_defaults_to_none() -> None:
+    connector = declared_connectors(_card_with({}), allow_capabilities=True)[0]
+    assert connector.capabilities == ()
+
+
+def test_declared_connector_refuses_bad_capability_with_entry_label() -> None:
+    with pytest.raises(DeclarationError, match="'connectors' entry 1 capabilities entry 1: operation 'fetch'"):
+        declared_connectors(_card_with({"capabilities": [_cap("fetch")]}), allow_capabilities=True)
+
+
+def test_builtin_capability_only_entry_is_collected_and_stripped() -> None:
+    cfg = {
+        "connectors": [
+            {"type": "web", "capabilities": [_cap("read", ("pdf",))]},
+            {"type": "examplestore", "schemes": ["examplestore"], "fetcher": "/abs/f.py:fetch"},
+        ]
+    }
+    found = builtin_connector_capabilities(cfg)
+    assert set(found) == {"web"}
+    assert found["web"][0].operation == "read"
+    stripped = strip_builtin_capability_entries(cfg)
+    assert [entry["type"] for entry in stripped["connectors"]] == ["examplestore"]
+    assert [entry["type"] for entry in cfg["connectors"]] == ["web", "examplestore"]
+    assert declared_connectors(stripped)[0].type == "examplestore"
+
+
+@pytest.mark.parametrize("extra", [{"schemes": ["x"]}, {"hosts": ["*.example.com"]}, {"fetcher": "f.py:fetch"}])
+def test_builtin_entry_refuses_connector_only_keys(extra: dict) -> None:
+    cfg = {"connectors": [{"type": "web", "capabilities": [_cap("read", ("pdf",))], **extra}]}
+    with pytest.raises(DeclarationError, match="cannot be declared for a built-in connector"):
+        builtin_connector_capabilities(cfg)
+
+
+def test_builtin_entry_refuses_missing_capabilities_and_duplicates() -> None:
+    with pytest.raises(DeclarationError, match="missing key"):
+        builtin_connector_capabilities({"connectors": [{"type": "web"}]})
+    with pytest.raises(DeclarationError, match="declared twice"):
+        builtin_connector_capabilities(
+            {"connectors": [{"type": "web", "capabilities": [_cap()]}, {"type": "web", "capabilities": [_cap()]}]}
+        )
+    with pytest.raises(DeclarationError, match="non-empty list"):
+        builtin_connector_capabilities({"connectors": [{"type": "web", "capabilities": []}]})
+
+
+def test_builtin_entry_refused_by_plain_declaration_loader() -> None:
+    # Without the client-card path the built-in name is still refused, as before D93.
+    with pytest.raises(DeclarationError, match="built-in connector"):
+        declared_connectors(
+            {"connectors": [{"type": "web", "capabilities": [_cap()], "fetcher": "/abs/f.py:fetch"}]}, allow_capabilities=True
+        )
+
+
+def test_no_connectors_list_gives_no_builtin_capabilities() -> None:
+    assert builtin_connector_capabilities({}) == {}
+    assert builtin_connector_capabilities({"connectors": "nope"}) == {}
+    cfg = {"connectors": "nope"}
+    assert strip_builtin_capability_entries(cfg) is cfg
+
+
+def test_regression_plain_declared_connectors_unchanged() -> None:
+    cfg = {
+        "connectors": [
+            {"type": "examplestore", "schemes": ["examplestore"], "hosts": ["*.example.com"], "fetcher": "f.py:fetch"}
+        ]
+    }
+    assert declared_connectors(cfg, Path("/base")) == [
+        DeclaredConnector(
+            type="examplestore",
+            schemes=("examplestore",),
+            hosts=("*.example.com",),
+            spec="/base/f.py:fetch",
+        )
+    ]
+    assert submitted_connectors(cfg)["examplestore"] == frozenset({"examplestore"})

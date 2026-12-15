@@ -23,6 +23,8 @@ from ragnart.url_fetch import (
     ItemAccessDenied,
     ItemGone,
     Part,
+    claim_connector_type,
+    declared_connector_for_uri,
     fetch_url,
     fetcher_for_uri,
     http_fetcher,
@@ -672,3 +674,60 @@ def test_check_fetched_refuses_a_target_time_or_version_that_is_not_a_string(tmp
 def test_check_fetched_accepts_a_target_time_and_version_as_strings():
     item = FetchedItem(uri="x://a", parts=[], modified_at="2026-01-01T00:00:00+00:00", version="v1")
     assert url_fetch.check_fetched(item, "x://a") is item
+
+
+# ---------------------------------------------------------------------------
+# D93: claim_connector_type names the connector without loading it; capabilities do not break the fetcher lookups.
+# ---------------------------------------------------------------------------
+
+
+def test_claim_connector_type_names_a_declared_connector_by_host_without_loading_it():
+    cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.docs.example.test"], "fetcher": "/no/such/file.py:fetch"}]}
+    assert claim_connector_type("https://a.docs.example.test/x", cfg) == "fake-store"
+
+
+def test_claim_connector_type_names_a_declared_connector_by_scheme():
+    cfg = {"connectors": [{"type": "fake-store", "schemes": ["fakestore"], "fetcher": "/no/such/file.py:fetch"}]}
+    assert claim_connector_type("fakestore://drive/item", cfg) == "fake-store"
+
+
+def test_claim_connector_type_is_web_by_default_for_an_http_host():
+    assert claim_connector_type("https://public.example.test/page", {}) == "web"
+    assert claim_connector_type("http://public.example.test/page", {}) == "web"
+
+
+def test_claim_connector_type_respects_web_hosts_and_exclusions():
+    cfg = {"web_connector": {"hosts": ["*.example.test"], "exclude_hosts": ["video.example.test"]}}
+    assert claim_connector_type("https://a.example.test/page", cfg) == "web"
+    assert claim_connector_type("https://video.example.test/page", cfg) is None
+    assert claim_connector_type("https://public.example.org/page", cfg) is None
+
+
+def test_claim_connector_type_gives_none_for_an_unclaimed_scheme_or_hostless_uri():
+    assert claim_connector_type("ftp://x/y", {}) is None
+    assert claim_connector_type("fakestore://x/y", {}) is None
+    assert claim_connector_type("https:///path", {}) is None
+
+
+def test_claim_connector_type_prefers_a_declared_connector_over_the_web():
+    cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.docs.example.test"], "fetcher": "/no/such/file.py:fetch"}]}
+    assert claim_connector_type("https://a.docs.example.test/x", cfg) == "fake-store"
+
+
+def test_a_declared_connector_with_capabilities_does_not_break_the_fetcher_lookups(tmp_path):
+    path = _fetcher_file(tmp_path)
+    cfg = {
+        "connectors": [
+            {
+                "type": "fake-store",
+                "schemes": ["fakestore"],
+                "fetcher": f"{path}:fetch",
+                "capabilities": [
+                    {"operation": "read", "types": ["pdf"], "provider": {"cli": "example-tool"}},
+                ],
+            }
+        ]
+    }
+    assert fetcher_for_uri("fakestore://drive/item", cfg) is load_callable(f"{path}:fetch")
+    assert declared_connector_for_uri("fakestore://drive/item", cfg).capabilities[0].operation == "read"
+    assert claim_connector_type("fakestore://drive/item", cfg) == "fake-store"

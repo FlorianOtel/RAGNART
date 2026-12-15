@@ -68,7 +68,7 @@ from __future__ import annotations
 
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -78,8 +78,11 @@ from ragnart.config import ConfigError
 from ragnart.connector_decl import (
     CONNECTORS_KEY,
     WEB_CONNECTOR_KEY,
+    Capability,
     DeclarationError,
+    builtin_connector_capabilities,
     declared_connectors,
+    strip_builtin_capability_entries,
     submitted_connectors,
     web_excluded_hosts,
     web_hosts,
@@ -123,12 +126,15 @@ class ClientSubmission:
         fetcher_for_uri(uri, cfg, base_dir) takes.
     card_dir: the card's folder (absolute), against which a relative fetcher path is resolved.
     submitted: {connector type: the URI schemes it owns} for every connector this card submits for (web, then the declared).
+    capabilities: {connector type: its capabilities} (D93) for each connector the card gives some, built-in types included;
+        empty when the card has none. Only the client card carries them; a registry configuration refuses the key.
     """
 
     registries: dict[str, dict]
     connectors: dict
     card_dir: Path
     submitted: dict[str, frozenset[str]]
+    capabilities: dict[str, tuple[Capability, ...]] = field(default_factory=dict)
 
 
 def resolve_client_card_path(path: str | None = None) -> Path:
@@ -250,10 +256,10 @@ def _check_entry(name: str, entry: object, submitted: dict[str, frozenset[str]])
 
 def _load_card(
     path: str | None,
-) -> tuple[Path, Path, dict, dict[str, dict], dict[str, frozenset[str]]]:
+) -> tuple[Path, Path, dict, dict[str, dict], dict[str, frozenset[str]], dict[str, tuple[Capability, ...]]]:
     """
     Read and validate the card. Return (card path, its folder, the connectors fragment, the checked registries, the
-    submitted schemes of each connector).
+    submitted schemes of each connector, the capabilities of each connector that has some).
 
     The connectors fragment is {"connectors": [...]} or {}. The registries are checked against the submitted connectors
     the fragment declares, so a submit credential for an undeclared type is refused here.
@@ -276,17 +282,22 @@ def _load_card(
         raise ClientCardError(f"the client card {card_path} has unknown top-level key(s) {', '.join(unknown)}")
     card_dir = Path(os.path.abspath(card_path)).parent
 
-    connectors: dict = {}
+    raw: dict = {}
     for key in (CONNECTORS_KEY, WEB_CONNECTOR_KEY):
         if data.get(key) is not None:
-            connectors[key] = data[key]
+            raw[key] = data[key]
     try:
-        declared_connectors(connectors, card_dir)
+        # Capability-only entries of built-in types (D93) are read and removed first, so the declaration loader sees
+        # only the declared connectors and the web hosts, as before.
+        builtin_caps = builtin_connector_capabilities(raw)
+        connectors = strip_builtin_capability_entries(raw)
+        declared = declared_connectors(connectors, card_dir, allow_capabilities=True)
         web_hosts(connectors)
         web_excluded_hosts(connectors)
     except DeclarationError as exc:
         raise ClientCardError(f"the client card {card_path}: {exc}") from exc
-    submitted = submitted_connectors(connectors)
+    submitted = submitted_connectors(connectors, allow_capabilities=True)
+    capabilities = {**builtin_caps, **{c.type: c.capabilities for c in declared if c.capabilities}}
 
     registries = data["registries"]
     if not isinstance(registries, dict) or not registries:
@@ -299,7 +310,7 @@ def _load_card(
         except ValueError as exc:
             raise ClientCardError(f"the client card {card_path}: {exc}") from exc
         card[name] = _check_entry(name, entry, submitted)
-    return card_path, card_dir, connectors, card, submitted
+    return card_path, card_dir, connectors, card, submitted, capabilities
 
 
 def load_client_card(path: str | None = None) -> dict[str, dict]:
@@ -323,8 +334,14 @@ def load_client_submission(path: str | None = None) -> ClientSubmission:
 
     The same checks as load_client_card(). Raises ClientCardError for a malformed card.
     """
-    _card_path, card_dir, connectors, registries, submitted = _load_card(path)
-    return ClientSubmission(registries=registries, connectors=connectors, card_dir=card_dir, submitted=submitted)
+    _card_path, card_dir, connectors, registries, submitted, capabilities = _load_card(path)
+    return ClientSubmission(
+        registries=registries,
+        connectors=connectors,
+        card_dir=card_dir,
+        submitted=submitted,
+        capabilities=capabilities,
+    )
 
 
 def read_secret(entry: dict) -> str:

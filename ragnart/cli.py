@@ -78,10 +78,17 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import notebook, search_client, session_stage
+from . import capability_resolve, notebook, search_client, session_stage
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
 from .capture import CaptureError
-from .client_card import ClientCardError, ClientSubmission, load_client_card, load_client_submission, read_secret
+from .client_card import (
+    ClientCardError,
+    ClientSubmission,
+    load_client_card,
+    load_client_submission,
+    read_secret,
+    resolve_client_card_path,
+)
 from .collection import alias_name
 from .config import ConfigError, load_config, resolve_config_path, store_db_path, state_db_path
 from .connector_decl import submitted_connector_for_key
@@ -1896,6 +1903,54 @@ def cmd_registries(args: argparse.Namespace) -> int:
     return _exit_for_answers(answers)
 
 
+def _capability_submission() -> ClientSubmission:
+    """
+    The client card's submission for `capabilities`, or an empty one when there is no card (D93): a missing card
+    declares no connector, so only the native tools, the web connector's default hosts and the harness's own observe
+    apply. A card that exists is loaded as every other command loads it, so a malformed one still fails.
+    """
+    if not resolve_client_card_path().exists():
+        return ClientSubmission(
+            registries={}, connectors={}, card_dir=Path(logical_cwd()), submitted={}, capabilities={},
+        )
+    return load_client_submission()
+
+
+def cmd_capabilities(args: argparse.Namespace) -> int:
+    """
+    Print which operations on one item are available on this host, and by what: a connector on this host enables an
+    operation for an item type through its capability entry on the client card, and the harness's native tools enable
+    read and edit on Markdown and text. An operation nothing enables is reported as not available on this host.
+    """
+    try:
+        resolution = capability_resolve.resolve(args.target, _capability_submission())
+    except capability_resolve.CapabilityResolveError as exc:
+        print(f"ragnart: refused: {exc}", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    if args.json:
+        listing = {
+            "target": resolution.target,
+            "connector": resolution.connector_type,
+            "type": resolution.item_type,
+            "native": resolution.native,
+            "operations": {
+                name: {"available": found.available, "detail": found.detail}
+                for name, found in resolution.operations.items()
+            },
+        }
+        print(json.dumps(listing, ensure_ascii=False, indent=2))
+        return EXIT_OK
+    kind = resolution.item_type or "none"
+    print(f"target: {resolution.target}")
+    print(f"connector: {resolution.connector_type}")
+    print(f"type: {kind}{' (native)' if resolution.native else ''}")
+    for name in capability_resolve.OPERATIONS:
+        found = resolution.operations[name]
+        state = "available" if found.available else "not available on this host"
+        print(f"{name}: {state} ({found.detail})")
+    return EXIT_OK
+
+
 def _positive_seconds(text: str) -> float:
     """argparse type for a timeout: a number of seconds above zero."""
     try:
@@ -2431,12 +2486,33 @@ def build_parser() -> argparse.ArgumentParser:
     )
     registries_cmd.set_defaults(handler=cmd_registries)
 
-    # Every command except `where`, `collateral`, `search` and `registries` reads the configuration, so each of them
-    # takes --config. `where` and `collateral show` stay config-free: they read only the notebook folder, and work
-    # with neither --config nor RAGNART_CONFIG set. `search` and `registries` read only the client card, so they take
-    # no --config either.
+    capabilities_cmd = sub.add_parser(
+        "capabilities",
+        help="say which operations on one item are available on this host, and what enables each",
+        description=(
+            "For one item, a local file (a .url shortcut is read to its target) or a URI, print each operation (read, "
+            "edit, live_edit, render, fetch, observe) as available or not available on this host, with the detail that "
+            "says why. A connector on this host enables an operation for an item type through its capability entry on "
+            "the client card; the harness's native tools enable read and edit on Markdown and text, the same model. "
+            "fetch comes from the connector that claims a URI; observe is available for a URI, as ragnart observe. "
+            "A cli provider is checked on PATH, a skill provider by its folder, an mcp provider is not checked. Exit 0 "
+            "when the item resolves, 1 when no connector claims the URI. Reads only the client card "
+            "(RAGNART_CLIENT_CARD, or ~/.ragnart/client.yaml); with no card, only the native tools and the web "
+            "connector's default hosts apply, and needs no ragnart.yaml."
+        ),
+    )
+    capabilities_cmd.add_argument(
+        "target", metavar="<path|uri>", help="a local file, a .url shortcut, or a URI a connector claims",
+    )
+    capabilities_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the lines")
+    capabilities_cmd.set_defaults(handler=cmd_capabilities)
+
+    # Every command except `where`, `collateral`, `search`, `registries` and `capabilities` reads the configuration, so
+    # each of them takes --config. `where` and `collateral show` stay config-free: they read only the notebook folder,
+    # and work with neither --config nor RAGNART_CONFIG set. `search`, `registries` and `capabilities` read only the
+    # client card, so they take no --config either.
     for name, subparser in sub.choices.items():
-        if name in ("where", "collateral", "search", "registries"):
+        if name in ("where", "collateral", "search", "registries", "capabilities"):
             continue
         subparser.add_argument(
             "--config",

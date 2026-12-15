@@ -1,0 +1,201 @@
+"""
+CLI tests of `ragnart capabilities` (D93): the human lines and --json for a native file, a local .docx with and without
+a card capability, a .url shortcut, an unclaimed URI (exit 1, the refusal line), and a local file with no card at all.
+
+The card is a real client card file under a temporary folder (RAGNART_CLIENT_CARD), with a private secret file, so the
+loader runs as it does for every command. HOME and PATH are temporary: the skill and cli providers are looked up there.
+No ragnart.yaml is read and no registry is contacted.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
+import yaml
+
+from ragnart import cli
+from ragnart.capability_resolve import OPERATIONS
+
+SECRET_TEXT = "placeholder-secret-do-not-use-0123456789"
+DOCX_URI = "https://docs.example.invalid/reports/quarterly.docx"
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch) -> Path:
+    folder = tmp_path / "home"
+    folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
+    monkeypatch.delenv("RAGNART_CLIENT_CARD", raising=False)
+    return folder
+
+
+@pytest.fixture
+def empty_path(tmp_path, monkeypatch) -> Path:
+    folder = tmp_path / "empty-bin"
+    folder.mkdir()
+    monkeypatch.setenv("PATH", str(folder))
+    return folder
+
+
+def _card(tmp_path: Path, monkeypatch, capabilities: list[dict] | None = None) -> Path:
+    """Write a valid private card with one registry, and point RAGNART_CLIENT_CARD at it."""
+    secrets = tmp_path / "secrets"
+    secrets.mkdir(exist_ok=True)
+    secret = secrets / "home"
+    secret.write_text(SECRET_TEXT, encoding="utf-8")
+    os.chmod(secret, 0o600)
+    data: dict = {"registries": {"home": {"url": "http://127.0.0.1:8100", "secret_file": str(secret)}}}
+    if capabilities is not None:
+        data["connectors"] = capabilities
+    card = tmp_path / "card" / "client.yaml"
+    card.parent.mkdir(exist_ok=True)
+    card.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    os.chmod(card, 0o600)
+    monkeypatch.setenv("RAGNART_CLIENT_CARD", str(card))
+    return card
+
+
+def _executable(folder: Path, name: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / name
+    script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+
+
+def _lines(capsys) -> list[str]:
+    return capsys.readouterr().out.splitlines()
+
+
+def test_a_native_markdown_file_prints_the_lines_and_exits_zero(tmp_path, home, empty_path, capsys):
+    note = tmp_path / "notes.md"
+    note.write_text("# notes\n", encoding="utf-8")
+
+    assert cli.main(["capabilities", str(note)]) == 0
+
+    lines = _lines(capsys)
+    assert lines[:3] == [f"target: {note}", "connector: filesystem", "type: md (native)"]
+    assert lines[3:5] == ["read: available (native)", "edit: available (native)"]
+    assert lines[5].startswith("live_edit: not available on this host (")
+    assert lines[6].startswith("render: not available on this host (")
+    assert lines[7].startswith("fetch: not available on this host (")
+    assert lines[8].startswith("observe: not available on this host (")
+    assert len(lines) == 3 + len(OPERATIONS)
+
+
+def test_json_prints_one_object_with_each_operation(tmp_path, home, empty_path, capsys):
+    note = tmp_path / "notes.md"
+    note.write_text("# notes\n", encoding="utf-8")
+
+    assert cli.main(["capabilities", str(note), "--json"]) == 0
+
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["target"] == str(note)
+    assert listing["connector"] == "filesystem"
+    assert listing["type"] == "md"
+    assert listing["native"] is True
+    assert list(listing["operations"]) == list(OPERATIONS)
+    assert listing["operations"]["read"] == {"available": True, "detail": "native"}
+    assert listing["operations"]["observe"]["available"] is False
+
+
+def test_a_local_docx_with_no_card_at_all_exits_zero_and_enables_nothing(tmp_path, home, empty_path, capsys, monkeypatch):
+    monkeypatch.setenv("RAGNART_CLIENT_CARD", str(tmp_path / "no-such-card.yaml"))
+    doc = tmp_path / "plan.docx"
+    doc.write_bytes(b"x")
+
+    assert cli.main(["capabilities", str(doc)]) == 0
+
+    lines = _lines(capsys)
+    assert lines[1] == "connector: filesystem"
+    assert lines[2] == "type: docx"
+    assert all("not available on this host" in line for line in lines[3:])
+    assert lines[3] == (
+        "read: not available on this host (no connector on this host enables read for docx)"
+    )
+
+
+def test_a_local_docx_with_a_card_capability_prints_the_provider_on_this_host(
+    tmp_path, home, empty_path, capsys, monkeypatch,
+):
+    doc = tmp_path / "plan.docx"
+    doc.write_bytes(b"x")
+    _executable(tmp_path / "bin", "fake-office-edit")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    _card(tmp_path, monkeypatch, capabilities=[{
+        "type": "filesystem",
+        "capabilities": [{"operation": "edit", "types": ["docx"], "provider": {"cli": "fake-office-edit"}}],
+    }])
+
+    assert cli.main(["capabilities", str(doc)]) == 0
+
+    lines = _lines(capsys)
+    assert lines[3] == "read: not available on this host (no connector on this host enables read for docx)"
+    assert lines[4] == "edit: available (the filesystem connector's cli fake-office-edit)"
+
+
+def test_a_missing_cli_provider_is_not_available_with_its_reason(tmp_path, home, empty_path, capsys, monkeypatch):
+    doc = tmp_path / "plan.docx"
+    doc.write_bytes(b"x")
+    _card(tmp_path, monkeypatch, capabilities=[{
+        "type": "filesystem",
+        "capabilities": [{"operation": "edit", "types": ["docx"], "provider": {"cli": "fake-office-edit"}}],
+    }])
+
+    assert cli.main(["capabilities", str(doc)]) == 0
+
+    assert _lines(capsys)[4] == (
+        "edit: not available on this host (the filesystem connector's cli fake-office-edit is not on PATH)"
+    )
+
+
+def test_a_url_file_to_a_web_docx_shows_fetch_and_observe_from_the_web_connector(
+    tmp_path, home, empty_path, capsys, monkeypatch,
+):
+    monkeypatch.setenv("RAGNART_CLIENT_CARD", str(tmp_path / "no-such-card.yaml"))
+    shortcut = tmp_path / "report.url"
+    shortcut.write_text(f"[InternetShortcut]\nURL={DOCX_URI}\n", encoding="utf-8")
+
+    assert cli.main(["capabilities", str(shortcut)]) == 0
+
+    lines = _lines(capsys)
+    assert lines[0] == f"target: {DOCX_URI}"
+    assert lines[1] == "connector: web"
+    assert lines[2] == "type: docx"
+    assert lines[7] == "fetch: available (the web connector's fetcher)"
+    assert lines[8] == "observe: available (ragnart observe, harness-reported)"
+
+
+def test_an_unclaimed_uri_exits_one_with_the_refusal_line(tmp_path, home, empty_path, capsys, monkeypatch):
+    monkeypatch.setenv("RAGNART_CLIENT_CARD", str(tmp_path / "no-such-card.yaml"))
+
+    assert cli.main(["capabilities", "ftp://files.example.invalid/archive.zip"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        "ragnart: refused: unsupported item type: no connector claims ftp://files.example.invalid/archive.zip\n"
+    )
+
+
+def test_an_input_that_is_neither_a_file_nor_a_uri_exits_one(tmp_path, home, empty_path, capsys, monkeypatch):
+    monkeypatch.setenv("RAGNART_CLIENT_CARD", str(tmp_path / "no-such-card.yaml"))
+
+    assert cli.main(["capabilities", "missing-item.docx"]) == 1
+
+    assert "ragnart: refused: missing-item.docx: not an existing file and not a URI" in capsys.readouterr().err
+
+
+def test_the_help_text_says_enables_and_available_and_never_gate_or_restrict(capsys):
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["capabilities", "--help"])
+
+    assert caught.value.code == 0
+    text = capsys.readouterr().out.lower()
+    assert "enables" in text
+    assert "not available on this host" in text
+    for word in ("gate", "restrict"):
+        assert word not in text

@@ -472,3 +472,8 @@ URL_TARGET_TEXT_TYPES = frozenset({"txt", "md", "csv", "json", "yaml", "yml", "x
 # shortcuts), and so is any other type not listed here. A draft or collateral file of any of these types is promotable
 # (D92(f)); a .url file is not (it is fetched first).
 URL_TARGET_TYPES = DOCLING_TYPES | IMAGE_TYPES | URL_TARGET_TEXT_TYPES | {"html", "ipynb"}
+
+# The item types a client-card connector capability may name (D93). A type outside this set that is not Markdown or
+# text is not a capability type. URL_TARGET_TEXT_TYPES needs no entry: the harness's native tools enable every
+# operation on those types, so a capability naming one is refused at load time.
+CAPABILITY_TYPES = DOCLING_TYPES | IMAGE_TYPES | frozenset({"html", "ipynb"})

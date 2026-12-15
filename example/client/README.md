@@ -38,6 +38,19 @@ two keys, and may take two more for submission:
 --origin`, `ragnart remove --origin`) needs it, since the fetch runs here. See the commented block in
 `client.yaml.example`.
 
+A connector entry may take a `capabilities` list (D93): the operations the connector enables on this host, for the item
+types it enables them for. Each entry names one `operation` (`read`, `edit`, `live_edit`, `render` or `observe`; `fetch`
+comes from the connector's own fetcher), its `types` (the capability types of `ragnart/schema.py`; Markdown and text need
+no entry, because the harness's native tools enable every operation on them), and its `provider`: `mcp` with the server's
+name and an optional `tool`, `skill` with the skill's name, or `cli` with the command. An optional `notes` names prose the
+skill follows, such as a host add-on's file. A built-in connector (`filesystem`, `claude_code`, `opencode`, `web`) takes
+the list as a capability-only entry on the same `connectors` list: its `type` and `capabilities`, with no `schemes`,
+`hosts` or `fetcher`. `ragnart capabilities <path|uri> [--json]` prints, for one local file, `.url` shortcut or URI, each
+operation as available with the provider that enables it, or as not available on this host. A `cli` provider is checked on
+the host's PATH, a `skill` provider by its folder under `~/.claude/skills` or `~/.config/opencode/skills`, and an `mcp`
+provider is reported available without a check, since the CLI cannot see the session's MCP servers. The verb reads only
+this card, and needs no `ragnart.yaml`.
+
 Anything else is refused, so a typo is reported rather than ignored. The order of the entries is the order
 `ragnart registries` prints them in. The card never names a registry that is not on it: a registry absent from the
 card is never queried, even with `@all`, which means every registry on the card.
