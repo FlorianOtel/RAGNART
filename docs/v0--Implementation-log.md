@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-16--19-14 -- lf-batch-4: live fixes LF-13 (`mv` refuses pending changes outside the move, `--commit-all`; D98) and LF-12 (the pointer in CLAUDE.md)
 
-**What was done.** Built on the branch `lf-batch-4` (`<commit>`), in the core only:
+**What was done.** Built on the branch `lf-batch-4` (`ad5a857`), in the core only:
 
 - LF-13, `ragnart/notebook.py`: `_pending_changes` lists the notebook-relative paths under `resources/` and `collateral/`
   that are new, changed (content hash, the rule commit uses) or vanished, against `index.json`, the move's own source
