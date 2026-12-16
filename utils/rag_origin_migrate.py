@@ -11,14 +11,17 @@ this script rewrites, in the Qdrant collection of this registry (the alias), wit
     source whose key or new_key is the old URI, in the store (one transaction).
 
 Collisions are checked first, per source: if that source already holds points under the new key while it still holds
-points under the old key, the pair is reported and skipped for the whole run (nothing is merged). Two map pairs with one
-new URI, and a chain, are refused or skipped the same way (see ragnart/migrate_origins.py). A re-run is safe: a source whose
+points under the old key, the pair is reported and skipped for the whole run (nothing is merged). Map pairs that share one
+new URI are one target (LF-14, as in ragnart/migrate_origins.py): an origin_uri rewrite may share it, so several old forms
+of one item become one origin. A shared target is skipped when, in one source, two of its old URIs are submitted-item keys
+(they would become equal keys). A chain is refused (see ragnart/migrate_origins.py). A re-run is safe: a source whose
 points already moved has no points under the old key, so only its store rows are checked again.
 
 Modes (dry-run is the default):
 
     --dry-run (default)   Prints the plan per pair: the sources, their point counts under the old and the new key, the origin
-                          points and the store rows. Writes nothing, takes no lock; the store is opened read-only.
+                          points and the store rows, and the totals of the planned counts ("to apply"). Writes nothing,
+                          takes no lock; the store is opened read-only.
     --apply               Under the ingestion lock (the same one as the other registry tools). For each pair: the Qdrant
                           key rewrite per source, the origin rewrite, then the store transaction. wait=True on every write.
 
@@ -35,6 +38,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +50,7 @@ from ragnart.collection import alias_name, check_alias, get_client  # noqa: E402
 from ragnart.config import load_config, store_db_path  # noqa: E402
 from ragnart.ingest import item_filter  # noqa: E402
 from ragnart.lock import acquire_or_exit, lock_path_from_config  # noqa: E402
-from ragnart.migrate_origins import MigrateError, read_origin_map, shared_targets  # noqa: E402
+from ragnart.migrate_origins import MigrateError, read_origin_map  # noqa: E402
 from ragnart.schema import FIELD_FILE_NAME, FIELD_ORIGIN_URI, FIELD_SOURCE_ID, FIELD_SOURCE_PATH  # noqa: E402
 from ragnart.store import StoreDB, StoreOutdatedError  # noqa: E402
 
@@ -93,12 +97,29 @@ def store_source_ids(store: StoreDB, key: str) -> list[str]:
     return [row[0] for row in rows]
 
 
+def planned_store_rows(store: StoreDB, source_ids: list[str], old: str) -> int:
+    """
+    The intake rows apply would change for `old`: the rows of the sources whose key is `old`, plus those whose new_key is
+    `old` (the two UPDATEs of _rewrite_store_keys, counted the same way).
+    """
+    conn = store._conn
+    total = 0
+    for source_id in source_ids:
+        total += conn.execute("SELECT COUNT(*) FROM intake WHERE source_id = ? AND key = ?", (source_id, old)).fetchone()[0]
+        total += conn.execute(
+            "SELECT COUNT(*) FROM intake WHERE source_id = ? AND new_key = ?", (source_id, old),
+        ).fetchone()[0]
+    return total
+
+
 def plan_pair(client: Any, alias: str, store: StoreDB, old: str, new: str) -> dict[str, Any]:
     """
     What the pair would change, writing nothing: per source of the old key, its point counts under the old and the new
-    key; the origin points; and whether it is a collision (a source with points under both keys).
+    key; the origin points; the store rows; the sources where `old` is a submitted-item key (points or store rows); and
+    whether it is a collision (a source with points under both keys).
     """
-    sources = sorted(set(key_source_ids(client, alias, old)) | set(store_source_ids(store, old)))
+    key_store_ids = set(store_source_ids(store, old))
+    sources = sorted(set(key_source_ids(client, alias, old)) | key_store_ids)
     per_source = []
     for source_id in sources:
         old_points = _count(client, alias, item_filter(source_id, old))
@@ -108,7 +129,37 @@ def plan_pair(client: Any, alias: str, store: StoreDB, old: str, new: str) -> di
         FieldCondition(key=FIELD_ORIGIN_URI, match=MatchValue(value=old)),
     ]))
     collision = any(item["old_points"] and item["new_points"] for item in per_source)
-    return {"old": old, "new": new, "sources": per_source, "origin_points": origin_points, "collision": collision}
+    key_sources = [item["source_id"] for item in per_source if item["old_points"] or item["source_id"] in key_store_ids]
+    return {
+        "old": old,
+        "new": new,
+        "sources": per_source,
+        "origin_points": origin_points,
+        "store_rows": planned_store_rows(store, sources, old),
+        "key_sources": key_sources,
+        "collision": collision,
+    }
+
+
+def key_refused_targets(plans: list[dict[str, Any]]) -> set[str]:
+    """
+    The new URIs of shared targets (LF-14) whose old URIs would make two submitted-item keys equal in one source: two pairs
+    with that new URI, both keys in the same source. Every pair of such a target is skipped by both modes. A target whose
+    old URIs are keys in different sources, or only origins, is applied.
+    """
+    by_new: dict[str, list[dict[str, Any]]] = {}
+    for plan in plans:
+        by_new.setdefault(plan["new"], []).append(plan)
+    refused: set[str] = set()
+    for new, group in by_new.items():
+        if len(group) < 2:
+            continue
+        holders: Counter[str] = Counter()
+        for plan in group:
+            holders.update(plan["key_sources"])
+        if any(count > 1 for count in holders.values()):
+            refused.add(new)
+    return refused
 
 
 # ---------------------------------------------------------------------------
@@ -188,30 +239,33 @@ def _line(plan: dict[str, Any], apply: bool) -> str:
     )
 
 
-def _shared_new_uris(pairs: list[tuple[str, str]]) -> set[str]:
-    """The new URIs that more than one pair of the map gives. Their pairs are collisions and are skipped by both modes."""
-    return set(shared_targets(pairs))
-
-
 def run(client: Any, alias: str, store: StoreDB, pairs: list[tuple[str, str]], apply: bool) -> int:
-    """Plan (and with apply, write) every pair that is not a collision. Returns the exit code."""
-    shared = _shared_new_uris(pairs)
+    """
+    Plan every pair, then (with apply) write each planned pair that is not a collision. Returns the exit code. The totals
+    are the planned counts of the pairs not skipped: "to apply" in a dry run, "applied" with apply.
+    """
+    plans = [plan_pair(client, alias, store, old, new) for old, new in pairs]
+    refused = key_refused_targets(plans)
     collisions = 0
     counts = {"points_moved": 0, "origin_points": 0, "store_rows": 0}
-    for old, new in pairs:
-        if new in shared:
-            print(f"collision: {old} -> {new}: other map pairs share this new URI; skipped")
+    for plan in plans:
+        if plan["new"] in refused:
+            print(f"collision: {plan['old']} -> {plan['new']}: shared new URI would make two item keys equal; skipped")
             collisions += 1
             continue
-        plan = plan_pair(client, alias, store, old, new)
         print(_line(plan, apply))
         if plan["collision"]:
             collisions += 1
             continue
         if apply:
             done = apply_pair(client, alias, store, plan)
-            for key in counts:
-                counts[key] += done[key]
+            counts["points_moved"] += done["points_moved"]
+            counts["origin_points"] += done["origin_points"]
+            counts["store_rows"] += done["store_rows"]
+        else:
+            counts["points_moved"] += sum(item["old_points"] for item in plan["sources"])
+            counts["origin_points"] += plan["origin_points"]
+            counts["store_rows"] += plan["store_rows"]
     print(
         f"pairs: {len(pairs)}, collisions: {collisions}, "
         f"{'applied' if apply else 'to apply'}: key points {counts['points_moved']}, "

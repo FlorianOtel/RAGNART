@@ -680,6 +680,9 @@ def _print_migration(summary: dict) -> None:
     verb = "changed" if summary["apply"] else "would change"
     for record in summary["changed"]:
         print(f"{verb}: {record['notebook']} {record['label']}  {record['old']} -> {record['new']}")
+    for record in summary["merged"]:
+        print(f"merged: {record['notebook']} {record['label']}  {record['old']} -> {record['new']}  "
+              "(one origin kept, the other old origins removed)")
     for record in summary["collisions"]:
         where = f"{record['notebook']} {record['label']}" if record["notebook"] else "the map"
         reason = record.get("reason") or f"{record['new']} is already an origin of this copy"
@@ -690,7 +693,8 @@ def _print_migration(summary: dict) -> None:
         print(f"error: {error}")
     print(
         f"notebooks: {summary['notebooks']}, origins {'changed' if summary['apply'] else 'to change'}: "
-        f"{len(summary['changed'])}, collisions: {len(summary['collisions'])}, locked: {len(summary['locked'])}, "
+        f"{len(summary['changed'])}, merged: {len(summary['merged'])}, collisions: {len(summary['collisions'])}, "
+        f"locked: {len(summary['locked'])}, "
         f"errors: {len(summary['errors'])}"
     )
     if not summary["apply"]:

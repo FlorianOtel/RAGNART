@@ -218,13 +218,65 @@ def test_a_collision_in_one_source_skips_the_pair_for_every_source(migrate, clie
     assert intake_keys(store) == [(OLD, None)]
 
 
-def test_pairs_that_share_a_new_uri_are_collisions_and_are_not_applied(migrate, client, store):
+def test_an_origin_only_pair_may_share_a_new_uri_with_a_key_pair(migrate, client, store):
     submitted_item(client, store)
+    add_point(client, OTHER, NAS_PATH, OTHER_OLD)
+
+    code = migrate.run(client, COLLECTION, store, [(OLD, NEW), (OTHER_OLD, NEW)], apply=True)
+
+    assert code == 0
+    assert len(points(client, source_path=NEW)) == 2
+    assert len(points(client, origin_uri=NEW)) == 3
+    assert points(client, origin_uri=OTHER_OLD) == []
+    assert intake_keys(store) == [(NEW, None)]
+
+
+def test_a_shared_new_uri_whose_two_old_uris_are_keys_in_one_source_is_a_collision(migrate, client, store):
+    submitted_item(client, store)
+    add_point(client, SOURCE, OTHER_OLD, OTHER_OLD)
+    add_intake(store, "req-2", SOURCE, OTHER_OLD)
 
     code = migrate.run(client, COLLECTION, store, [(OLD, NEW), (OTHER_OLD, NEW)], apply=True)
 
     assert code == 1
     assert len(points(client, source_path=OLD)) == 2
+    assert len(points(client, source_path=OTHER_OLD)) == 1
+    assert intake_keys(store) == [(OLD, None), (OTHER_OLD, None)]
+
+
+def test_a_shared_new_uri_whose_old_uris_are_keys_in_two_sources_is_applied(migrate, client, store):
+    submitted_item(client, store)
+    add_point(client, OTHER, OTHER_OLD, OTHER_OLD)
+    add_intake(store, "req-2", OTHER, OTHER_OLD)
+
+    code = migrate.run(client, COLLECTION, store, [(OLD, NEW), (OTHER_OLD, NEW)], apply=True)
+
+    assert code == 0
+    assert len(points(client, source_path=NEW)) == 3
+    assert intake_keys(store) == [(NEW, None), (NEW, None)]
+
+
+def test_a_dry_run_totals_the_planned_counts_as_to_apply(migrate, client, store, capsys):
+    submitted_item(client, store)
+    add_point(client, OTHER, NAS_PATH, OTHER_OLD)
+
+    code = migrate.run(client, COLLECTION, store, [(OLD, NEW), (OTHER_OLD, OTHER_NEW)], apply=False)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "pairs: 2, collisions: 0, to apply: key points 2, origin points 3, store rows 1" in out
+    assert "would change: " + OLD in out
+
+
+def test_a_dry_run_skips_a_collision_in_the_totals(migrate, client, store, capsys):
+    submitted_item(client, store)
+    add_point(client, SOURCE, NEW, NEW)
+
+    code = migrate.run(client, COLLECTION, store, [(OLD, NEW)], apply=False)
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "pairs: 1, collisions: 1, to apply: key points 0, origin points 0, store rows 0" in out
 
 
 def test_two_unrelated_pairs_are_both_applied(migrate, client, store):

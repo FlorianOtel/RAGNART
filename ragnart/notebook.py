@@ -3968,16 +3968,28 @@ def _change_origin_locked(
 
 
 def _rewrite_origin(root: Path, label: str, old_uri: str, new_uri: str, *, write: bool = True) -> str:
+    """Replace the one external origin `old_uri` of the copy `label` by `new_uri` (see _rewrite_origins)."""
+    return _rewrite_origins(root, label, [old_uri], new_uri, write=write)[0]
+
+
+def _rewrite_origins(
+    root: Path, label: str, old_uris: list[str], new_uri: str, *, write: bool = True,
+) -> tuple[str, list[str]]:
     """
-    Replace the external origin `old_uri` of the copy `label` by `new_uri` in its provenance file (LF-8, the migration).
+    Replace the external origins `old_uris` of the copy `label` by `new_uri` in its provenance file (LF-8, the migration).
 
-    Only the external origin whose URI is `old_uri` (compared as identity does) changes: its title, its time and its
-    position stay. Nothing is added, and the copy's file and index are not read or written, so a copy with no file and
-    no index item (an orphan provenance entry) is rewritten in place and not restored. The caller holds the notebook's
-    commit lock (ragnart/migrate_origins.py takes it once per notebook).
+    Only the external origins whose URI is one of `old_uris` (compared as identity does) change: their titles and times
+    stay, and the first of them keeps its position. Several old forms of one item may share one new URI (LF-14): when
+    the copy holds more than one of them, the first (in its origin order) is rewritten and the others are removed, so
+    no duplicate origin is created. Nothing is added, and the copy's file and index are not read or written, so a copy
+    with no file and no index item (an orphan provenance entry) is rewritten in place and not restored. The caller holds
+    the notebook's commit lock (ragnart/migrate_origins.py takes it once per notebook).
 
-    Returns "changed" (rewritten, or would be when `write` is False: a dry run), "not_found" (no provenance file, or no
-    external origin with that URI), or "collision" (`new_uri` is already an origin of the copy, so nothing is merged).
+    Returns (outcome, held): the outcome is "changed" (rewritten, or would be when `write` is False: a dry run), "merged"
+    (as changed, and the other old origins of the copy are removed), "not_found" (no provenance file, or no external
+    origin with one of the URIs), or "collision" (`new_uri` is already an origin of the copy that no old URI matches, so
+    nothing is merged). `held` lists, in the copy's origin order, the old URIs of `old_uris` the copy actually holds, as
+    stored; it is empty for "not_found".
 
     Raises:
         NotebookError: the provenance file cannot be read, or `new_uri` is not a <connector>+<url> origin URI; nothing
@@ -3991,28 +4003,30 @@ def _rewrite_origin(root: Path, label: str, old_uri: str, new_uri: str, *, write
         raise NotebookError(f"the new origin {new_uri} {problem}; nothing was changed")
     data = _read_provenance_or_none(root, label)
     if data is None:
-        return "not_found"
+        return "not_found", []
     origins = list(_read_origins(data))
-    old_identity = ("uri", _normalised_uri_for_match(old_uri))
-    position = next(
-        (
-            index for index, held in enumerate(origins)
-            if held.get("kind") == "external" and _origin_identity(held) == old_identity
-        ),
-        None,
-    )
-    if position is None:
-        return "not_found"
+    old_identities = {("uri", _normalised_uri_for_match(old)) for old in old_uris}
+    positions = [
+        index for index, origin in enumerate(origins)
+        if origin.get("kind") == "external" and _origin_identity(origin) in old_identities
+    ]
+    if not positions:
+        return "not_found", []
+    held = [origins[index]["uri"] for index in positions]
     new_identity = ("uri", _normalised_uri_for_match(new_uri))
-    if any(_origin_identity(held) == new_identity for held in origins):
-        return "collision"
+    if any(_origin_identity(origin) == new_identity for origin in origins):
+        return "collision", held
+    outcome = "merged" if len(positions) > 1 else "changed"
     if not write:
-        return "changed"
-    origins[position] = {**origins[position], "uri": new_uri}
+        return outcome, held
+    first, others = positions[0], positions[1:]
+    origins[first] = {**origins[first], "uri": new_uri}
+    for index in reversed(others):
+        del origins[index]
     data["origins"] = origins
     data["origin"] = origins[0]
     _write_json_atomic(provenance_path(root, label), data)
-    return "changed"
+    return outcome, held
 
 
 def _provenance_data_or_none(project_root: Path, label: str) -> dict | None:

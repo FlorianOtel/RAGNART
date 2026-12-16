@@ -17,7 +17,7 @@ from notebook_fakes import make_notebook, write_text
 from ragnart import cli, migrate_origins, notebook, search_client
 from ragnart.client_card import ClientCardError
 from ragnart.lock import ENV_HOLDERS
-from ragnart.migrate_origins import MigrateError, read_origin_map, shared_targets
+from ragnart.migrate_origins import MigrateError, read_origin_map
 from ragnart.notebook import NotebookError, add, change_origin, init, provenance_path, read_index
 
 OLD = "slack://team.example.invalid/C1/p1"
@@ -96,17 +96,24 @@ def test_an_old_origin_mapped_twice_is_refused(tmp_path):
         read_origin_map(path)
 
 
+def test_a_duplicate_line_with_the_same_target_is_read_as_one_pair(tmp_path):
+    path = _write_map(tmp_path, f"{OLD}\t{NEW}\n{OLD}\t{NEW}\n{OLD_TWO}\t{NEW_TWO}\n")
+
+    assert read_origin_map(path) == [(OLD, NEW), (OLD_TWO, NEW_TWO)]
+
+
+def test_an_old_origin_mapped_to_two_different_targets_is_refused_whatever_the_order(tmp_path):
+    path = _write_map(tmp_path, f"{OLD}\t{NEW}\n{OLD}\t{NEW_TWO}\n")
+
+    with pytest.raises(MigrateError, match="mapped twice, to"):
+        read_origin_map(path)
+
+
 def test_a_chained_pair_is_refused(tmp_path):
     path = _write_map(tmp_path, f"{OLD}\t{OLD_TWO}\n{OLD_TWO}\t{NEW_TWO}\n")
 
     with pytest.raises(MigrateError, match="chain"):
         read_origin_map(path)
-
-
-def test_shared_new_uris_are_found_for_the_collision_report():
-    pairs = [(OLD, NEW), (OLD_TWO, NEW)]
-
-    assert shared_targets(pairs) == {NEW: [OLD, OLD_TWO]}
 
 
 # ---------------------------------------------------------------------------
@@ -228,13 +235,83 @@ def test_a_collision_is_reported_and_skipped_and_nothing_is_merged(nb):
     assert _uris(nb) == [OLD, NEW]
 
 
-def test_pairs_that_share_a_new_uri_are_collisions_for_the_map_and_are_not_applied(nb):
+def _hold_both_old_forms(nb_):
+    """The copy holds OLD (first) and OLD_TWO: two old forms of one item, which the shared target NEW gives."""
+    change_origin(nb_.root, "Resource-1", add=OLD_TWO, allowed_schemes=frozenset({"slack"}))
+
+
+def test_a_copy_holding_both_old_forms_of_a_shared_target_is_merged_into_one_origin(nb):
+    _hold_both_old_forms(nb)
+    first = _record(nb)["origins"][0]
+
     summary = migrate_origins.migrate([nb.root], [(OLD, NEW), (OLD_TWO, NEW)], apply=True)
 
-    assert summary["changed"] == []
-    assert {record["old"] for record in summary["collisions"]} == {OLD, OLD_TWO}
-    assert all(record["notebook"] is None for record in summary["collisions"])
-    assert _uris(nb) == [OLD]
+    assert summary["changed"] == [] and summary["collisions"] == [] and summary["errors"] == []
+    assert [(r["label"], r["old"], r["new"]) for r in summary["merged"]] == [
+        ("Resource-1", f"{OLD}, {OLD_TWO}", NEW),
+    ]
+    assert _uris(nb) == [NEW]
+    after = _record(nb)["origins"]
+    assert len(after) == 1
+    assert _record(nb)["origin"] == after[0]
+    assert {key: value for key, value in after[0].items() if key != "uri"} == {
+        key: value for key, value in first.items() if key != "uri"
+    }
+
+
+def test_a_merge_keeps_the_origin_that_came_first_in_the_copy_whatever_the_map_order(nb):
+    _hold_both_old_forms(nb)
+
+    migrate_origins.migrate([nb.root], [(OLD_TWO, NEW), (OLD, NEW)], apply=True)
+
+    assert _uris(nb) == [NEW]
+    assert _record(nb)["origins"][0]["title"] == "Thread"
+
+
+def test_a_merge_dry_run_reports_it_and_writes_nothing(nb):
+    _hold_both_old_forms(nb)
+    before = provenance_path(nb.root, "Resource-1").read_bytes()
+
+    summary = migrate_origins.migrate([nb.root], [(OLD, NEW), (OLD_TWO, NEW)], apply=False)
+
+    assert [(r["label"], r["old"], r["new"]) for r in summary["merged"]] == [
+        ("Resource-1", f"{OLD}, {OLD_TWO}", NEW),
+    ]
+    assert summary["changed"] == [] and summary["collisions"] == []
+    assert provenance_path(nb.root, "Resource-1").read_bytes() == before
+
+
+def test_the_run_report_names_a_merge_and_counts_it_apart_from_the_changes(capsys):
+    summary = {
+        "apply": True, "notebooks": 1, "changed": [], "collisions": [], "errors": [], "locked": [],
+        "merged": [{"notebook": "/notes/<notebook>", "label": "Resource-1", "old": f"{OLD}, {OLD_TWO}", "new": NEW}],
+    }
+
+    cli._print_migration(summary)
+
+    out = capsys.readouterr().out
+    assert f"merged: /notes/<notebook> Resource-1  {OLD}, {OLD_TWO} -> {NEW}" in out
+    assert "changed: 0, merged: 1, collisions: 0" in out
+
+
+def test_a_copy_holding_one_old_form_of_a_shared_target_is_changed_not_merged(nb):
+    summary = migrate_origins.migrate([nb.root], [(OLD, NEW), (OLD_TWO, NEW)], apply=True)
+
+    assert [(r["label"], r["old"], r["new"]) for r in summary["changed"]] == [("Resource-1", OLD, NEW)]
+    assert summary["merged"] == [] and summary["collisions"] == []
+    assert _uris(nb) == [NEW]
+
+
+def test_a_shared_target_already_held_by_the_copy_is_still_a_collision_and_nothing_is_merged(nb):
+    _hold_both_old_forms(nb)
+    change_origin(nb.root, "Resource-1", add=NEW, allowed_schemes=frozenset({"slack+https"}))
+    before = _uris(nb)
+
+    summary = migrate_origins.migrate([nb.root], [(OLD, NEW), (OLD_TWO, NEW)], apply=True)
+
+    assert summary["merged"] == [] and summary["changed"] == []
+    assert len(summary["collisions"]) == 1
+    assert _uris(nb) == before
 
 
 def test_a_provenance_file_that_cannot_be_read_is_an_error_and_the_run_goes_on(nb):

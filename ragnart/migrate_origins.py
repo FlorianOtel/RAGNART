@@ -12,11 +12,13 @@ Which notebooks: the notebook folders under this host's crawl roots (the config'
 host. A registry that does not answer, or a host with no client card, is reported as a note and skipped. A notebook
 folder reached twice (a symlink, or both ways) is handled once.
 
-Outcomes, per origin and copy: "changed" (dry run: "would change"), "collision" (the new URI is already an origin of the
-copy, or two old URIs of the map share one new URI; both are reported and skipped, nothing is merged), and "not_found"
-(not counted). A notebook whose commit lock is held is reported as locked and skipped; a provenance file that cannot be
-read is an error for that notebook and the run goes on. Dry-run is the default. The registry side (Qdrant payloads and
-store keys) is utils/rag_origin_migrate.py, run once per registry.
+Outcomes, per origin and copy: "changed" (dry run: "would change"), "merged" (LF-14: several old URIs of the map share one
+new URI and the copy holds more than one of them; the first is rewritten, the others are removed, so the copy holds one
+origin for the item), "collision" (the new URI is already an origin of the copy that no old URI of the map matches;
+reported and skipped, nothing is merged), and "not_found" (not counted). A notebook whose commit lock is held is
+reported as locked and skipped; a provenance file that cannot be read is an error for that notebook and the run goes
+on. Dry-run is the default. The registry side (Qdrant payloads and store keys) is utils/rag_origin_migrate.py, run once
+per registry.
 """
 
 from __future__ import annotations
@@ -53,10 +55,12 @@ def read_origin_map(path: str) -> list[tuple[str, str]]:
     """
     The (old, new) pairs of the map file at `path`, in file order.
 
+    A line that repeats an earlier pair exactly (the same old and the same new) is accepted as that one pair (LF-14).
+
     Raises:
         MigrateError: the file cannot be read; a line is not two tab-separated fields; `old` is not a URI; `new` is not a
-            <connector>+<url> origin URI; old equals new; one old URI is mapped twice; or a `new` URI is also an `old`
-            URI of the map (a chain, which a rewrite would follow twice).
+            <connector>+<url> origin URI; old equals new; one old URI is mapped to two different new URIs; or a `new` URI
+            is also an `old` URI of the map (a chain, which a rewrite would follow twice).
     """
     try:
         with open(path, encoding="utf-8") as handle:
@@ -64,7 +68,7 @@ def read_origin_map(path: str) -> list[tuple[str, str]]:
     except OSError as exc:
         raise MigrateError(f"the map {path} cannot be read: {exc.strerror or exc}") from exc
     pairs: list[tuple[str, str]] = []
-    seen_old: set[str] = set()
+    target_of: dict[str, str] = {}
     for number, raw in enumerate(lines, start=1):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
@@ -81,23 +85,19 @@ def read_origin_map(path: str) -> list[tuple[str, str]]:
             )
         if old == new:
             raise MigrateError(f"{path}:{number}: the old and the new origin are the same: {old}")
-        if old in seen_old:
-            raise MigrateError(f"{path}:{number}: the old origin {old} is mapped twice")
-        seen_old.add(old)
+        if old in target_of:
+            if target_of[old] == new:
+                continue
+            raise MigrateError(
+                f"{path}:{number}: the old origin {old} is mapped twice, to {target_of[old]} and to {new}"
+            )
+        target_of[old] = new
         pairs.append((old, new))
     olds = {old for old, _new in pairs}
     for old, new in pairs:
         if new in olds:
             raise MigrateError(f"the new origin {new} is also an old origin of the map (a chain); split the rewrite")
     return pairs
-
-
-def shared_targets(pairs: list[tuple[str, str]]) -> dict[str, list[str]]:
-    """The new URIs that more than one old URI maps to, each with its old URIs. Those rows are collisions (skipped)."""
-    by_new: dict[str, list[str]] = {}
-    for old, new in pairs:
-        by_new.setdefault(new, []).append(old)
-    return {new: olds for new, olds in by_new.items() if len(olds) > 1}
 
 
 def _has_notebook(folder: str) -> bool:
@@ -175,13 +175,22 @@ def _new_summary(apply: bool, notebooks: int) -> dict[str, Any]:
         "apply": apply,
         "notebooks": notebooks,
         "changed": [],
+        "merged": [],
         "collisions": [],
         "errors": [],
         "locked": [],
     }
 
 
-def _migrate_notebook(root: Path, pairs: list[tuple[str, str]], apply: bool, summary: dict[str, Any]) -> None:
+def _targets(pairs: list[tuple[str, str]]) -> list[tuple[str, list[str]]]:
+    """The map's new URIs, each with the old URIs that give it, in first-seen order (LF-14: a shared target is one entry)."""
+    by_new: dict[str, list[str]] = {}
+    for old, new in pairs:
+        by_new.setdefault(new, []).append(old)
+    return list(by_new.items())
+
+
+def _migrate_notebook(root: Path, targets: list[tuple[str, list[str]]], apply: bool, summary: dict[str, Any]) -> None:
     """Rewrite the matching origins of one notebook. With apply, the notebook's commit lock is held for the whole pass."""
     lock_fd = None
     if apply:
@@ -193,15 +202,17 @@ def _migrate_notebook(root: Path, pairs: list[tuple[str, str]], apply: bool, sum
             return
     try:
         for label in _labels(root):
-            for old, new in pairs:
+            for new, olds in targets:
                 try:
-                    outcome = notebook._rewrite_origin(root, label, old, new, write=apply)
+                    outcome, held = notebook._rewrite_origins(root, label, olds, new, write=apply)
                 except NotebookError as exc:
                     summary["errors"].append(f"{root} {label}: {exc}")
                     continue
-                record = {"notebook": str(root), "label": label, "old": old, "new": new}
+                record = {"notebook": str(root), "label": label, "old": ", ".join(held), "new": new}
                 if outcome == "changed":
                     summary["changed"].append(record)
+                elif outcome == "merged":
+                    summary["merged"].append(record)
                 elif outcome == "collision":
                     summary["collisions"].append(record)
     finally:
@@ -213,20 +224,13 @@ def migrate(notebooks: list[Path], pairs: list[tuple[str, str]], *, apply: bool)
     """
     Rewrite the matching external origins of every notebook in `notebooks` (dry-run unless `apply`).
 
-    A pair whose new URI is shared with another pair is a collision for every pair that shares it: all of them are
-    reported and skipped. Returns the summary: notebooks, changed, collisions, errors, locked (lists of records or
+    Old URIs of the map that share one new URI are one target (LF-14): a copy that holds several of them ends with one
+    origin for the new URI ("merged"). A copy that already holds the new URI as another origin is a collision and is
+    left as it is. Returns the summary: notebooks, changed, merged, collisions, errors, locked (lists of records or
     paths), and the per-run counts are the lengths of those lists.
     """
-    shared = shared_targets(pairs)
-    usable: list[tuple[str, str]] = []
     summary = _new_summary(apply, len(notebooks))
-    for old, new in pairs:
-        if new in shared:
-            # Reported once for the whole map: the map itself is ambiguous, so no notebook is rewritten for it.
-            summary["collisions"].append({"notebook": None, "label": None, "old": old, "new": new,
-                                          "reason": f"{len(shared[new])} old origins of the map share {new}"})
-        else:
-            usable.append((old, new))
+    targets = _targets(pairs)
     for root in notebooks:
-        _migrate_notebook(root, usable, apply, summary)
+        _migrate_notebook(root, targets, apply, summary)
     return summary
