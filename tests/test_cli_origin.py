@@ -12,7 +12,7 @@ import pytest
 from notebook_fakes import make_notebook, write_text
 from ragnart import cli
 from ragnart.lock import ENV_HOLDERS
-from ragnart.notebook import add, provenance_path
+from ragnart.notebook import add, commit, provenance_path
 
 THREAD = "slack+https://team.example.invalid/archives/C1/p1"
 WIKI = "https://wiki.example.invalid/page/9"
@@ -88,7 +88,7 @@ def test_no_flag_is_a_usage_error_with_exit_two(nb, capsys):
     code = cli.main(["origin", "Resource-1"])
 
     assert code == 2
-    assert "give exactly one of --add URI, --remove URI or --primary URI" in capsys.readouterr().err
+    assert "give exactly one of --add URI, --remove URI, --primary URI or --update URI" in capsys.readouterr().err
 
 
 def test_two_flags_are_a_usage_error_with_exit_two(nb, capsys):
@@ -109,7 +109,7 @@ def test_title_without_add_is_a_usage_error(nb, capsys):
     code = cli.main(["origin", "Resource-1", "--remove", THREAD, "--title", "x"])
 
     assert code == 2
-    assert "--title and --accessed-at go only with --add" in capsys.readouterr().err
+    assert "--title, --parent and --accessed-at go only with --add or --update" in capsys.readouterr().err
 
 
 def test_a_malformed_accessed_at_is_a_usage_error(nb, capsys):
@@ -146,3 +146,62 @@ def test_outside_a_notebook_the_verb_is_refused_with_exit_one(tmp_path, monkeypa
 
     assert code == cli.EXIT_NOTEBOOK_REFUSED
     assert capsys.readouterr().err.startswith("ragnart: refused: not inside a ragnart project")
+
+
+def test_origin_add_on_a_hand_placed_resource_with_no_provenance_prints_the_outcome(nb, capsys):
+    # LF-16: a file placed by hand and committed has no provenance file; the origin verb records its first origin.
+    write_text(nb.root / "resources" / "hand.md", "hand\n")
+    commit(nb.root, nb.registry, nb.config)
+    assert cli.main(["origin", "Resource-2", "--add", WIKI]) == cli.EXIT_OK
+    assert capsys.readouterr().out == f"origin added: Resource-2 {WIKI}\n"
+    record = json.loads(provenance_path(nb.root, "Resource-2").read_text(encoding="utf-8"))
+    assert [origin["uri"] for origin in record["origins"]] == [WIKI]
+    assert record["path"] == "resources/hand.md"
+
+
+def test_add_with_a_parent_prints_the_outcome_and_records_the_parent(nb, capsys):
+    code = cli.main(["origin", "Resource-1", "--add", WIKI, "--parent", "slack+https://team.example.invalid/archives/C1"])
+
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == f"origin added: Resource-1 {WIKI}\n"
+    record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    added = next(origin for origin in record["origins"] if origin["uri"] == WIKI)
+    assert added["parent"] == "slack+https://team.example.invalid/archives/C1"
+
+
+def test_a_malformed_parent_is_refused_with_exit_one_and_nothing_changes(nb, capsys):
+    code = cli.main(["origin", "Resource-1", "--add", WIKI, "--parent", "not a uri"])
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert "--parent 'not a uri' is not a URI" in capsys.readouterr().err
+    assert _origins(nb) == [THREAD]
+
+
+def test_update_prints_the_outcome_and_sets_the_title(nb, capsys):
+    code = cli.main(["origin", "Resource-1", "--update", THREAD, "--title", "Renamed"])
+
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == f"origin updated: Resource-1 {THREAD}\n"
+    record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    assert record["origins"][0]["title"] == "Renamed"
+    assert _origins(nb) == [THREAD]
+
+
+def test_update_with_no_field_is_refused_with_exit_one(nb, capsys):
+    code = cli.main(["origin", "Resource-1", "--update", THREAD])
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert "update needs a field to set" in capsys.readouterr().err
+
+
+def test_update_of_a_uri_that_is_not_recorded_is_refused_with_exit_one(nb, capsys):
+    code = cli.main(["origin", "Resource-1", "--update", WIKI, "--title", "x"])
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert f"{WIKI} is not an origin of Resource-1" in capsys.readouterr().err
+
+
+def test_update_with_add_is_a_usage_error_with_exit_two(nb, capsys):
+    code = cli.main(["origin", "Resource-1", "--add", WIKI, "--update", THREAD, "--title", "x"])
+
+    assert code == 2

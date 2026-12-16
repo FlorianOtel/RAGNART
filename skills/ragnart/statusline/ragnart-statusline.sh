@@ -96,7 +96,7 @@ def tk:
 def lnum: (split("-") | last) as $n | (try ($n | tonumber) catch 0);
 def tmpname: split("/") | last | startswith(".ragnart-tmp-");
 def keep: split("\u0000") | map(select(length > 0 and (tmpname | not)));
-def cites($cited; $label): $cited == null or any($cited[]; . == $label);
+def cites($cited; $lab): $cited == null or any($cited[]; . == $lab);
 . as $ix
 | ($ix.items // []) as $items
 | ($items | map(select(.path | startswith("resources/")))) as $res

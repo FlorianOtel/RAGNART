@@ -15,7 +15,7 @@ from notebook_fakes import make_notebook, write_text
 from ragnart import cli
 from ragnart import notebook as notebook_module
 from ragnart.lock import EXIT_LOCK_HELD
-from ragnart.notebook import acquire_commit_lock, commit
+from ragnart.notebook import acquire_commit_lock, change_origin, commit
 
 
 @pytest.fixture
@@ -25,6 +25,8 @@ def nb(tmp_path, monkeypatch):
     write_text(notebook.root / "resources" / "notes.md", "notes\n")
     write_text(notebook.root / "drafts" / "wip.md", "draft\n")
     commit(notebook.root, notebook.registry, notebook.config)
+    # The resource records an openable origin (LF-16: a resource with no origin is reported by fsck check 7).
+    change_origin(notebook.root, "Resource-1", add="https://example.org/notes", allowed_schemes=frozenset({"https"}))
     monkeypatch.setattr(cli, "load_config", lambda *args: notebook.config)
     monkeypatch.setattr(cli, "build_registry_client", lambda config: notebook.registry)
     monkeypatch.setattr(cli, "logical_cwd", lambda: str(notebook.root))

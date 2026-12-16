@@ -655,10 +655,12 @@ def cmd_origin(args: argparse.Namespace) -> int:
     add_as_primary = args.primary is True
     if add_as_primary and args.add is None:
         return _usage_error("--primary with no URI goes with --add; give --primary URI to make an origin primary")
-    if len([value for value in (args.add, args.remove, promote) if value is not None]) != 1:
-        return _usage_error("give exactly one of --add URI, --remove URI or --primary URI")
-    if (args.title is not None or args.accessed_at is not None) and args.add is None:
-        return _usage_error("--title and --accessed-at go only with --add")
+    if len([value for value in (args.add, args.remove, promote, args.update) if value is not None]) != 1:
+        return _usage_error("give exactly one of --add URI, --remove URI, --primary URI or --update URI")
+    if args.add is None and args.update is None and (
+        args.title is not None or args.accessed_at is not None or args.parent is not None
+    ):
+        return _usage_error("--title, --parent and --accessed-at go only with --add or --update")
     accessed_at = None
     if args.accessed_at is not None:
         accessed_at = _origin_time(args.accessed_at)
@@ -669,7 +671,8 @@ def cmd_origin(args: argparse.Namespace) -> int:
     result = notebook.change_origin(
         root, args.label,
         add=args.add, remove=args.remove, primary=promote, add_as_primary=add_as_primary,
-        title=args.title, accessed_at=accessed_at, allowed_schemes=external_origin_schemes(config),
+        title=args.title, accessed_at=accessed_at, parent=args.parent, update=args.update,
+        allowed_schemes=external_origin_schemes(config),
     )
     print(f"{result['outcome']}: {result['label']} {result['uri']}")
     return EXIT_OK
@@ -2412,7 +2415,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Change the origins of one resource (its label, e.g. Resource-3) in the notebook the working directory is "
             "in. --add URI records an external origin (a <connector>+<absolute URL> or a plain http, https or file URI; "
             "--primary makes it the first origin), --remove URI drops one (the last origin is never removed), and "
-            "--primary URI moves a recorded origin to the front. Works on a resource whose file is gone, without "
+            "--primary URI moves a recorded origin to the front, and --update URI sets the title, parent and accessed-at "
+            "of a recorded external origin. Works on a resource whose file is gone, without "
             "restoring it. Nothing is copied and no commit runs."
         ),
     )
@@ -2423,8 +2427,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--primary", nargs="?", const=True, default=None, metavar="URI",
         help="make the origin URI the primary one; with --add and no URI, make the added origin primary",
     )
-    origin.add_argument("--title", help="with --add: the title the system gives the item")
-    origin.add_argument("--accessed-at", help="with --add: when the item was read (ISO-8601 with a UTC offset; default now)")
+    origin.add_argument(
+        "--update", metavar="URI",
+        help="set --title, --parent and/or --accessed-at on the recorded external origin URI (its URI stays)",
+    )
+    origin.add_argument("--parent", metavar="URI", help="with --add or --update: the item this one belongs to (D72)")
+    origin.add_argument("--title", help="with --add or --update: the title the system gives the item")
+    origin.add_argument(
+        "--accessed-at",
+        help="with --add or --update: when the item was read (ISO-8601 with a UTC offset; --add defaults to now)",
+    )
     origin.set_defaults(handler=cmd_origin)
 
     migrate_origins_cmd = sub.add_parser(

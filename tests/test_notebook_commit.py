@@ -666,9 +666,15 @@ def test_a_file_that_changes_while_it_is_hashed_is_skipped(nb, monkeypatch):
     write(path, "first")
     real_hash_file = notebook_module.hash_file
 
+    edits = []
+
     def hash_then_edit(file_path):
         answer = real_hash_file(file_path)
-        Path(file_path).write_text("second, and longer", encoding="utf-8")
+        # Every edit makes the file longer, so its size moves on each call. The check compares size and mtime, and two
+        # writes made a few microseconds apart can share one mtime tick (Linux stamps files with a coarse clock, so
+        # the mtime alone does not always move), which would hide the second edit. The size always does.
+        edits.append(1)
+        Path(file_path).write_text("second, and longer" + "!" * len(edits), encoding="utf-8")
         return answer
 
     monkeypatch.setattr(notebook_module, "hash_file", hash_then_edit)

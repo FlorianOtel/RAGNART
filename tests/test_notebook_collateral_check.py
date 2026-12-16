@@ -9,6 +9,9 @@ through the FakeRegistry, then check the files on disk. Placeholders only: ACME-
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
 from notebook_fakes import Notebook, make_notebook, write_text
@@ -439,7 +442,8 @@ def test_ls_links_lists_every_resource_in_label_order_with_its_origin_or_empty(n
         "path": "resources/r01.md",
         "url": "https://example.org/zorblax/page-1",
     }
-    assert rows[1]["url"] == ""
+    # r02.md was added from this host with no page URL: its path origin's openable URL is its file URI (LF-16).
+    assert rows[1]["url"] == Path(os.path.abspath(nb.downloads / "r02.md")).as_uri()
     assert rows[9]["url"] == "https://example.org/zorblax/page-10"
 
 

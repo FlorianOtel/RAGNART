@@ -97,7 +97,7 @@ def test_add_of_a_composite_origin_with_a_bad_inner_url_is_refused(nb):
 
 
 def test_title_and_accessed_at_go_only_with_add(nb):
-    with pytest.raises(NotebookError, match="title and accessed_at go only with add"):
+    with pytest.raises(NotebookError, match="title, parent and accessed_at go only with add or update"):
         change_origin(nb.root, "Resource-1", remove=THREAD, title="x", allowed_schemes=SCHEMES)
 
 
@@ -112,7 +112,7 @@ def test_add_as_primary_goes_only_with_add(nb):
     {"remove": THREAD, "primary": THREAD},
 ])
 def test_exactly_one_of_add_remove_or_primary_is_required(nb, given):
-    with pytest.raises(NotebookError, match="give exactly one of add, remove or primary"):
+    with pytest.raises(NotebookError, match="give exactly one of add, remove, primary or update"):
         change_origin(nb.root, "Resource-1", allowed_schemes=SCHEMES, **given)
 
     assert _uris(nb) == [THREAD]

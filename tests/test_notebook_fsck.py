@@ -12,7 +12,15 @@ import os
 import pytest
 
 from notebook_fakes import make_notebook, write_text
-from ragnart.notebook import PROJECT_FORMAT_VERSION, commit, fsck, provenance_path, read_index, write_index
+from ragnart.notebook import (
+    PROJECT_FORMAT_VERSION,
+    change_origin,
+    commit,
+    fsck,
+    provenance_path,
+    read_index,
+    write_index,
+)
 from ragnart.search_client import ProjectLookup
 
 
@@ -47,6 +55,8 @@ def _committed(tmp_path, monkeypatch):
     notebook = make_notebook(tmp_path, monkeypatch)
     write_text(notebook.root / "resources" / "notes.md", "notes\n")
     commit(notebook.root, notebook.registry, notebook.config)
+    # The resource records an openable origin (LF-16: a resource with no origin is reported by check 7).
+    change_origin(notebook.root, "Resource-1", add="https://example.org/notes", allowed_schemes=frozenset({"https"}))
     return notebook
 
 

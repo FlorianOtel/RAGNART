@@ -502,10 +502,20 @@ outcome word and reason, and do not reword it. The outcome words:
 is kept in), so that citations name that URI; the reason then reads `now the primary origin of <label>`.
 
 To change a resource's origins after it was added, use the origin verb (D97): `ragnart origin <label> --add <uri>`
-(`--primary` with it makes the new origin primary), `ragnart origin <label> --remove <uri>` (the last origin is never
+(`--primary` with it makes the new origin primary), `ragnart origin <label> --remove <uri>` (a path origin is removed by its file URI; the last origin is never
 removed), or `ragnart origin <label> --primary <uri>`. It writes the provenance only: nothing is copied and no commit
 runs. A refusal prints `ragnart: refused: ...` and changes nothing. A new origin is checked as `--origin` is: an
 external URI is `<connector>+<absolute URL>` (for example `slack+https://...`), or a plain `https://` URL.
+`--parent <uri>` (with `--add`) names the item this one belongs to, checked as `--parent` is on an add.
+`--update <uri>` with `--title`, `--parent` or `--accessed-at` sets those fields on a recorded external origin and changes
+nothing else; a URI that is not recorded is refused, and so is an update with no field.
+
+A resource with no origin at all is one whose provenance records none: a file placed in `resources/` by hand, with no
+`ragnart add`. `ragnart fsck` reports it as `<label> has no origin, so it cannot be verified`. When a file is added or
+placed without an origin, ask the operator where it came from, and record the answer with `ragnart origin <label> --add
+<uri>` (an external URI, `<connector>+<absolute URL>` or a plain `https://` URL); the verb writes the first origin. Do not
+invent a URI. A file added with `ragnart add <path>` records its own path, so it is not such a case. When fsck reports
+`the source <path> of <label> is gone`, ask the operator where the item now lives: add that URI with `ragnart origin <label> --add <uri> --primary`, then remove the path origin with `ragnart origin <label> --remove <file URI>` (the file URI fsck and `ls-files --links` print for it). When fsck reports `the provenance of <label> at <path> cannot be read`, tell the operator; the file needs repair or removal by hand, and only then can an origin be recorded.
 
 ## external material: add from outside the notebook
 

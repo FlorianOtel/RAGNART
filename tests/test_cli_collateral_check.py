@@ -11,6 +11,8 @@ command would read it, so a test fails if a config-free command loads one. Place
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -176,9 +178,11 @@ def test_ls_files_links_prints_label_path_and_origin_with_an_empty_column_when_n
 
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK
+    # A file added from this host has its path origin: its openable URL is the file URI of its path (LF-16).
+    b_uri = Path(os.path.abspath(nb.downloads / "b.md")).as_uri()
     assert captured.out == (
         "Resource-1\tresources/a.md\thttps://example.org/zorblax/zorblax-tide-tables\n"
-        "Resource-2\tresources/b.md\t\n"
+        f"Resource-2\tresources/b.md\t{b_uri}\n"
     )
 
 
@@ -223,6 +227,7 @@ def test_ls_files_links_json_prints_one_object_per_line_with_uri_url_and_origins
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK
     lines = [json.loads(line) for line in captured.out.splitlines()]
+    b_uri = Path(os.path.abspath(nb.downloads / "b.md")).as_uri()
     assert lines == [
         {
             "label": "Resource-1", "path": "resources/a.md",
@@ -231,7 +236,8 @@ def test_ls_files_links_json_prints_one_object_per_line_with_uri_url_and_origins
             "origins": [{"uri": "https://example.org/zorblax/zorblax-tide-tables",
                          "url": "https://example.org/zorblax/zorblax-tide-tables"}],
         },
-        {"label": "Resource-2", "path": "resources/b.md", "uri": "", "url": "", "origins": []},
+        {"label": "Resource-2", "path": "resources/b.md", "uri": b_uri, "url": b_uri,
+         "origins": [{"uri": b_uri, "url": b_uri}]},
     ]
 
 

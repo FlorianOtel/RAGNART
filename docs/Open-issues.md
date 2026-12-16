@@ -186,6 +186,19 @@ the answer.
 
 ## 3. Future / to decide
 
+### 2026-12-16 21:45 -- The hash check cannot see a same-size edit within one mtime tick
+
+**What it is:** `_hash_if_unchanged` (`ragnart/notebook.py`) reads the size and `st_mtime_ns` before and after the hash, and
+skips the file when either moved. On a filesystem whose timestamps come from a coarse clock (an NFS-mounted Linux host among them),
+a second edit of the same length inside one tick leaves both unchanged, so the check does not see it. Measured on such a host:
+200 of 200 pairs of writes made a few microseconds apart had equal `st_mtime_ns`. The test
+`test_a_file_that_changes_while_it_is_hashed_is_skipped` therefore grows its edit on every call, so the size always moves.
+
+**Area:** notebook, commit, hashing
+
+**Still open:** whether the check compares a content digest after the hash (a second read of each file) or a changed
+`st_ctime_ns`, or accepts the window of one tick, which is the present behaviour. Not decided.
+
 ### 2026-12-16 -- A rename leaves another notebook's `name:<old>` scope term stale, silently
 
 **What it is:** `ragnart mv <notebook folder> --name <new>` renames a notebook (D2b). A scope that names the old name as
