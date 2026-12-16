@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-16--17-35 -- lf-batch-2: live fixes LF-7 (notebook folder rename and move into a child) and LF-9 (docs) (D2b, D81)
 
-**What was done.** Built on the branch `lf-batch-2` (`<commit>`):
+**What was done.** Built on the branch `lf-batch-2` (`7d307f5`):
 
 - LF-7.1, rename: `ragnart mv <notebook folder> --name <new>` renames the notebook in place, or with a `<dst>` a move. The
   name is only the flag's value (never the destination's basename), is validated with `project_name_is_valid` before

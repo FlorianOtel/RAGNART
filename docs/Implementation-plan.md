@@ -1922,7 +1922,7 @@ configuration without the key. LF-4: one built-in list of transient-file pattern
 notebook walker (D95). LF-5: one file-type table in the core, with `GET /v1/info` reporting the capability beside the
 registry's policy, and `ragnart types` showing both (D96).
 
-**lf-batch-2 (live fixes).** LF-7: `ragnart mv <notebook folder> --name <new>` renames a notebook (D2b), and the folder can move into a child of its own path in one commit; the project-memory hand step is printed only when the memory folder exists (D81). LF-9: the SharePoint and OneDrive link forms in the side repository's docs. Built on `lf-batch-2` (`<commit>`).
+**lf-batch-2 (live fixes).** LF-7: `ragnart mv <notebook folder> --name <new>` renames a notebook (D2b), and the folder can move into a child of its own path in one commit; the project-memory hand step is printed only when the memory folder exists (D81). LF-9: the SharePoint and OneDrive link forms in the side repository's docs. Built on `lf-batch-2` (`7d307f5`).
 
 ## 7. Cross-cutting
 
