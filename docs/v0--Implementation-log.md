@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-16--18-10 -- lf-batch-3: live fixes LF-8 phases A to C (origins as `<connector>+<url>`) and the LF-10 principle (D97)
 
-**What was done.** Built on the branch `lf-batch-3` (`<commit>`), in the core only:
+**What was done.** Built on the branch `lf-batch-3` (`3331b86`), in the core only:
 
 - A1 to A3, `ragnart/notebook.py`: `split_connector_scheme`, `composite_uri_problem` and `opened_url` (the composite
   scheme `<connector>+<inner scheme>`, inner scheme http, https or file); `_check_external_origin` refuses a composite
