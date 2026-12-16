@@ -5259,11 +5259,58 @@ def _commit_after_move(root: Path, registry_client, config: dict, moved: str) ->
         raise NotebookError(f"{moved}, but the commit failed: {exc}; run ragnart commit once it can run") from exc
 
 
-def _move_file(root: Path, registry_client, config: dict, src: str, dst: str) -> dict:
+def _pending_changes(root: Path, index: dict, exclude: frozenset[str] | set[str] = frozenset()) -> list[str]:
+    """
+    The notebook-relative paths under resources/ and collateral/ that a whole-folder commit would act on but a move
+    did not make: a new file (no index item), a file whose content hash differs from its item's, or an indexed path
+    whose file is gone (the commit would delete it). The hash rule is the one _needs_submit uses for "changed"; a file
+    that cannot be hashed unchanged counts as changed. Paths in `exclude` (a move's own source and destination) are left
+    out. Sorted. Reads the folder and the index only; no registry call and nothing is written (LF-13, D98).
+    """
+    files, _walk_errors = _list_content_files(root)
+    items = {item["path"]: item for item in index["items"] if _top_folder(item["path"]) in CONTENT_FOLDERS}
+    pending: set[str] = set()
+    for rel, path in files.items():
+        if rel in exclude:
+            continue
+        stable = _hash_if_unchanged(path)
+        item = items.get(rel)
+        if stable is None or item is None or item.get("content_hash") != stable[0]:
+            pending.add(rel)
+    for rel in items:
+        if rel not in files and rel not in exclude:
+            pending.add(rel)
+    return sorted(pending)
+
+
+def _refuse_outside_changes(root: Path, exclude: set[str], commit_all: bool) -> list[str]:
+    """
+    Refuse a move while the notebook holds changes outside the move (LF-13, D98), unless `commit_all` lets them go in.
+
+    Returns the pending paths (empty, or the list the caller may pass on when commit_all is set). Called under the commit
+    lock, before anything changes on disk. A refusal names every path, so the operator can commit them first.
+
+    Raises:
+        NotebookError: some change is outside the move and commit_all is False; nothing was moved.
+    """
+    pending = _pending_changes(root, read_index(root), exclude)
+    if pending and not commit_all:
+        raise NotebookError(
+            f"{len(pending)} uncommitted change(s) outside this move: {', '.join(pending)}; run `ragnart commit` first, "
+            "or pass --commit-all; nothing was moved"
+        )
+    return pending
+
+
+def _move_file(
+    root: Path, registry_client, config: dict, src: str, dst: str, commit_all: bool = False,
+) -> dict:
     """
     Move one file to a new name or folder inside its content folder, then commit (see mv).
 
-    The commit keeps the file's label: _detect_renames pairs the vanished item with the new file by content hash.
+    The commit keeps the file's label: _detect_renames pairs the vanished item with the new file by content hash. Unless
+    `commit_all`, a move refuses while the notebook holds other pending changes (_refuse_outside_changes), so the commit
+    that follows, which needs rename detection and so sweeps the whole folder, only ever submits this move.
     """
     rel_src = _notebook_rel(root, src)
     if rel_src is None or "/" not in rel_src or rel_src.split("/", 1)[0] not in CONTENT_FOLDERS:
@@ -5289,6 +5336,7 @@ def _move_file(root: Path, registry_client, config: dict, src: str, dst: str) ->
     label = item["label"] if item is not None else None
     lock_fd = acquire_commit_lock(root)
     try:
+        _refuse_outside_changes(root, {rel_src, rel_dst}, commit_all)
         os.rename(src, dst)
     finally:
         if lock_fd is not None:
@@ -5419,7 +5467,7 @@ def _put_back(root: Path, dst: Path, state: dict, old_name: str) -> list[str]:
 
 
 def _relocate_notebook(
-    root: Path, registry_client, config: dict, dst: Path, name: str | None, old_name: str,
+    root: Path, registry_client, config: dict, dst: Path, name: str | None, old_name: str, commit_all: bool = False,
 ) -> dict:
     """
     Move the notebook folder from `root` to `dst`, rename it to `name`, or both, then commit it at its place (LF-7).
@@ -5452,6 +5500,8 @@ def _relocate_notebook(
         attempted += f" and rename to {name!r}"
     lock_fd = acquire_commit_lock(root)
     try:
+        # Refused before anything changes on disk (LF-13, D98): a change outside the move goes to the operator first.
+        _refuse_outside_changes(root, set(), commit_all)
         try:
             if moved and nested:
                 temp = root.parent / f"{TEMP_PREFIX}{uuid.uuid4().hex}"
@@ -5479,8 +5529,12 @@ def _relocate_notebook(
                 reason = str(exc)
             tail = "; nothing was changed" if not problems else "; PUT-BACK FAILED: " + " ".join(problems)
             raise NotebookError(f"{attempted} was not done: {reason}{tail}") from exc
+        # Nothing outside the move is pending (or commit_all lets it in), so the commit publishes and does not sweep,
+        # unless commit_all keeps the whole-folder sweep (LF-13, D98).
         try:
-            result = _commit_locked(registry_client, config, dst, marker, owner, only=None, publish=False)
+            result = _commit_locked(
+                registry_client, config, dst, marker, owner, only=None if commit_all else set(), publish=False,
+            )
         except (NotebookError, RegistryError, httpx.TransportError) as exc:
             raise NotebookError(
                 f"{done}, but the commit failed: {exc}; run ragnart commit once it can run"
@@ -5498,7 +5552,9 @@ def _relocate_notebook(
     }
 
 
-def _move_folder(root: Path, registry_client, config: dict, dst: str, name: str | None) -> dict:
+def _move_folder(
+    root: Path, registry_client, config: dict, dst: str, name: str | None, commit_all: bool = False,
+) -> dict:
     """
     Move the notebook folder to `dst`, or rename it in place (`dst` equal to root, which needs `name`), then commit (see mv).
 
@@ -5531,10 +5587,19 @@ def _move_folder(root: Path, registry_client, config: dict, dst: str, name: str 
             raise NotebookError(f"{dst_path.parent} does not exist; nothing was moved")
     _refuse_off_host(config)
     _notebook_owner(dst_path, config)
-    return _relocate_notebook(root, registry_client, config, dst_path, name, old_name)
+    return _relocate_notebook(root, registry_client, config, dst_path, name, old_name, commit_all)
 
 
-def mv(project_root: Path, registry_client, config: dict, src: str, dst: str | None = None, *, name: str | None = None) -> dict:
+def mv(
+    project_root: Path,
+    registry_client,
+    config: dict,
+    src: str,
+    dst: str | None = None,
+    *,
+    name: str | None = None,
+    commit_all: bool = False,
+) -> dict:
     """
     Move a file within one content folder, a draft within drafts/, or the notebook folder itself, and commit (D81, LF-7).
 
@@ -5555,6 +5620,11 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str | N
     - `name` (LF-7, D2b) is only valid when `src` is the notebook root. It is validated with project_name_is_valid before
       anything moves, is never taken from `dst`, and rewrites only the name key of project.toml. A name the registry
       refuses (409) is put back, and the folder move is undone.
+    - Pending changes (LF-13, D98): a file move, a folder move and a rename refuse while resources/ or collateral/ holds
+      a change outside the move (_pending_changes), unless `commit_all`. A file move then commits the whole folder as
+      before (rename detection needs it). A folder move or rename with no pending change commits publish-only; with
+      `commit_all` it commits the whole folder, indexing the pending changes too. A draft move never commits, so it is
+      not checked.
 
     Returns:
         For a file: {kind 'file', old, new (notebook-relative), label (None when the file has no item yet), commit}.
@@ -5574,7 +5644,7 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str | N
             dst = src
         if name is not None:
             _check_name(name)
-        return _move_folder(root, registry_client, config, os.path.normpath(os.path.abspath(dst)), name)
+        return _move_folder(root, registry_client, config, os.path.normpath(os.path.abspath(dst)), name, commit_all)
     if name is not None:
         raise NotebookError(
             "--name is only valid when the source is the notebook folder itself, not a file or a draft; nothing was moved"
@@ -5585,7 +5655,7 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str | N
     rel_src = _notebook_rel(root, src)
     if rel_src is not None and rel_src.startswith(DRAFTS_FOLDER + "/"):
         return _move_draft(root, src, dst)
-    return _move_file(root, registry_client, config, src, dst)
+    return _move_file(root, registry_client, config, src, dst, commit_all)
 
 
 # The check-6 and check-5 lookup statuses that mean the registry answered (see ragnart/search_client.py).

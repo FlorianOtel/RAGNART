@@ -2,8 +2,8 @@
 title: "RAGNART -- contributor notes"
 created_at: 2026-12-07--19-28
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Opus 5.5, 2026-12-08 -- pointer to the Order)
-updated_at: 2026-12-08--12-20
+updated_by: Claude Code (Claude Opus 5.5, 2026-12-08 -- pointer to the Order); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-4 LF-12: the pointer names the live-fix paragraphs of §6 and docs/Open-issues.md)
+updated_at: 2026-12-16--19-15
 context: >
   Written in the external-systems session (2026-12-07, session 20261207T163530Z-18118), when the operator decided how
   documentation is split between this public repository and the private side repositories of each instance. It states
@@ -13,7 +13,8 @@ context: >
 
 # RAGNART -- contributor notes
 
-Where work stands and what is next: `docs/Implementation-plan.md` §6, the **Order** paragraph.
+Where work stands and what is next: `docs/Implementation-plan.md` §6 (the live-fix paragraphs at the end of its CF-5 section
+are the latest state), and `docs/Open-issues.md` for what is still open.
 
 ## Documentation placement: core and side repositories
 

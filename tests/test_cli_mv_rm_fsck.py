@@ -309,3 +309,50 @@ def test_mv_of_a_draft_into_a_content_folder_is_refused_with_exit_1(nb, capsys):
     assert out == ""
     assert "a move between drafts/ and a content folder is not supported" in err
     assert (root / "drafts" / "wip.md").is_file()
+
+
+# ---------------------------------------------------------------------------
+# mv with pending changes outside the move (LF-13, D98)
+# ---------------------------------------------------------------------------
+
+def test_mv_refused_for_a_pending_change_prints_the_list_and_exits_1_moving_nothing(nb, capsys):
+    root = nb.root
+    write_text(root / "resources" / "hand.md", "hand placed\n")
+
+    code, out, err = _run(capsys, "mv", str(root / "resources" / "notes.md"), str(root / "resources" / "renamed.md"))
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert err == (
+        "ragnart: refused: 1 uncommitted change(s) outside this move: resources/hand.md; run `ragnart commit` first, "
+        "or pass --commit-all; nothing was moved\n"
+    )
+    assert (root / "resources" / "notes.md").is_file()
+    assert not (root / "resources" / "renamed.md").exists()
+
+
+def test_mv_commit_all_proceeds_and_commits_the_pending_file_with_exit_0(nb, capsys):
+    root = nb.root
+    write_text(root / "resources" / "hand.md", "hand placed\n")
+
+    code, out, err = _run(
+        capsys, "mv", str(root / "resources" / "notes.md"), str(root / "resources" / "renamed.md"), "--commit-all",
+    )
+
+    assert code == cli.EXIT_OK
+    assert err == ""
+    assert "indexed  resources/hand.md" in out
+    assert out.splitlines()[0] == "moved resources/notes.md -> resources/renamed.md (Resource-1)"
+
+
+def test_mv_of_a_folder_refused_for_a_pending_change_exits_1_and_names_the_change(nb, capsys):
+    root = nb.root
+    (root / "resources" / "notes.md").unlink()
+
+    code, out, err = _run(capsys, "mv", str(root), str(root.parent / "moved"))
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert "1 uncommitted change(s) outside this move: resources/notes.md; run `ragnart commit` first" in err
+    assert root.is_dir()
+    assert not (root.parent / "moved").exists()

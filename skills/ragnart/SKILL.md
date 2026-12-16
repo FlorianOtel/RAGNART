@@ -609,6 +609,11 @@ writes and updates them. `ragnart promote` is the only way a draft becomes colla
    record follows the new name. A move from `drafts/` to `resources/` or `collateral/` is refused: promote the draft
    instead. A remote draft whose target was renamed or moved: edit the `URL=` line of its `.url` in place, then run
    `ragnart observe drafts/<name>.url --modified-at <time>` again. There is no separate command for a renamed target.
+10. A `ragnart mv` of a file or of the notebook folder can be refused for pending changes (D98): the refusal names each
+   path under `resources/` or `collateral/` that is new, changed or gone outside the move, and nothing moved. Show the
+   operator that list. Run `ragnart commit` first when the operator wants those changes in, then repeat the move. Pass
+   `--commit-all` only when the operator has said so; it commits those changes with the move, so the agent never adds it
+   on its own.
 
 ### mv of the notebook folder: rename and move
 
@@ -617,6 +622,10 @@ renames it in place; both commit. The name changes only by the `--name` flag, ne
 name the registry refuses (another project holds it) is put back, with the move undone. A rename changes the notebook's
 scope term to `name:<new>`; another notebook that names the old one in its scope goes stale silently (see
 `docs/Open-issues.md`). A `<dst>` inside the notebook is allowed, and is one move and one commit.
+
+A move refuses while the notebook holds a change outside it (D98), unless `--commit-all` is given. The refusal names
+the paths and moves nothing: show the operator the list, and follow the rule in step 10 above. A folder move or rename
+with no such change commits the record only.
 
 After a folder move, the command prints the project-memory hand step, or `no project memory found for <old path>`. The
 agent may look for a leftover Claude Code project-memory folder of an earlier location under `~/.claude/projects/` (the

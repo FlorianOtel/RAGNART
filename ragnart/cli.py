@@ -1626,7 +1626,7 @@ def cmd_mv(args: argparse.Namespace) -> int:
         return EXIT_NOTEBOOK_REFUSED
     config = load_config(args.config)
     registry = build_registry_client(config)
-    result = notebook.mv(root, registry, config, src, dst, name=args.name)
+    result = notebook.mv(root, registry, config, src, dst, name=args.name, commit_all=args.commit_all)
     if result["kind"] == "draft":
         # A draft is not indexed: nothing is committed, so there is no commit result to print.
         print(f"moved {result['old']} -> {result['new']} (draft)")
@@ -2601,7 +2601,11 @@ def build_parser() -> argparse.ArgumentParser:
             "touch ~/.claude. --name renames the notebook folder (only when <src> is the notebook folder): the name is "
             "given by the flag alone, never taken from <dst>, and <dst> may be left out to rename in place. The "
             "registry refuses a name another project holds; the move is then undone. Exit 1 on a refusal or when the "
-            "commit was not clean; exit 75 when another commit holds the notebook's lock (checked before anything moves)."
+            "commit was not clean; exit 75 when another commit holds the notebook's lock (checked before anything moves). "
+            "A move refuses (exit 1, nothing moved) while resources/ or collateral/ holds a change outside the move: a "
+            "new, changed or vanished file, listed by path. Run `ragnart commit` first, or pass --commit-all to commit "
+            "those changes with the move (only on the operator's say-so). A folder move or rename with no such change "
+            "commits publish-only."
         ),
     )
     mv_cmd.add_argument(
@@ -2615,6 +2619,11 @@ def build_parser() -> argparse.ArgumentParser:
     mv_cmd.add_argument(
         "--name", metavar="<new>", default=None,
         help="rename the notebook to <new> (its scope term becomes name:<new>); only when <src> is the notebook folder",
+    )
+    mv_cmd.add_argument(
+        "--commit-all", action="store_true", default=False,
+        help="let the move commit the notebook's other pending changes (new, changed or vanished files under "
+             "resources/ and collateral/) too; without it a move with such changes is refused and lists them",
     )
     mv_cmd.set_defaults(handler=cmd_mv)
 

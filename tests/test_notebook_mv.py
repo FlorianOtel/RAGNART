@@ -628,3 +628,181 @@ def test_a_nested_move_whose_parent_creation_fails_partway_puts_the_folder_back(
     assert not dst.exists()
     assert not [p for p in root.parent.iterdir() if p.name.startswith(".ragnart-tmp-")]
     assert set(notebook.registry.held) == keys_before
+
+
+# ---------------------------------------------------------------------------
+# Pending changes outside the move (LF-13, D98)
+# ---------------------------------------------------------------------------
+
+def _notebook_with_two_resources(tmp_path, monkeypatch):
+    """A committed notebook with resources/notes.md (the move's file) and resources/other.md (the pending one)."""
+    notebook = make_notebook(tmp_path, monkeypatch)
+    write_text(notebook.root / "resources" / "notes.md", "notes\n")
+    write_text(notebook.root / "resources" / "other.md", "other\n")
+    commit(notebook.root, notebook.registry, notebook.config)
+    return notebook
+
+
+def _make_pending(root: Path, kind: str) -> str:
+    """Leave one change outside the move (a new, changed or vanished file under resources/); return its path."""
+    if kind == "new":
+        write_text(root / "resources" / "hand.md", "hand placed\n")
+        return "resources/hand.md"
+    if kind == "changed":
+        write_text(root / "resources" / "other.md", "edited by hand\n")
+        return "resources/other.md"
+    (root / "resources" / "other.md").unlink()
+    return "resources/other.md"
+
+
+def _move_with(kind: str, notebook, commit_all: bool = False) -> dict:
+    """Run the move of `kind` (file, folder or name) on the notebook."""
+    root = notebook.root
+    if kind == "file":
+        return mv(root, notebook.registry, notebook.config, str(root / "resources/notes.md"),
+                  str(root / "resources/renamed.md"), commit_all=commit_all)
+    if kind == "folder":
+        return mv(root, notebook.registry, notebook.config, str(root), str(root.parent / "ACME-Q2-moved"),
+                  commit_all=commit_all)
+    return mv(root, notebook.registry, notebook.config, str(root), str(root), name="ACME-Q3", commit_all=commit_all)
+
+
+def _forbid_commits(monkeypatch):
+    """Make any commit of this process fail the test, so a refused move is shown to run none."""
+    def no_commit(*args, **kwargs):
+        raise AssertionError("a commit ran in a refused move")
+
+    monkeypatch.setattr(notebook_module, "commit", no_commit)
+    monkeypatch.setattr(notebook_module, "_commit_locked", no_commit)
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "name"])
+@pytest.mark.parametrize("change", ["new", "changed", "vanished"])
+def test_a_move_refuses_while_another_change_is_pending_and_moves_nothing(tmp_path, monkeypatch, kind, change):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    root = notebook.root
+    pending = _make_pending(root, change)
+    index_before = read_index(root)
+    uploads_before = list(notebook.registry.upserts)
+    publishes = []
+    original_publish = notebook.registry.publish_project
+
+    def spy_publish(*args, **kwargs):
+        publishes.append(args)
+        return original_publish(*args, **kwargs)
+
+    notebook.registry.publish_project = spy_publish
+    _forbid_commits(monkeypatch)
+    project_path_before = dict(notebook.registry.projects)
+
+    with pytest.raises(NotebookError) as refused:
+        _move_with(kind, notebook)
+
+    assert str(refused.value) == (
+        f"1 uncommitted change(s) outside this move: {pending}; run `ragnart commit` first, "
+        "or pass --commit-all; nothing was moved"
+    )
+    assert (root / "resources" / "notes.md").is_file()
+    assert not (root / "resources" / "renamed.md").exists()
+    assert root.is_dir()
+    assert not (root.parent / "ACME-Q2-moved").exists()
+    assert read_index(root) == index_before
+    assert notebook.registry.upserts == uploads_before
+    assert publishes == []
+    assert notebook.registry.projects == project_path_before
+
+
+def test_the_refusal_lists_every_pending_path_in_order(tmp_path, monkeypatch):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    root = notebook.root
+    write_text(root / "resources" / "zeta.md", "z\n")
+    write_text(root / "collateral" / "alpha.md", "a\n")
+    (root / "resources" / "other.md").unlink()
+
+    with pytest.raises(NotebookError, match=r"^3 uncommitted change\(s\) outside this move: "
+                       r"collateral/alpha\.md, resources/other\.md, resources/zeta\.md; "):
+        mv(root, notebook.registry, notebook.config, str(root / "resources/notes.md"),
+           str(root / "resources/renamed.md"))
+
+    assert (root / "resources" / "notes.md").is_file()
+
+
+def test_the_move_own_source_and_destination_are_not_pending(tmp_path, monkeypatch):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    root = notebook.root
+    write_text(root / "resources" / "notes.md", "edited before the move\n")
+    index = read_index(root)
+
+    assert notebook_module._pending_changes(root, index, {"resources/notes.md", "resources/renamed.md"}) == []
+    assert notebook_module._pending_changes(root, index, {"resources/renamed.md"}) == ["resources/notes.md"]
+
+
+def test_a_file_move_of_a_changed_file_proceeds_because_only_its_own_paths_differ(tmp_path, monkeypatch):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    root = notebook.root
+    write_text(root / "resources" / "notes.md", "edited before the move\n")
+
+    result = mv(root, notebook.registry, notebook.config, str(root / "resources/notes.md"),
+                str(root / "resources/renamed.md"))
+
+    assert result["new"] == "resources/renamed.md"
+    assert (root / "resources" / "renamed.md").read_text(encoding="utf-8") == "edited before the move\n"
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+def test_commit_all_lets_the_move_proceed_and_indexes_the_pending_file(tmp_path, monkeypatch, kind):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    root = notebook.root
+    _make_pending(root, "new")
+
+    result = _move_with(kind, notebook, commit_all=True)
+
+    new_root = Path(result["new"]) if kind == "folder" else root
+    assert _labels_by_path(new_root)["resources/hand.md"]
+    assert _key(notebook, "resources/hand.md") in notebook.registry.held
+
+
+def test_a_folder_move_with_no_pending_change_commits_publish_only(tmp_path, monkeypatch):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    uploads_before = list(notebook.registry.upserts)
+    onlys = []
+    original_commit_locked = notebook_module._commit_locked
+
+    def spy(*args, only=None, **kwargs):
+        onlys.append(only)
+        return original_commit_locked(*args, only=only, **kwargs)
+
+    monkeypatch.setattr(notebook_module, "_commit_locked", spy)
+
+    result = _move_with("folder", notebook)
+
+    assert onlys == [set()]
+    assert notebook.registry.upserts == uploads_before
+    assert result["commit"]["files"] == []
+    assert result["commit"]["deleted"] == []
+
+
+def test_a_folder_move_with_commit_all_keeps_the_full_sweep(tmp_path, monkeypatch):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    onlys = []
+    original_commit_locked = notebook_module._commit_locked
+
+    def spy(*args, only=None, **kwargs):
+        onlys.append(only)
+        return original_commit_locked(*args, only=only, **kwargs)
+
+    monkeypatch.setattr(notebook_module, "_commit_locked", spy)
+
+    _move_with("folder", notebook, commit_all=True)
+
+    assert onlys == [None]
+
+
+def test_a_rename_in_place_with_no_pending_change_makes_no_submissions(tmp_path, monkeypatch):
+    notebook = _notebook_with_two_resources(tmp_path, monkeypatch)
+    uploads_before = list(notebook.registry.upserts)
+
+    result = _move_with("name", notebook)
+
+    assert notebook.registry.upserts == uploads_before
+    assert result["commit"]["files"] == []
