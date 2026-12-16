@@ -492,7 +492,8 @@ def _print_outcome_row(row: dict) -> None:
     The same line format is used by add, commit and the project view, so the operator reads one shape everywhere.
     """
     label = row.get("label") or "-"
-    line = f"{label}  {row['outcome']}  {row['path']}"
+    outcome = "indexed (empty: no text was extracted)" if row.get("empty") else row["outcome"]
+    line = f"{label}  {outcome}  {row['path']}"
     if row.get("reason"):
         line += f"  [{row['reason']}]"
     print(line)
@@ -570,7 +571,8 @@ def _print_project_view(root: Path, header: bool) -> int:
 
     With `header` (status, as git status), the view is shortened: the first line names the notebook, the rows that are
     'indexed' are not printed, and one count line closes it; a notebook with no files says so. Provenance left with no
-    file (see project_status) is named on a line of its own after the count line. Without `header` (ls-files, as git
+    file (see project_status) is named on a line of its own after the count line. An indexed row with no chunks is printed
+    too, as 'indexed (empty: no text was extracted)'. Without `header` (ls-files, as git
     ls-files), every file is printed and no count line is.
     """
     view = notebook.project_status(root)
@@ -580,7 +582,7 @@ def _print_project_view(root: Path, header: bool) -> int:
             print("no files in resources/ or collateral/")
         else:
             for row in view["files"]:
-                if row["outcome"] != "indexed":
+                if row["outcome"] != "indexed" or row.get("empty"):
                     _print_outcome_row(row)
         if view["inbox"]:
             print(f"inbox: {view['inbox']} item(s)")

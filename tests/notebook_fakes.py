@@ -30,6 +30,8 @@ class FakeRegistry:
         self.upserts: list[str] = []
         self._requests: dict[str, tuple[str, str]] = {}
         self.projects: dict[str, str] = {}
+        # When set, every completed status carries this chunk_count (the registry's answer, LF-17); None omits the field.
+        self.chunk_count: int | None = None
 
     def publish_project(self, project_id, name, path=None, *, owner=None, tags=None, move=False):
         """Like the registry's copy guard: a known project published at another path is refused unless move is set."""
@@ -57,7 +59,10 @@ class FakeRegistry:
     def wait(self, request_id, timeout_seconds=90, poll_interval_seconds=2.0):
         key, digest = self._requests[request_id]
         self.held[key] = digest
-        return {"status": "completed", "content_hash": digest, "admission_reason": None, "error": None}
+        answer = {"status": "completed", "content_hash": digest, "admission_reason": None, "error": None}
+        if self.chunk_count is not None:
+            answer["chunk_count"] = self.chunk_count
+        return answer
 
     def items(self, project_id=None):
         prefix = f"ragnart://{project_id}/"

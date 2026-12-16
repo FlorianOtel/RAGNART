@@ -1800,7 +1800,8 @@ def _record_status(item: dict, status: dict, index: dict, keep_stamp: bool = Fal
     Record one terminal registry status on its item (design C3: the outcome mapping).
 
     completed → indexed. The item keeps the hash the registry reports for the bytes it received, which is the hash of
-    the bytes this commit submitted (R2); the locally read hash is kept when the registry reports none.
+    the bytes this commit submitted (R2); the locally read hash is kept when the registry reports none. The item takes
+    the registry's chunk_count (0 for an empty completion; no count when the registry reports none).
     ignored → refused, with the registry's admission_reason. failed → failed, with the registry's error.
     Any other status (not reached: wait() returns only terminal statuses) is recorded as pending.
 
@@ -1836,6 +1837,14 @@ def _record_status(item: dict, status: dict, index: dict, keep_stamp: bool = Fal
             reason=None,
             content_hash=status.get("content_hash") or item["content_hash"],
         )
+        # The chunk count the registry reports for the bytes it indexed (LF-17). Zero is a real outcome: a page with
+        # no extractable text completes with no points, so the registry's item_count leaves it out. A registry that
+        # reports no count leaves the item without one (a stale count from an earlier completion is dropped).
+        chunk_count = status.get("chunk_count")
+        if chunk_count is None:
+            item.pop("chunk_count", None)
+        else:
+            item["chunk_count"] = chunk_count
         if url_resource:
             item["target_modified_at"] = status.get("target_modified_at")
             item["target_version"] = status.get("target_version")
@@ -3703,6 +3712,21 @@ def scope_terms(name: str, scope: object) -> list[str]:
     return terms
 
 
+def _counts_as_registry_item(item: dict) -> bool:
+    """
+    True when an index item is one the registry's item_count includes (fsck check 6).
+
+    An indexed item counts unless its chunk_count is 0: an empty completion has no points, so the registry's facet
+    leaves it out. A missing or None chunk_count (an index written before LF-17, or a registry that reports none) counts.
+    """
+    return item.get("outcome") == "indexed" and item.get("chunk_count") != 0
+
+
+def _is_empty_item(item: dict) -> bool:
+    """True for an indexed item whose registry completion had no chunks (LF-17): no text was extracted."""
+    return item.get("outcome") == "indexed" and item.get("chunk_count") == 0
+
+
 def _status_row(label: str | None, rel: str, outcome: str, reason: str | None) -> dict:
     """One row of the project view, in the same shape as an add or commit row."""
     return {"path": rel, "label": label, "outcome": outcome, "reason": reason}
@@ -3795,7 +3819,10 @@ def project_status(project_root: Path) -> dict:
         if item is None:
             rows.append(_status_row(None, rel, "not indexed (not committed)", None))
         else:
-            rows.append(_status_row(item["label"], rel, item.get("outcome"), item.get("reason")))
+            row = _status_row(item["label"], rel, item.get("outcome"), item.get("reason"))
+            if _is_empty_item(item):
+                row["empty"] = True
+            rows.append(row)
     for item in index["items"]:
         if item["path"] not in files:
             rows.append(_status_row(item["label"], item["path"], "removed, pending commit", None))
@@ -5968,7 +5995,7 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
                 "ragnart commit (re-registers it here)",
             ))
         if row["id"] == marker["id"]:
-            count = sum(1 for item in index["items"] if item.get("outcome") == "indexed")
+            count = sum(1 for item in index["items"] if _counts_as_registry_item(item))
             registered = row.get("item_count")
             if registered is None:
                 findings.append(_fsck_finding(
