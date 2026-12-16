@@ -66,6 +66,38 @@ def test_a_malformed_origin_is_printed_once_with_the_refused_prefix(nb, capsys):
     )
 
 
+def test_a_composite_origin_with_a_bad_inner_url_is_printed_once_and_refused(nb, capsys):
+    report = write_text(nb.downloads / "report.md", "report\n")
+    nb.config["external_origins"] = {"schemes": ["mail", "slack+https"]}
+
+    code = _add(report, "--origin", "slack+https:///archives/C1/p1")
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    captured = capsys.readouterr()
+    assert captured.err.startswith(
+        "ragnart: refused: --origin 'slack+https:///archives/C1/p1' is not <connector>+<absolute URL>"
+    )
+    assert captured.out == ""
+    assert not (nb.root / "resources" / "report.md").exists()
+
+
+def test_outside_a_notebook_a_composite_origin_with_a_bad_inner_url_is_refused_before_the_card_is_read(
+    tmp_path, monkeypatch, capsys,
+):
+    monkeypatch.delenv("RAGNART_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "load_client_submission", lambda: pytest.fail("the card must not be read"))
+
+    code = cli.main(["add", "--origin", "aya+file://host.example.invalid/meeting.md"])
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    captured = capsys.readouterr()
+    assert captured.err.startswith(
+        "ragnart: refused: --origin 'aya+file://host.example.invalid/meeting.md' is not <connector>+<absolute URL>"
+    )
+    assert captured.out == ""
+
+
 def test_an_origin_on_a_file_already_present_prints_the_origin_added_line(nb, capsys):
     write_text(nb.downloads / "notes.md", TEXT)
     assert _add(nb.downloads / "notes.md") == cli.EXIT_OK

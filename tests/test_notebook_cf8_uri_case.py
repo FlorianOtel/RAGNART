@@ -113,6 +113,10 @@ def test_a_custom_scheme_in_capitals_still_matches_its_own_authority(nb):
     ("MAIL://MailboxID/x", "mail://MailboxID/x"),
     ("mail://mailbox/AAMkADkyZ-1", "mail://mailbox/AAMkADkyZ-1"),
     ("mailto:Someone", "mailto:Someone"),
+    ("slack+https://Team.Example.TEST/Archives/C1", "slack+https://team.example.test/Archives/C1"),
+    ("SLACK+HTTPS://Team.Example.TEST/Archives/C1", "slack+https://team.example.test/Archives/C1"),
+    ("aya+file:///Meetings/Transcript.md", "aya+file:///Meetings/Transcript.md"),
+    ("slack+ftp://Team.Example.TEST/x", "slack+ftp://Team.Example.TEST/x"),
 ])
 def test_the_match_form_of_a_uri_lowercases_the_scheme_and_an_http_host_only(uri, expected):
     assert _normalised_uri_for_match(uri) == expected

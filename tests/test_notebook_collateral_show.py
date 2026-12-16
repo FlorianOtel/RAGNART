@@ -469,7 +469,7 @@ def test_a_provenance_of_another_format_gives_no_origin(nb):
 
     [row] = [r for r in notebook.ls_links(nb.root) if r["label"] == "Resource-1"]
 
-    assert row["origin"] == ""
+    assert row["url"] == ""
 
 
 def test_several_collateral_items_are_all_shown_in_label_order(nb):

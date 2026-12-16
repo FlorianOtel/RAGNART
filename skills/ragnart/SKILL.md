@@ -167,12 +167,15 @@ drafts in `drafts/` are not read here unless the operator names one.
         notebook-relative, because no file of the notebook stands for it. Its file name is the last part of that path.
         A submitted item (D90) has no local copy: its `source_path` is its URI, `<scheme>://...`, and that URI is the
         target, so the link reads `[<registry>/<last part of the URI>](<uri>)` with no origin after it.
-      The origin written after a citation link as ` — <uri>`, outside the link text, is chosen like this. Only the uri is
-      written.
-      - A resource of the notebook, when the notebook folder is local: the origin `ragnart ls-files --links` gives for
-        its label (the third column).
+      The origin written after a citation link as ` — <url>`, outside the link text, is chosen like this. Only the
+      openable URL is written (D97): a URI with a connector prefix, `<connector>+<url>`, loses everything up to and
+      including its first `+` (`slack+https://…` is written `https://…`); any other URI is written as it is. The full
+      identity is never written in a citation.
+      - A resource of the notebook, when the notebook folder is local: the openable URL `ragnart ls-files --links` gives
+        for its label (the third column).
       - Otherwise (`ask --notebook` on a notebook not on this host, or a search hit that is not one of the current
-        notebook's labelled resources): the hit's own `origin_uri` from the `--json` output, when it is not empty.
+        notebook's labelled resources): the hit's own `origin_uri` from the `--json` output, when it is not empty, with
+        its connector prefix removed as above.
       A hit of a multi-part item (a non-empty `part_uri` in its `--json` output, D91) also names its part, after its origin
       and outside the link text: ` (part: <part_title>)` when `part_title` is not empty, else ` (part: <part_uri>)`. The
       part's own title or URI is written as it is, and nothing else is added.
@@ -187,10 +190,12 @@ drafts in `drafts/` are not read here unless the operator names one.
       guess a label, or carry one over from another entry. When the entry names no label, cite the collateral link
       alone. Every label an entry names applies to each statement drawn from that entry: the entry, not the sentence, is
       the unit of attribution.
-    - An origin is the one `ragnart ls-files --links` gives for a resource's label, or a hit's `origin_uri` where the
-      rule above says so, and nothing else. Never build or guess a URL.
+    - An origin is the openable URL `ragnart ls-files --links` gives for a resource's label, or a hit's `origin_uri` with its connector prefix removed where the
+      rule above says so, and nothing else. Never build or guess a URL. When the identity itself is needed (the full
+      URI, or every origin of a resource), `ragnart ls-files --links --json` gives one object per line: `uri` (the primary
+      origin's identity), `url` (its openable form) and `origins` (each origin as `{uri, url}`, primary first).
     - End with a sources list, one line per cited source, each source once: its link as above, with the origin after
-      it as ` — <uri>` when there is one.
+      it as ` — <url>` when there is one.
     - Use no outside knowledge. Under `strict`, a statement without a citation is a fault. Under `open` (the `grounding`
       section), the model's own knowledge follows the cited answer, marked uncited.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
@@ -496,6 +501,12 @@ outcome word and reason, and do not reword it. The outcome words:
 `--primary` goes with `--origin` only. Use it when the operator says a URI is the material's home origin (the system it
 is kept in), so that citations name that URI; the reason then reads `now the primary origin of <label>`.
 
+To change a resource's origins after it was added, use the origin verb (D97): `ragnart origin <label> --add <uri>`
+(`--primary` with it makes the new origin primary), `ragnart origin <label> --remove <uri>` (the last origin is never
+removed), or `ragnart origin <label> --primary <uri>`. It writes the provenance only: nothing is copied and no commit
+runs. A refusal prints `ragnart: refused: ...` and changes nothing. A new origin is checked as `--origin` is: an
+external URI is `<connector>+<absolute URL>` (for example `slack+https://...`), or a plain `https://` URL.
+
 ## external material: add from outside the notebook
 
 Material the operator asks to keep from an external system (a mail message or attachment, a chat download, a document
@@ -581,7 +592,7 @@ writes and updates them. `ragnart promote` is the only way a draft becomes colla
 3. Citations in a Markdown draft use the collateral format, so that `promote` accepts it. Every resource is cited as a link,
    `[Resource-N](<target>)`. The target is always the resource's local file: `../` followed by the resource's path in
    `ragnart ls-files --links` (`resources/x.md` becomes `../resources/x.md`). When that listing gives an origin for the label
-   (a page URL or an external URI, not empty), write it after the link as ` — <origin>`, outside the link text. A path with
+   (the openable URL, not empty), write it after the link as ` — <url>`, outside the link text. A path with
    spaces or parentheses is written in the angle form, and percent-encoding is accepted. Never guess a URL. A draft cites
    resources, not other collateral items.
 4. In a Markdown draft, every label in the file, inside a fenced code block too, must be a link, except in the YAML front

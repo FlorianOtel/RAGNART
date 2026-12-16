@@ -26,6 +26,12 @@ whose items the connector owns, the http or https host globs it resolves, and th
 An entry has at least one of schemes and hosts. A declared connector's items are submitted, and their payload is
 bytes.
 
+Origins must be openable (D97, LF-10): every origin of every item names a location the operator can open. A connector
+that keys its items by an external URI gives their origin as `<type>+<url>`, the connector name, '+', then an absolute
+http, https or file URL (ragnart/notebook.py split_connector_scheme, opened_url), and lists that composite scheme in
+its schemes. A connector or add-on that cannot produce one declares it, and fsck check 7 reports such an origin. The
+connector name of a composite origin is `[a-z0-9.-]+` (D97), so a `type` with an underscore cannot name one.
+
 The built-in web connector's hosts. The optional top-level `web_connector` key names the http or https host globs the
 web connector claims when a fetch names an item, and the host globs it never claims:
 

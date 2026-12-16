@@ -661,7 +661,7 @@ fallback.
 Index lock:
 
 - `ragnart/intake_worker.py` (every run)
-- `utils/rag_source_register.py --apply`, `utils/rag_source_remove.py --apply`
+- `utils/rag_source_register.py --apply`, `utils/rag_source_remove.py --apply`, `utils/rag_origin_migrate.py --apply`
 
 Ingestion-run lock:
 

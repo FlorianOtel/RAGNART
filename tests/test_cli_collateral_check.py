@@ -10,6 +10,8 @@ command would read it, so a test fails if a config-free command loads one. Place
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from notebook_fakes import Notebook, make_notebook, write_text
@@ -192,6 +194,55 @@ def test_ls_files_links_prints_an_external_uri_as_the_origin(nb, monkeypatch, ca
 
     assert code == cli.EXIT_OK
     assert capsys.readouterr().out == "Resource-1\tresources/ext.md\thttps://ext.example.invalid/doc/7\n"
+
+
+def test_ls_files_links_prints_the_openable_url_of_a_composite_origin(nb, monkeypatch, capsys):
+    source = write_text(nb.downloads / "thread.md", "thread text\n")
+    nb.config["external_origins"] = {"schemes": ["slack+https"]}
+    add([str(source)], nb.root, nb.registry, nb.config, origin="slack+https://team.example.invalid/archives/C1/p1",
+        title="Thread", accessed_at="2026-12-02T09:00:00+00:00")
+    _in(monkeypatch, nb.root)
+    _no_config(monkeypatch)
+
+    code = cli.main(["ls-files", "--links"])
+
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().out == (
+        "Resource-1\tresources/thread.md\thttps://team.example.invalid/archives/C1/p1\n"
+    )
+
+
+def test_ls_files_links_json_prints_one_object_per_line_with_uri_url_and_origins(nb, monkeypatch, capsys):
+    nb.add_resource("a.md", "alpha\n", page_url="https://example.org/zorblax/zorblax-tide-tables")
+    nb.add_resource("b.md", "beta\n")
+    _in(monkeypatch, nb.root)
+    _no_config(monkeypatch)
+
+    code = cli.main(["ls-files", "--links", "--json"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    assert lines == [
+        {
+            "label": "Resource-1", "path": "resources/a.md",
+            "uri": "https://example.org/zorblax/zorblax-tide-tables",
+            "url": "https://example.org/zorblax/zorblax-tide-tables",
+            "origins": [{"uri": "https://example.org/zorblax/zorblax-tide-tables",
+                         "url": "https://example.org/zorblax/zorblax-tide-tables"}],
+        },
+        {"label": "Resource-2", "path": "resources/b.md", "uri": "", "url": "", "origins": []},
+    ]
+
+
+def test_ls_files_json_without_links_is_fatal(nb, monkeypatch, capsys):
+    _in(monkeypatch, nb.root)
+    _no_config(monkeypatch)
+
+    code = cli.main(["ls-files", "--json"])
+
+    assert code == cli.EXIT_FATAL
+    assert "--json goes only with --links" in capsys.readouterr().err
 
 
 def test_ls_files_links_outside_a_notebook_is_refused_with_exit_one(tmp_path, monkeypatch, capsys):

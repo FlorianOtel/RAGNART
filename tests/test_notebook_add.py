@@ -457,6 +457,56 @@ def _external_config(nb, schemes=("mail",)) -> dict:
     return config
 
 
+COMPOSITE_URI = "slack+https://team.example.invalid/archives/C1/p1"
+
+
+@pytest.mark.parametrize("origin", [
+    "slack+https:///archives/C1/p1",
+    "slack++https://team.example.invalid/x",
+    "slack+ftp://team.example.invalid/x",
+    "aya+file://host.example.invalid/meeting.md",
+    "slack+https+https://team.example.invalid/x",
+])
+def test_a_composite_origin_with_a_bad_inner_url_is_refused_before_anything_is_copied(nb, origin):
+    report = _write(nb.downloads / "report.md", "report\n")
+
+    with pytest.raises(NotebookError, match=r"is not <connector>\+<absolute URL>"):
+        add([str(report)], nb.root, nb.registry, _external_config(nb, ("slack+https", "slack+ftp", "aya+file")),
+            no_commit=True, origin=origin)
+
+    assert not (nb.root / "resources" / "report.md").exists()
+
+
+def test_a_composite_origin_with_an_openable_url_is_added_under_its_full_uri(nb):
+    report = _write(nb.downloads / "report.md", "report\n")
+
+    add([str(report)], nb.root, nb.registry, _external_config(nb, ("slack+https",)), no_commit=True,
+        origin=COMPOSITE_URI, title="Thread", accessed_at="2026-12-02T09:00:00+00:00")
+
+    record = json.loads(provenance_path(nb.root, "Resource-1").read_text(encoding="utf-8"))
+    assert record["origins"][0]["uri"] == COMPOSITE_URI
+    assert record["origins"][0]["kind"] == "external"
+
+
+def test_a_composite_parent_with_a_bad_inner_url_is_refused(nb):
+    report = _write(nb.downloads / "report.md", "report\n")
+
+    with pytest.raises(NotebookError, match=r"--parent 'slack\+https:///thread/1' is not <connector>\+<absolute URL>"):
+        add([str(report)], nb.root, nb.registry, _external_config(nb, ("mail",)), no_commit=True,
+            origin=EXTERNAL_URI, parent="slack+https:///thread/1")
+
+    assert not (nb.root / "resources" / "report.md").exists()
+
+
+def test_a_composite_parent_with_an_openable_url_is_accepted(nb):
+    report = _write(nb.downloads / "report.md", "report\n")
+
+    add([str(report)], nb.root, nb.registry, _external_config(nb, ("mail", "slack+https")), no_commit=True,
+        origin=EXTERNAL_URI, parent="slack+https://team.example.invalid/thread/1")
+
+    assert (nb.root / "resources" / "report.md").is_file()
+
+
 def _outside_every_crawl_root(nb, name: str, text: str = "material\n") -> Path:
     """A file in a folder that is neither a crawl root nor under one (the downloads folder is admitted, so not that)."""
     return _write(nb.downloads.parent / "mail-export" / name, text)

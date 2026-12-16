@@ -12,7 +12,7 @@ import os
 import pytest
 
 from notebook_fakes import make_notebook, write_text
-from ragnart.notebook import PROJECT_FORMAT_VERSION, commit, fsck, read_index, write_index
+from ragnart.notebook import PROJECT_FORMAT_VERSION, commit, fsck, provenance_path, read_index, write_index
 from ragnart.search_client import ProjectLookup
 
 
@@ -230,6 +230,50 @@ def test_an_unreadable_content_folder_skips_checks_1_and_2_and_says_so(tmp_path,
 
     assert len(result["findings"]) == 1
     assert _texts(result)[0] == "resources/ is missing or is not a folder; checks 1 and 2 skipped"
+
+
+def _set_external_origin(notebook, label: str, uri: str) -> None:
+    """Give `label` a provenance file holding one external origin with this URI, as an add would have recorded it."""
+    path = provenance_path(notebook.root, label)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    origin = {"kind": "external", "uri": uri, "parent": None, "title": None, "accessed_at": "2026-12-02T09:00:00+00:00"}
+    data = {"format": PROJECT_FORMAT_VERSION, "path": "resources/notes.md", "origins": [origin], "origin": origin}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_an_origin_in_the_old_form_is_reported_with_migrate_origins_as_the_fix(tmp_path, monkeypatch):
+    notebook = _committed(tmp_path, monkeypatch)
+    _set_external_origin(notebook, "Resource-1", "sharepoint://site/doc-1")
+
+    result = fsck(notebook.root, _lookup(_ok(notebook, 1)), notebook.config)
+
+    assert _texts(result) == ["the origin sharepoint://site/doc-1 of Resource-1 is in the old form; migrate it"]
+    assert _fixes(result) == ["ragnart migrate-origins"]
+
+
+def test_a_composite_origin_with_a_bad_inner_url_is_reported_with_the_origin_verb_as_the_fix(tmp_path, monkeypatch):
+    notebook = _committed(tmp_path, monkeypatch)
+    _set_external_origin(notebook, "Resource-1", "slack+https:///archives/C1/p1")
+
+    result = fsck(notebook.root, _lookup(_ok(notebook, 1)), notebook.config)
+
+    [text] = _texts(result)
+    assert text.startswith("the origin slack+https:///archives/C1/p1 of Resource-1 is not <connector>+<absolute URL>")
+    assert _fixes(result) == [
+        "ragnart origin Resource-1 --remove 'slack+https:///archives/C1/p1' --add '<connector>+<absolute URL>'",
+    ]
+
+
+def test_openable_composite_and_bare_https_origins_give_no_check_7_finding(tmp_path, monkeypatch):
+    notebook = _committed(tmp_path, monkeypatch)
+    _set_external_origin(notebook, "Resource-1", "slack+https://team.example.invalid/archives/C1/p1")
+
+    result = fsck(notebook.root, _lookup(_ok(notebook, 1)), notebook.config)
+    assert result["findings"] == []
+
+    _set_external_origin(notebook, "Resource-1", "https://wiki.example.invalid/page/9")
+    result = fsck(notebook.root, _lookup(_ok(notebook, 1)), notebook.config)
+    assert result["findings"] == []
 
 
 def test_fsck_changes_nothing(tmp_path, monkeypatch):

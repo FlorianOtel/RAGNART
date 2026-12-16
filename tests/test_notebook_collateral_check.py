@@ -15,6 +15,7 @@ from notebook_fakes import Notebook, make_notebook, write_text
 from ragnart.notebook import (
     NotebookError,
     add,
+    change_origin,
     check_collateral_format,
     collateral_check,
     finding_text,
@@ -436,13 +437,13 @@ def test_ls_links_lists_every_resource_in_label_order_with_its_origin_or_empty(n
     assert rows[0] == {
         "label": "Resource-1",
         "path": "resources/r01.md",
-        "origin": "https://example.org/zorblax/page-1",
+        "url": "https://example.org/zorblax/page-1",
     }
-    assert rows[1]["origin"] == ""
-    assert rows[9]["origin"] == "https://example.org/zorblax/page-10"
+    assert rows[1]["url"] == ""
+    assert rows[9]["url"] == "https://example.org/zorblax/page-10"
 
 
-def test_ls_links_shows_an_external_uri_as_the_origin(nb):
+def test_ls_links_shows_an_external_uri_as_the_url(nb):
     source = write_text(nb.downloads / "ext.md", "external text\n")
     nb.config["external_origins"] = {"schemes": ["https"]}
     add([str(source)], nb.root, nb.registry, nb.config, origin="https://ext.example.invalid/doc/7",
@@ -450,7 +451,50 @@ def test_ls_links_shows_an_external_uri_as_the_origin(nb):
 
     rows = ls_links(nb.root)
 
-    assert rows == [{"label": "Resource-1", "path": "resources/ext.md", "origin": "https://ext.example.invalid/doc/7"}]
+    assert rows == [{"label": "Resource-1", "path": "resources/ext.md", "url": "https://ext.example.invalid/doc/7"}]
+
+
+def _add_composite(nb, origin: str, *, name: str = "ext.md", parent: str | None = None):
+    source = write_text(nb.downloads / name, "external text\n")
+    nb.config["external_origins"] = {"schemes": ["slack+https", "aya+file", "https"]}
+    return add([str(source)], nb.root, nb.registry, nb.config, origin=origin, parent=parent,
+               title="Doc", accessed_at="2026-12-02T09:00:00+00:00")
+
+
+def test_ls_links_opens_a_composite_origin_with_its_connector_prefix_removed(nb):
+    _add_composite(nb, "slack+https://team.example.invalid/archives/C1/p1700000000000100")
+
+    [row] = ls_links(nb.root)
+
+    assert row["url"] == "https://team.example.invalid/archives/C1/p1700000000000100"
+
+
+def test_ls_links_opens_a_file_composite_origin(nb):
+    _add_composite(nb, "aya+file:///meetings/2026-12-02/transcript.md", name="aya.md")
+
+    [row] = ls_links(nb.root)
+
+    assert row["url"] == "file:///meetings/2026-12-02/transcript.md"
+
+
+def test_ls_links_json_gives_uri_url_and_every_origin_primary_first(nb):
+    _add_composite(nb, "slack+https://team.example.invalid/archives/C1/p1")
+    change_origin(nb.root, "Resource-1", add="https://wiki.example.invalid/page/9",
+                  allowed_schemes=frozenset({"https", "slack+https"}))
+
+    [row] = ls_links(nb.root, as_json=True)
+
+    assert row == {
+        "label": "Resource-1",
+        "path": "resources/ext.md",
+        "uri": "slack+https://team.example.invalid/archives/C1/p1",
+        "url": "https://team.example.invalid/archives/C1/p1",
+        "origins": [
+            {"uri": "slack+https://team.example.invalid/archives/C1/p1",
+             "url": "https://team.example.invalid/archives/C1/p1"},
+            {"uri": "https://wiki.example.invalid/page/9", "url": "https://wiki.example.invalid/page/9"},
+        ],
+    }
 
 
 def test_ls_links_of_a_notebook_with_no_resources_is_empty(nb):

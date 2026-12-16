@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterator, Literal
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -114,6 +114,77 @@ URI_PATTERN = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?P<rest>\S+)")
 
 # The parts of a URI that identity compares: the scheme, the authority (up to the next '/', '?' or '#') and the rest.
 _URI_PARTS = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?P<authority>[^/?#]*)(?P<rest>.*)", re.DOTALL)
+
+# An origin URI of an external item is `<connector>+<url>` (LF-8, D97): the connector name, '+', then an absolute URL
+# whose scheme is one of these. The URI's scheme is then `<connector>+<inner scheme>`, e.g. slack+https.
+_OPENABLE_INNER_SCHEMES = frozenset({"http", "https", "file"})
+
+# A connector name: lowercase letters, digits, '.' and '-'. It never holds '+', which separates it from the URL.
+_CONNECTOR_NAME = re.compile(r"[a-z0-9.-]+")
+
+
+def _inner_scheme(scheme: str) -> str:
+    """The scheme of the URL after a connector prefix (`slack+https` gives https); the scheme itself when it has none."""
+    return scheme.partition("+")[2] if "+" in scheme else scheme
+
+
+def split_connector_scheme(scheme: str) -> tuple[str, str] | None:
+    """
+    `(connector, inner scheme)` of a composite scheme such as `slack+https`, or None when it is not one (D97).
+
+    It is composite when it has a '+', its connector part is a connector name ([a-z0-9.-]+), and its inner scheme is
+    http, https or file. The scheme is compared lowercased. A bare scheme (`https`, `slack`) is not composite.
+    """
+    lowered = scheme.lower()
+    connector, plus, inner = lowered.partition("+")
+    if not plus or _CONNECTOR_NAME.fullmatch(connector) is None or inner not in _OPENABLE_INNER_SCHEMES:
+        return None
+    return connector, inner
+
+
+def _valid_inner_url(inner: str, rest: str) -> bool:
+    """
+    True when `rest` (what follows '://') is an absolute URL of the scheme `inner`: a file URL with an absolute path,
+    or an http or https URL with a host.
+    """
+    if inner == "file":
+        return rest.startswith("/") and len(rest) > 1
+    try:
+        host = urlsplit(f"{inner}://{rest}").hostname
+    except ValueError:
+        return False
+    return bool(host)
+
+
+def composite_uri_problem(uri: str) -> str | None:
+    """
+    Why `uri` is not a well-formed `<connector>+<url>` origin, or None when it is one, or when it has no connector
+    prefix (a bare scheme is checked by the allowlist alone). The text completes "--origin '<uri>' ...".
+    """
+    match = URI_PATTERN.fullmatch(uri)
+    if match is None or "+" not in match.group("scheme"):
+        return None
+    composite = split_connector_scheme(match.group("scheme"))
+    if composite is None or not _valid_inner_url(composite[1], match.group("rest")):
+        return (
+            "is not <connector>+<absolute URL>: the connector is lowercase letters, digits, '.' or '-', and the URL is "
+            "an absolute http, https or file URL (for example slack+https://...)"
+        )
+    return None
+
+
+def opened_url(uri: str) -> str:
+    """
+    The URL a person opens to check an origin (LF-8, D97): the URI without its connector prefix, rebuilt from the
+    scheme and the rest of the URI (never a split on '+'). A URI with no connector prefix is returned as it is.
+    """
+    match = URI_PATTERN.fullmatch(uri)
+    if match is None:
+        return uri
+    composite = split_connector_scheme(match.group("scheme")) if "+" in match.group("scheme") else None
+    if composite is None:
+        return uri
+    return f"{composite[1]}://{match.group('rest')}"
 
 # The most `resources_removed` entries an index keeps (D67). Older entries are pruned first; see _prune_resources_removed.
 RESOURCES_REMOVED_CAP = 100
@@ -2057,12 +2128,17 @@ def _check_external_origin(origin: str, parent: str | None, allowed_schemes: fro
     """
     Refuse an --origin or --parent that is not a well-formed URI, or an --origin whose scheme is not allowed (D74).
 
-    The scheme is compared lowercased; https gets no exemption. The refusal texts are the ones the skill reports
-    verbatim, so they are not reworded here.
+    The scheme is compared lowercased; https gets no exemption. A composite origin `<connector>+<url>` (LF-8, D97) must
+    carry an absolute http, https or file URL after its connector; the same holds for --parent. A bare scheme is not
+    checked for its URL here: the allowlist alone decides it during the transition. The refusal texts are the ones the
+    skill reports verbatim, so they are not reworded here.
     """
     match = URI_PATTERN.fullmatch(origin)
     if match is None:
         raise NotebookError(f"--origin '{origin}' is not a URI of the form <scheme>://...")
+    problem = composite_uri_problem(origin)
+    if problem is not None:
+        raise NotebookError(f"--origin '{origin}' {problem}")
     if match.group("scheme").lower() not in allowed_schemes:
         allowed = ", ".join(sorted(allowed_schemes)) or "none"
         raise NotebookError(
@@ -2071,6 +2147,9 @@ def _check_external_origin(origin: str, parent: str | None, allowed_schemes: fro
         )
     if parent is not None and URI_PATTERN.fullmatch(parent) is None:
         raise NotebookError(f"--parent '{parent}' is not a URI of the form <scheme>://...")
+    parent_problem = composite_uri_problem(parent) if parent is not None else None
+    if parent_problem is not None:
+        raise NotebookError(f"--parent '{parent}' {parent_problem}")
 
 
 def _check_add_arguments(
@@ -2356,16 +2435,17 @@ def _normalised_uri_for_match(uri: str) -> str:
     `uri` as identity compares it (RFC 3986, syntax-based normalisation: case); never used to store or display a URI.
 
     The scheme is compared case-insensitively, so it is lowercased. The host is compared case-insensitively only for
-    http and https, whose hosts are DNS names; the authority of any other scheme is an opaque id and is kept as given
-    (so mail://MailboxID/x and mail://mailboxid/x are different). A userinfo part is never lowercased. The path, query
-    and fragment are case-sensitive and kept. A string with no 'scheme://' form is returned unchanged.
+    http and https, whose hosts are DNS names; for a composite `<connector>+<url>` origin (D97) that is the inner
+    scheme. The authority of any other scheme is an opaque id and is kept as given (so mail://MailboxID/x and
+    mail://mailboxid/x are different). A userinfo part is never lowercased. The path, query and fragment are
+    case-sensitive and kept. A file path is never casefolded. A string with no 'scheme://' form is returned unchanged.
     """
     match = _URI_PARTS.fullmatch(uri)
     if match is None:
         return uri
     scheme = match.group("scheme").lower()
     authority = match.group("authority")
-    if scheme in ("http", "https"):
+    if _inner_scheme(scheme) in ("http", "https"):
         userinfo, at, hostport = authority.rpartition("@")
         authority = userinfo + at + hostport.lower()
     return f"{scheme}://{authority}{match.group('rest')}"
@@ -3779,6 +3859,179 @@ def _cited_labels(text: str) -> frozenset[str]:
     return frozenset(cited)
 
 
+def change_origin(
+    project_root: Path,
+    label: str,
+    *,
+    add: str | None = None,
+    remove: str | None = None,
+    primary: str | None = None,
+    add_as_primary: bool = False,
+    title: str | None = None,
+    accessed_at: str | None = None,
+    allowed_schemes: frozenset[str] = frozenset(),
+) -> dict:
+    """
+    Add, remove or promote one origin of the copy `label` in its provenance file (the origin verb, D97), under the
+    commit lock. Nothing is copied and no commit runs: only the provenance file changes.
+
+    Exactly one of `add` (a URI to record as an external origin), `remove` (the URI of a recorded origin to drop) and
+    `primary` (the URI of a recorded origin to move to the front) is given. `add_as_primary` with `add` puts the added
+    origin first. `title` and `accessed_at` go only with `add`; accessed_at defaults to now. `add` is checked as an
+    --origin is (_check_external_origin, against `allowed_schemes`). A copy with no file and no index item (an orphan
+    provenance entry) can be changed; it is not restored. The last origin of a copy is never removed.
+
+    Returns {"label", "outcome", "uri", "origins", "primary"}: outcome is "origin added", "origin removed" or "now the
+    primary origin"; origins lists the URIs of every origin with one, primary first.
+
+    Raises:
+        NotebookError: a refusal, with nothing changed: a usage error, no provenance, an unreadable provenance file, an
+            add whose URI is malformed or not allowed or already recorded, a URI that is not an origin of the copy, or
+            the removal of the last origin.
+    """
+    given = [value for value in (add, remove, primary) if value is not None]
+    if len(given) != 1:
+        raise NotebookError("give exactly one of add, remove or primary: one origin change at a time")
+    if add_as_primary and add is None:
+        raise NotebookError("add_as_primary goes only with add")
+    if (title is not None or accessed_at is not None) and add is None:
+        raise NotebookError("title and accessed_at go only with add")
+    root = Path(os.path.abspath(project_root))
+    if _read_marker_or_none(root) is None:
+        raise NotebookError(f"{_marker_path(root)} is not a valid project marker")
+    lock_fd = acquire_commit_lock(root)
+    try:
+        return _change_origin_locked(
+            root, label, add, remove, primary, add_as_primary, title, accessed_at, allowed_schemes,
+        )
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
+def _origin_position(origins: list, uri: str, label: str) -> int:
+    """The position in `origins` of the origin whose URI is `uri` (compared as identity does); a refusal when none is."""
+    identity = ("uri", _normalised_uri_for_match(uri))
+    for position, held in enumerate(origins):
+        if _origin_identity(held) == identity:
+            return position
+    raise NotebookError(f"{uri} is not an origin of {label}; nothing was changed")
+
+
+def _change_origin_locked(
+    root: Path,
+    label: str,
+    add: str | None,
+    remove: str | None,
+    primary: str | None,
+    add_as_primary: bool,
+    title: str | None,
+    accessed_at: str | None,
+    allowed_schemes: frozenset[str],
+) -> dict:
+    """change_origin under the commit lock: read the provenance, change the origin list, write it back atomically."""
+    data = _read_provenance_or_none(root, label)
+    if data is None:
+        raise NotebookError(f"{label} has no provenance file: there is no origin to change")
+    origins = list(_read_origins(data))
+    if add is not None:
+        _check_external_origin(add, None, allowed_schemes)
+        new = external_origin(add, None, title, accessed_at if accessed_at is not None else _utc_now())
+        identity = _origin_identity(new)
+        if any(_origin_identity(held) == identity for held in origins):
+            raise NotebookError(f"{add} is already an origin of {label}; nothing was changed")
+        if add_as_primary:
+            origins.insert(0, new)
+        else:
+            origins.append(new)
+        uri, outcome = add, "origin added"
+    elif remove is not None:
+        position = _origin_position(origins, remove, label)
+        if len(origins) == 1:
+            raise NotebookError(f"{remove} is the last origin of {label}; an origin is removed only when another remains")
+        del origins[position]
+        uri, outcome = remove, "origin removed"
+    else:
+        position = _origin_position(origins, primary, label)
+        origins.insert(0, origins.pop(position))
+        uri, outcome = primary, "now the primary origin"
+    data["origins"] = origins
+    data["origin"] = origins[0]
+    _write_json_atomic(provenance_path(root, label), data)
+    return {
+        "label": label,
+        "outcome": outcome,
+        "uri": uri,
+        "origins": [held for held in (_origin_uri(origin) for origin in origins) if held],
+        "primary": _origin_uri(origins[0]),
+    }
+
+
+def _rewrite_origin(root: Path, label: str, old_uri: str, new_uri: str, *, write: bool = True) -> str:
+    """
+    Replace the external origin `old_uri` of the copy `label` by `new_uri` in its provenance file (LF-8, the migration).
+
+    Only the external origin whose URI is `old_uri` (compared as identity does) changes: its title, its time and its
+    position stay. Nothing is added, and the copy's file and index are not read or written, so a copy with no file and
+    no index item (an orphan provenance entry) is rewritten in place and not restored. The caller holds the notebook's
+    commit lock (ragnart/migrate_origins.py takes it once per notebook).
+
+    Returns "changed" (rewritten, or would be when `write` is False: a dry run), "not_found" (no provenance file, or no
+    external origin with that URI), or "collision" (`new_uri` is already an origin of the copy, so nothing is merged).
+
+    Raises:
+        NotebookError: the provenance file cannot be read, or `new_uri` is not a <connector>+<url> origin URI; nothing
+            is changed.
+    """
+    match = URI_PATTERN.fullmatch(new_uri)
+    if match is None or split_connector_scheme(match.group("scheme")) is None:
+        raise NotebookError(f"the new origin {new_uri} is not a <connector>+<url> URI; nothing was changed")
+    problem = composite_uri_problem(new_uri)
+    if problem is not None:
+        raise NotebookError(f"the new origin {new_uri} {problem}; nothing was changed")
+    data = _read_provenance_or_none(root, label)
+    if data is None:
+        return "not_found"
+    origins = list(_read_origins(data))
+    old_identity = ("uri", _normalised_uri_for_match(old_uri))
+    position = next(
+        (
+            index for index, held in enumerate(origins)
+            if held.get("kind") == "external" and _origin_identity(held) == old_identity
+        ),
+        None,
+    )
+    if position is None:
+        return "not_found"
+    new_identity = ("uri", _normalised_uri_for_match(new_uri))
+    if any(_origin_identity(held) == new_identity for held in origins):
+        return "collision"
+    if not write:
+        return "changed"
+    origins[position] = {**origins[position], "uri": new_uri}
+    data["origins"] = origins
+    data["origin"] = origins[0]
+    _write_json_atomic(provenance_path(root, label), data)
+    return "changed"
+
+
+def _provenance_data_or_none(project_root: Path, label: str) -> dict | None:
+    """
+    The provenance data of the copy `label` when its file is readable provenance of this RAGNART's format, else None.
+
+    Read-only and never raises: a missing, unreadable, malformed or other-format file gives None. Used by the views
+    (_item_origin, ls_links) and by fsck, which report such a file rather than stop.
+    """
+    try:
+        with open(provenance_path(project_root, label), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+        return None
+    return data
+
+
 def _item_origin(project_root: Path, label: str) -> dict | None:
     """
     The origin of a copy, from its provenance file: {"uri", "title", "at"}, or None.
@@ -3788,12 +4041,8 @@ def _item_origin(project_root: Path, label: str) -> dict | None:
     that is missing or unreadable, a file not of the provenance format this RAGNART writes (PROJECT_FORMAT_VERSION),
     or an origin of another kind. A missing origin leaves the line without one; it never stops the view.
     """
-    try:
-        with open(provenance_path(project_root, label), encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT_VERSION:
+    data = _provenance_data_or_none(project_root, label)
+    if data is None:
         return None
     origins = _read_origins(data)
     if not origins:
@@ -4430,12 +4679,14 @@ def collateral_check(project_root: Path, choice: str | None = None) -> dict:
     return {"files": files}
 
 
-def ls_links(project_root: Path) -> list[dict]:
+def ls_links(project_root: Path, *, as_json: bool = False) -> list[dict]:
     """
-    The resources of the notebook with their origins, for `ragnart ls-files --links` (D69, D78). Read-only, config-free.
+    The resources of the notebook with their origins, for `ragnart ls-files --links` (D69, D78, D97). Read-only.
 
-    One {"label", "path", "origin"} per resource item of the index, in label order; origin is the page URL or external
-    URI from the resource's provenance, or "" when it has none (a file added by path, a draft, or by hand).
+    One {"label", "path", "url"} per resource item of the index, in label order. url is the openable URL of the primary
+    origin (opened_url: the connector prefix removed), or "" when the resource has no origin with a URI (a file added by
+    path, a draft, or by hand). With as_json, each row also has "uri", the primary origin's identity as stored, and
+    "origins", every origin with a URI as [{"uri", "url"}], primary first.
 
     Raises:
         NotebookError: no readable marker or index.
@@ -4452,14 +4703,18 @@ def ls_links(project_root: Path) -> list[dict]:
         (i for i in index.get("items", []) if _in_folder(i, "resources")),
         key=lambda i: _label_number(i["label"]),
     )
-    return [
-        {
-            "label": res["label"],
-            "path": res["path"],
-            "origin": (_item_origin(root, res["label"]) or {}).get("uri") or "",
-        }
-        for res in resources
-    ]
+    rows = []
+    for res in resources:
+        data = _provenance_data_or_none(root, res["label"])
+        origins = _read_origins(data) if data is not None else []
+        primary = (_origin_uri(origins[0]) or "") if origins else ""
+        row = {"label": res["label"], "path": res["path"], "url": opened_url(primary) if primary else ""}
+        if as_json:
+            held = [uri for uri in (_origin_uri(origin) for origin in origins) if uri]
+            row["uri"] = primary
+            row["origins"] = [{"uri": uri, "url": opened_url(uri)} for uri in held]
+        rows.append(row)
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -5337,6 +5592,30 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str | N
 _FSCK_ANSWERED = frozenset({"ok", "not_found", "ambiguous"})
 
 
+def _unverifiable_origin_findings(label: str, uri: str) -> list[dict]:
+    """
+    The fsck findings (check 7, D97) for one external origin URI of the resource `label`: none when it is an openable
+    `<connector>+<absolute URL>` or a plain http, https or file URI.
+
+    A URI whose scheme has no connector prefix and is not http, https or file is in the old form: it is migrated by
+    `ragnart migrate-origins`. A composite URI with a bad inner URL, or a URI that is not a URI at all, is fixed by
+    replacing it with the `origin` verb.
+    """
+    replace = f"ragnart origin {label} --remove '{uri}' --add '<connector>+<absolute URL>'"
+    match = URI_PATTERN.fullmatch(uri)
+    if match is None:
+        return [_fsck_finding(f"the origin {uri} of {label} is not a URI", replace)]
+    scheme = match.group("scheme").lower()
+    if "+" in scheme:
+        problem = composite_uri_problem(uri)
+        if problem is not None:
+            return [_fsck_finding(f"the origin {uri} of {label} {problem}", replace)]
+        return []
+    if scheme not in _OPENABLE_INNER_SCHEMES:
+        return [_fsck_finding(f"the origin {uri} of {label} is in the old form; migrate it", "ragnart migrate-origins")]
+    return []
+
+
 def _fsck_finding(text: str, fix: str) -> dict:
     """One finding of fsck: what is wrong (text) and the command or edit that fixes it (fix)."""
     return {"text": text, "fix": fix}
@@ -5360,14 +5639,18 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
     """
     Check the notebook's own state against its index and its registry record, and report what does not agree.
 
-    Report only: nothing is changed, and each finding names the command or the edit that fixes it. The six checks:
+    Report only: nothing is changed, and each finding names the command or the edit that fixes it. The seven checks:
       1. a file of resources/ or collateral/ that has no index item: fix `ragnart commit`;
       2. an index item whose file is not listed (gone, or ignored by a `.ragignore`): fix `ragnart commit`;
       3. a provenance file with no file and no item (_orphan_provenance_detail): informational; its fix is the hint
          (re-add from its origin to restore it, or remove the entry by hand when it has no origin);
       4. a label counter at or below the highest label in use: fix an edit of .ragnart/index.json;
       5. the registry's record of this notebook: none with this id, or one at another folder: fix `ragnart commit`;
-      6. the registry's item count against the indexed items: fix `ragnart commit`.
+      6. the registry's item count against the indexed items: fix `ragnart commit`;
+      7. provenance is verifiable (D97): every external origin of every resource is in the `<connector>+<url>` form
+         with an absolute openable URL. An origin still in a bare non-web scheme is in the old form: fix
+         `ragnart migrate-origins`; a composite origin with a bad URL: fix `ragnart origin <label> --remove ... --add ...`.
+         Check 7 findings are reported before check 3's.
     A draft's target-time record (index["drafts"]) whose file is gone is also reported, with the fix `ragnart commit`.
     Checks 1 and 2 are skipped when a managed folder cannot be read (the listing would be wrong). Checks 5 and 6 come
     from `lookup(name)`, a search-side lookup returning an object with status, reason and project (the registry row).
@@ -5407,6 +5690,14 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
                     f"{item['label']} {item['path']} has an index item but no listed file (gone, or ignored)",
                     "ragnart commit",
                 ))
+    # Check 7 (D97): every external origin of every resource can be opened. Reported before the provenance findings.
+    for item in index["items"]:
+        if not _in_folder(item, "resources"):
+            continue
+        data = _provenance_data_or_none(root, item["label"])
+        for origin in _read_origins(data) if data is not None else []:
+            if origin.get("kind") == "external" and isinstance(origin.get("uri"), str):
+                findings.extend(_unverifiable_origin_findings(item["label"], origin["uri"]))
     for entry in _orphan_provenance_detail(root, index):
         findings.append(_fsck_finding(
             f"provenance {entry['label']} has no file and no index item (informational, ragnart ignores it)",

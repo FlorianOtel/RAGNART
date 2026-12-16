@@ -79,7 +79,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import capability_resolve, notebook, search_client, session_stage
+from . import capability_resolve, migrate_origins, notebook, search_client, session_stage
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id
 from .capture import CaptureError
 from .client_card import (
@@ -95,6 +95,7 @@ from .config import (
     CONFIG_POINTER_PATH,
     RAGNART_CONFIG_ENV,
     ConfigError,
+    external_origin_schemes,
     load_config,
     resolve_config_path,
     store_db_path,
@@ -103,7 +104,7 @@ from .config import (
 from .connector_decl import submitted_connector_for_key
 from .endpoint_client import RegistryClient, RegistryError
 from .identity import RegistryIdentityError
-from .notebook import URI_PATTERN, _file_type
+from .notebook import URI_PATTERN, _file_type, composite_uri_problem
 from .projects import parse_project_toml
 from .ragignore import RagIgnoreMatcher, Verdict, global_ragignore_path
 from .store import StoreDB
@@ -641,6 +642,92 @@ def cmd_check_ignore(args: argparse.Namespace) -> int:
     return EXIT_OK if any_match else EXIT_NO_MATCH
 
 
+def cmd_origin(args: argparse.Namespace) -> int:
+    """
+    Add, remove or promote an origin of a resource of the notebook the working directory is in (the origin verb, D97).
+
+    Exactly one of --add URI, --remove URI and --primary URI. A bare --primary goes with --add and makes the added origin
+    the primary one. --title and --accessed-at go only with --add. The added URI is checked as an add --origin is, against
+    the registry's external_origins.schemes. The notebook's provenance file is the only thing written, under the commit
+    lock; nothing is copied and no commit runs. Usage errors exit 2; a refusal exits 1 (NotebookError, printed by main).
+    """
+    promote = args.primary if isinstance(args.primary, str) else None
+    add_as_primary = args.primary is True
+    if add_as_primary and args.add is None:
+        return _usage_error("--primary with no URI goes with --add; give --primary URI to make an origin primary")
+    if len([value for value in (args.add, args.remove, promote) if value is not None]) != 1:
+        return _usage_error("give exactly one of --add URI, --remove URI or --primary URI")
+    if (args.title is not None or args.accessed_at is not None) and args.add is None:
+        return _usage_error("--title and --accessed-at go only with --add")
+    accessed_at = None
+    if args.accessed_at is not None:
+        accessed_at = _origin_time(args.accessed_at)
+        if accessed_at is None:
+            return _usage_error(f"--accessed-at {args.accessed_at!r} is not an ISO-8601 time with a UTC offset")
+    root = _notebook_here()
+    config = load_config(args.config)
+    result = notebook.change_origin(
+        root, args.label,
+        add=args.add, remove=args.remove, primary=promote, add_as_primary=add_as_primary,
+        title=args.title, accessed_at=accessed_at, allowed_schemes=external_origin_schemes(config),
+    )
+    print(f"{result['outcome']}: {result['label']} {result['uri']}")
+    return EXIT_OK
+
+
+def _print_migration(summary: dict) -> None:
+    """Print a migrate-origins run: one line per rewritten origin (or per one that would be), each collision and error, and a count line."""
+    verb = "changed" if summary["apply"] else "would change"
+    for record in summary["changed"]:
+        print(f"{verb}: {record['notebook']} {record['label']}  {record['old']} -> {record['new']}")
+    for record in summary["collisions"]:
+        where = f"{record['notebook']} {record['label']}" if record["notebook"] else "the map"
+        reason = record.get("reason") or f"{record['new']} is already an origin of this copy"
+        print(f"collision: {where}  {record['old']} -> {record['new']}  ({reason}); skipped")
+    for locked in summary["locked"]:
+        print(f"locked: {locked} is being committed; skipped")
+    for error in summary["errors"]:
+        print(f"error: {error}")
+    print(
+        f"notebooks: {summary['notebooks']}, origins {'changed' if summary['apply'] else 'to change'}: "
+        f"{len(summary['changed'])}, collisions: {len(summary['collisions'])}, locked: {len(summary['locked'])}, "
+        f"errors: {len(summary['errors'])}"
+    )
+    if not summary["apply"]:
+        print("(dry-run: nothing written. Re-run with --apply to rewrite the provenance files.)")
+
+
+def cmd_migrate_origins(args: argparse.Namespace) -> int:
+    """
+    Rewrite the external origins of this host's notebooks from the old form to the <connector>+<url> form (LF-8, D97),
+    as the map (TSV, old<TAB>new) gives them. Dry-run unless --apply. Only provenance files are written, each notebook
+    under its commit lock; nothing is copied and no commit runs.
+
+    The notebooks are the ones under this host's crawl roots and the ones the registries of the client card list on
+    this host. A host with no client card lists the crawl roots only, and a note says so. Exit 1 when any collision, a
+    locked notebook or an unreadable provenance file was found (the run still went on for the rest); 0 otherwise.
+    """
+    try:
+        pairs = migrate_origins.read_origin_map(args.map)
+    except migrate_origins.MigrateError as exc:
+        raise FatalError(str(exc)) from exc
+    config = load_config(args.config)
+    notes: list[str] = []
+    try:
+        card = load_client_card()
+    except ClientCardError as exc:
+        card = {}
+        notes.append(f"no client card, so the registries' notebooks are not listed: {exc}")
+    notebooks, registry_notes = migrate_origins.host_notebooks(config, card)
+    notes.extend(registry_notes)
+    for note in notes:
+        print(f"note: {note}")
+    summary = migrate_origins.migrate(notebooks, pairs, apply=args.apply)
+    _print_migration(summary)
+    clean = not (summary["collisions"] or summary["locked"] or summary["errors"])
+    return EXIT_OK if clean else EXIT_NOTEBOOK_REFUSED
+
+
 def cmd_ls_files(args: argparse.Namespace) -> int:
     """
     List files, as git ls-files does. The default lists the indexed files.
@@ -648,15 +735,21 @@ def cmd_ls_files(args: argparse.Namespace) -> int:
     Inside a notebook, the plain command (no mode flag, no path) lists the notebook's own files with their labels and
     outcomes (the project view). Any flag or path keeps the NAS behaviour below.
 
-    --links (D69, D78) lists each resource of the notebook as label, path and origin (page URL or external URI; empty
-    otherwise), tab separated, in label order. It is notebook-only and config-free: outside a notebook it is refused
-    (exit 1).
+    --links (D69, D78, D97) lists each resource of the notebook as label, path and openable URL (the primary origin
+    with its connector prefix removed; empty otherwise), tab separated, in label order. --json with --links prints one
+    JSON object per line instead: label, path, uri (the primary origin's identity), url, and origins. It is
+    notebook-only and config-free: outside a notebook it is refused (exit 1).
     """
+    if args.json and not args.links:
+        raise FatalError("--json goes only with --links")
     if args.links:
         if args.paths:
             raise FatalError("--links lists the notebook's resources and takes no path")
-        for row in notebook.ls_links(_notebook_here()):
-            print(f"{row['label']}\t{row['path']}\t{row['origin']}")
+        for row in notebook.ls_links(_notebook_here(), as_json=args.json):
+            if args.json:
+                print(json.dumps(row, ensure_ascii=False))
+            else:
+                print(f"{row['label']}\t{row['path']}\t{row['url']}")
         return EXIT_OK
 
     plain = not (args.ignored or args.others or args.stage or args.paths)
@@ -1097,6 +1190,10 @@ def _add_outside_notebook(args: argparse.Namespace) -> int:
     uri = args.origin
     if URI_PATTERN.fullmatch(uri) is None:
         print(f"ragnart: refused: --origin '{uri}' is not a URI of the form <scheme>://...", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
+    problem = notebook.composite_uri_problem(uri)
+    if problem is not None:
+        print(f"ragnart: refused: --origin '{uri}' {problem}", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
     accessed_at = _origin_time(args.accessed_at)
     if accessed_at is None:
@@ -2278,8 +2375,8 @@ def build_parser() -> argparse.ArgumentParser:
             "--ignored lists on-disk files a .ragignore rule excludes. "
             "--others lists on-disk files that are neither excluded nor queued. "
             "--stage lists every queue row as status<TAB>path. "
-            "Inside a notebook, --links lists each resource as label<TAB>path<TAB>origin, the origin (page URL or "
-            "external URI) empty when none. "
+            "Inside a notebook, --links lists each resource as label<TAB>path<TAB>url, the openable URL of its origin "
+            "(empty when none); --links --json prints one JSON object per line. "
             "With <path> arguments, only files under those paths are listed; a path may be "
             "a directory or a file, absolute or relative to cwd. A path outside every "
             "configured root is fatal (exit 128). Like git ls-files, a path that matches "
@@ -2292,14 +2389,53 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument("--stage", action="store_true", help="every queue row with its status")
     modes.add_argument(
         "--links", action="store_true",
-        help="inside a notebook: each resource as label, path and origin (page URL or external URI; empty otherwise), "
-             "tab separated",
+        help="inside a notebook: each resource as label, path and openable URL (empty when none), tab separated",
+    )
+    ls.add_argument(
+        "--json", action="store_true",
+        help="with --links: one JSON object per line (label, path, uri, url, origins) instead of the tab-separated rows",
     )
     ls.add_argument(
         "paths", nargs="*", metavar="<path>",
         help="limit the listing to files under these paths (a directory or a file), absolute or relative to cwd",
     )
     ls.set_defaults(handler=cmd_ls_files)
+
+    origin = sub.add_parser(
+        "origin",
+        help="add, remove or make primary an origin of a resource (D97); writes the provenance only",
+        description=(
+            "Change the origins of one resource (its label, e.g. Resource-3) in the notebook the working directory is "
+            "in. --add URI records an external origin (a <connector>+<absolute URL> or a plain http, https or file URI; "
+            "--primary makes it the first origin), --remove URI drops one (the last origin is never removed), and "
+            "--primary URI moves a recorded origin to the front. Works on a resource whose file is gone, without "
+            "restoring it. Nothing is copied and no commit runs."
+        ),
+    )
+    origin.add_argument("label", metavar="<label>", help="the resource's label, e.g. Resource-3")
+    origin.add_argument("--add", metavar="URI", help="record URI as an external origin of the resource")
+    origin.add_argument("--remove", metavar="URI", help="drop the origin URI from the resource")
+    origin.add_argument(
+        "--primary", nargs="?", const=True, default=None, metavar="URI",
+        help="make the origin URI the primary one; with --add and no URI, make the added origin primary",
+    )
+    origin.add_argument("--title", help="with --add: the title the system gives the item")
+    origin.add_argument("--accessed-at", help="with --add: when the item was read (ISO-8601 with a UTC offset; default now)")
+    origin.set_defaults(handler=cmd_origin)
+
+    migrate_origins_cmd = sub.add_parser(
+        "migrate-origins",
+        help="rewrite the external origins of this host's notebooks to the <connector>+<url> form (LF-8, D97)",
+        description=(
+            "Read a map (TSV, one old<TAB>new pair per line) and rewrite each matching external origin in the provenance "
+            "file of every notebook on this host (crawl roots and registered notebooks). Dry-run by default; --apply "
+            "writes. A collision (the new URI is already an origin of the copy, or two old URIs share one new) is "
+            "reported and skipped. Nothing is copied and no commit runs."
+        ),
+    )
+    migrate_origins_cmd.add_argument("--map", required=True, metavar="FILE", help="the TSV map: old<TAB>new per line")
+    migrate_origins_cmd.add_argument("--apply", action="store_true", help="write the rewritten provenance files")
+    migrate_origins_cmd.set_defaults(handler=cmd_migrate_origins)
 
     status = sub.add_parser(
         "status",
