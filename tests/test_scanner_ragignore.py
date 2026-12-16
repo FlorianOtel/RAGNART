@@ -251,7 +251,7 @@ def test_is_includable(path, expected) -> None:
 
 
 def test_scan_without_a_global_file_applies_only_the_tree_rules(tmp_path) -> None:
-    """With no rag.global_ragignore key, the scanner reads no global file: only .ragignore files apply."""
+    """With no rag.global_ragignore key, the scanner reads no global file: the built-in patterns and .ragignore files apply."""
     root = tmp_path / "nas"
     _write(str(root / "a.md"))
     _write(str(root / "node_modules" / "x.md"))   # a global-template rule only, so admitted here
@@ -263,3 +263,19 @@ def test_scan_without_a_global_file_applies_only_the_tree_rules(tmp_path) -> Non
     _, admitted = _scan(tmp_path, root, config)
 
     assert _rel(root, admitted) == {"a.md", "node_modules/x.md"}
+
+
+def test_a_crawl_never_lists_a_builtin_transient_file_under_a_root(tmp_path) -> None:
+    """The built-in layer (D95) reaches the crawl with no global file: a Word lock and an AppleDouble file never count."""
+    root = tmp_path / "nas"
+    _write(str(root / "a.md"))
+    _write(str(root / "reports" / "~$x.docx"))    # Word lock file: built-in ~$*
+    _write(str(root / "reports" / "._x.pdf"))      # AppleDouble companion: built-in ._*
+    _write(str(root / "reports" / "x.pdf"))
+    config = _config(root, include=[".md", ".pdf", ".docx"])
+    del config["rag"]["global_ragignore"]
+
+    result, admitted = _scan(tmp_path, root, config)
+
+    assert _rel(root, admitted) == {"a.md", "reports/x.pdf"}
+    assert result["scanned"] == 2

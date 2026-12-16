@@ -465,3 +465,14 @@ def test_collateral_check_has_no_findings_for_a_non_markdown_collateral_file(nb)
     result = collateral_check(nb.root)
 
     assert result == {"files": [{"path": "collateral/brief.pdf", "label": "Collateral-1", "findings": []}]}
+
+
+def test_collateral_check_never_lists_a_builtin_matched_file_under_collateral(nb):
+    _two_resources(nb)
+    nb.write_collateral("summary.md", "clean\n")
+    write_text(nb.root / "collateral" / ".DS_Store", "finder\n")
+    write_text(nb.root / "collateral" / "~$summary.md", "lock\n")
+
+    result = collateral_check(nb.root)
+
+    assert [entry["path"] for entry in result["files"]] == ["collateral/summary.md"]

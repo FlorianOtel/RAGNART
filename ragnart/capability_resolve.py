@@ -312,6 +312,22 @@ def _resolved(
     )
 
 
+def resolve_for_type(file_type: str, connector_type: str, submission: ClientSubmission) -> Resolution:
+    """
+    The resolution of a local item of a known type (no file, no URI) for one connector, for `ragnart types`: the
+    same availability rules as resolve() give an item of that type on this host. The target is the type itself
+    (`<type>`), the connector is the one named (the filesystem connector when the type has none), and `native` is the
+    rule for a Markdown or text type. The type is taken as given, lower-cased by the caller.
+    """
+    return _resolved(
+        f"<{file_type}>",
+        connector_type,
+        _ItemType(file_type, True),
+        submission,
+        is_uri=False,
+    )
+
+
 def declarations(
     submission: ClientSubmission, config: dict | None = None, config_dir: Path | None = None,
 ) -> Declarations:

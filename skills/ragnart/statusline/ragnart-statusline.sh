@@ -31,6 +31,29 @@ SID_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9_-]*$'
 KEY_RE='^[A-Za-z_][A-Za-z0-9_]*$'
 
+# The built-in transient-file patterns (ragnart/ragignore.py BUILTIN_IGNORE_PATTERNS, D95). They are the same six names
+# in the same order; tests/test_statusline_builtin_patterns.py checks that this list equals the Python one. Every find
+# below skips them: a matched directory is pruned, and a matched file is not listed. Only portable find options are used
+# (-name, -type, -prune, ! and -o), so GNU and BSD find behave the same.
+RAGNART_BUILTIN_IGNORE=('~$*' '._*' '.~lock.*#' '.DS_Store' 'Thumbs.db' 'desktop.ini')
+
+# Builds the find tests from RAGNART_BUILTIN_IGNORE: BUILTIN_DIR_TESTS (a -name list, OR-ed, for a directory to prune)
+# and BUILTIN_FILE_TESTS (one "! -name" per pattern, for a file to list).
+set_builtin_find_tests() {
+  local p
+  BUILTIN_DIR_TESTS=()
+  BUILTIN_FILE_TESTS=()
+  for p in "${RAGNART_BUILTIN_IGNORE[@]}"; do
+    if [ "${#BUILTIN_DIR_TESTS[@]}" -eq 0 ]; then
+      BUILTIN_DIR_TESTS=(-name "$p")
+    else
+      BUILTIN_DIR_TESTS+=(-o -name "$p")
+    fi
+    BUILTIN_FILE_TESTS+=(! -name "$p")
+  done
+}
+set_builtin_find_tests
+
 # The index fields in one pass. Input: index.json. Arguments: --rawfile disk (the files under resources/ and collateral/)
 # --rawfile newer (the same, newer than index.json) and --rawfile drafts (the drafts/ files as NUL-terminated records
 # "mtime-epoch<TAB>name"). Every list is NUL-terminated, since a name may hold a newline. Output: '|'-separated lines, one kind letter each:
@@ -352,13 +375,16 @@ notebook_trailer() {
 # Writes the drafts/ files of the notebook at $1 to stdout as NUL-terminated records "mtime-epoch<TAB>path relative to
 # drafts/", the mtime in epoch seconds. GNU find's -printf where it exists (probed once). Elsewhere (BSD) one stat per
 # batch of files (find -exec ... {} +), its mtimes read back in order and written with the name: no process per draft.
+# The built-in transient-file patterns are skipped (set_builtin_find_tests).
 draft_records() {
   [ -d "$1/drafts" ] || return 0
   if find /dev/null -printf '' >/dev/null 2>&1; then
-    (cd "$1/drafts" && find . -type f -printf '%T@\t%P\0' 2>/dev/null)
+    (cd "$1/drafts" && find . \( -type d \( "${BUILTIN_DIR_TESTS[@]}" \) -prune \) -o \
+      \( -type f "${BUILTIN_FILE_TESTS[@]}" -printf '%T@\t%P\0' \) 2>/dev/null)
   else
-    (cd "$1/drafts" && find . -type f -exec sh -c \
-      'stat -f "%m" "$@" | { for f; do IFS= read -r m; printf "%s\t%s\0" "$m" "$f"; done; }' sh {} + 2>/dev/null)
+    (cd "$1/drafts" && find . \( -type d \( "${BUILTIN_DIR_TESTS[@]}" \) -prune \) -o \
+      \( -type f "${BUILTIN_FILE_TESTS[@]}" -exec sh -c \
+      'stat -f "%m" "$@" | { for f; do IFS= read -r m; printf "%s\t%s\0" "$m" "$f"; done; }' sh {} + \) 2>/dev/null)
   fi
 }
 
@@ -420,8 +446,10 @@ build_notebook() {
   gproject=$(toml_value grounding "$project")
   # The file lists go to jq as NUL-terminated records through process substitution, never through a shell variable (a
   # shell cannot hold NUL). A name may hold a newline, so no list is split on newlines; jq splits on NUL.
-  data=$(jq -r --rawfile disk <(cd "$root" && find resources collateral -type f -print0 2>/dev/null) \
-    --rawfile newer <(cd "$root" && find resources collateral -type f -newer .ragnart/index.json -print0 2>/dev/null) \
+  data=$(jq -r --rawfile disk <(cd "$root" && find resources collateral \( -type d \( "${BUILTIN_DIR_TESTS[@]}" \) -prune \) \
+      -o \( -type f "${BUILTIN_FILE_TESTS[@]}" -print0 \) 2>/dev/null) \
+    --rawfile newer <(cd "$root" && find resources collateral \( -type d \( "${BUILTIN_DIR_TESTS[@]}" \) -prune \) \
+      -o \( -type f "${BUILTIN_FILE_TESTS[@]}" -newer .ragnart/index.json -print0 \) 2>/dev/null) \
     --rawfile drafts <(draft_records "$root") "$PROGRAM" "$index") || return 1
 
   while IFS= read -r line; do
@@ -518,7 +546,7 @@ build_notebook() {
 
   # The inbox (NB-B7): the files directly in inbox/, counted without any Python; the row shows only when there are some.
   # The NUL-terminated names are counted, so a name holding a newline counts once.
-  inbox=$(find "$root/inbox" -maxdepth 1 -type f -print0 2>/dev/null | tr -dc '\000' | wc -c | tr -d ' ')
+  inbox=$(find "$root/inbox" -maxdepth 1 -type f "${BUILTIN_FILE_TESTS[@]}" -print0 2>/dev/null | tr -dc '\000' | wc -c | tr -d ' ')
   case "$inbox" in ''|*[!0-9]*) inbox=0 ;; esac
   [ "$inbox" -gt 0 ] && lines[${#lines[@]}]="Inbox-$inbox"
   OUT=("${lines[@]}")
@@ -575,6 +603,7 @@ main() {
       --cwd) CWD=$val ;;
       --session) SID=$val ;;
       --format) FORMAT=$val ;;
+      --print-builtin-patterns) printf '%s\n' "${RAGNART_BUILTIN_IGNORE[@]}"; exit 0 ;;
     esac
   done
   case "$FORMAT" in ansi|plain|json) ;; *) FORMAT=ansi ;; esac

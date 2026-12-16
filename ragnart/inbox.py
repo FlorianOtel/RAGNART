@@ -23,6 +23,8 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .ragignore import builtin_verdict
+
 INBOX_DIRNAME = "inbox"
 DROPPED_DIRNAME = "dropped"
 RAGNART_DIRNAME = ".ragnart"
@@ -155,11 +157,18 @@ def expiry_date(since: datetime, days: int) -> str:
 
 
 def inbox_item_names(root: Path) -> list[str]:
-    """The names of the files directly in inbox/, sorted. A folder in inbox/ is not an item and is not listed."""
+    """
+    The names of the files directly in inbox/, sorted. A folder in inbox/ is not an item and is not listed, and neither
+    is a file the built-in transient-file patterns match (a `._*` or `~$*` file is never an item).
+    """
     folder = inbox_dir(root)
     if not folder.is_dir():
         return []
-    return sorted(entry.name for entry in os.scandir(folder) if entry.is_file(follow_symlinks=False))
+    return sorted(
+        entry.name
+        for entry in os.scandir(folder)
+        if entry.is_file(follow_symlinks=False) and not builtin_verdict(entry.name).ignored
+    )
 
 
 def new_inbox_sidecar(rel: str, origin: dict, title: str | None, captured_at: str) -> dict:

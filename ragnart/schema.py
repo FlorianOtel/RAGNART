@@ -8,6 +8,7 @@ string literals for Qdrant payload keys anywhere else in the codebase.
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 # ---------------------------------------------------------------------------
 # Qdrant payload field name constants
@@ -459,21 +460,99 @@ def derive_owner(file_path: str, user_config: dict) -> str:
 # aliases these names.
 # ---------------------------------------------------------------------------
 
+# The one table of file types the core knows (D86, D96). Each known type names its parser kind, whether its chunks are
+# flat (compact, no parent-child split), and the media types a fetched item of it may declare (ragnart/capture.py).
+#   parser: "docling" (converted by docling), "image" (one picture, on page 0), "html" (_html_markdown), "ipynb"
+#           (RAGNART's notebook parser), "jsonl" (its own parser), "url" (a Windows internet shortcut, D89), "text"
+#           (read as UTF-8 text).
+# Text is open-ended: a file of any extension not listed here is read as text (is_text_like_type). The rule is explicit
+# so that a new text type needs no entry to be ingested. The registry's include_extensions is its intake POLICY; this
+# table is the core's CAPABILITY (`ragnart types`).
+_DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class FileTypeSpec(NamedTuple):
+    """One known file type: its parser kind, whether it is chunked flat, and its media types (ragnart/capture.py)."""
+
+    parser: str
+    flat_chunked: bool
+    mime_types: tuple[str, ...] = ()
+
+
+FILE_TYPES: dict[str, FileTypeSpec] = {
+    "pdf": FileTypeSpec("docling", False, ("application/pdf", "application/x-pdf")),
+    "docx": FileTypeSpec("docling", False, (_DOCX_MIME,)),
+    "pptx": FileTypeSpec("docling", True, (_PPTX_MIME,)),
+    "xlsx": FileTypeSpec("docling", False, (_XLSX_MIME,)),
+    "png": FileTypeSpec("image", False, ("image/png",)),
+    "jpg": FileTypeSpec("image", False, ("image/jpeg",)),
+    "jpeg": FileTypeSpec("image", False, ()),
+    "html": FileTypeSpec("html", False, ("text/html", "application/xhtml+xml")),
+    "ipynb": FileTypeSpec("ipynb", False, ("application/x-ipynb+json",)),
+    "jsonl": FileTypeSpec("jsonl", False, ()),
+    "url": FileTypeSpec("url", False, ()),
+    "txt": FileTypeSpec("text", False, ("text/plain",)),
+    "md": FileTypeSpec("text", False, ("text/markdown",)),
+    "csv": FileTypeSpec("text", True, ("text/csv",)),
+    "json": FileTypeSpec("text", False, ("application/json",)),
+    "yaml": FileTypeSpec("text", True, ("application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml")),
+    "yml": FileTypeSpec("text", True, ()),
+    "xml": FileTypeSpec("text", False, ("application/xml", "text/xml")),
+}
+
 # Types that docling converts. ipynb is read by its own parser and html by _html_markdown; neither is listed here.
-DOCLING_TYPES = frozenset({"pdf", "docx", "pptx", "xlsx"})
+DOCLING_TYPES = frozenset(t for t, spec in FILE_TYPES.items() if spec.parser == "docling")
 
 # Standalone image files. A registry admits them through include_extensions; each is one picture, on page 0.
-IMAGE_TYPES = frozenset({"png", "jpg", "jpeg"})
+IMAGE_TYPES = frozenset(t for t, spec in FILE_TYPES.items() if spec.parser == "image")
 
 # The text types a .url part may be, once fetched, besides the docling, image, html and ipynb types.
-URL_TARGET_TEXT_TYPES = frozenset({"txt", "md", "csv", "json", "yaml", "yml", "xml"})
+URL_TARGET_TEXT_TYPES = frozenset(t for t, spec in FILE_TYPES.items() if spec.parser == "text")
 
 # The types a .url part may be, once fetched (_parse_connector_item). A fetched 'url' part is refused (no chains of
 # shortcuts), and so is any other type not listed here. A draft or collateral file of any of these types is promotable
 # (D92(f)); a .url file is not (it is fetched first).
-URL_TARGET_TYPES = DOCLING_TYPES | IMAGE_TYPES | URL_TARGET_TEXT_TYPES | {"html", "ipynb"}
+URL_TARGET_TYPES = frozenset(
+    t for t, spec in FILE_TYPES.items() if spec.parser in ("docling", "image", "text", "html", "ipynb")
+)
 
 # The item types a client-card connector capability may name (D93). A type outside this set that is not Markdown or
 # text is not a capability type. URL_TARGET_TEXT_TYPES needs no entry: the harness's native tools enable every
 # operation on those types, so a capability naming one is refused at load time.
-CAPABILITY_TYPES = DOCLING_TYPES | IMAGE_TYPES | frozenset({"html", "ipynb"})
+CAPABILITY_TYPES = frozenset(
+    t for t, spec in FILE_TYPES.items() if spec.parser in ("docling", "image", "html", "ipynb")
+)
+
+
+def is_text_like_type(file_type: str) -> bool:
+    """
+    True when ingestion reads a file of this declared type directly as UTF-8 text: the rule for an open-ended text
+    type. A known type is text-like when its parser is html or text; the docling, image, ipynb, jsonl and url types are
+    not. Any other type is text (the table lists the known text types; the rule is this one). The name is given as
+    written (no leading dot, lower case); the callers normalise it.
+    """
+    spec = FILE_TYPES.get(file_type)
+    return spec is None or spec.parser in ("html", "text")
+
+
+def flat_chunked_types() -> frozenset[str]:
+    """The file types that are always chunked flat (compact; the parent-child split is not worth its overhead)."""
+    return frozenset(t for t, spec in FILE_TYPES.items() if spec.flat_chunked)
+
+
+def media_type_map() -> dict[str, str]:
+    """Every media type a known type declares, mapped to its file type (ragnart/capture.py MEDIA_TYPE_FILE_TYPES)."""
+    return {mime: t for t, spec in FILE_TYPES.items() for mime in spec.mime_types}
+
+
+def extension_fallback_map() -> dict[str, str]:
+    """
+    The file type a URL path's extension gives when the server's media type is missing or generic
+    (ragnart/capture.py EXTENSION_FILE_TYPES): the identity for each type a fetched item may be (URL_TARGET_TYPES), and
+    'htm' for html. A url or jsonl item is not a fetched type, so its extension gives no type.
+    """
+    mapping = {t: t for t in URL_TARGET_TYPES}
+    mapping["htm"] = "html"
+    return mapping

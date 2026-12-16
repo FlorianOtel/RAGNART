@@ -26,7 +26,13 @@ import ragnart.ingest_api as ingest_api
 from conftest import answer_alias, write_test_config
 from ragnart.config import load_config, store_db_path
 from ragnart.store import StoreDB
-from ragnart.schema import CURRENT_PIPELINE_VERSION, SOURCE_ID_NAS, SOURCE_ID_OPENCODE_K11
+from ragnart.schema import (
+    CURRENT_PIPELINE_VERSION,
+    FILE_TYPES,
+    SOURCE_ID_NAS,
+    SOURCE_ID_OPENCODE_K11,
+    URL_TARGET_TYPES,
+)
 
 # Secrets used by the seeded sources. The store stores only their hashes.
 MBP_SECRET = "mbp-secret-for-tests"
@@ -604,12 +610,30 @@ def test_info_echoes_config(api):
     assert response.json() == {
         "pipeline_version": CURRENT_PIPELINE_VERSION,
         "accepted_file_types": [".md", ".pdf"],
+        "capability_file_types": sorted(FILE_TYPES),
+        "capability_text_open_ended": True,
         "admission": {
             "max_text_file_size_bytes": TEXT_CAP_BYTES,
             "max_chunks_per_item": 5000,
             "fffd_ratio_threshold": 0.005,
         },
     }
+
+
+def test_info_reports_capability_file_types_distinct_from_accepted(api):
+    """
+    /v1/info reports the registry's intake policy (accepted_file_types, from the configuration) and, as a separate field,
+    the capability: every type the core parses, incl. jsonl and url, and that any other extension is read as text.
+    The fixture's policy is narrower than the capability, so the two lists differ.
+    """
+    body = api.get("/v1/info", headers=_auth(MBP_SECRET)).json()
+
+    assert body["accepted_file_types"] == [".md", ".pdf"]
+    assert body["capability_file_types"] == sorted(FILE_TYPES)
+    assert {"jsonl", "url"} <= set(body["capability_file_types"])
+    assert "url" not in URL_TARGET_TYPES
+    assert set(body["accepted_file_types"]) <= {"." + t for t in body["capability_file_types"]}
+    assert body["capability_text_open_ended"] is True
 
 
 def test_project_publish_is_refused_and_logged(api, caplog):
@@ -974,8 +998,10 @@ def test_text_like_rule_agrees_with_ingest():
     """
     import ragnart.ingest as ingest
 
-    assert ingest_api._DOCLING_FILE_TYPES == ingest._DOCLING_TYPES
-    assert ingest_api._NON_TEXT_FILE_TYPES == {"ipynb", "jsonl", "url"}
+    # The duplicate sets are gone: the one table (schema.FILE_TYPES) is the only source (D96).
+    assert not hasattr(ingest_api, "_DOCLING_FILE_TYPES")
+    assert not hasattr(ingest_api, "_NON_TEXT_FILE_TYPES")
+    assert ingest._DOCLING_TYPES == {"pdf", "docx", "pptx", "xlsx"}
     for file_type in ["pdf", "docx", "pptx", "xlsx", "ipynb", "jsonl", "url", "md", "txt", "yaml", "py", "sh", "html"]:
         assert ingest_api.is_text_like_file_type(file_type) == ingest.is_text_like_path(f"x.{file_type}"), file_type
 

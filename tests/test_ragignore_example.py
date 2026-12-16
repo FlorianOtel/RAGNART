@@ -31,6 +31,9 @@ from conftest import write_test_config
 from ragnart.config import load_config
 
 from ragnart.ragignore import (
+    BUILTIN_IGNORE_PATTERNS,
+    BUILTIN_SOURCE_LABEL,
+    builtin_verdict,
     NO_MATCH,
     RAGIGNORE_FILENAME,
     RagIgnoreMatcher,
@@ -264,6 +267,25 @@ def _empty_global(tmp_path: Path) -> str:
     return str(path)
 
 
+def _builtin_excludes(tmp_path: Path) -> str:
+    """
+    The built-in transient-file layer written as git's excludes file, so git sees the layer RagIgnoreMatcher always has.
+
+    git's excludes file is the lowest precedence, as the built-in layer is, and the matcher's own built-in layer is
+    the same six lines in the same order, so line numbers and patterns agree.
+    """
+    path = tmp_path / "builtin-excludes"
+    path.write_text("".join(f"{pattern}\n" for pattern in BUILTIN_IGNORE_PATTERNS), encoding="utf-8")
+    return str(path)
+
+
+# The probes the built-in layer excludes whatever the template says (Thumbs.db, at any depth). Every expectation below
+# adds them, so the tests check the template's own rules and not the built-in layer (which tests/test_ragignore.py covers).
+BUILTIN_HITS: frozenset[str] = frozenset(
+    rel for rel in PROBES if builtin_verdict(_split(rel)[0], is_dir=_split(rel)[1]).ignored
+)
+
+
 def _matcher_verdicts(matcher: RagIgnoreMatcher, root: str) -> dict[str, Verdict]:
     """Our explain() for every probe."""
     verdicts = {}
@@ -334,6 +356,7 @@ def _run_both(tmp_path: Path, files: dict[str, str]) -> dict[str, tuple[Verdict,
     rag_root = tmp_path / "rag"
     git_root = tmp_path / "git"
     excludes = _empty_global(tmp_path)
+    git_excludes = _builtin_excludes(tmp_path)
 
     _build_tree(rag_root, files, RAGIGNORE_FILENAME)
     _build_tree(git_root, files, ".gitignore")
@@ -341,13 +364,16 @@ def _run_both(tmp_path: Path, files: dict[str, str]) -> dict[str, tuple[Verdict,
 
     matcher = RagIgnoreMatcher(str(rag_root), global_path=excludes)
     ours = _matcher_verdicts(matcher, str(rag_root))
-    git = _git_verdicts(git_root, excludes)
+    git = _git_verdicts(git_root, git_excludes)
 
     pairs: dict[str, tuple[Verdict, Verdict]] = {}
     for rel in PROBES:
         source, lineno, pattern = git[rel]
         if source == "":
             expected = NO_MATCH
+        elif source == git_excludes:
+            # The built-in layer: git reads it from its excludes file, which we report as the built-in source.
+            expected = Verdict(not pattern.startswith("!"), BUILTIN_SOURCE_LABEL, lineno, pattern)
         else:
             # A matched negation is reported with ignored=False, as in our Verdict.
             expected = Verdict(
@@ -392,9 +418,9 @@ def test_as_ragignore_the_template_excludes_nothing(tmp_path: Path) -> None:
     _build_tree(root, {"": text}, RAGIGNORE_FILENAME)
     matcher = RagIgnoreMatcher(str(root), global_path=_empty_global(tmp_path))
 
-    assert _ignored_by_matcher(matcher, str(root)) == frozenset()
+    assert _ignored_by_matcher(matcher, str(root)) == BUILTIN_HITS
     verdicts = _matcher_verdicts(matcher, str(root))
-    assert all(verdict == NO_MATCH for verdict in verdicts.values())
+    assert all(verdict == NO_MATCH for rel, verdict in verdicts.items() if rel not in BUILTIN_HITS)
 
 
 def test_control_a_real_star_rule_excludes_everything(tmp_path: Path) -> None:
@@ -430,8 +456,8 @@ def test_activated_example_excludes_what_its_comment_says(unit: Unit, tmp_path: 
     matcher = RagIgnoreMatcher(str(root), global_path=_empty_global(tmp_path))
 
     got = _ignored_by_matcher(matcher, str(root))
-    assert got == unit.ignored, (
-        f"{unit.name}: excludes {sorted(got)}, comment says {sorted(unit.ignored)}"
+    assert got == unit.ignored | BUILTIN_HITS, (
+        f"{unit.name}: excludes {sorted(got)}, comment says {sorted(unit.ignored | BUILTIN_HITS)}"
     )
 
 
@@ -469,7 +495,7 @@ def test_scanner_reads_only_dot_ragignore_and_the_global_file(tmp_path: Path) ->
     _build_tree(root, {"": "*\n"}, "ragignore.example")
     matcher = RagIgnoreMatcher(str(root), global_path=_empty_global(tmp_path))
 
-    assert _ignored_by_matcher(matcher, str(root)) == frozenset()
+    assert _ignored_by_matcher(matcher, str(root)) == BUILTIN_HITS
 
 
 def test_example_extension_is_never_indexed(ragnart_config) -> None:

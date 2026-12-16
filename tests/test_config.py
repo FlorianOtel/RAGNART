@@ -39,6 +39,7 @@ def _complete_config() -> dict:
             "opencode_api_url": "http://opencode.example.invalid:4096",
             "ingest_lock": "/data/example-databases/rag-ingest.lock",
             "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
+            "scanner": {"include_extensions": [".pdf", ".md"]},
             "nas_ingest": {
                 "lock": "/data/example-databases/rag-nas-ingest.lock",
                 "registry_url": "http://registry.example.invalid:8101",
@@ -558,3 +559,67 @@ def test_scheme_entry_that_is_not_a_scheme_is_refused_naming_it(entry, tmp_path)
     with pytest.raises(ConfigError, match="is not a URI scheme") as info:
         load_config(_write(tmp_path / "ragnart.yaml", data))
     assert repr(entry) in str(info.value)
+
+
+def test_missing_include_extensions_is_refused_naming_the_key(tmp_path):
+    data = _complete_config()
+    del data["rag"]["scanner"]
+    with pytest.raises(ConfigError, match=r"rag\.scanner\.include_extensions"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_empty_include_extensions_is_refused(tmp_path):
+    data = _complete_config()
+    data["rag"]["scanner"]["include_extensions"] = []
+    with pytest.raises(ConfigError, match=r"rag\.scanner\.include_extensions"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+@pytest.mark.parametrize("entry", ["pdf", "", ".", 42, None])
+def test_an_include_extensions_entry_that_is_not_a_dotted_string_is_refused_naming_it(tmp_path, entry):
+    data = _complete_config()
+    data["rag"]["scanner"]["include_extensions"] = [".pdf", entry]
+    with pytest.raises(ConfigError, match=r"include_extensions") as caught:
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+    assert repr(entry) in str(caught.value)
+
+
+def test_include_extensions_that_is_not_a_list_is_refused(tmp_path):
+    data = _complete_config()
+    data["rag"]["scanner"]["include_extensions"] = ".pdf"
+    with pytest.raises(ConfigError, match=r"must be a list"):
+        load_config(_write(tmp_path / "ragnart.yaml", data))
+
+
+def test_include_extensions_is_checked_never_changed(tmp_path):
+    """The loader validates the policy and returns the configuration as written: it adds and removes nothing."""
+    data = _complete_config()
+    data["rag"]["scanner"]["include_extensions"] = [".yml", ".csv", ".PDF"]
+    loaded = load_config(_write(tmp_path / "ragnart.yaml", data))
+    assert loaded["rag"]["scanner"]["include_extensions"] == [".yml", ".csv", ".PDF"]
+
+
+def test_registry_template_scanner_block_names_every_known_type_once():
+    """
+    The template's scanner block is the example intake policy: its active entries are the ones the example enables, and
+    every type of the core's table (ragnart/schema.py FILE_TYPES) appears there, active or commented with its reason.
+    """
+    from pathlib import Path
+
+    from ragnart.schema import FILE_TYPES
+
+    template = Path(__file__).resolve().parent.parent / "example" / "registry" / "ragnart.yaml.example"
+    lines = template.read_text(encoding="utf-8").splitlines()
+    start = lines.index("  scanner:")
+    block = []
+    for line in lines[start + 1:]:
+        if line.strip() and not line.startswith("      ") and not line.startswith("    "):
+            break
+        block.append(line)
+    active = [line.split("#")[0].strip()[2:].strip().strip('"') for line in block
+              if line.strip().startswith("- ")]
+    commented = [line.strip()[4:].strip().strip('"') for line in block if line.strip().startswith("# - ")]
+    assert active == [f".{t}" for t in ["pdf", "docx", "pptx", "xlsx", "html", "ipynb", "url", "txt", "md", "yaml", "yml"]]
+    assert sorted(commented) == sorted(f".{t}" for t in ["csv", "json", "xml", "png", "jpg", "jpeg", "jsonl"])
+    assert {entry.lstrip(".") for entry in active + commented} == set(FILE_TYPES)
+    assert ".htm" not in active + commented

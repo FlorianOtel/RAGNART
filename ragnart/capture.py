@@ -42,6 +42,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .endpoint_client import _package_version
+from .schema import extension_fallback_map, media_type_map
 
 DEFAULT_TIMEOUT_S = 20.0
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
@@ -49,52 +50,13 @@ MAX_REDIRECTS = 5
 ALLOWED_SCHEMES = ("http", "https")
 PDF_MAGIC = b"%PDF"
 
-# The file type of a fetched item, by the media type the server declares (parameters removed, lowercased). Every type
-# that the .url parser takes (ragnart/ingest.py _URL_TARGET_TYPES) is here. A media type not listed is unsupported.
-MEDIA_TYPE_FILE_TYPES: dict[str, str] = {
-    "application/pdf": "pdf",
-    "application/x-pdf": "pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "text/html": "html",
-    "application/xhtml+xml": "html",
-    "text/plain": "txt",
-    "text/markdown": "md",
-    "text/csv": "csv",
-    "application/json": "json",
-    "application/yaml": "yaml",
-    "application/x-yaml": "yaml",
-    "text/yaml": "yaml",
-    "text/x-yaml": "yaml",
-    "application/xml": "xml",
-    "text/xml": "xml",
-    "application/x-ipynb+json": "ipynb",
-}
+# The file type of a fetched item, by the media type the server declares (parameters removed, lowercased): derived from
+# the one file-type table (ragnart/schema.py FILE_TYPES, D96). A media type not listed is unsupported.
+MEDIA_TYPE_FILE_TYPES: dict[str, str] = media_type_map()
 
 # The file type of a URL path's extension (lowercased, without the dot). It decides only when the server's media type
 # is missing or generic (GENERIC_MEDIA_TYPES), and then only for a type in this table.
-EXTENSION_FILE_TYPES: dict[str, str] = {
-    "pdf": "pdf",
-    "docx": "docx",
-    "pptx": "pptx",
-    "xlsx": "xlsx",
-    "png": "png",
-    "jpg": "jpg",
-    "jpeg": "jpeg",
-    "html": "html",
-    "htm": "html",
-    "txt": "txt",
-    "md": "md",
-    "csv": "csv",
-    "json": "json",
-    "yaml": "yaml",
-    "yml": "yml",
-    "xml": "xml",
-    "ipynb": "ipynb",
-}
+EXTENSION_FILE_TYPES: dict[str, str] = extension_fallback_map()
 
 # The media types that say nothing about the content, so the URL's extension decides.
 GENERIC_MEDIA_TYPES = frozenset({"application/octet-stream", "binary/octet-stream"})

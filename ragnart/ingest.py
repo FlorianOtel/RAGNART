@@ -84,6 +84,8 @@ from .schema import (
     DOCLING_TYPES as _DOCLING_TYPES,
     IMAGE_TYPES as _IMAGE_TYPES,
     URL_TARGET_TYPES as _URL_TARGET_TYPES,
+    flat_chunked_types as _flat_chunked_types,
+    is_text_like_type as _is_text_like_file_type,
     CHUNK_KIND_PICTURE,
     CHUNK_KIND_TEXT,
     CURRENT_PIPELINE_VERSION,
@@ -187,9 +189,6 @@ _FLAT_CHUNK_OVERLAP   = 50
 # each request well under the threshold while preserving all-or-nothing semantics
 # at the file level (the item's old points are deleted only once its outcome is final, D88).
 _UPSERT_BATCH_SIZE = 256   # points per qdrant_client.upsert() call
-
-# Always use flat chunking for these types (compact; parent-child overhead not worth it)
-_ALWAYS_FLAT_TYPES = {"pptx", "yaml", "yml", "csv"}
 
 # If total token count is below this threshold, use flat even for PDF/IPYNB/MD
 _SHORT_DOC_TOKENS = 600
@@ -935,16 +934,12 @@ def _is_text_like_type(raw_file_type: str) -> bool:
     """
     True when a file of this declared type is read directly as UTF-8 text.
 
-    The rule by type alone: docling types, image types, the ipynb and jsonl parsers and the url parser are not
-    text-like. html is docling-parsed but stays text-like here (it is not in _DOCLING_TYPES, see there).
-    is_text_like_path() adds the key-prefix rules on top of this, and ingest_content() uses it
-    directly, because an endpoint upload's type comes from its request, not from a file name.
+    The rule by type alone, schema.is_text_like_type: docling types, image types, the ipynb and jsonl parsers and the
+    url parser are not text-like; any other type is. html is docling-parsed but stays text-like here (its parser kind
+    is html, see schema.FILE_TYPES). is_text_like_path() adds the key-prefix rules on top of this, and ingest_content()
+    uses it directly, because an endpoint upload's type comes from its request, not from a file name.
     """
-    return (
-        raw_file_type not in _DOCLING_TYPES
-        and raw_file_type not in _IMAGE_TYPES
-        and raw_file_type not in {"ipynb", "jsonl", "url"}
-    )
+    return _is_text_like_file_type(raw_file_type)
 
 
 # The types a .url part may be, once fetched (_parse_connector_item). The docling and image types, html and ipynb, and the
@@ -1343,11 +1338,11 @@ def _select_chunks(text: str, file_type: str) -> tuple[list[tuple[str, str]], st
     Choose chunking strategy and return (pairs, strategy_label).
 
     Flat when:
-      - file_type is in _ALWAYS_FLAT_TYPES (pptx, yaml, csv), OR
+      - file_type is always flat (schema.flat_chunked_types(): pptx, csv, yaml, yml), OR
       - document is short (< _SHORT_DOC_TOKENS tokens).
     Parent-child for everything else.
     """
-    if file_type in _ALWAYS_FLAT_TYPES:
+    if file_type in _flat_chunked_types():
         return _chunk_flat(text), "flat"
     if len(_enc.encode(text)) < _SHORT_DOC_TOKENS:
         return _chunk_flat(text), "flat(short)"

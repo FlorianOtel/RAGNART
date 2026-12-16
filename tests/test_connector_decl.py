@@ -188,6 +188,7 @@ def _complete_config(**extra) -> dict:
             "ollama_url": "http://models.example.invalid:11434/api/embeddings",
             "ingest_lock": "/data/example-databases/rag-ingest.lock",
             "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
+            "scanner": {"include_extensions": [".pdf", ".md"]},
             "nas_ingest": {
                 "lock": "/data/example-databases/rag-nas-ingest.lock",
                 "registry_url": "http://registry.example.invalid:8101",

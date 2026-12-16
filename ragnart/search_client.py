@@ -423,6 +423,11 @@ def run_project_lookup(name: str, registry_name: str, card: dict[str, dict[str, 
     return resolve_project_by_name(name, replies[0])
 
 
+def run_info(name: str, card: dict[str, dict[str, str]]) -> Reply:
+    """Ask the one named registry's /v1/info (only that registry's secret is read): its reply, ok or not."""
+    return asyncio.run(fan_out([(name, card[name])], "/v1/info"))[0]
+
+
 def run_registries(names: Sequence[str], card: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
     """Run the live check of the named registries (/v1/info and /v1/projects) and return their answers."""
     entries = [(name, card[name]) for name in names]

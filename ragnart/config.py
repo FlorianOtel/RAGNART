@@ -71,6 +71,10 @@ _REQUIRED_KEYS: tuple[str, ...] = (
     "rag.ingest_lock",
     "rag.nas_ingest.lock",
     "rag.nas_ingest.registry_url",
+    # The registry's intake policy: the file types it ingests (ragnart/scanner.py, ragnart/ingest_api.py). A
+    # configuration without it is refused here, with the key named, rather than failing later with a KeyError. The
+    # core's capability is the table in ragnart/schema.py (`ragnart types`); this list is only the policy.
+    "rag.scanner.include_extensions",
     # The search API's authentication mode. There is no default: a configuration must name it (D54).
     # ragnart/auth.py accepts only 'shared-secret' and refuses any other value when the service starts.
     "auth.mode",
@@ -191,6 +195,25 @@ def _read_pointer(pointer: Path) -> Path:
     return target
 
 
+def _checked_include_extensions(data: dict, where: str) -> list[str]:
+    """
+    Return rag.scanner.include_extensions, checked for shape: a non-empty list whose every entry is a non-empty string
+    starting with a dot followed by an extension (".pdf"; a bare "." names no extension and is refused). A malformed
+    entry refuses the start, and the message names it. The list is only checked, never changed: it is the registry's
+    intake policy, not the core's capability (ragnart types).
+    """
+    entries = _lookup(data, "rag.scanner.include_extensions")
+    if not isinstance(entries, list):
+        raise ConfigError(f"configuration {where}: the key 'rag.scanner.include_extensions' must be a list of extensions")
+    for entry in entries:
+        if not isinstance(entry, str) or entry in ("", ".") or not entry.startswith("."):
+            raise ConfigError(
+                f"configuration {where}: the entry {entry!r} in 'rag.scanner.include_extensions' must be a non-empty "
+                "string starting with a dot, such as \".pdf\""
+            )
+    return entries
+
+
 def _lookup(data: dict, dotted: str) -> Any:
     """
     Return the value at a dotted key such as 'rag.nas_ingest.lock'.
@@ -278,6 +301,7 @@ def load_config(path: str | None = None) -> dict:
         )
     # The external-origin schemes (D74) are optional; a malformed block refuses the start, naming the entry.
     _external_schemes(data, str(config_path))
+    _checked_include_extensions(data, str(config_path))
     return data
 
 

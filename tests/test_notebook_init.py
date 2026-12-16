@@ -15,8 +15,9 @@ from pathlib import Path
 import httpx
 import pytest
 
+from notebook_fakes import make_notebook, write_text
 from ragnart.endpoint_client import RegistryError
-from ragnart.notebook import NotebookError, init, read_index
+from ragnart.notebook import NotebookError, commit, init, read_index
 from ragnart.projects import parse_project_toml
 
 from conftest import copy_test_catalogue
@@ -362,3 +363,70 @@ def test_init_returns_the_grounding_and_capture_read_back_from_the_marker(crawl_
     marker = parse_project_toml(str(crawl_root / "ACME-Q2" / ".ragnart" / "project.toml"))
     assert result["grounding"] == marker["grounding"] == "strict"
     assert result["capture"] is marker["capture"] is True
+
+
+# --folder: the notebook folder is exactly the path given (LF-2, D32).
+
+
+def test_init_with_folder_creates_exactly_that_path_and_publishes_it(crawl_root, config):
+    exact = crawl_root / "exact-notebook"
+    registry = FakeRegistry()
+
+    result = init("ACME-Q2", None, registry, config, folder=exact)
+
+    assert result["path"] == str(exact)
+    assert (exact / ".ragnart" / "project.toml").is_file()
+    assert not (exact / "ACME-Q2").exists()
+    assert [call["path"] for call in registry.calls] == [str(exact)]
+
+
+def test_init_with_folder_whose_parent_is_missing_is_refused_before_any_publish(crawl_root, config):
+    exact = crawl_root / "no-such-parent" / "exact-notebook"
+    registry = FakeRegistry()
+
+    with pytest.raises(NotebookError, match="does not exist or is not a directory"):
+        init("ACME-Q2", None, registry, config, folder=exact)
+    assert registry.calls == []
+    assert not exact.parent.exists()
+
+
+def test_init_with_folder_that_exists_is_refused_and_publishes_nothing(crawl_root, config):
+    exact = crawl_root / "exact-notebook"
+    exact.mkdir()
+    registry = FakeRegistry()
+
+    with pytest.raises(NotebookError, match="already exists"):
+        init("ACME-Q2", None, registry, config, folder=exact)
+    assert registry.calls == []
+
+
+def test_init_with_both_directory_and_folder_is_refused_and_creates_nothing(crawl_root, config):
+    registry = FakeRegistry()
+
+    with pytest.raises(NotebookError, match="exactly one of a directory"):
+        init("ACME-Q2", crawl_root, registry, config, folder=crawl_root / "exact-notebook")
+    assert registry.calls == []
+    assert not (crawl_root / "exact-notebook").exists()
+    assert not (crawl_root / "ACME-Q2").exists()
+
+
+def test_init_with_neither_directory_nor_folder_is_refused_and_creates_nothing(crawl_root, config):
+    registry = FakeRegistry()
+
+    with pytest.raises(NotebookError, match="exactly one of a directory"):
+        init("ACME-Q2", None, registry, config)
+    assert registry.calls == []
+
+
+def test_init_with_folder_and_from_forks_into_exactly_that_path(tmp_path, monkeypatch):
+    source = make_notebook(tmp_path, monkeypatch)
+    write_text(source.root / "resources" / "notes.md", "notes\n")
+    commit(source.root, source.registry, source.config)
+    exact = tmp_path / "crawl" / "forks" / "fork-here"
+    exact.parent.mkdir(parents=True)
+
+    result = init("ACME-Q2-fork", None, source.registry, source.config, folder=exact, source=source.root)
+
+    assert result["path"] == str(exact)
+    assert (exact / "resources" / "notes.md").read_bytes() == b"notes\n"
+    assert not (exact / "ACME-Q2-fork").exists()

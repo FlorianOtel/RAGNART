@@ -755,3 +755,21 @@ def test_g2_a_folder_without_a_skill_md_is_not_found(tmp_path, empty_path, home)
     assert found == Availability(
         False, "the filesystem connector's skill office-skill is not found in this host's skill folders"
     )
+
+
+def test_a_known_type_resolves_for_a_connector_without_a_file(tmp_path, empty_path):
+    capabilities = {"filesystem": (_cap("edit", {"docx"}, {"cli": "fake-office-edit"}),)}
+    resolution = capability_resolve.resolve_for_type("docx", "filesystem", _sub(tmp_path, capabilities=capabilities))
+    assert resolution.target == "<docx>"
+    assert resolution.connector_type == "filesystem"
+    assert resolution.item_type == "docx"
+    assert resolution.native is False
+    assert resolution.type_detail is None
+    assert _available(resolution, "edit") is False
+
+
+def test_a_markdown_type_resolves_native_for_read_and_edit(tmp_path, empty_path):
+    resolution = capability_resolve.resolve_for_type("md", "filesystem", _sub(tmp_path))
+    assert resolution.native is True
+    assert _available(resolution, "read") is True
+    assert _available(resolution, "edit") is True

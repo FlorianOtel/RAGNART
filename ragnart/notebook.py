@@ -67,7 +67,7 @@ from .inbox import (
 )
 from .lock import acquire_or_exit, acquire_or_wait, held_by_ancestor, exit_lock_held
 from .moves import detect_moves
-from .ragignore import RAGIGNORE_FILENAME, RagIgnoreMatcher, append_pattern
+from .ragignore import RAGIGNORE_FILENAME, RagIgnoreMatcher, append_pattern, builtin_verdict
 from .projects import parse_project_toml
 from .catalogue import CONNECTOR_FILESYSTEM, CatalogueError, single_source_id, source_id_for_key
 from .schema import RAGNART_KEY_PREFIX, URL_TARGET_TYPES, project_name_is_valid
@@ -172,10 +172,11 @@ def find_project_root(start: Path) -> Path | None:
 
 def init(
     name: str,
-    directory: Path,
+    directory: Path | None,
     registry_client,
     config: dict,
     *,
+    folder: Path | None = None,
     source: Path | None = None,
     with_drafts: bool = False,
     with_collateral: bool = False,
@@ -202,8 +203,10 @@ def init(
 
     Args:
         name: The notebook's name. It may not be empty and may not hold '/' or ':' (design §14 D45).
-        directory: The directory the folder is created in. Only where the folder goes; the folder has no other relation
-            to it.
+        directory: The directory the folder `<directory>/<name>` is created in. Only where the folder goes; the folder has
+            no other relation to it. None when `folder` is given.
+        folder: The exact notebook folder, created at this path (its parent must exist, the path must not). Exactly one of
+            `directory` and `folder` is given; anything else is refused.
         registry_client: A RegistryClient, or a fake with publish_project(project_id, name, path=, owner=, tags=).
         config: The loaded ragnart.yaml. Its crawl roots and users decide who owns the notebook, and its registry name
             becomes the notebook's index registry.
@@ -219,7 +222,8 @@ def init(
         commit's result) are set too; for a new notebook they are None.
 
     Raises:
-        NotebookError: the name is invalid, the directory does not exist or is not a directory, the folder exists, the
+        NotebookError: the name is invalid, not exactly one of directory and folder is given, the directory or the folder's
+            parent does not exist or is not a directory, the folder exists, the
             owner cannot be decided (see _notebook_owner), the folder lies under a denied real path, or the registry
             refused the name (409). For a fork: the source is not a readable notebook of this registry, this host is not
             the ingestion host, or with_drafts / with_collateral is given without a source. Nothing is created in these
@@ -227,20 +231,30 @@ def init(
         RegistryError: the registry answered with a 4xx other than the 409 refusal, which is not an unreachable registry.
         CatalogueError: the config has zero, or several, filesystem sources (the denied-path check reads the one source).
     """
+    if (directory is None) == (folder is None):
+        raise NotebookError("init takes exactly one of a directory (--dir) or an exact folder (--folder); nothing was created")
     _check_name(name)
-    if not os.path.isdir(directory):
-        raise NotebookError(f"{directory} does not exist or is not a directory; init creates no parent folder")
-    folder = Path(os.path.abspath(Path(directory) / name))
-    if os.path.lexists(folder):
-        raise NotebookError(f"{folder} already exists; init creates a new folder and never adopts an existing one")
-    owner = _notebook_owner(folder, config)
+    if folder is not None:
+        # The notebook folder is exactly `folder`: its parent must exist and the folder itself must not.
+        project_folder = Path(os.path.abspath(folder))
+        if not os.path.isdir(project_folder.parent):
+            raise NotebookError(
+                f"{project_folder.parent} does not exist or is not a directory; init creates no parent folder"
+            )
+    else:
+        if not os.path.isdir(directory):
+            raise NotebookError(f"{directory} does not exist or is not a directory; init creates no parent folder")
+        project_folder = Path(os.path.abspath(Path(directory) / name))
+    if os.path.lexists(project_folder):
+        raise NotebookError(f"{project_folder} already exists; init creates a new folder and never adopts an existing one")
+    owner = _notebook_owner(project_folder, config)
     registry_name = _index_registry_name(config)
     # A folder under another registry's denied real path is refused on its own (D59), as `add` refuses a file there.
     # The crawl roots do not matter here: a notebook may be created outside them, as before.
-    refusal = filesystem_path_refusal(str(folder), config, under_crawl_root=False)
+    refusal = filesystem_path_refusal(str(project_folder), config, under_crawl_root=False)
     if refusal is not None:
         raise NotebookError(
-            f"the filesystem source of registry {registry_name!r} does not admit {folder} ({refusal}); "
+            f"the filesystem source of registry {registry_name!r} does not admit {project_folder} ({refusal}); "
             "the notebook cannot be created there"
         )
     fork = None
@@ -254,33 +268,33 @@ def init(
         _refuse_off_host(config)
 
     project_id = str(uuid.uuid4())
-    published = _publish_before_create(registry_client, project_id, name, folder, owner)
+    published = _publish_before_create(registry_client, project_id, name, project_folder, owner)
     try:
-        _create_folder(folder, name, project_id, registry_name, fork)
+        _create_folder(project_folder, name, project_id, registry_name, fork)
     except BaseException:
         # The registry holds a record with no folder behind it, so the record is removed again before the error goes up.
         if published:
             _remove_record_best_effort(registry_client, project_id)
         raise
 
-    marker = parse_project_toml(str(_marker_path(folder)))
-    commit_result = commit(folder, registry_client, config) if fork is not None else None
+    marker = parse_project_toml(str(_marker_path(project_folder)))
+    commit_result = commit(project_folder, registry_client, config) if fork is not None else None
     if fork is not None:
-        message = f"notebook {name} created at {folder}, forked from {fork['source_name']} at {fork['source_path']}"
+        message = f"notebook {name} created at {project_folder}, forked from {fork['source_name']} at {fork['source_path']}"
         if not published:
             # The commit publishes the record too, and it has just succeeded, so the record is published now.
             message += "; the record was not published before the copy and the commit published it"
     elif published:
-        message = f"notebook {name} created at {folder} and published to the registry"
+        message = f"notebook {name} created at {project_folder} and published to the registry"
     else:
         message = (
-            f"notebook {name} created at {folder}; record not published (the registry was unreachable), "
+            f"notebook {name} created at {project_folder}; record not published (the registry was unreachable), "
             "the next commit publishes it"
         )
     return {
         "name": name,
         "id": project_id,
-        "path": str(folder),
+        "path": str(project_folder),
         "owner": owner,
         "registry": registry_name,
         "grounding": marker["grounding"],
@@ -549,7 +563,13 @@ def _fork_plan(source_root: Path, registry_name: str, with_drafts: bool, with_co
 
     copied_folders = ("resources", "collateral") if with_collateral else ("resources",)
     copies = _fork_content_files(source_root, copied_folders)
-    drafts = _list_draft_files(source_root) if with_drafts else []
+    draft_errors: list[str] = []
+    drafts = _list_draft_files(source_root, draft_errors) if with_drafts else []
+    if draft_errors:
+        raise NotebookError(
+            "the source notebook's drafts/ cannot be listed completely, so nothing was copied: "
+            + "; ".join(draft_errors)
+        )
 
     items = []
     labels = []
@@ -1228,15 +1248,50 @@ def _registry_hashes(registry_client, project_id: str) -> dict[str, str | None]:
     return {item["key"]: item.get("content_hash") for item in registry_client.items(project_id=project_id)}
 
 
+def _joined(relpath: str, name: str) -> str:
+    """Join a walk-relative folder path ('.' for the top) and an entry name, with '/' separators."""
+    return name if relpath in ("", ".") else f"{relpath}/{name}"
+
+
+def _walk_matched(top: Path, errors: list[str]) -> list[Path]:
+    """
+    Return the files under the folder ``top`` that no ignore rule excludes, as absolute paths in walk order.
+
+    The rules are those of RagIgnoreMatcher rooted at ``top`` with no global file: the built-in transient-file patterns
+    and any `.ragignore` inside ``top``. A folder a rule excludes is not descended into. An in-progress copy (TEMP_PREFIX)
+    and a `.ragignore` file are never returned. An unreadable sub-folder or `.ragignore` is recorded in ``errors``.
+    """
+    matcher = RagIgnoreMatcher(str(top), None)
+    found: list[Path] = []
+    # os.walk reports an unreadable sub-folder through onerror and then skips it, so the error is recorded here.
+    for dirpath, dirnames, filenames in os.walk(top, onerror=lambda exc: errors.append(str(exc))):
+        kept_dirs = []
+        for name in dirnames:
+            excluded = _excluded_by_ragignore(
+                matcher, lambda: matcher.is_dir_excluded(dirpath, name), dirpath, name, errors,
+            )
+            if not excluded:
+                kept_dirs.append(name)
+        dirnames[:] = kept_dirs
+        for name in filenames:
+            if name.startswith(TEMP_PREFIX) or name == RAGIGNORE_FILENAME:
+                continue
+            path = Path(dirpath) / name
+            if _excluded_by_ragignore(matcher, lambda: matcher.is_path_excluded(str(path)), dirpath, name, errors):
+                continue
+            found.append(path)
+    return found
+
+
 def _list_content_files(root: Path) -> tuple[dict[str, Path], list[str]]:
     """
     Return the files under resources/ and collateral/ as {relative path: absolute path}, with the errors met.
 
-    Every sub-folder is walked. A file is a member of the notebook (design D35) unless a `.ragignore` file excludes it,
-    and the only such files are the `.ragignore` files that live inside the notebook's content folders (D81, which
-    `rm` writes). Each content folder has its own matcher, rooted at that folder with no global file, so a
-    `.ragignore` in the notebook root, outside the content folders, or above the notebook, never applies. A folder a
-    rule excludes is not walked. The `.ragignore` files themselves are never listed, and neither is an in-progress
+    Every sub-folder is walked. A file is a member of the notebook (design D35) unless a `.ragignore` file or the
+    built-in transient-file patterns (D95) exclude it. The `.ragignore` files that apply are the ones that live inside
+    the notebook's content folders (D81, which `rm` writes). Each content folder has its own matcher, rooted at that
+    folder with no global file, so a `.ragignore` in the notebook root, outside the content folders, or above the
+    notebook, never applies. A folder a rule excludes is not walked. The `.ragignore` files themselves are never listed, and neither is an in-progress
     `add` copy, whose name starts with TEMP_PREFIX. A managed folder that is missing or cannot be read adds an error and
     contributes no files. The caller then skips the deletion phase, because an empty listing must never read as "every
     file is gone". A `.ragignore` that cannot be read adds an error and keeps the files it would have excluded.
@@ -1248,24 +1303,8 @@ def _list_content_files(root: Path) -> tuple[dict[str, Path], list[str]]:
         if not top.is_dir():
             errors.append(f"{folder}/ is missing or is not a folder")
             continue
-        matcher = RagIgnoreMatcher(str(top), None)
-        # os.walk reports an unreadable sub-folder through onerror and then skips it, so the error is recorded here.
-        for dirpath, dirnames, filenames in os.walk(top, onerror=lambda exc: errors.append(str(exc))):
-            kept_dirs = []
-            for name in dirnames:
-                excluded = _excluded_by_ragignore(
-                    matcher, lambda: matcher.is_dir_excluded(dirpath, name), dirpath, name, errors,
-                )
-                if not excluded:
-                    kept_dirs.append(name)
-            dirnames[:] = kept_dirs
-            for name in filenames:
-                if name.startswith(TEMP_PREFIX) or name == RAGIGNORE_FILENAME:
-                    continue
-                path = Path(dirpath) / name
-                if _excluded_by_ragignore(matcher, lambda: matcher.is_path_excluded(str(path)), dirpath, name, errors):
-                    continue
-                files[path.relative_to(root).as_posix()] = path
+        for path in _walk_matched(top, errors):
+            files[path.relative_to(root).as_posix()] = path
     return files, errors
 
 
@@ -1282,23 +1321,20 @@ def _excluded_by_ragignore(matcher: RagIgnoreMatcher, decide: Callable[[], bool]
         return False
 
 
-def _list_draft_files(root: Path) -> list[str]:
+def _list_draft_files(root: Path, errors: list[str]) -> list[str]:
     """
-    Return the relative paths of the files under drafts/, sorted (D69).
+    Return the relative paths of the files under drafts/, sorted (D69), and record the walk's errors in ``errors``.
 
     drafts/ is not a content folder, so it is never walked by the commit. Unlike a content folder it may be missing (a
-    notebook initialised before D69 has none), which is not an error: there are simply no drafts. An in-progress copy
-    (TEMP_PREFIX) is skipped, as it is for the content folders.
+    notebook initialised before D69 has none), which is not an error: there are simply no drafts. The walk is the
+    content folders' walk (_walk_matched): an in-progress copy (TEMP_PREFIX), a `.ragignore` file and a file or folder
+    the built-in transient-file patterns match are skipped. An unreadable sub-folder or `.ragignore` inside drafts/ is
+    recorded in ``errors``, and the listing is then incomplete: a file missing from it is not known to be gone.
     """
     top = root / "drafts"
     if not top.is_dir():
         return []
-    found: list[str] = []
-    for dirpath, _dirnames, filenames in os.walk(top):
-        for name in filenames:
-            if name.startswith(TEMP_PREFIX):
-                continue
-            found.append((Path(dirpath) / name).relative_to(root).as_posix())
+    found = [path.relative_to(root).as_posix() for path in _walk_matched(top, errors)]
     return sorted(found)
 
 
@@ -1554,6 +1590,28 @@ def _touch_resources_changed(index: dict, item: dict, new_hash: str) -> None:
     """
     if _in_folder(item, "resources") and item.get("content_hash") != new_hash:
         index["resources_changed_at"] = _utc_now()
+
+
+def _prune_drafts(index: dict, root: Path) -> None:
+    """
+    Drop each index["drafts"] record whose draft file is gone (D92(b)).
+
+    A draft is never indexed, so nothing else removes its record: a .url draft deleted or renamed by hand leaves one
+    behind. The commit owns index.json, so it drops the record here; fsck reports such a record until then.
+
+    When the drafts/ listing is incomplete (an unreadable sub-folder or `.ragignore`), nothing is pruned, as the
+    deletion phase prunes nothing from an incomplete content listing: a file missing from it is not known to be gone.
+    fsck reports the listing error.
+    """
+    drafts = index.get("drafts")
+    if not drafts:
+        return
+    errors: list[str] = []
+    listed = set(_list_draft_files(root, errors))
+    if errors:
+        return
+    for rel in [rel for rel in drafts if rel not in listed]:
+        del drafts[rel]
 
 
 def _prune_resources_removed(index: dict) -> None:
@@ -1977,7 +2035,8 @@ def _delete_phase(
                 index["items"] = [item for item in index["items"] if item["key"] != key]
                 index.setdefault("deletes_requested", []).append({"key": key, "requested_at": _utc_now()})
                 result["deleted"].append(rel)
-    # Pruned on every commit that reaches this point, not only on one that deleted something (D67).
+    # Pruned on every commit that reaches this point, not only on one that deleted something (D67, D92(b)).
+    _prune_drafts(index, root)
     _prune_resources_removed(index)
     write_index(root, index)
 
@@ -2096,19 +2155,37 @@ def _planned_copies(paths: list[str], root: Path) -> list[tuple[Path, str]]:
             # link is passed on to add, which refuses it as a row (_keep_one).
             if not original.is_file() and not original.is_symlink():
                 raise NotebookError(f"{given} is not a file; an inbox item is kept one file at a time")
+            verdict = builtin_verdict(original.name)
+            if verdict.ignored:
+                raise NotebookError(
+                    f"{given} matches the built-in ignore pattern '{verdict.pattern}'; nothing was added"
+                )
             planned.append((original, f"{ADD_FOLDER}/{original.name}"))
             continue
         if original == root or root in original.parents or original in root.parents:
             raise NotebookError(f"{given} overlaps the notebook folder {root}; add takes files from outside the notebook")
         if original.is_file():
+            verdict = builtin_verdict(original.name)
+            if verdict.ignored:
+                raise NotebookError(
+                    f"{given} matches the built-in ignore pattern '{verdict.pattern}'; nothing was added"
+                )
             planned.append((original, f"{ADD_FOLDER}/{original.name}"))
         elif original.is_dir():
             for dirpath, dirnames, filenames in os.walk(original):
-                # Sorted, so the same folder always gives the same order of copies and labels.
+                # Sorted, so the same folder always gives the same order of copies and labels. A folder the built-in
+                # patterns match is not descended into, and a file they match is not copied (the add of a folder).
                 dirnames.sort()
+                relpath = Path(dirpath).relative_to(original).as_posix()
+                dirnames[:] = [
+                    name for name in dirnames
+                    if not builtin_verdict(_joined(relpath, name), is_dir=True).ignored
+                ]
                 for name in sorted(filenames):
                     source = Path(dirpath) / name
                     inside = source.relative_to(original).as_posix()
+                    if builtin_verdict(_joined(relpath, name)).ignored:
+                        continue
                     planned.append((source, f"{ADD_FOLDER}/{original.name}/{inside}"))
         else:
             raise NotebookError(f"{given} is neither a file nor a folder")
@@ -3597,8 +3674,8 @@ def project_status(project_root: Path) -> dict:
     pending commit' until the next commit deletes its registry item.
 
     Returns:
-        A dict with name, path, files (the rows), errors (a managed folder that is missing or unreadable, so its files
-        may be missing from the rows), orphan_provenance (the labels of provenance files with no index item and no
+        A dict with name, path, files (the rows), errors (a managed folder that is missing or unreadable, or an
+        unreadable rules file or sub-folder under drafts/, so files may be missing from the rows), orphan_provenance (the labels of provenance files with no index item and no
         file, see _orphan_provenance; they are reported, never deleted) and inbox (the number of inbox items).
 
     Raises:
@@ -3625,7 +3702,7 @@ def project_status(project_root: Path) -> dict:
         if item["path"] not in files:
             rows.append(_status_row(item["label"], item["path"], "removed, pending commit", None))
     # drafts/ is never indexed (D69): its files are listed so the operator sees them, and no commit ever submits them.
-    for rel in _list_draft_files(root):
+    for rel in _list_draft_files(root, errors):
         rows.append(_status_row(None, rel, "not indexed (draft)", None))
     rows.sort(key=lambda row: row["path"])
     return {
@@ -4273,16 +4350,17 @@ def _format_gate(candidates: list[_Candidate], root: Path, index: dict, result: 
 
 
 def _collateral_files_on_disk(root: Path) -> list[str]:
-    """The relative paths of every file under collateral/ on disk, indexed or not, sorted (an in-progress copy is skipped)."""
+    """
+    The relative paths of every file under collateral/ on disk, indexed or not, sorted.
+
+    The walk is the content folders' walk (_walk_matched): an in-progress copy (TEMP_PREFIX), a `.ragignore` file and a
+    file or folder the built-in transient-file patterns match are not returned. An unreadable rules file keeps what it
+    would have excluded, and its error is not reported here (the commit reports it).
+    """
     top = root / "collateral"
     if not top.is_dir():
         return []
-    found: list[str] = []
-    for dirpath, _dirnames, filenames in os.walk(top):
-        for name in filenames:
-            if name.startswith(TEMP_PREFIX):
-                continue
-            found.append((Path(dirpath) / name).relative_to(root).as_posix())
+    found = [path.relative_to(root).as_posix() for path in _walk_matched(top, [])]
     return sorted(found)
 
 
@@ -4957,6 +5035,46 @@ def _move_file(root: Path, registry_client, config: dict, src: str, dst: str) ->
     return {"kind": "file", "old": rel_src, "new": rel_dst, "label": label, "commit": result}
 
 
+def _move_draft(root: Path, src: str, dst: str) -> dict:
+    """
+    Rename one draft inside drafts/ (see mv). No registry call and no commit: drafts are not indexed.
+
+    The file is renamed under the commit lock, and its index["drafts"] record (the target time of a .url draft, D92(b))
+    is re-keyed from the old path to the new one with its fields kept. A draft moved to a content folder is refused:
+    promote is the way a draft becomes a resource or collateral.
+    """
+    rel_src = _notebook_rel(root, src)
+    if rel_src is None or not rel_src.startswith(DRAFTS_FOLDER + "/"):
+        raise NotebookError(f"{src} is not inside drafts/ of the notebook {root}; nothing was moved")
+    if not os.path.isfile(src):
+        raise NotebookError(f"{src} is not a file; nothing was moved")
+    if os.path.isdir(dst):
+        dst = os.path.join(dst, os.path.basename(src))
+    rel_dst = _notebook_rel(root, dst)
+    if rel_dst is None or not rel_dst.startswith(DRAFTS_FOLDER + "/"):
+        if rel_dst is not None and rel_dst.split("/", 1)[0] in CONTENT_FOLDERS:
+            raise NotebookError(
+                "a move between drafts/ and a content folder is not supported; nothing was moved "
+                "(promote the draft instead)"
+            )
+        raise NotebookError(f"{dst} is not inside drafts/ of the notebook; nothing was moved")
+    if os.path.lexists(dst):
+        raise NotebookError(f"{dst} already exists; nothing was moved")
+    if not os.path.isdir(os.path.dirname(dst)):
+        raise NotebookError(f"{os.path.dirname(dst)} does not exist; nothing was moved")
+    lock_fd = acquire_commit_lock(root)
+    try:
+        os.rename(src, dst)
+        index = read_index(root)
+        drafts = index.get("drafts", {})
+        if rel_src in drafts:
+            drafts[rel_dst] = drafts.pop(rel_src)
+            write_index(root, index)
+    finally:
+        _release_lock(lock_fd)
+    return {"kind": "draft", "old": rel_src, "new": rel_dst}
+
+
 def _move_folder(root: Path, registry_client, config: dict, dst: str) -> dict:
     """
     Move the notebook folder to `dst` on the same filesystem, then commit it at its new place (see mv).
@@ -5005,12 +5123,16 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str) ->
     - A file: `src` is a file under resources/ or collateral/. `dst` is its new path, or an existing folder of the same
       content folder (the file keeps its name there). Both must lie in the same content folder; the file's label is
       kept, and the commit then submits the file under its new key. A refusal leaves everything as it was.
+    - A draft: `src` is a file under drafts/ (a local draft or a .url). `dst` must stay under drafts/. The file is renamed
+      and its index record re-keyed; no registry call and no commit happen (drafts are not indexed). A move between
+      drafts/ and a content folder is refused.
     - The notebook folder (`src` is the notebook root): `dst` is the new folder, which must not exist, lie outside the
       notebook and have an existing parent. The rename is refused across filesystems (EXDEV, NB-13). The commit then
       republishes the record at `dst`; keys do not change. The project-memory hand step is returned with it.
 
     Returns:
         For a file: {kind 'file', old, new (notebook-relative), label (None when the file has no item yet), commit}.
+        For a draft: {kind 'draft', old, new (notebook-relative)}.
         For a folder: {kind 'folder', old, new (absolute), commit, hand_step (the lines to print)}.
 
     Raises:
@@ -5024,6 +5146,9 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str) ->
     dst = os.path.normpath(os.path.abspath(dst))
     if src == str(root):
         return _move_folder(root, registry_client, config, dst)
+    rel_src = _notebook_rel(root, src)
+    if rel_src is not None and rel_src.startswith(DRAFTS_FOLDER + "/"):
+        return _move_draft(root, src, dst)
     return _move_file(root, registry_client, config, src, dst)
 
 
@@ -5062,6 +5187,7 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
       4. a label counter at or below the highest label in use: fix an edit of .ragnart/index.json;
       5. the registry's record of this notebook: none with this id, or one at another folder: fix `ragnart commit`;
       6. the registry's item count against the indexed items: fix `ragnart commit`.
+    A draft's target-time record (index["drafts"]) whose file is gone is also reported, with the fix `ragnart commit`.
     Checks 1 and 2 are skipped when a managed folder cannot be read (the listing would be wrong). Checks 5 and 6 come
     from `lookup(name)`, a search-side lookup returning an object with status, reason and project (the registry row).
     When the registry did not answer, checks 5 and 6 are skipped and one finding says so.
@@ -5112,6 +5238,21 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
                 f"label counter {kind} is {index['next'][kind]} but {kind}-{highest[kind]} is in use",
                 f"edit .ragnart/index.json: set next.{kind} to {highest[kind] + 1}",
             ))
+    # A draft's target-time record whose file is gone: commit drops it (_prune_drafts, D92(b)).
+    draft_errors: list[str] = []
+    listed_drafts = set(_list_draft_files(root, draft_errors))
+    if draft_errors:
+        for error in draft_errors:
+            findings.append(_fsck_finding(
+                f"drafts/ cannot be listed completely: {error}; the draft target time check skipped",
+                "make the folder readable, run fsck",
+            ))
+    else:
+        for rel in sorted(index.get("drafts", {})):
+            if rel not in listed_drafts:
+                findings.append(_fsck_finding(
+                    f"a draft target time without a file: {rel} (the next commit removes it)", "ragnart commit",
+                ))
     name = marker["name"]
     registry_name = _index_registry_name(config)
     located = lookup(name)

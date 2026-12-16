@@ -182,6 +182,7 @@ def test_main_runs_the_setup_against_the_configured_qdrant(setup_tool, monkeypat
             "opencode_api_url": "http://opencode.example.invalid:4096",
             "ingest_lock": str(tmp_path / "rag-ingest.lock"),
             "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
+            "scanner": {"include_extensions": [".pdf", ".md"]},
             "nas_ingest": {
                 "lock": str(tmp_path / "rag-nas-ingest.lock"),
                 "registry_url": "http://registry.example.invalid:8101",
@@ -282,6 +283,7 @@ def _write_config(tmp_path, registry_name):
             "opencode_api_url": "http://opencode.example.invalid:4096",
             "ingest_lock": str(tmp_path / "rag-ingest.lock"),
             "rerank": {"server_url": "http://models.example.invalid:8000/v1/rerank"},
+            "scanner": {"include_extensions": [".pdf", ".md"]},
             "nas_ingest": {
                 "lock": str(tmp_path / "rag-nas-ingest.lock"),
                 "registry_url": "http://registry.example.invalid:8101",

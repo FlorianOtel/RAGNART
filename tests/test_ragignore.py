@@ -751,3 +751,86 @@ def test_append_pattern_refuses_a_line_break_in_the_pattern(tmp_path):
     with pytest.raises(ValueError):
         append_pattern(str(tmp_path / ".ragignore"), "/a\n/b")
     assert not (tmp_path / ".ragignore").exists()
+
+
+# ----------------------------------------------------------------------------
+# The built-in transient-file layer (lowest precedence, below the global file and every .ragignore)
+# ----------------------------------------------------------------------------
+
+from ragnart.ragignore import BUILTIN_IGNORE_PATTERNS
+
+BUILTIN_SAMPLES = {
+    "~$*": "~$report.docx",
+    "._*": "._report.pdf",
+    ".~lock.*#": ".~lock.report.odt#",
+    ".DS_Store": ".DS_Store",
+    "Thumbs.db": "Thumbs.db",
+    "desktop.ini": "desktop.ini",
+}
+
+
+def test_builtin_patterns_are_the_six_named_in_the_design() -> None:
+    assert BUILTIN_IGNORE_PATTERNS == ("~$*", "._*", ".~lock.*#", ".DS_Store", "Thumbs.db", "desktop.ini")
+
+
+@pytest.mark.parametrize("pattern", sorted(BUILTIN_SAMPLES))
+def test_each_builtin_pattern_is_ignored_with_no_ignore_files(pattern, tmp_path) -> None:
+    name = BUILTIN_SAMPLES[pattern]
+    (tmp_path / name).write_text("x")
+    matcher = RagIgnoreMatcher(str(tmp_path), None)
+    assert matcher.is_path_excluded(str(tmp_path / name))
+    verdict = matcher.explain(str(tmp_path / name))
+    assert verdict == Verdict(True, "<built-in>", BUILTIN_IGNORE_PATTERNS.index(pattern) + 1, pattern)
+
+
+@pytest.mark.parametrize("name", ["Thumbs2.db", "my._foo.pdf", "a~$b.docx", "DS_Store", "desktop.ini.bak"])
+def test_builtin_patterns_do_not_match_similar_names(name, tmp_path) -> None:
+    (tmp_path / name).write_text("x")
+    matcher = RagIgnoreMatcher(str(tmp_path), None)
+    assert not matcher.is_path_excluded(str(tmp_path / name))
+
+
+def test_builtin_patterns_apply_at_every_depth_under_the_root(tmp_path) -> None:
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "~$x.docx").write_text("x")
+    matcher = RagIgnoreMatcher(str(tmp_path), None)
+    assert matcher.is_path_excluded(str(tmp_path / "a" / "b" / "~$x.docx"))
+
+
+def test_builtin_directory_match_prunes_its_contents(tmp_path) -> None:
+    (tmp_path / "._dir" / "inner").mkdir(parents=True)
+    (tmp_path / "._dir" / "inner" / "keep.pdf").write_text("x")
+    matcher = RagIgnoreMatcher(str(tmp_path), None)
+    assert matcher.is_dir_excluded(str(tmp_path), "._dir")
+    assert matcher.is_path_excluded(str(tmp_path / "._dir" / "inner" / "keep.pdf"))
+
+
+def test_ragignore_negation_re_includes_a_builtin_pattern(tmp_path) -> None:
+    (tmp_path / ".ragignore").write_text("!Thumbs.db\n")
+    (tmp_path / "Thumbs.db").write_text("x")
+    matcher = RagIgnoreMatcher(str(tmp_path), None)
+    assert not matcher.is_path_excluded(str(tmp_path / "Thumbs.db"))
+    verdict = matcher.explain(str(tmp_path / "Thumbs.db"))
+    assert verdict.ignored is False
+    assert verdict.source_file == os.path.join(str(tmp_path), ".ragignore")
+    assert verdict.lineno == 1
+    assert verdict.pattern == "!Thumbs.db"
+
+
+def test_global_file_negation_re_includes_a_builtin_pattern(tmp_path) -> None:
+    global_file = tmp_path / "global.ignore"
+    global_file.write_text("!.DS_Store\n")
+    (tmp_path / "tree").mkdir()
+    (tmp_path / "tree" / ".DS_Store").write_text("x")
+    matcher = RagIgnoreMatcher(str(tmp_path / "tree"), str(global_file))
+    assert not matcher.is_path_excluded(str(tmp_path / "tree" / ".DS_Store"))
+
+
+def test_builtin_pattern_is_below_a_ragignore_exclude_too(tmp_path) -> None:
+    # A .ragignore exclude of the same name is reported with its own source, not the built-in layer.
+    (tmp_path / ".ragignore").write_text("Thumbs.db\n")
+    (tmp_path / "Thumbs.db").write_text("x")
+    matcher = RagIgnoreMatcher(str(tmp_path), None)
+    verdict = matcher.explain(str(tmp_path / "Thumbs.db"))
+    assert verdict.ignored is True
+    assert verdict.source_file == os.path.join(str(tmp_path), ".ragignore")

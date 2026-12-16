@@ -95,6 +95,8 @@ def complete_test_config(db_base: Path) -> dict:
             "opencode_api_url": "http://127.0.0.1:9",
             "ingest_lock": str(db_base / "rag-ingest.lock"),
             "rerank": {"server_url": "http://127.0.0.1:9/v1/rerank"},
+            # The registry's intake policy (required by load_config). A placeholder list; a test names its own.
+            "scanner": {"include_extensions": [".md", ".txt", ".pdf"]},
             "nas_ingest": {
                 "lock": str(db_base / "rag-nas-ingest.lock"),
                 "registry_url": "http://127.0.0.1:9",

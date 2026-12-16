@@ -57,7 +57,7 @@ from ragnart.endpoint_state import EndpointState
 from ragnart.hashing import hash_file, hash_text
 from ragnart.moves import detect_moves
 from ragnart.projects import parse_project_toml
-from ragnart.ragignore import RagIgnoreMatcher
+from ragnart.ragignore import RagIgnoreMatcher, builtin_verdict
 from ragnart.scanner import claude_jsonl_key
 from ragnart.schema import DEFAULT_RESUBMIT_BATCH_SIZE, is_unprocessable, item_needs_resubmission, validate_source_id
 
@@ -83,10 +83,10 @@ DEFAULT_GRACE_HOURS = 24
 # the NAS is not re-ingested through a client) is an instance value, set in the endpoint's own configuration.
 DENY_REAL_PATHS_KEY = "deny_real_paths"
 
-# Names skipped everywhere in a source tree, whatever a .ragignore file says.
-BUILTIN_EXCLUDED_NAMES = frozenset({".git", ".DS_Store"})
-# Name prefixes skipped everywhere: AppleDouble sidecars (._name) and Office lock files (~$name).
-BUILTIN_EXCLUDED_PREFIXES = ("._", "~$")
+# The endpoint's own name skipped everywhere in a source tree, whatever a .ragignore file says. The other
+# transient and metadata names (AppleDouble, Office lock files, .DS_Store, ...) come from the built-in layer
+# of ragnart.ragignore (BUILTIN_IGNORE_PATTERNS), the one list shared with every other walk.
+ENDPOINT_EXCLUDED_NAMES = frozenset({".git"})
 
 # A folder holding this marker is a ragnart project. The folder itself is still scanned as ordinary items.
 PROJECT_MARKER_DIR = ".ragnart"
@@ -404,9 +404,9 @@ def _checked_root(root: str, deny_real_paths: tuple[str, ...] = ()) -> str:
     return real
 
 
-def _builtin_excluded(name: str) -> bool:
-    """True for a file or folder name that is skipped everywhere (see BUILTIN_EXCLUDED_*)."""
-    return name in BUILTIN_EXCLUDED_NAMES or name.startswith(BUILTIN_EXCLUDED_PREFIXES)
+def _builtin_excluded(name: str, is_dir: bool) -> bool:
+    """True for a file or folder name that is skipped everywhere: ENDPOINT_EXCLUDED_NAMES or the built-in layer."""
+    return name in ENDPOINT_EXCLUDED_NAMES or builtin_verdict(name, is_dir=is_dir).ignored
 
 
 def _may_enter_folder(
@@ -417,7 +417,7 @@ def _may_enter_folder(
     # A symlinked folder is never entered, even when it points back inside the root.
     if os.path.islink(full):
         return False
-    if _builtin_excluded(name) or matcher.is_dir_excluded(dirpath, name):
+    if _builtin_excluded(name, is_dir=True) or matcher.is_dir_excluded(dirpath, name):
         return False
     return allowed_real_path(os.path.realpath(full), root_real, deny_real_paths)
 
@@ -480,7 +480,7 @@ def scan_filesystem(root_real: str, source: SourceConfig, accepted: set[str], ro
 
         for name in filenames:
             full = os.path.join(dirpath, name)
-            if _builtin_excluded(name) or matcher.is_path_excluded(full):
+            if _builtin_excluded(name, is_dir=False) or matcher.is_path_excluded(full):
                 continue
             file_type = os.path.splitext(name)[1].lstrip(".").lower()
             if file_type not in accepted:

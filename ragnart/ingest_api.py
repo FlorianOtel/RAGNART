@@ -54,6 +54,7 @@ from ragnart.parts_spool import MANIFEST_NAME, part_file_name
 from ragnart.store import StoreDB
 from ragnart.url_fetch import item_caps
 from ragnart.schema import check_pipeline_model
+from ragnart.schema import FILE_TYPES, is_text_like_type
 from ragnart.schema import (
     FIELD_CONTENT_HASH,
     FIELD_FILE_TYPE,
@@ -93,12 +94,6 @@ SESSION_CONNECTORS = frozenset({CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE})
 # absolute path; an opencode source keys them by session as well. The claude and opencode prefixes are
 # ragnart/schema.py CLAUDE_KEY_PREFIX and OPENCODE_KEY_PREFIX.
 FILESYSTEM_KEY_PREFIX = "/"
-
-# File types that docling converts. ragnart/ingest.py _DOCLING_TYPES holds the same set.
-# ipynb and jsonl are read by their own parsers, and url (a .url shortcut) by its fetch-and-parse path (D89). None of
-# them is text-like.
-_DOCLING_FILE_TYPES = frozenset({"pdf", "docx", "pptx", "xlsx"})
-_NON_TEXT_FILE_TYPES = frozenset({"ipynb", "jsonl", "url"})
 
 # The only metadata an upsert may carry. The worker spreads upsert metadata into every point it
 # writes, so any other name (source_id, source_path, content_hash, ...) would let a host overwrite
@@ -311,12 +306,10 @@ def is_text_like_file_type(file_type: str) -> bool:
     """
     True when ingestion reads a file of this type directly as UTF-8 text.
 
-    This mirrors ragnart/ingest.py is_text_like_path(), which cannot be imported here because it
-    lives in a module that imports docling. tests/test_ingest_api.py asserts that the two sets
-    agree, so a change in ingest.py that is not made here fails the suite.
+    The rule is schema.is_text_like_type (the one file-type table, ragnart/schema.py FILE_TYPES), which
+    ragnart/ingest.py is_text_like_path() also uses. The leading dot and the case are normalised here.
     """
-    raw = file_type.lstrip(".").lower()
-    return raw not in _DOCLING_FILE_TYPES and raw not in _NON_TEXT_FILE_TYPES
+    return is_text_like_type(file_type.lstrip(".").lower())
 
 
 def _check_upsert_metadata(metadata: dict | None, key: str, submitted_key: bool = False) -> None:
@@ -980,12 +973,19 @@ async def info(
     request: Request,
     source: dict = Depends(authenticated_source),
 ):
-    """Return the pipeline version, the accepted file types and the admission limits, from ragnart.yaml."""
+    """
+    Return the pipeline version, the accepted file types (the registry's intake policy, from ragnart.yaml), the file
+    types the core can parse (the capability, schema.FILE_TYPES) and the admission limits.
+
+    capability_text_open_ended is true: any file type not in capability_file_types is read as text.
+    """
     rag = request.app.state.config["rag"]
     admission = rag["admission"]
     return {
         "pipeline_version": CURRENT_PIPELINE_VERSION,
         "accepted_file_types": list(rag["scanner"]["include_extensions"]),
+        "capability_file_types": sorted(FILE_TYPES),
+        "capability_text_open_ended": True,
         "admission": {
             "max_text_file_size_bytes": admission["max_text_file_size_bytes"],
             "max_chunks_per_item": admission["max_chunks_per_item"],

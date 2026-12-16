@@ -176,3 +176,38 @@ def test_a_plain_folder_that_is_not_a_notebook_is_looked_up_as_a_name(source, ca
     assert code == cli.EXIT_NOTEBOOK_REFUSED
     assert looked_up == [str(plain)]
     assert "was not found" in err
+
+
+def test_init_with_folder_creates_exactly_that_path(source, capsys):
+    exact = source.root.parent / "exact-here"
+
+    code, out, err = _run(capsys, "ACME-Q2-exact", "--folder", str(exact))
+
+    assert code == cli.EXIT_OK
+    assert err == ""
+    assert out.splitlines()[0] == f"notebook ACME-Q2-exact created at {exact} and published to the registry"
+    assert (exact / ".ragnart" / "project.toml").is_file()
+    assert not (exact / "ACME-Q2-exact").exists()
+
+
+def test_init_with_both_dir_and_folder_exits_2_and_creates_nothing(source, capsys):
+    exact = source.root.parent / "exact-here"
+
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["init", "ACME-Q2-exact", "--dir", str(source.root.parent), "--folder", str(exact)])
+    captured = capsys.readouterr()
+
+    assert caught.value.code == 2
+    assert captured.out == ""
+    assert "not allowed with argument" in captured.err
+    assert not exact.exists()
+
+
+def test_init_with_neither_dir_nor_folder_exits_2_and_creates_nothing(source, capsys):
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["init", "ACME-Q2-exact"])
+    captured = capsys.readouterr()
+
+    assert caught.value.code == 2
+    assert captured.out == ""
+    assert "--folder" in captured.err and "--dir" in captured.err

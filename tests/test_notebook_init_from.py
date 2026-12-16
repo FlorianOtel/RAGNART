@@ -270,3 +270,21 @@ def test_a_fork_copies_the_scope_key_and_the_scope_terms_follow_the_new_name(tmp
     assert fork_marker["scope"] == ["tag:kind=spec"]
     assert fork_marker["name"] == FORK_NAME
     assert scope_terms(fork_marker["name"], fork_marker["scope"]) == [f"name:{FORK_NAME}", "tag:kind=spec"]
+
+
+def test_a_fork_copies_no_builtin_matched_draft_and_no_matched_collateral(tmp_path, monkeypatch):
+    notebook = _source_with_resources(tmp_path, monkeypatch)
+    write_text(notebook.root / "drafts" / "wip.md", "work in progress\n")
+    write_text(notebook.root / "drafts" / "._stray.md", "appledouble\n")
+    write_text(notebook.root / "drafts" / "~$lock.docx", "lock\n")
+    notebook.write_collateral("summary.md", "A plain summary.\n")
+    write_text(notebook.root / "collateral" / ".DS_Store", "finder\n")
+
+    full = _fork(notebook, "ACME-Q2-full", with_drafts=True, with_collateral=True)
+
+    full_root = Path(full["path"])
+    assert (full_root / "drafts" / "wip.md").exists()
+    assert not (full_root / "drafts" / "._stray.md").exists()
+    assert not (full_root / "drafts" / "~$lock.docx").exists()
+    assert not (full_root / "collateral" / ".DS_Store").exists()
+    assert full["copied"] == {"resources": 2, "drafts": 1, "collateral": 1}

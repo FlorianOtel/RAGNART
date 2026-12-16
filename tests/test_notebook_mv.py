@@ -90,7 +90,6 @@ def test_a_file_moved_into_an_existing_folder_keeps_its_name(tmp_path, monkeypat
         ("resources/notes.md", "resources/other.md", "already exists"),
         ("resources/notes.md", "collateral/notes.md", "a move between resources/ and collateral/ is not supported"),
         ("resources/sub", "resources/sub2", "is not a file"),
-        ("drafts/wip.md", "drafts/wip2.md", "is not inside resources/ or collateral/"),
         ("resources/notes.md", "resources/missing/notes.md", "does not exist"),
         ("resources/notes.md", "drafts/notes.md", "is not inside resources/"),
     ],
@@ -219,3 +218,69 @@ def test_a_folder_move_that_finds_the_commit_lock_held_exits_75_before_anything_
     finally:
         holder.terminate()
         holder.join(timeout=10)
+
+
+class _NoRegistry:
+    """Stands in for the registry client of a move that must make no registry call: any use of it fails the test."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"a draft move called the registry ({name})")
+
+
+DRAFT_MODIFIED = "2026-12-13T08:30:00+00:00"
+
+
+def test_a_local_draft_is_renamed_within_drafts_with_no_registry_call_and_no_commit(tmp_path, monkeypatch):
+    notebook = make_notebook(tmp_path, monkeypatch)
+    root = notebook.root
+    write_text(root / "drafts" / "notes.md", "draft\n")
+
+    def no_commit(*args, **kwargs):
+        raise AssertionError("a draft move committed")
+
+    monkeypatch.setattr(notebook_module, "commit", no_commit)
+    result = mv(root, _NoRegistry(), notebook.config, str(root / "drafts/notes.md"), str(root / "drafts/renamed.md"))
+
+    assert result == {"kind": "draft", "old": "drafts/notes.md", "new": "drafts/renamed.md"}
+    assert not (root / "drafts" / "notes.md").exists()
+    assert (root / "drafts" / "renamed.md").read_text(encoding="utf-8") == "draft\n"
+    assert read_index(root)["drafts"] == {}
+
+
+def test_a_url_draft_rename_rekeys_its_target_time_record_with_its_fields(tmp_path, monkeypatch):
+    notebook = make_notebook(tmp_path, monkeypatch)
+    root = notebook.root
+    write_text(root / "drafts" / "remote.url", "[InternetShortcut]\nURL=https://public.example/doc\n")
+    notebook_module.observe(root, "drafts/remote.url", DRAFT_MODIFIED, "cTag-9")
+    before = read_index(root)["drafts"]["drafts/remote.url"]
+
+    result = mv(root, _NoRegistry(), notebook.config, str(root / "drafts/remote.url"),
+                str(root / "drafts/remote-renamed.url"))
+
+    assert result["kind"] == "draft"
+    index = read_index(root)
+    assert "drafts/remote.url" not in index["drafts"]
+    assert index["drafts"]["drafts/remote-renamed.url"] == before
+    assert (root / "drafts" / "remote-renamed.url").is_file()
+
+
+def test_a_draft_move_into_a_content_folder_is_refused_and_nothing_moves(tmp_path, monkeypatch):
+    notebook = make_notebook(tmp_path, monkeypatch)
+    root = notebook.root
+    write_text(root / "drafts" / "notes.md", "draft\n")
+
+    with pytest.raises(NotebookError, match="a move between drafts/ and a content folder is not supported"):
+        mv(root, _NoRegistry(), notebook.config, str(root / "drafts/notes.md"), str(root / "resources/notes.md"))
+    assert (root / "drafts" / "notes.md").is_file()
+    assert not (root / "resources" / "notes.md").exists()
+
+
+def test_a_draft_move_onto_an_existing_path_is_refused(tmp_path, monkeypatch):
+    notebook = make_notebook(tmp_path, monkeypatch)
+    root = notebook.root
+    write_text(root / "drafts" / "a.md", "a\n")
+    write_text(root / "drafts" / "b.md", "b\n")
+
+    with pytest.raises(NotebookError, match="already exists"):
+        mv(root, _NoRegistry(), notebook.config, str(root / "drafts/a.md"), str(root / "drafts/b.md"))
+    assert (root / "drafts" / "a.md").read_text(encoding="utf-8") == "a\n"

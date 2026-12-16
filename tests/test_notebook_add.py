@@ -942,3 +942,67 @@ def test_a_different_link_under_the_same_name_is_refused_and_nothing_is_replaced
     assert row["outcome"] == "refused"
     assert "Resource-1" in row["reason"]
     assert (nb.root / "resources" / "q2.url").read_text(encoding="utf-8") == f"[InternetShortcut]\nURL={URL_LINK}\n"
+
+
+# ---------------------------------------------------------------------------
+# The built-in transient-file patterns (LF-4): a folder add skips them, a single-file add refuses them
+# ---------------------------------------------------------------------------
+
+def test_a_folder_add_skips_builtin_matched_files_and_prunes_matched_folders(nb):
+    folder = nb.downloads / "docs"
+    _write(folder / "a.md", "a\n")
+    _write(folder / "~$x.docx", "lock\n")
+    _write(folder / "._x.pdf", "appledouble\n")
+    _write(folder / ".DS_Store", "finder\n")
+    _write(folder / "._dir" / "inner.md", "inside a matched folder\n")
+    _write(folder / "sub" / "Thumbs.db", "thumb\n")
+    _write(folder / "sub" / "b.md", "b\n")
+
+    result = add([str(folder)], nb.root, nb.registry, nb.config, no_commit=True)
+
+    paths = [row["path"] for row in result["copies"]]
+    assert paths == ["resources/docs/a.md", "resources/docs/sub/b.md"]
+    assert not (nb.root / "resources" / "docs" / "._dir").exists()
+
+
+def test_a_single_file_add_of_a_builtin_matched_file_is_refused_and_nothing_is_added(nb):
+    lock = _write(nb.downloads / "~$report.docx", "lock\n")
+
+    with pytest.raises(NotebookError, match=r"matches the built-in ignore pattern '~\$\*'; nothing was added"):
+        add([str(lock)], nb.root, nb.registry, nb.config, no_commit=True)
+
+    assert not any((nb.root / "resources").iterdir())
+
+
+def test_a_single_file_add_refuses_a_matched_file_even_when_another_path_is_fine(nb):
+    good = _write(nb.downloads / "good.md", "good\n")
+    lock = _write(nb.downloads / "Thumbs.db", "thumb\n")
+
+    with pytest.raises(NotebookError, match="built-in ignore pattern 'Thumbs.db'; nothing was added"):
+        add([str(good), str(lock)], nb.root, nb.registry, nb.config, no_commit=True)
+
+    assert list((nb.root / "resources").rglob("good.md")) == []
+
+
+def test_a_folder_add_copies_a_ragignore_file_as_before(nb):
+    # The add of a folder applies the built-in layer only: a .ragignore in the folder is copied as before.
+    folder = nb.downloads / "docs"
+    _write(folder / "a.md", "a\n")
+    _write(folder / ".ragignore", "a.md\n")
+
+    result = add([str(folder)], nb.root, nb.registry, nb.config, no_commit=True)
+
+    paths = sorted(row["path"] for row in result["copies"])
+    assert paths == ["resources/docs/.ragignore", "resources/docs/a.md"]
+
+
+@pytest.mark.parametrize("folder", ["inbox", ".ragnart/dropped"], ids=["inbox", "dropped"])
+def test_keep_of_an_inbox_or_dropped_file_a_builtin_pattern_matches_is_refused(nb, folder):
+    # The keep branch (an inbox or dropped item) refuses a built-in match the way the single-file add does.
+    item = _write(nb.root / folder / "Thumbs.db", "thumbnail cache\n")
+
+    with pytest.raises(NotebookError, match="matches the built-in ignore pattern 'Thumbs.db'; nothing was added"):
+        add([str(item)], nb.root, nb.registry, nb.config, no_commit=True)
+    assert item.exists()
+    assert not (nb.root / "resources" / "Thumbs.db").exists()
+    assert nb.registry.upserts == []

@@ -63,6 +63,34 @@ auth:
 
 #### -- RAG settings -----------------------------------------------------------------
 rag:
+  # The registry's intake policy: the file types this registry ingests, by extension with the dot (ragnart/scanner.py,
+  # ragnart/ingest_api.py). This list is the policy, an example to adapt, not a default. A file whose type is not
+  # listed is not crawled, and the ingestion API refuses it (422). The core's capability, the types it can parse and
+  # each type's parser, is its table (ragnart/schema.py FILE_TYPES): `ragnart types` shows it beside this policy.
+  scanner:
+    include_extensions:
+      - ".pdf"        # docling
+      - ".docx"       # docling
+      - ".pptx"       # docling, flat chunks
+      - ".xlsx"       # docling
+      - ".html"       # the html parser
+      - ".ipynb"      # the notebook parser
+      - ".url"        # a Windows internet shortcut: its target is fetched and parsed (D89)
+      - ".txt"        # text
+      - ".md"         # text
+      - ".yaml"       # text, flat chunks
+      - ".yml"        # text, flat chunks
+      # Bulk data, off in this example: a table of rows is not prose, and one file can give thousands of chunks.
+      # - ".csv"
+      # - ".json"
+      # - ".xml"
+      # Standalone pictures, off in this example: each one is one picture chunk, described by the picture server.
+      # - ".png"
+      # - ".jpg"
+      # - ".jpeg"
+      # Claude Code session files, off in this example: a session is ingested through its connector (D90), not as a file.
+      # - ".jsonl"
+
   # The embedding model. The pipeline accepts only the model it was built for.
   embedding_model: "bge-m3"            # 1024-dim, 8192-token context, served by Ollama
 

@@ -742,3 +742,18 @@ def test_keep_of_a_recaptured_page_with_a_changed_body_is_updated_and_the_commit
     assert result["copies"][0]["outcome"] == "updated"
     assert result["commit"]["counts"]["indexed"] == 1
     assert len(nb.registry.upserts) == uploads + 1
+
+
+def test_a_builtin_matched_inbox_file_is_never_an_inbox_row_or_a_gc_candidate(nb):
+    _inbox_item(nb, "stale.md", origin=page_origin(URL, FETCHED), captured_at=_age(31))
+    write_text(nb.root / "inbox" / ".DS_Store", "finder\n")
+    write_text(nb.root / "inbox" / "._stale.md", "appledouble\n")
+
+    assert inbox.inbox_item_names(nb.root) == ["stale.md"]
+    assert notebook.project_status(nb.root)["inbox"] == 1
+
+    counts = gc(nb.root, now=NOW)
+
+    assert counts == {"inbox": 1, "dropped": 0}
+    assert (nb.root / "inbox" / ".DS_Store").exists()
+    assert (nb.root / "inbox" / "._stale.md").exists()

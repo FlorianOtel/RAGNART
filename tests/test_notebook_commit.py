@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import multiprocessing
+import os
 import shutil
 import time
 from dataclasses import dataclass
@@ -689,12 +690,30 @@ def test_a_temporary_copy_of_an_add_is_not_indexed(nb):
     assert list(items_by_path(nb.root)) == ["resources/real.md"]
 
 
-def test_a_file_a_default_exclusion_would_skip_is_still_a_member(nb):
+def test_a_dot_file_is_still_a_member_and_a_builtin_transient_file_is_not(nb):
+    # A dot-file is a member of a notebook (D35). An Office lock file is a built-in transient file (D95): never indexed.
     write(nb.root / "resources" / "~$test.md", "office lock file name")
+    write(nb.root / "resources" / ".hidden.md", "dot file")
 
     commit(nb.root, nb.registry, nb.config)
 
-    assert items_by_path(nb.root)["resources/~$test.md"]["outcome"] == "indexed"
+    items = items_by_path(nb.root)
+    assert items["resources/.hidden.md"]["outcome"] == "indexed"
+    assert "resources/~$test.md" not in items
+    assert [upsert["key"].rsplit("/", 1)[-1] for upsert in nb.registry.upserts] == [".hidden.md"]
+
+
+def test_builtin_transient_files_in_every_notebook_folder_are_never_submitted(nb):
+    write(nb.root / "resources" / "._stray.pdf", "appledouble")
+    write(nb.root / "resources" / "Thumbs.db", "thumb")
+    write(nb.root / "collateral" / ".DS_Store", "finder")
+    write(nb.root / "drafts" / "~$lock.docx", "lock")
+    write(nb.root / "inbox" / "desktop.ini", "ini")
+
+    commit(nb.root, nb.registry, nb.config)
+
+    assert nb.registry.upserts == []
+    assert items_by_path(nb.root) == {}
 
 
 def test_inbox_files_are_never_submitted(nb):
@@ -1109,3 +1128,41 @@ def test_a_draft_named_in_a_single_path_commit_is_not_submitted(nb):
     assert nb.registry.upserts == []
     assert result["files"] == []
     assert items_by_path(nb.root) == {}
+
+
+def test_commit_drops_the_target_time_record_of_a_url_draft_whose_file_is_gone(nb):
+    # A draft is not indexed, so its target-time record (index["drafts"]) is pruned by the commit that finds its file gone.
+    draft = nb.root / "drafts" / "remote.url"
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_text("[InternetShortcut]\nURL=https://public.example/doc\n", encoding="utf-8")
+    notebook_module.observe(nb.root, "drafts/remote.url", "2026-12-13T08:30:00+00:00", "cTag-9")
+    assert "drafts/remote.url" in read_index(nb.root)["drafts"]
+
+    draft.unlink()
+    commit(nb.root, nb.registry, nb.config)
+
+    assert read_index(nb.root)["drafts"] == {}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_an_unreadable_drafts_rules_file_keeps_every_draft_target_time_record(nb):
+    # The drafts/ listing has an error, so no record is pruned: a file missing from an incomplete listing is not known
+    # to be gone (D92(b)). The rules file is read only when an entry is checked, so a draft file stays in drafts/.
+    draft = nb.root / "drafts" / "remote.url"
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_text("[InternetShortcut]\nURL=https://public.example/doc\n", encoding="utf-8")
+    notebook_module.observe(nb.root, "drafts/remote.url", "2026-12-13T08:30:00+00:00", "cTag-9")
+    index = read_index(nb.root)
+    index["drafts"]["drafts/gone.url"] = {"target_modified_at": "2026-12-13T09:30:00+00:00"}
+    notebook_module.write_index(nb.root, index)
+    before = read_index(nb.root)["drafts"]
+    rules = nb.root / "drafts" / ".ragignore"
+    rules.write_text("*.tmp\n", encoding="utf-8")
+    rules.chmod(0)
+    try:
+        commit(nb.root, nb.registry, nb.config)
+    finally:
+        rules.chmod(0o644)
+
+    assert read_index(nb.root)["drafts"] == before
+    assert set(before) == {"drafts/remote.url", "drafts/gone.url"}

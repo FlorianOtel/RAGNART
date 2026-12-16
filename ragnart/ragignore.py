@@ -34,6 +34,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from collections.abc import Iterable
 from typing import NamedTuple
 
 RAGIGNORE_FILENAME = ".ragignore"
@@ -92,6 +93,17 @@ class Verdict(NamedTuple):
 
 NO_MATCH = Verdict(False, None, None, None)
 """The verdict for a path that no pattern mentions."""
+
+BUILTIN_IGNORE_PATTERNS = ("~$*", "._*", ".~lock.*#", ".DS_Store", "Thumbs.db", "desktop.ini")
+"""
+The transient and system-metadata files that every walk skips: Word lock files, AppleDouble
+companions, LibreOffice lock files, Finder and Explorer metadata. They are gitignore lines matched
+relative to the walked root, and they form the lowest-precedence layer of RagIgnoreMatcher, below the
+global file and every .ragignore, so a .ragignore can re-include one with a `!` line.
+"""
+
+BUILTIN_SOURCE_LABEL = "<built-in>"
+"""The source_file a Verdict carries when a built-in pattern decided the outcome."""
 
 
 # ----------------------------------------------------------------------------
@@ -336,6 +348,16 @@ def _compile_line(text: str, lineno: int) -> _Rule | None:
     )
 
 
+def _compile_lines(lines: Iterable[str], label: str) -> list[_Rule]:
+    """Compile every line that is a rule, numbering them from 1, with each line's terminator removed."""
+    rules: list[_Rule] = []
+    for lineno, raw in enumerate(lines, start=1):
+        rule = _compile_line(raw.rstrip("\r\n"), lineno)
+        if rule is not None:
+            rules.append(rule)
+    return rules
+
+
 # ----------------------------------------------------------------------------
 # Ignore files and the matcher
 # ----------------------------------------------------------------------------
@@ -346,14 +368,23 @@ class _IgnoreFile:
 
     def __init__(self, path: str) -> None:
         self.path = path
-        self._rules: list[_Rule] = []
         # surrogateescape lets a non-UTF-8 byte in a rules file pass through
         # instead of aborting the crawl.
         with open(path, encoding="utf-8", errors="surrogateescape") as handle:
-            for lineno, raw in enumerate(handle, start=1):
-                rule = _compile_line(raw.rstrip("\r\n"), lineno)
-                if rule is not None:
-                    self._rules.append(rule)
+            self._rules = _compile_lines(handle, path)
+
+    @classmethod
+    def from_lines(cls, lines: Iterable[str], label: str) -> _IgnoreFile:
+        """
+        Build a rule set from lines already in memory, with no file behind it.
+
+        ``label`` is reported as the source file of a deciding rule. Each line is read as the file reader
+        would read it: its line terminator is stripped, and line numbers start at 1.
+        """
+        rules = cls.__new__(cls)
+        rules.path = label
+        rules._rules = _compile_lines(lines, label)
+        return rules
 
     def last_match(self, rel_path: str, is_dir: bool) -> _Rule | None:
         """
@@ -371,6 +402,9 @@ class _IgnoreFile:
             if rule.regex.fullmatch(rel_path) is not None:
                 return rule
         return None
+
+
+_BUILTIN_LAYER = _IgnoreFile.from_lines(BUILTIN_IGNORE_PATTERNS, BUILTIN_SOURCE_LABEL)
 
 
 class RagIgnoreMatcher:
@@ -396,6 +430,8 @@ class RagIgnoreMatcher:
         # FileNotFoundError here, instead of silently dropping the global
         # exclusions.
         self._global = _IgnoreFile(os.path.abspath(global_path)) if global_path is not None else None
+        # The built-in layer is always present. It has no file, so it is never missing.
+        self._builtin = _BUILTIN_LAYER
         # Caches keep a large NAS crawl from re-reading the same ignore file or
         # re-resolving the same directory for every file under it.
         self._ignore_files: dict[str, _IgnoreFile | None] = {}
@@ -474,12 +510,17 @@ class RagIgnoreMatcher:
             if rule is not None:
                 return Verdict(rule.include, ignore_file.path, rule.lineno, rule.text)
 
-        # The global file is the lowest precedence, so it is checked last.
-        if self._global is None:
-            return None
-        rule = self._global.last_match(self._relative_to(path, self.root), is_dir)
+        # The global file comes after every .ragignore, and before the built-in layer.
+        if self._global is not None:
+            rule = self._global.last_match(self._relative_to(path, self.root), is_dir)
+            if rule is not None:
+                return Verdict(rule.include, self._global.path, rule.lineno, rule.text)
+
+        # The built-in patterns come below even the global file, so a `!` line in any .ragignore or in the
+        # global file re-includes a file they would otherwise exclude.
+        rule = self._builtin.last_match(self._relative_to(path, self.root), is_dir)
         if rule is not None:
-            return Verdict(rule.include, self._global.path, rule.lineno, rule.text)
+            return Verdict(rule.include, self._builtin.path, rule.lineno, rule.text)
         return None
 
     def _directories_from_root_to(self, directory: str) -> list[str]:
@@ -504,6 +545,19 @@ class RagIgnoreMatcher:
     def _relative_to(path: str, base: str) -> str:
         """Express `path` relative to `base`, with '/' separators and no trailing slash."""
         return os.path.relpath(path, base).replace(os.sep, "/")
+
+
+def builtin_verdict(relpath: str, is_dir: bool = False) -> Verdict:
+    """
+    Decide one path, relative to a walked root, against the built-in layer alone.
+
+    For a walk that applies the built-in patterns but no .ragignore file (the add of a folder copies only what
+    the built-in list does not exclude). ``relpath`` uses '/' separators and no leading or trailing slash.
+    """
+    rule = _BUILTIN_LAYER.last_match(relpath, is_dir)
+    if rule is None:
+        return NO_MATCH
+    return Verdict(rule.include, BUILTIN_SOURCE_LABEL, rule.lineno, rule.text)
 
 
 def append_pattern(ragignore_path: str, pattern: str) -> bool:

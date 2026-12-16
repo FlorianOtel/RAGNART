@@ -16,6 +16,9 @@
 # crawled tree apply. The rules below are tool-generic only (version control,
 # caches, virtualenvs, editor and agent folders, OS sidecar files).
 #
+# The transient-file patterns (~$*, ._*, .~lock.*#, .DS_Store, Thumbs.db, desktop.ini) are built into the core
+# (BUILTIN_IGNORE_PATTERNS in ragnart/ragignore.py), below this file, so they need no line here.
+#
 # Syntax is gitignore (https://git-scm.com/docs/gitignore):
 #   - Blank lines and lines starting with '#' are ignored. Write '\#' for a literal '#'.
 #   - A leading '!' re-includes a path matched by an earlier pattern.

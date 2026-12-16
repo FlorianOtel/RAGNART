@@ -129,14 +129,13 @@ def test_an_item_whose_file_is_gone_is_shown_as_removed_pending_commit(root):
     assert _rows(root) == [("resources/gone.md", "Resource-1", "removed, pending commit", None)]
 
 
-def test_a_file_an_exclusion_rule_would_skip_is_still_listed(root):
-    # Office lock files and dot-files are excluded from the NAS crawl; inside a notebook they are members (design D35).
+def test_a_dot_file_is_still_listed_and_a_builtin_transient_file_is_not(root):
+    # Dot-files are members of a notebook (design D35). Office lock files are built-in transient files (D95): never listed.
     _write(root / "resources" / "~$test.md")
     _write(root / "resources" / ".hidden.md")
 
     assert [row["path"] for row in project_status(root)["files"]] == [
         "resources/.hidden.md",
-        "resources/~$test.md",
     ]
 
 
@@ -343,3 +342,21 @@ def test_orphan_provenance_detail_has_the_same_labels_as_the_label_list(root):
 
     assert [entry["label"] for entry in view["orphan_provenance_detail"]] == view["orphan_provenance"]
     assert view["orphan_provenance"] == ["Resource-2", "Resource-10"]
+
+
+def test_builtin_matched_drafts_are_never_listed(root):
+    _write(root / "drafts" / "._stray.md")
+    _write(root / "drafts" / "~$lock.docx")
+    _write(root / "drafts" / "desktop.ini")
+    _write(root / "drafts" / "launch-notes.md")
+
+    assert _rows(root) == [("drafts/launch-notes.md", None, "not indexed (draft)", None)]
+
+
+def test_builtin_matched_resources_and_collateral_are_never_listed(root):
+    _write(root / "resources" / ".DS_Store")
+    _write(root / "resources" / "Thumbs.db")
+    _write(root / "collateral" / "~$summary.md")
+    _write(root / "resources" / "notes.md")
+
+    assert _rows(root) == [("resources/notes.md", None, "not indexed (not committed)", None)]

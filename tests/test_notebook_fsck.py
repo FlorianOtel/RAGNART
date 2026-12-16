@@ -7,6 +7,9 @@ registry is contacted; the notebook's own registry is notebook_fakes.FakeRegistr
 from __future__ import annotations
 
 import json
+import os
+
+import pytest
 
 from notebook_fakes import make_notebook, write_text
 from ragnart.notebook import PROJECT_FORMAT_VERSION, commit, fsck, read_index, write_index
@@ -243,3 +246,41 @@ def test_fsck_changes_nothing(tmp_path, monkeypatch):
     assert notebook.registry.upserts == uploads
     assert notebook.registry.held == deletes
     assert (notebook.root / "resources" / "new.md").is_file()
+
+
+def test_a_draft_target_time_without_a_file_is_reported_with_commit_as_the_fix(tmp_path, monkeypatch):
+    notebook = _committed(tmp_path, monkeypatch)
+    index = read_index(notebook.root)
+    index["drafts"] = {"drafts/gone.url": {"target_modified_at": "2026-12-13T08:30:00+00:00"}}
+    write_index(notebook.root, index)
+
+    result = fsck(notebook.root, _lookup(_ok(notebook, 1)), notebook.config)
+
+    assert _texts(result) == ["a draft target time without a file: drafts/gone.url (the next commit removes it)"]
+    assert _fixes(result) == ["ragnart commit"]
+
+
+needs_file_modes = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+
+
+@needs_file_modes
+def test_an_unreadable_drafts_rules_file_is_reported_and_the_draft_check_is_skipped(tmp_path, monkeypatch):
+    notebook = _committed(tmp_path, monkeypatch)
+    index = read_index(notebook.root)
+    index["drafts"] = {"drafts/gone.url": {"target_modified_at": "2026-12-13T08:30:00+00:00"}}
+    write_index(notebook.root, index)
+    rules = notebook.root / "drafts" / ".ragignore"
+    write_text(rules, "*.tmp\n")
+    write_text(notebook.root / "drafts" / "remote.url", "[InternetShortcut]\nURL=https://public.example/doc\n")
+    rules.chmod(0)
+    try:
+        result = fsck(notebook.root, _lookup(_ok(notebook, 1)), notebook.config)
+    finally:
+        rules.chmod(0o644)
+
+    texts = _texts(result)
+    assert texts, "an unreadable drafts/.ragignore must be a finding"
+    assert all(text.startswith("drafts/ cannot be listed completely: ") for text in texts)
+    assert all(text.endswith("; the draft target time check skipped") for text in texts)
+    assert set(_fixes(result)) == {"make the folder readable, run fsck"}
+    assert read_index(notebook.root)["drafts"] == index["drafts"]

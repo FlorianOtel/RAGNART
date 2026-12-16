@@ -41,3 +41,9 @@ def test_a_last_modified_that_is_not_an_http_date_is_none_and_the_fetch_still_su
     item = _fetch({"last-modified": value})
     assert item["modified_at"] is None
     assert item["content"] == b"# Plan\n"
+
+
+def test_file_type_for_yml_by_extension_and_yaml_by_media_type():
+    """A missing media type falls back to the extension (yml is its own type); a listed yaml media type says yaml."""
+    assert capture.file_type_for("", "foo.yml") == "yml"
+    assert capture.file_type_for("application/x-yaml", "foo.yml") == "yaml"

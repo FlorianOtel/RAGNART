@@ -216,3 +216,25 @@ def test_fsck_outside_a_notebook_is_refused_with_exit_1(tmp_path, monkeypatch, c
 
     assert code == cli.EXIT_NOTEBOOK_REFUSED
     assert "not inside a ragnart project" in err
+
+
+def test_mv_of_a_draft_prints_the_draft_move_with_no_commit_and_exits_0(nb, capsys):
+    root = nb.root
+
+    code, out, err = _run(capsys, "mv", str(root / "drafts" / "wip.md"), str(root / "drafts" / "wip-2.md"))
+
+    assert code == cli.EXIT_OK
+    assert out == "moved drafts/wip.md -> drafts/wip-2.md (draft)\n"
+    assert err == ""
+    assert (root / "drafts" / "wip-2.md").is_file()
+
+
+def test_mv_of_a_draft_into_a_content_folder_is_refused_with_exit_1(nb, capsys):
+    root = nb.root
+
+    code, out, err = _run(capsys, "mv", str(root / "drafts" / "wip.md"), str(root / "resources" / "wip.md"))
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert "a move between drafts/ and a content folder is not supported" in err
+    assert (root / "drafts" / "wip.md").is_file()

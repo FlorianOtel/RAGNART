@@ -115,7 +115,7 @@ from .scanner import (
     is_includable,
     nfs_roots_from_config,
 )
-from .schema import FIELD_ORIGIN_AT, FIELD_ORIGIN_TITLE
+from .schema import FIELD_ORIGIN_AT, FIELD_ORIGIN_TITLE, FILE_TYPES
 from .url_fetch import (
     FetchTransientError,
     ItemAccessDenied,
@@ -776,8 +776,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_init(args: argparse.Namespace) -> int:
     """
-    Create the notebook folder <name> in --dir and publish it (ragnart/notebook.py init). With --from, the folder is a
-    fork of the source notebook: <notebook> is its folder, or its name on this host's registry (a name must be local).
+    Create the notebook folder (--dir <dir>/<name>, or the exact --folder <path>) and publish it (ragnart/notebook.py
+    init). With --from, the folder is a fork of the source notebook: <notebook> is its folder, or its name on this host's
+    registry (a name must be local).
     """
     if args.source is None and (args.with_drafts or args.with_collateral):
         print("ragnart: refused: --with-drafts and --with-collateral need --from <notebook>", file=sys.stderr)
@@ -790,12 +791,21 @@ def cmd_init(args: argparse.Namespace) -> int:
             print(f"ragnart: refused: {refusal}", file=sys.stderr)
             return EXIT_NOTEBOOK_REFUSED
     registry = build_registry_client(config)
-    given = os.path.expanduser(args.dir)
-    directory = given if os.path.isabs(given) else os.path.join(logical_cwd(), given)
+    # --folder names the exact notebook folder; --dir names the directory the folder <name> goes in.
+    folder_options = {}
+    if args.folder is not None:
+        given = os.path.expanduser(args.folder)
+        exact = given if os.path.isabs(given) else os.path.join(logical_cwd(), given)
+        folder_options["folder"] = Path(os.path.normpath(exact))
+        directory = None
+    else:
+        given = os.path.expanduser(args.dir)
+        directory = given if os.path.isabs(given) else os.path.join(logical_cwd(), given)
+        directory = Path(os.path.normpath(directory))
     fork_options = {} if source is None else {
         "source": source, "with_drafts": args.with_drafts, "with_collateral": args.with_collateral,
     }
-    result = notebook.init(args.name, Path(os.path.normpath(directory)), registry, config, **fork_options)
+    result = notebook.init(args.name, directory, registry, config, **folder_options, **fork_options)
     print(result["message"])
     print(f"id: {result['id']}")
     print(f"owner: {result['owner']}")
@@ -1503,7 +1513,8 @@ def cmd_mv(args: argparse.Namespace) -> int:
     Move a file within its content folder, or the notebook folder itself, and commit (ragnart/notebook.py mv).
 
     The notebook is the one that holds <src>. A file prints `moved <old> -> <new> (<label>)`, then the commit's lines. A
-    folder prints `moved <old> -> <new>`, then the commit's lines, then the project-memory hand step.
+    folder prints `moved <old> -> <new>`, then the commit's lines, then the project-memory hand step. A draft (a file under
+    drafts/) prints `moved <old> -> <new> (draft)` and nothing else: it is renamed without a commit.
     """
     src = _resolve_logical(args.src)
     dst = _resolve_logical(args.dst)
@@ -1514,6 +1525,10 @@ def cmd_mv(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     registry = build_registry_client(config)
     result = notebook.mv(root, registry, config, src, dst)
+    if result["kind"] == "draft":
+        # A draft is not indexed: nothing is committed, so there is no commit result to print.
+        print(f"moved {result['old']} -> {result['new']} (draft)")
+        return EXIT_OK
     if result["kind"] == "file":
         print(f"moved {result['old']} -> {result['new']} ({result['label'] or '-'})")
     else:
@@ -2065,6 +2080,115 @@ def cmd_capabilities(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _accepted_from_config(config: dict) -> frozenset[str]:
+    """The registry's intake policy, from its configuration: the extensions it accepts, without the dot, lower case."""
+    return frozenset(ext.lstrip(".").lower() for ext in include_extensions_from_config(config))
+
+
+def _accepted_from_info(reply: search_client.Reply) -> frozenset[str] | None:
+    """The intake policy a registry reports on GET /v1/info (accepted_file_types), or None when it does not answer."""
+    if reply.status != search_client.STATUS_OK or not isinstance(reply.body, dict):
+        return None
+    accepted = reply.body.get("accepted_file_types")
+    if not isinstance(accepted, list):
+        return None
+    return frozenset(str(ext).lstrip(".").lower() for ext in accepted)
+
+
+def _types_connectors(file_type: str, submission: ClientSubmission) -> list[str]:
+    """The connectors whose capability entries (the card's, D93) name this type, sorted."""
+    return sorted(
+        connector
+        for connector, capabilities in submission.capabilities.items()
+        if any(file_type in capability.types for capability in capabilities)
+    )
+
+
+def _types_operations(file_type: str, connectors: list[str], submission: ClientSubmission) -> list[str]:
+    """
+    The operations this host enables for one type, in OPERATIONS order: resolved as a local item of the type, for each
+    connector that names it (the filesystem connector when none does), by capability_resolve, so the provider checks
+    and the native rule are the ones `ragnart capabilities` applies.
+    """
+    enabled: set[str] = set()
+    for connector in connectors or [CONNECTOR_FILESYSTEM]:
+        resolution = capability_resolve.resolve_for_type(file_type, connector, submission)
+        enabled.update(name for name, found in resolution.operations.items() if found.available)
+    return [name for name in capability_resolve.OPERATIONS if name in enabled]
+
+
+def cmd_types(args: argparse.Namespace) -> int:
+    """
+    One view of the file types the core knows (D96): per type, its parser, whether this host's registry policy accepts
+    it, the connector that claims it (the card's capability entries, as `ragnart capabilities` merges them), and the
+    operations this host's capabilities enable for it.
+
+    The policy comes from the local registry configuration when one resolves. Otherwise it comes from GET /v1/info of
+    the registry named by --registry, or of the card's one registry when it has exactly one. The capability (what the
+    core parses) is the same on every host; the policy is the registry's own.
+    """
+    config, _config_dir = _capability_configuration(args.config)
+    submission = _capability_submission()
+    source: str | None = None
+    accepted: frozenset[str] | None = None
+    policy_unknown = "not known"
+    if config is not None:
+        source = "the local registry configuration"
+        accepted = _accepted_from_config(config)
+    else:
+        name = args.registry
+        if name is None and len(submission.registries) == 1:
+            name = next(iter(submission.registries))
+        if name is None:
+            policy_unknown = "not known (give --registry)"
+        elif name not in submission.registries:
+            print(f"ragnart: refused: registry {name!r} is not on the client card", file=sys.stderr)
+            return EXIT_NOTEBOOK_REFUSED
+        else:
+            source = f"registry {name} (GET /v1/info)"
+            accepted = _accepted_from_info(search_client.run_info(name, submission.registries))
+    rows = []
+    for file_type, spec in FILE_TYPES.items():
+        if accepted is None:
+            policy = policy_unknown
+        else:
+            policy = "accepted" if file_type in accepted else "not accepted"
+        connectors = _types_connectors(file_type, submission)
+        operations = _types_operations(file_type, connectors, submission)
+        rows.append({
+            "type": file_type,
+            "parser": spec.parser,
+            "flat_chunked": spec.flat_chunked,
+            "policy": policy,
+            "connectors": connectors,
+            "operations": operations,
+        })
+    if args.json:
+        print(json.dumps({"policy_source": source, "types": rows}, ensure_ascii=False, indent=2))
+        return EXIT_OK
+    if source is not None:
+        print(f"policy from: {source}")
+    else:
+        print(f"policy: {policy_unknown}")
+    table = [
+        ("type", "parser", "policy", "connector", "operations"),
+        *[
+            (
+                row["type"],
+                row["parser"],
+                row["policy"],
+                ", ".join(row["connectors"]) or "none declared",
+                ", ".join(row["operations"]) or "none",
+            )
+            for row in rows
+        ],
+    ]
+    widths = [max(len(line[i]) for line in table) for i in range(len(table[0]))]
+    for line in table:
+        print("  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip())
+    return EXIT_OK
+
+
 def _positive_seconds(text: str) -> float:
     """argparse type for a timeout: a number of seconds above zero."""
     try:
@@ -2184,18 +2308,25 @@ def build_parser() -> argparse.ArgumentParser:
         "init",
         help="create a notebook folder in --dir and publish it to the registry",
         description=(
-            "Create the notebook folder <name> in --dir, with .ragnart/project.toml, resources/, "
-            "collateral/ and inbox/, and publish its record to the registry. --dir is required; a relative one is "
-            "resolved against the working directory. The owner is the one the crawl root of ragnart.yaml "
+            "Create the notebook folder with .ragnart/project.toml, resources/, collateral/ and inbox/, and publish its "
+            "record to the registry. Give exactly one of --dir and --folder: --dir <dir> creates the folder <dir>/<name>; "
+            "--folder <path> creates exactly <path> as the notebook folder (its parent must exist, and <path> must not). "
+            "A relative path is resolved against the working directory. The owner is the one the crawl root of ragnart.yaml "
             "that holds the folder maps to; when no crawl root holds it, the one user in ragnart.yaml owns it. "
             "Nothing is indexed: use `ragnart add` and then `ragnart commit`. With --from the folder is a fork of "
             "another notebook, and the fork's copies are committed at once."
         ),
     )
     init_cmd.add_argument("name", metavar="<name>", help="the notebook's name: no '/' and no ':'")
-    init_cmd.add_argument(
-        "--dir", metavar="<dir>", required=True,
-        help="the directory the notebook folder is created in (a relative path: against the working directory)",
+    location = init_cmd.add_mutually_exclusive_group(required=True)
+    location.add_argument(
+        "--dir", metavar="<dir>",
+        help="the directory the notebook folder <name> is created in (a relative path: against the working directory)",
+    )
+    location.add_argument(
+        "--folder", metavar="<path>",
+        help="the exact notebook folder to create (a relative path: against the working directory); its parent must "
+             "exist and the path must not",
     )
     init_cmd.add_argument(
         "--from", dest="source", metavar="<notebook>", default=None,
@@ -2316,17 +2447,21 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Move a file under resources/ or collateral/ to a new name, or into another folder of the same content "
             "folder, then commit it: its label is kept, and the registry gets it under its new key. A move between "
-            "resources/ and collateral/ is refused (copy it and commit). Given the notebook folder itself, the "
+            "resources/ and collateral/ is refused (copy it and commit). A file under drafts/ (a draft, or a .url "
+            "draft) is renamed within drafts/ with no commit, and its target-time record follows it; a move from "
+            "drafts/ to a content folder is refused (promote the draft). Given the notebook folder itself, the "
             "notebook moves to <dst> (on the same filesystem; a cross-filesystem move is refused) and is committed "
             "at its new place, its keys unchanged; the project-memory hand step is printed, since ragnart does not "
             "touch ~/.claude. Exit 1 on a refusal or when the commit was not clean; exit 75 when another commit holds "
             "the notebook's lock (checked before anything moves)."
         ),
     )
-    mv_cmd.add_argument("src", metavar="<src>", help="a file under resources/ or collateral/, or the notebook folder")
+    mv_cmd.add_argument(
+        "src", metavar="<src>", help="a file under resources/, collateral/ or drafts/, or the notebook folder",
+    )
     mv_cmd.add_argument(
         "dst", metavar="<dst>",
-        help="the new path, or an existing folder of the same content folder (a file keeps its name)",
+        help="the new path, or an existing folder of the same folder (a file keeps its name); a draft stays in drafts/",
     )
     mv_cmd.set_defaults(handler=cmd_mv)
 
@@ -2637,12 +2772,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     capabilities_cmd.set_defaults(handler=cmd_capabilities)
 
+    types_cmd = sub.add_parser(
+        "types",
+        help="list the file types: the parser, whether this host's registry accepts each, its connector and operations",
+        description=(
+            "One line per known file type (the core's table, the capability): the parser that reads it (docling, image, "
+            "html, ipynb, jsonl, url or text; any other extension is read as text), whether this host's registry accepts "
+            "it (the registry's intake policy, include_extensions), the connector whose capability entry on the client card "
+            "names it, and the operations this host enables for it. The policy is read from the configuration (--config, "
+            "RAGNART_CONFIG, or the pointer file) when one resolves; otherwise from GET /v1/info of the registry named by "
+            "--registry, or of the card's one registry. The connectors are the card's capability entries, merged as "
+            "`ragnart capabilities` merges them."
+        ),
+    )
+    types_cmd.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
+    types_cmd.add_argument(
+        "--registry",
+        metavar="NAME",
+        default=None,
+        help="the card's registry whose /v1/info gives the policy when no configuration resolves "
+             "(default: the card's one registry)",
+    )
+    types_cmd.add_argument(
+        "--config",
+        metavar="PATH",
+        default=None,
+        help="configuration file (default: $RAGNART_CONFIG, then ~/.ragnart/config-path); optional for this command",
+    )
+    types_cmd.set_defaults(handler=cmd_types)
+
     # Every command except `where`, `collateral`, `search` and `registries` reads the configuration, so each of them
     # takes --config. `where` and `collateral show` stay config-free: they read only the notebook folder, and work with
     # neither --config nor RAGNART_CONFIG set. `search` and `registries` read only the client card, so they take no
     # --config either. `capabilities` takes --config itself (optional: it runs without one).
     for name, subparser in sub.choices.items():
-        if name in ("where", "collateral", "search", "registries", "capabilities"):
+        if name in ("where", "collateral", "search", "registries", "capabilities", "types"):
             continue
         subparser.add_argument(
             "--config",

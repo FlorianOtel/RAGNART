@@ -348,11 +348,15 @@ leaves it only by ending (D64), so it cannot create or open another.
 
 **Create a notebook**, when the operator asks for a new notebook named `<name>`:
 
-1. Ask the operator for the directory the notebook folder goes in. Never pick one, and never default to the working
-   directory. Wait for the answer.
-2. Run `ragnart init <name> --dir <dir>`. It creates `<dir>/<name>`. A refusal (exit 1) is reported with the reason the
-   CLI prints, for example a folder that already exists, a directory that does not exist, a folder under a path the
-   registry's filesystem source denies, or a name another notebook holds. Nothing is created then.
+1. Ask the operator where the notebook folder goes. Never pick a place, and never default to the working directory. Wait
+   for the answer. Read the answer as follows: "notebook <name> in folder Y" means the notebook folder is exactly Y, so
+   the command takes `--folder Y`; a parent directory, given as "in directory Y" or "under Y", means the command takes
+   `--dir Y`. When it is unclear whether Y is the notebook folder or its parent, ask the operator which one it is.
+2. Run `ragnart init <name> --dir <dir>`, or `ragnart init <name> --folder <folder>`: give exactly one of the two. `--dir`
+   creates `<dir>/<name>`; `--folder` creates exactly `<folder>`, whose parent must exist and which must not exist. A
+   refusal (exit 1) is reported with the reason the CLI prints, for example a folder that already exists, a directory or
+   a parent that does not exist, a folder under a path the registry's filesystem source denies, or a name another
+   notebook holds. Nothing is created then.
 3. Read its output. It has this form, one line each:
 
    ```
@@ -589,6 +593,10 @@ writes and updates them. `ragnart promote` is the only way a draft becomes colla
    only: nothing tracks the citations of another type. The extension to other types is an open item in `docs/Open-issues.md`.
 7. A draft is never evidence under `strict`, and `ask` or `search` read it only when the operator names it.
 8. The skill may offer "Should I start a draft on <topic>?". The operator decides; the agent does not start one unasked.
+9. Rename a draft with `ragnart mv drafts/<old> drafts/<new>`. It stays in `drafts/`, is not committed, and its target-time
+   record follows the new name. A move from `drafts/` to `resources/` or `collateral/` is refused: promote the draft
+   instead. A remote draft whose target was renamed or moved: edit the `URL=` line of its `.url` in place, then run
+   `ragnart observe drafts/<name>.url --modified-at <time>` again. There is no separate command for a renamed target.
 
 ### promote: the operator's command
 
