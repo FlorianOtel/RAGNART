@@ -1915,7 +1915,7 @@ is scoped by source.
 **Estimated sessions.** 1.
 
 **lf-batch-1 (live fixes).** Five fixes found on the live registries, built together on the branch `lf-batch-1`
-(`<commit>`). LF-1: a draft is renamed within `drafts/` by `ragnart mv`, and a commit drops the target-time record of a
+(`9537309`). LF-1: a draft is renamed within `drafts/` by `ragnart mv`, and a commit drops the target-time record of a
 draft whose file is gone (D92(h)). LF-2: `ragnart init <name> --folder <path>` creates exactly the named folder (D32).
 LF-3: the registry template has a complete `rag.scanner.include_extensions` block, and `load_config` refuses a
 configuration without the key. LF-4: one built-in list of transient-file patterns is applied by every crawl and

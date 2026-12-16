@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-16--16-13 -- lf-batch-1: live fixes LF-1 to LF-5 (D32, D92, D95, D96)
 
-**What was done.** Five fixes from the live registries, built on the branch `lf-batch-1` (`<commit>`):
+**What was done.** Five fixes from the live registries, built on the branch `lf-batch-1` (`9537309`):
 
 - LF-1, drafts: `ragnart mv` renames a file under `drafts/` within `drafts/`, with no registry call and no commit, and
   re-keys its target-time record in `index.json`; a move from `drafts/` to a content folder is refused. `ragnart commit`
