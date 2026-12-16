@@ -480,7 +480,7 @@ def _fork_project_toml_text(name: str, project_id: str, settings: dict) -> str:
     """
     merged = {"grounding": "strict", "capture": True, **settings}
     lines = [
-        "# Written once by `ragnart init` (docs/RAGNART-design.md §4.5). RAGNART never rewrites this file.",
+        "# Written by `ragnart init` (docs/RAGNART-design.md §4.5). Only `ragnart mv --name` rewrites the name key.",
         f"format = {PROJECT_FORMAT_VERSION}",
         f"name = {json.dumps(name, ensure_ascii=False)}",
         f'id = "{project_id}"',
@@ -4969,18 +4969,25 @@ def _claude_project_name(folder: str) -> str:
     return re.sub(r"[/_]", "-", folder)
 
 
+def _claude_memory_folder(folder: str) -> str:
+    """The Claude Code project-memory folder of a notebook folder, in the ~ spelling the hand step prints."""
+    return f"~/.claude/projects/{_claude_project_name(folder)}/memory"
+
+
 def project_memory_hand_step(old_root: str, new_root: str) -> list[str]:
     """
     The lines that tell the operator to move the notebook's Claude Code project memory by hand after a folder move.
 
-    ragnart never touches ~/.claude, so the move is printed, not done (D81).
+    The memory folder is read at the old path (HOME's ~/.claude/projects/<encoded path>/memory). Only when it exists is the
+    move printed; otherwise the one line says none was found. ragnart never touches ~/.claude, so the move is printed,
+    not done (D81).
     """
-    old_dir = f"~/.claude/projects/{_claude_project_name(old_root)}/memory"
-    new_dir = f"~/.claude/projects/{_claude_project_name(new_root)}/memory"
+    old_dir = _claude_memory_folder(old_root)
+    if not os.path.isdir(os.path.expanduser(old_dir)):
+        return [f"no project memory found for {old_root}"]
     return [
-        "project memory: if this notebook has Claude Code project memory, move it by hand "
-        "(ragnart does not touch ~/.claude):",
-        f"  {old_dir}  ->  {new_dir}",
+        "project memory: move it by hand (ragnart does not touch ~/.claude):",
+        f"  {old_dir}  ->  {_claude_memory_folder(new_root)}",
     ]
 
 
@@ -5075,50 +5082,209 @@ def _move_draft(root: Path, src: str, dst: str) -> dict:
     return {"kind": "draft", "old": rel_src, "new": rel_dst}
 
 
-def _move_folder(root: Path, registry_client, config: dict, dst: str) -> dict:
-    """
-    Move the notebook folder to `dst` on the same filesystem, then commit it at its new place (see mv).
+_PROJECT_NAME_LINE = re.compile(r"name\s*=")
 
-    The commit lock is taken before the rename and released after it, so a commit running now refuses the move (exit 75)
-    and a move never runs over a commit. Keys do not change: the commit republishes the record at the new path.
+
+def _rewrite_project_name(folder: Path, name: str) -> None:
     """
-    src = str(root)
-    dst_path = Path(dst)
-    if dst_path == root or root in dst_path.parents:
-        raise NotebookError(f"{dst} is inside the notebook {src}; a folder cannot move into itself; nothing was moved")
-    if os.path.lexists(dst):
-        raise NotebookError(f"{dst} already exists; nothing was moved")
-    if not os.path.isdir(dst_path.parent):
-        raise NotebookError(f"{dst_path.parent} does not exist; nothing was moved")
-    _refuse_off_host(config)
-    _notebook_owner(dst_path, config)
+    Rewrite only the `name` key of the folder's .ragnart/project.toml, to `name`, atomically (LF-7, D2b).
+
+    The key is the first line before any table header that is `name =`. The file is replaced through a temporary file in
+    its own folder (os.replace), so a reader sees the old file or the new one; every other line is kept as it was, and
+    the file's mode is kept. The result is read back, and the old bytes are put back when the name does not read back.
+    This is the only writer of project.toml after `init` (`_write_project_toml` stays exclusive-create for init).
+
+    Raises:
+        NotebookError: the file has no `name` key before a table header, or it does not read back with `name`.
+    """
+    marker = _marker_path(folder)
+    prior = _prior_state(marker)
+    if prior is None:
+        raise NotebookError(f"{marker} does not exist; the name was not changed")
+    data, mode = prior
+    lines = data.decode("utf-8").splitlines(keepends=True)
+    for position, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            break
+        if _PROJECT_NAME_LINE.match(line.lstrip()):
+            ending = "\n" if line.endswith("\n") else ""
+            lines[position] = f"name = {json.dumps(name, ensure_ascii=False)}{ending}"
+            break
+    else:
+        raise NotebookError(f"{marker} has no name key before a table header; the name was not changed")
+    _write_bytes_atomic(marker, "".join(lines).encode("utf-8"), mode=mode)
+    read_back = parse_project_toml(str(marker))
+    if read_back is None or read_back["name"] != name:
+        _restore_state(marker, prior)
+        raise NotebookError(f"{marker} did not read back with the new name; the name was not changed")
+
+
+def _make_missing_folders(folder: Path, created: list[Path]) -> None:
+    """
+    Create `folder` and each of its parents that does not exist, top down. Each folder is appended to `created` once its
+    mkdir has succeeded, so a failure part-way leaves the list naming exactly the folders this call made (a folder whose
+    mkdir failed is not listed, and so is not removed by the put-back).
+    """
+    missing: list[Path] = []
+    current = folder
+    while not os.path.lexists(current):
+        missing.append(current)
+        current = current.parent
+    for path in reversed(missing):
+        os.mkdir(path)
+        created.append(path)
+
+
+def _put_back(root: Path, dst: Path, state: dict, old_name: str) -> list[str]:
+    """
+    Undo a relocation that failed before its commit: the name goes back to `old_name`, and the folder goes back to root.
+
+    A folder that was moved to a destination inside itself is first taken out of that destination; the folders this mv
+    created on the way are removed (only when empty), and the folder is renamed back. Returns one line for each step that
+    could not be undone; an empty list means the folder and its name are as they were before the mv.
+    """
+    problems: list[str] = []
+    if state["renamed"]:
+        try:
+            _rewrite_project_name(state["at"], old_name)
+        except (OSError, NotebookError) as exc:
+            problems.append(f"the name could not be set back to {old_name!r} in {state['at']}: {exc}")
+    if state["at"] != root:
+        try:
+            if state["temp"] is not None and state["at"] == dst:
+                os.rename(dst, state["temp"])
+                state["at"] = state["temp"]
+            for path in reversed(state["created"]):
+                os.rmdir(path)
+            os.rename(state["at"], root)
+            state["at"] = root
+        except OSError as exc:
+            problems.append(f"the folder could not be moved back from {state['at']} to {root}: {exc}")
+    return problems
+
+
+def _relocate_notebook(
+    root: Path, registry_client, config: dict, dst: Path, name: str | None, old_name: str,
+) -> dict:
+    """
+    Move the notebook folder from `root` to `dst`, rename it to `name`, or both, then commit it at its place (LF-7).
+
+    Everything runs under the notebook's commit lock, taken before the first rename and held to the end of the commit.
+    The steps are: the folder moves (a rename on the same filesystem, a cross-filesystem move refused with EXDEV; a `dst`
+    inside the folder goes through a temporary sibling, so the folder's own path can hold the new parents of `dst`), the
+    name key is rewritten, the record is published at the new place, and the commit runs without taking the lock again.
+    A failure before the record is published puts everything back (_put_back). A failure of the commit after the publish
+    keeps the move and the name, and says so.
+
+    Returns:
+        A dict: kind 'folder', old and new (absolute), name ({old, new} or None when the name did not change), scope_term
+        ('name:<name>' or None), commit (the commit's result) and hand_step (the project-memory lines, empty when the path
+        did not change).
+
+    Raises:
+        NotebookError: a refusal before the publish (nothing was left changed), or the commit failed after it.
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock (taken before any rename).
+    """
+    moved = dst != root
+    nested = moved and root in dst.parents
+    name_changed = name is not None and name != old_name
+    state: dict = {"at": root, "temp": None, "created": [], "renamed": False}
+    done = f"moved {root} -> {dst}" if moved else f"renamed {old_name!r} to {name!r}"
+    if moved and name_changed:
+        done += f" and renamed {old_name!r} to {name!r}"
+    attempted = f"the move of {root} to {dst}" if moved else f"the rename of {old_name!r} to {name!r}"
+    if moved and name_changed:
+        attempted += f" and rename to {name!r}"
     lock_fd = acquire_commit_lock(root)
     try:
         try:
-            os.rename(src, dst)
-        except OSError as exc:
-            if exc.errno == errno.EXDEV:
-                raise NotebookError(
-                    "cross-filesystem moves are not supported (NB-13); move the folder within one filesystem; "
-                    "nothing was moved"
-                ) from exc
-            raise
+            if moved and nested:
+                temp = root.parent / f"{TEMP_PREFIX}{uuid.uuid4().hex}"
+                os.rename(root, temp)
+                state["at"], state["temp"] = temp, temp
+                _make_missing_folders(dst.parent, state["created"])
+                os.rename(temp, dst)
+                state["at"] = dst
+            elif moved:
+                os.rename(root, dst)
+                state["at"] = dst
+            if name_changed:
+                _rewrite_project_name(state["at"], name)
+                state["renamed"] = True
+            marker = _read_marker_or_none(state["at"])
+            if marker is None:
+                raise NotebookError(f"{state['at']} has no readable .ragnart/project.toml after the change")
+            owner = _notebook_owner(dst, config)
+            _publish_record_for_commit(registry_client, marker, dst, owner)
+        except (OSError, NotebookError, RegistryError, httpx.HTTPError) as exc:
+            problems = _put_back(root, dst, state, old_name)
+            if isinstance(exc, OSError) and exc.errno == errno.EXDEV:
+                reason = "cross-filesystem moves are not supported (NB-13); move the folder within one filesystem"
+            else:
+                reason = str(exc)
+            tail = "; nothing was changed" if not problems else "; PUT-BACK FAILED: " + " ".join(problems)
+            raise NotebookError(f"{attempted} was not done: {reason}{tail}") from exc
+        try:
+            result = _commit_locked(registry_client, config, dst, marker, owner, only=None, publish=False)
+        except (NotebookError, RegistryError, httpx.TransportError) as exc:
+            raise NotebookError(
+                f"{done}, but the commit failed: {exc}; run ragnart commit once it can run"
+            ) from exc
     finally:
-        if lock_fd is not None:
-            os.close(lock_fd)
-    result = _commit_after_move(dst_path, registry_client, config, f"moved {src} -> {dst}")
+        _release_lock(lock_fd)
     return {
-        "kind": "folder", "old": src, "new": dst, "commit": result,
-        "hand_step": project_memory_hand_step(src, dst),
+        "kind": "folder",
+        "old": str(root),
+        "new": str(dst),
+        "name": {"old": old_name, "new": name} if name_changed else None,
+        "scope_term": None if name is None else f"name:{name}",
+        "commit": result,
+        "hand_step": project_memory_hand_step(str(root), str(dst)) if moved else [],
     }
 
 
-def mv(project_root: Path, registry_client, config: dict, src: str, dst: str) -> dict:
+def _move_folder(root: Path, registry_client, config: dict, dst: str, name: str | None) -> dict:
     """
-    Move a file within one content folder, or the notebook folder itself, and commit the result (D81).
+    Move the notebook folder to `dst`, or rename it in place (`dst` equal to root, which needs `name`), then commit (see mv).
+
+    A `dst` must not exist, may lie inside the folder (its missing parents are made, see _relocate_notebook), and when it
+    lies outside, its parent must exist. Each refusal is raised before anything moves.
+    """
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; mv needs a notebook")
+    old_name = marker["name"]
+    dst_path = Path(dst)
+    if dst_path == root:
+        if name is None:
+            raise NotebookError(
+                f"{root} is the notebook's own folder; a move needs a new folder, or --name to rename it in place; "
+                "nothing was moved"
+            )
+        if name == old_name:
+            raise NotebookError(f"the notebook is already named {name!r} in {root}; nothing was changed")
+    else:
+        if os.path.lexists(dst_path):
+            raise NotebookError(f"{dst} already exists; nothing was moved")
+        if root in dst_path.parents:
+            for ancestor in dst_path.parents:
+                if ancestor == root:
+                    break
+                if os.path.lexists(ancestor) and not os.path.isdir(ancestor):
+                    raise NotebookError(f"{ancestor} is not a folder; nothing was moved")
+        elif not os.path.isdir(dst_path.parent):
+            raise NotebookError(f"{dst_path.parent} does not exist; nothing was moved")
+    _refuse_off_host(config)
+    _notebook_owner(dst_path, config)
+    return _relocate_notebook(root, registry_client, config, dst_path, name, old_name)
+
+
+def mv(project_root: Path, registry_client, config: dict, src: str, dst: str | None = None, *, name: str | None = None) -> dict:
+    """
+    Move a file within one content folder, a draft within drafts/, or the notebook folder itself, and commit (D81, LF-7).
 
     `src` and `dst` are absolute paths (the CLI resolves them from the logical working directory), and `project_root`
-    is the notebook that holds `src`.
+    is the notebook that holds `src`. `dst` may be None only with `name`, which renames the notebook folder in place.
 
     - A file: `src` is a file under resources/ or collateral/. `dst` is its new path, or an existing folder of the same
       content folder (the file keeps its name there). Both must lie in the same content folder; the file's label is
@@ -5126,14 +5292,19 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str) ->
     - A draft: `src` is a file under drafts/ (a local draft or a .url). `dst` must stay under drafts/. The file is renamed
       and its index record re-keyed; no registry call and no commit happen (drafts are not indexed). A move between
       drafts/ and a content folder is refused.
-    - The notebook folder (`src` is the notebook root): `dst` is the new folder, which must not exist, lie outside the
-      notebook and have an existing parent. The rename is refused across filesystems (EXDEV, NB-13). The commit then
-      republishes the record at `dst`; keys do not change. The project-memory hand step is returned with it.
+    - The notebook folder (`src` is the notebook root): `dst` is the new folder, which must not exist and have an existing
+      parent, unless it lies inside the notebook (its missing parents are made, and the folder moves through a temporary
+      sibling in one operation). The rename is refused across filesystems (EXDEV, NB-13). `dst` equal to the notebook
+      folder is refused, unless `name` is given: the folder then keeps its place and is renamed in place. The commit
+      republishes the record at `dst`; keys do not change. The project-memory hand step is returned with a move.
+    - `name` (LF-7, D2b) is only valid when `src` is the notebook root. It is validated with project_name_is_valid before
+      anything moves, is never taken from `dst`, and rewrites only the name key of project.toml. A name the registry
+      refuses (409) is put back, and the folder move is undone.
 
     Returns:
         For a file: {kind 'file', old, new (notebook-relative), label (None when the file has no item yet), commit}.
         For a draft: {kind 'draft', old, new (notebook-relative)}.
-        For a folder: {kind 'folder', old, new (absolute), commit, hand_step (the lines to print)}.
+        For the folder: {kind 'folder', old, new (absolute), name, scope_term, commit, hand_step} (see _relocate_notebook).
 
     Raises:
         NotebookError: a refusal (nothing moved), or the commit failed after the rename (the rename is named).
@@ -5143,9 +5314,19 @@ def mv(project_root: Path, registry_client, config: dict, src: str, dst: str) ->
     if _read_marker_or_none(root) is None:
         raise NotebookError(f"{root} has no readable .ragnart/project.toml; mv needs a notebook")
     src = os.path.normpath(os.path.abspath(src))
-    dst = os.path.normpath(os.path.abspath(dst))
     if src == str(root):
-        return _move_folder(root, registry_client, config, dst)
+        if dst is None:
+            dst = src
+        if name is not None:
+            _check_name(name)
+        return _move_folder(root, registry_client, config, os.path.normpath(os.path.abspath(dst)), name)
+    if name is not None:
+        raise NotebookError(
+            "--name is only valid when the source is the notebook folder itself, not a file or a draft; nothing was moved"
+        )
+    if dst is None:
+        raise NotebookError("mv needs a destination; nothing was moved")
+    dst = os.path.normpath(os.path.abspath(dst))
     rel_src = _notebook_rel(root, src)
     if rel_src is not None and rel_src.startswith(DRAFTS_FOLDER + "/"):
         return _move_draft(root, src, dst)

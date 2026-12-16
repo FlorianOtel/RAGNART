@@ -1512,19 +1512,24 @@ def cmd_mv(args: argparse.Namespace) -> int:
     """
     Move a file within its content folder, or the notebook folder itself, and commit (ragnart/notebook.py mv).
 
-    The notebook is the one that holds <src>. A file prints `moved <old> -> <new> (<label>)`, then the commit's lines. A
-    folder prints `moved <old> -> <new>`, then the commit's lines, then the project-memory hand step. A draft (a file under
-    drafts/) prints `moved <old> -> <new> (draft)` and nothing else: it is renamed without a commit.
+    The notebook is the one that holds <src>. A file prints `moved <old> -> <new> (<label>)`, then the commit's lines. The
+    folder prints `moved <old> -> <new>` when its path changes, `renamed <old name> to <new name>` and
+    `scope term: name:<new>` when --name is given, then the commit's lines, then the project-memory hand step when the
+    path changed. A draft (a file under drafts/) prints `moved <old> -> <new> (draft)` and nothing else: it is renamed
+    without a commit. With --name, <dst> may be left out, which renames the notebook folder in place (LF-7).
     """
+    if args.dst is None and args.name is None:
+        print("ragnart: refused: mv needs <dst>, or --name to rename the notebook folder; nothing was moved", file=sys.stderr)
+        return EXIT_NOTEBOOK_REFUSED
     src = _resolve_logical(args.src)
-    dst = _resolve_logical(args.dst)
+    dst = _resolve_logical(args.dst if args.dst is not None else args.src)
     root = notebook.find_project_root(Path(src))
     if root is None:
         print(f"ragnart: refused: {args.src} is not inside a ragnart project; nothing was moved", file=sys.stderr)
         return EXIT_NOTEBOOK_REFUSED
     config = load_config(args.config)
     registry = build_registry_client(config)
-    result = notebook.mv(root, registry, config, src, dst)
+    result = notebook.mv(root, registry, config, src, dst, name=args.name)
     if result["kind"] == "draft":
         # A draft is not indexed: nothing is committed, so there is no commit result to print.
         print(f"moved {result['old']} -> {result['new']} (draft)")
@@ -1532,7 +1537,12 @@ def cmd_mv(args: argparse.Namespace) -> int:
     if result["kind"] == "file":
         print(f"moved {result['old']} -> {result['new']} ({result['label'] or '-'})")
     else:
-        print(f"moved {result['old']} -> {result['new']}")
+        if result["old"] != result["new"]:
+            print(f"moved {result['old']} -> {result['new']}")
+        if result["name"] is not None:
+            print(f"renamed {result['name']['old']} to {result['name']['new']}")
+        if result["scope_term"] is not None:
+            print(f"scope term: {result['scope_term']}")
     failed = _print_commit_result(result["commit"])
     for line in result.get("hand_step", []):
         print(line)
@@ -2452,16 +2462,23 @@ def build_parser() -> argparse.ArgumentParser:
             "drafts/ to a content folder is refused (promote the draft). Given the notebook folder itself, the "
             "notebook moves to <dst> (on the same filesystem; a cross-filesystem move is refused) and is committed "
             "at its new place, its keys unchanged; the project-memory hand step is printed, since ragnart does not "
-            "touch ~/.claude. Exit 1 on a refusal or when the commit was not clean; exit 75 when another commit holds "
-            "the notebook's lock (checked before anything moves)."
+            "touch ~/.claude. --name renames the notebook folder (only when <src> is the notebook folder): the name is "
+            "given by the flag alone, never taken from <dst>, and <dst> may be left out to rename in place. The "
+            "registry refuses a name another project holds; the move is then undone. Exit 1 on a refusal or when the "
+            "commit was not clean; exit 75 when another commit holds the notebook's lock (checked before anything moves)."
         ),
     )
     mv_cmd.add_argument(
         "src", metavar="<src>", help="a file under resources/, collateral/ or drafts/, or the notebook folder",
     )
     mv_cmd.add_argument(
-        "dst", metavar="<dst>",
-        help="the new path, or an existing folder of the same folder (a file keeps its name); a draft stays in drafts/",
+        "dst", metavar="<dst>", nargs="?",
+        help="the new path, or an existing folder of the same folder (a file keeps its name); a draft stays in drafts/; "
+             "may be left out only with --name",
+    )
+    mv_cmd.add_argument(
+        "--name", metavar="<new>", default=None,
+        help="rename the notebook to <new> (its scope term becomes name:<new>); only when <src> is the notebook folder",
     )
     mv_cmd.set_defaults(handler=cmd_mv)
 

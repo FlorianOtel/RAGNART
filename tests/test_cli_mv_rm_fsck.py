@@ -13,6 +13,7 @@ import pytest
 
 from notebook_fakes import make_notebook, write_text
 from ragnart import cli
+from ragnart import notebook as notebook_module
 from ragnart.lock import EXIT_LOCK_HELD
 from ragnart.notebook import acquire_commit_lock, commit
 
@@ -80,9 +81,23 @@ def test_mv_of_a_file_outside_any_notebook_is_refused_with_exit_1(nb, capsys, tm
     assert stray.is_file()
 
 
-def test_mv_of_the_notebook_folder_prints_the_move_the_commit_and_the_hand_step(nb, capsys):
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A temporary HOME, so the project-memory check reads only what the test makes (never the operator's ~/.claude)."""
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    return fake_home
+
+
+def _memory_folder(home, folder) -> None:
+    (home / ".claude" / "projects" / notebook_module._claude_project_name(str(folder)) / "memory").mkdir(parents=True)
+
+
+def test_mv_of_the_notebook_folder_prints_the_move_the_commit_and_the_hand_step(nb, capsys, home):
     root = nb.root
     new_root = root.parent / "ACME-Q2-moved"
+    _memory_folder(home, root)
 
     code, out, err = _run(capsys, "mv", str(root), str(new_root))
 
@@ -91,10 +106,66 @@ def test_mv_of_the_notebook_folder_prints_the_move_the_commit_and_the_hand_step(
     assert lines[0] == f"moved {root} -> {new_root}"
     assert lines[-1].startswith("  ~/.claude/projects/")
     assert lines[-1].endswith("/memory")
-    assert lines[-2] == "project memory: if this notebook has Claude Code project memory, move it by hand " \
-                        "(ragnart does not touch ~/.claude):"
+    assert lines[-2] == "project memory: move it by hand (ragnart does not touch ~/.claude):"
     assert any(line.startswith("commit ACME-Q2:") for line in lines)
     assert (new_root / "resources" / "notes.md").is_file()
+
+
+def test_mv_of_the_notebook_folder_says_when_no_project_memory_was_found(nb, capsys, home):
+    root = nb.root
+    new_root = root.parent / "ACME-Q2-moved"
+
+    code, out, err = _run(capsys, "mv", str(root), str(new_root))
+
+    assert code == cli.EXIT_OK
+    assert out.splitlines()[-1] == f"no project memory found for {root}"
+
+
+def test_mv_with_name_renames_the_notebook_in_place_and_prints_the_scope_term(nb, capsys, home):
+    root = nb.root
+
+    code, out, err = _run(capsys, "mv", str(root), "--name", "ACME-Q3")
+
+    assert code == cli.EXIT_OK
+    lines = out.splitlines()
+    assert lines[0] == "renamed ACME-Q2 to ACME-Q3"
+    assert lines[1] == "scope term: name:ACME-Q3"
+    assert any(line.startswith("commit ACME-Q3:") for line in lines)
+    assert not any(line.startswith("moved ") for line in lines)
+    assert err == ""
+
+
+def test_mv_with_name_and_a_destination_moves_and_renames_and_prints_the_hand_step(nb, capsys, home):
+    root = nb.root
+    new_root = root.parent / "ACME-Q3-moved"
+    _memory_folder(home, root)
+
+    code, out, err = _run(capsys, "mv", str(root), str(new_root), "--name", "ACME-Q3")
+
+    assert code == cli.EXIT_OK
+    lines = out.splitlines()
+    assert lines[0] == f"moved {root} -> {new_root}"
+    assert lines[1] == "renamed ACME-Q2 to ACME-Q3"
+    assert lines[2] == "scope term: name:ACME-Q3"
+    assert lines[-2] == "project memory: move it by hand (ragnart does not touch ~/.claude):"
+    assert 'name = "ACME-Q3"' in (new_root / ".ragnart" / "project.toml").read_text(encoding="utf-8")
+
+
+def test_mv_without_a_destination_or_a_name_is_refused_with_exit_1(nb, capsys):
+    code, out, err = _run(capsys, "mv", str(nb.root))
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert out == ""
+    assert "mv needs <dst>, or --name" in err
+    assert nb.root.is_dir()
+
+
+def test_mv_name_on_a_file_is_refused_with_exit_1_and_moves_nothing(nb, capsys):
+    code, out, err = _run(capsys, "mv", str(nb.root / "resources" / "notes.md"), "--name", "ACME-Q3")
+
+    assert code == cli.EXIT_NOTEBOOK_REFUSED
+    assert "--name is only valid when the source is the notebook folder" in err
+    assert (nb.root / "resources" / "notes.md").is_file()
 
 
 def test_mv_when_the_commit_lock_is_held_exits_75_and_moves_nothing(nb, capsys):

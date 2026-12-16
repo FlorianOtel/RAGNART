@@ -473,7 +473,8 @@ a keep (which moves a captured page in) and not an add (which copies a file the 
 outcome word and reason, and do not reword it. The outcome words:
 
 - `indexed`: a new resource, committed. `pending` means it was added with `--no-commit` or the registry has not
-  finished; the commit line gives the final outcome.
+  finished; the commit line gives the final outcome. A `pending` row may need `ragnart commit` run again more than once,
+  since each run does one status check, until the row is no longer pending.
 - `already present`: the notebook already holds this URI with this content (the same bytes, or for a text file the
   same normalised text, capture front matter aside), or this content with no URI given. Nothing changes.
 - `origin added`: the bytes (or, for a text file, the text) are already a resource of the notebook, and the URI is new.
@@ -598,6 +599,18 @@ writes and updates them. `ragnart promote` is the only way a draft becomes colla
    instead. A remote draft whose target was renamed or moved: edit the `URL=` line of its `.url` in place, then run
    `ragnart observe drafts/<name>.url --modified-at <time>` again. There is no separate command for a renamed target.
 
+### mv of the notebook folder: rename and move
+
+`ragnart mv <notebook folder> <dst>` moves the notebook to a new folder, and `ragnart mv <notebook folder> --name <new>`
+renames it in place; both commit. The name changes only by the `--name` flag, never from the destination's name, and a
+name the registry refuses (another project holds it) is put back, with the move undone. A rename changes the notebook's
+scope term to `name:<new>`; another notebook that names the old one in its scope goes stale silently (see
+`docs/Open-issues.md`). A `<dst>` inside the notebook is allowed, and is one move and one commit.
+
+After a folder move, the command prints the project-memory hand step, or `no project memory found for <old path>`. The
+agent may look for a leftover Claude Code project-memory folder of an earlier location under `~/.claude/projects/` (the
+encoded path, with its `memory` folder). It must ask the operator before moving or removing anything there.
+
 ### promote: the operator's command
 
 Run `ragnart promote drafts/<file> [--as <name>] [--replace]` only when the operator asks for it. It copies the draft
@@ -623,6 +636,7 @@ collateral is then the operator's, and nothing links it to the draft. Updating a
   snapshot: <reason>; nothing was kept)`, when the file's row is `failed` or `refused`, then the commit's rows and summary.
 - Not confirmed in time, exit 1: `not promoted drafts/<file> → collateral/<file> (the registry did not confirm the upload
   in time; the collateral file is put back, and the next `ragnart commit` settles the index)`, when the row is `pending`.
+  Each `ragnart commit` run does one status check, so the row may need several runs before it is no longer pending.
 - Exit 75: another commit holds the notebook's lock. Report it; try again only when the operator asks.
 
 A promote that does not make the file collateral is rolled back on disk, in one of two ways. A definitive failure (the
