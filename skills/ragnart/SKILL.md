@@ -24,6 +24,14 @@ Rules for the whole skill:
   explicitly. The agent's own working documents are the drafts in `drafts/` (the drafts section).
 - Status line format, for every registry: `[ragnart · <registry> · scope <scope> · good_hits N · reranked yes|no]`,
   built from the registry's echo, as the CLI prints it.
+- A label (`Resource-N`, `Collateral-N`) is a handle for the CLI and the collateral format, not a name the operator
+  reads. In what you write to the operator outside a status line and outside a draft's text, never write a label on
+  its own: always write the file name first, then the label in parentheses, `<file name> (Resource-N)`, or a citation
+  link as the `ask` section gives it. This holds in prose, lists, tables, stale notices, add and commit reports, and
+  when you name a resource a collateral item cites. The file name is the last part of the path that `ragnart ls-files
+  --links` gives for that label; run it when you have not read it in this turn. A label it does not list is not a
+  resource of this notebook: say so, and never guess the file. The status line and lines the CLI prints (`add`,
+  `commit`, `collateral show`) are copied as printed; when you name their labels in your own text, the rule applies.
 
 ## Session state (the status line)
 
@@ -133,8 +141,9 @@ drafts in `drafts/` are not read here unless the operator names one.
      comes from what the collateral says.
 
    When the query was rewritten in step 3, the next line is `query: "<rewritten>"`.
-8. When a collateral item is stale, say so before the answer, and name its changed resources as its status line does.
-   Stale means the collateral is not guaranteed to be fresh, not that it is wrong: the answer still comes from what the
+8. When a collateral item is stale, say so before the answer, and name each changed resource its status line lists as
+   `<file name> (Resource-N)` (the skill-wide rule on labels), for example `zorblax-tide-tables.md (Resource-24)`. A
+   listed label that `ragnart ls-files --links` no longer gives was removed: name it as `Resource-N (removed)`. Stale means the collateral is not guaranteed to be fresh, not that it is wrong: the answer still comes from what the
    collateral says. A resource that no collateral item cites is not part of any item's staleness; it is reached through
    the search hits, as any resource is.
 9. Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
@@ -172,8 +181,9 @@ drafts in `drafts/` are not read here unless the operator names one.
       for a resource with an origin, and `[aws/launch-summary.md](collateral/launch-summary.md)` for a collateral item.
     - A statement from a collateral entry that names its resource labels itself is cited as the collateral link, then
       the resource link: `[<registry>/<collateral file name>](collateral/<file name>) → [<registry>/<resource file
-      name>](resources/<file>)`,
-      or with several resources `→ [..](..), [..](..)`. Use only the labels written in that same entry. Never infer or
+      name>](resources/<file>)`, or with several resources `→ [..](..), [..](..)`. The entry's own `[Resource-N](...)`
+      link is never copied into the answer: resolve its label to the resource's file name and path through `ragnart
+      ls-files --links`, and cite that. Use only the labels written in that same entry. Never infer or
       guess a label, or carry one over from another entry. When the entry names no label, cite the collateral link
       alone. Every label an entry names applies to each statement drawn from that entry: the entry, not the sentence, is
       the unit of attribution.
