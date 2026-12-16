@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-16--20-42 -- lf-batch-5: live fixes LF-14 (the origin migration: dry-run totals, shared targets, map repeats) and LF-15 (a part of another item, D97(j))
 
-**What was done.** Built on the branch `lf-batch-5` (`<commit>`), in the core only. Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made on the K11.
+**What was done.** Built on the branch `lf-batch-5` (`f44c8ce`), in the core only. Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made on the K11.
 
 - LF-14(a), `utils/rag_origin_migrate.py`: `plan_pair` reports the planned store rows (`planned_store_rows`, the two intake
   UPDATEs counted as apply runs them) and `key_sources`. `run` plans every pair first, then writes; a dry run totals the
