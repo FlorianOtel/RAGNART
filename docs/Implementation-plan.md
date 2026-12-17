@@ -1934,7 +1934,7 @@ registry's policy, and `ragnart types` showing both (D96).
 
 **lf-batch-7 (live fixes).** LF-17: a completed item takes the registry's `chunk_count` into its index item (a completion with no count leaves none), so an empty completion (a `.url` whose target yields no text, such as a page rendered by script) is `indexed` with 0 chunks (D92(i)). fsck check 6 counts the indexed items whose chunk count is not 0, which matches the registry's item count, so the empty item is no longer a false mismatch; `ragnart status` shows it as `indexed (empty: no text was extracted)`. The status line's Resources count does not yet show the empty items separately. Built on `lf-batch-7` (`31b179c`).
 
-**lf-21 (hot fix).** The chunking guard and the data-URI drop (design §5.3). Every tokenizer encode goes through `_encode`, which cuts a non-whitespace run longer than 1,000 characters into pieces before encoding, so a long run of letters can no longer stall the intake worker in tiktoken's byte-pair encoding. A base64 data URI in an HTML document or a fetched URL is replaced by a placeholder before chunking. Built on `lf-21` (`<commit>`), off `main` 2e431a7.
+**lf-21 (hot fix).** The chunking guard and the data-URI drop (design §5.3). Every tokenizer encode goes through `_encode`, which cuts a non-whitespace run longer than 1,000 characters into pieces before encoding, so a long run of letters can no longer stall the intake worker in tiktoken's byte-pair encoding. A base64 data URI in an HTML document or a fetched URL is replaced by a placeholder before chunking. Built on `lf-21` (`26d71a8`), off `main` 2e431a7.
 
 ## 7. Cross-cutting
 

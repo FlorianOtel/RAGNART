@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-17--11-15 -- lf-21 hot fix: the tokenizer's long runs and base64 data URIs
 
-**What was done.** Built on the branch `lf-21` (off `main` 2e431a7), in the core only. Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made by the orchestrator (`<commit>`).
+**What was done.** Built on the branch `lf-21` (off `main` 2e431a7), in the core only. Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made by the orchestrator (`26d71a8`).
 
 - Incident: an intake worker on a registry spun at 100% CPU for over 17 minutes in tiktoken's `CoreBPE::encode`. Byte-pair encoding is quadratic in the length of one pre-token, and a run of letters with no whitespace is one pre-token.
 - Measured on `cl100k_base` (this Mac, before the fix, raw `encode`): 65,536 letters 0.81 s, 262,144 letters 13.2 s (quadratic). Base64 is fast (2 MB in about 0.15 s), because its digits and symbols cut the runs short. A multi-megabyte letter run is therefore the case that stalls, and a 2 MB base64 string is not. The extrapolated time for a 2 MB letter run is several minutes; it was not run.
