@@ -13,10 +13,10 @@ Rules for the whole skill:
 - Every registry call is made by the `ragnart` CLI: `ragnart search` and `ragnart registries`. The CLI reads the
   client card and the secret files itself. This skill never reads the card or a secret file, and never puts a secret
   on a command line. A 401 means the secret was refused: report it, and do not look for the secret.
-- Grounding is `strict` by default (the `grounding` section says when it is `open`). Under `strict`, answers come only from good hits in the CLI's output, and, in `ask`, from the output of
+- Grounding is `strict` by default (the `grounding` section says when it is `open`). Under `strict`, answers come only from good hits in the CLI's output, in `ask` from the notebook resources that its step 10 reads, and in `ask` from the output of
   `ragnart collateral show` (the notebook's own consolidated summary, read directly). The verdict (good_hits, the
-  scope echoed, reranked) comes from the registry. Never judge relevance yourself, and never copy a score into a
-  status line.
+  scope echoed, reranked) comes from the registry and decides which hits are good, not which resources may be read.
+  Never judge relevance yourself, and never copy a score into a status line.
 - Never invent a registry name or a scope term. Use only the names the operator typed, the names
   `ragnart registries --names` lists, and the scope terms of `ragnart search`.
 - Collateral belongs to the operator. The agent never writes into `collateral/`, and never runs `ragnart promote`,
@@ -45,17 +45,19 @@ output is ignored; it always exits 0.
 - The arguments are exact: `stage <workflow> <stages-csv> <current-stage>` (three values); `enter-registry <registries-csv>
   "<scope>"` (two); `done <workflow> "<summary>"`; `registry-result <registry> "<result>"`; `grounding <strict|open>`; `exit`.
 
-Notebook ask, stages `query,search,collateral,answer`:
+Notebook ask, stages `query,search,collateral,read,answer`:
 
-- After `ragnart where` succeeds: `stage ask query,search,collateral,answer query`.
-- Before the strict search: `stage ask query,search,collateral,answer search`.
-- Before `ragnart collateral show`: `stage ask query,search,collateral,answer collateral`. When the route is search only,
-  skip collateral by moving past it: `stage ask query,search,collateral,answer answer` in its place. The stage list still
-  names collateral, so it reads as passed.
-- Before the answer, or the no-good-hits text: `stage ask query,search,collateral,answer answer`.
-- Last, however the answer ends: `done ask "good_hits K · via <route>"`. K is the count of good hits the registry
-  returned, 0 when it did not answer. The route is `search` when only the search was read, or the collateral labels
-  named in the status line, comma-separated (`via Collateral-1, Collateral-2`).
+- After `ragnart where` succeeds: `stage ask query,search,collateral,read,answer query`.
+- Before the strict search: `stage ask query,search,collateral,read,answer search`.
+- Before `ragnart collateral show`: `stage ask query,search,collateral,read,answer collateral`. When collateral is not
+  shown, move past it: `stage ask query,search,collateral,read,answer read` in its place. The stage list still names
+  collateral, so it reads as passed.
+- Before the reads of ask step 10: `stage ask query,search,collateral,read,answer read`. When no resource is a
+  candidate, move past it: `stage ask query,search,collateral,read,answer answer` in its place.
+- Before the answer, or the no-good-hits text: `stage ask query,search,collateral,read,answer answer`.
+- Last, however the answer ends: `done ask "good_hits K · via <entries>"`. K is the count of good hits the registry
+  returned, 0 when it did not answer. The entries are the evidence of ask step 10, comma-separated, each
+  `<label> (<mode>)`, or `none` (`via Resource-3 (full), Resource-2 (hit), Collateral-1 (full)`).
 
 One-off search inside a notebook (`/ragnart search` run where `ragnart where` succeeds): it does not enter the registry
 search workflow, so there is no `enter-registry`, and the session stays in the notebook workflow. Before the run:
@@ -76,10 +78,11 @@ Registry search (outside every notebook, where `ragnart where` fails), stages `q
 
 ## ask <question> [--scope <term>]
 
-Inside a notebook, the question is asked of the notebook's own registry. Specific questions are answered from the
-strict search. Overview questions (a summary, what launched) score below the registry's threshold even on the right
-passages, so they are answered from the notebook's collateral as well, read with `ragnart collateral show`. The
-drafts in `drafts/` are not read here unless the operator names one.
+Inside a notebook, the question is asked of the notebook's own registry. The strict search locates the material: the
+resources the search ranks first are read, in full or in the sections around their hits, within a budget (step 10), and the good hits are cited directly. The
+registry's verdict decides which hits are good; it does not decide which resources may be read. Overview questions (a
+summary, what launched) also draw on the notebook's collateral, read with `ragnart collateral show`. The drafts in
+`drafts/` are not read here unless the operator names one.
 
 1. Run `ragnart where`. It prints labelled lines: `notebook:` (the notebook's name), `folder:` (the notebook folder),
    `index registry:` (the registry the notebook's index belongs to), `scope:` (the terms of its strict ask,
@@ -109,14 +112,15 @@ drafts in `drafts/` are not read here unless the operator names one.
    single-registry call above. Show the per-registry blocks as in `search`, one for each registry.
 5. Read the JSON: `registries[0]`. If its `status` is not `ok`, show its block as the CLI prints it, `[ragnart ·
    <registry> · unreachable (…)]`, `401 (secret refused)`, or `error (…)`, then stop. Do not answer.
-   The good hits are the results whose `evidence` is true (the first `good_hits`; the others are not evidence). When
-   `reranked` is false there are no good hits.
+   The good hits are the results whose `evidence` is true (the first `good_hits`): the strongest evidence, cited
+   directly. The other results are not good hits, but their resources are candidates to read (step 10). When
+   `reranked` is false there are no good hits, and the candidates are still the resources behind the results.
 6. Also run `ragnart collateral show` (from the notebook, no argument) when either holds:
    - the search gave 0 good hits; or
    - the request asks for an overview or an enumeration: a summary, an overview, a recap, a list, "what is new",
      "what changed", "what was released or announced for <topic>".
 
-   Record the stage `collateral` before it runs, or `answer` when the route is search only (the session state section).
+   Record the stage `collateral` before it runs, or `read` when it is not run (the session state section).
    It prints one section per collateral item, in label order. Each section starts with its status line, and the
    status line is the only section boundary (a `---` line belongs to the text): `[ragnart · <registry> · <name> ·
    summary from <file name> (<label>) · committed|uncommitted · fresh|stale (N resources changed since <time>:
@@ -124,12 +128,14 @@ drafts in `drafts/` are not read here unless the operator names one.
    reference. Read every section. Each item's staleness is its own, from its own line: an item is stale when a resource
    it cites (a link `[Resource-N](...)` in its text, or a label on its `Coverage:` line) changed or was removed since the
    item was validated. A resource the item does not cite never makes it stale. Exit 1 means the notebook has no
-   collateral; the answer is then search-only.
-7. Status line, the first line of every answer, naming the route:
-   - search only: `[ragnart · <registry> · scope <terms> · good_hits K · reranked yes]`, `<terms>` being the `scope:`
-     line's terms joined by `, ` (with `reranked no` when
+   collateral; the answer then rests on the search and the reads of step 10.
+7. Status line, the first line of every answer, naming the evidence. In both forms, `<entries>` is the list step 10
+   gives, which names each resource read in full or in sections and each good hit, or `none`; collateral items read
+   are listed in it as `full`, as well as in the `+` clause.
+   - without collateral: `[ragnart · <registry> · scope <terms> · good_hits K · via <entries> · reranked yes]`, `<terms>`
+     being the `scope:` line's terms joined by `, ` (with `reranked no` when
      the registry says so, and the operator's scope term when one was passed);
-   - with the collateral: `[ragnart · <registry> · scope <terms> · good_hits K · + <file name> (<label>) ·
+   - with the collateral: `[ragnart · <registry> · scope <terms> · good_hits K · via <entries> · + <file name> (<label>) ·
      committed|uncommitted · fresh|stale (N resources changed since <time>: <labels>)]`,
      naming every collateral item read, in the order printed. When the items all share one committed state and one
      staleness, name them together: `+ zorblax-launch-summary.md (Collateral-1), pricing.md (Collateral-2) · committed ·
@@ -146,21 +152,49 @@ drafts in `drafts/` are not read here unless the operator names one.
    listed label that `ragnart ls-files --links` no longer gives was removed: name it as `Resource-N (removed)`. Stale means the collateral is not guaranteed to be fresh, not that it is wrong: the answer still comes from what the
    collateral says. A resource that no collateral item cites is not part of any item's staleness; it is reached through
    the search hits, as any resource is.
-9. Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and no collateral was read (none exists), reply with the status line and exactly this
-   text, then stop:
+9. Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits, no candidate resource
+   (step 10) and no collateral was read (none exists), reply with the status line, `via none`, and exactly this text,
+   then stop:
 
    `No good hits in this scope. You may widen it: /ragnart ask <question> --scope <term>, or /ragnart search @<registry> <question> --scope <term>.`
 
-   Under `strict` (the `grounding` section states the `open` exception): if there are 0 good hits and the collateral output says nothing about the topic, the question is out of scope:
-   say plainly that it is not in this notebook, and make nothing up.
-10. Record the stage `answer` (the session state section). Then answer ONLY from the good hits and the `collateral show`
-    output. Rules:
+   With 0 good hits and a candidate, the answer does not stop here: step 10 reads the candidates, and step 11 says what
+   to do when they do not answer the question.
+10. Record the stage `read` (the session state section), or `answer` when there is no candidate. Then read the
+    candidates, and build the entries of the evidence line.
+    - **Candidates.** The distinct notebook resources behind the results of step 5, in rank order, whether or not they
+      are good hits. A result whose resource is not a notebook resource (an extra scope term can reach another source)
+      is no candidate: it is cited as a hit (step 11). A collateral item is a candidate too, read from `collateral/` the
+      same way, unless `ragnart collateral show` already printed it (step 6). A draft is never a candidate.
+    - **Budget.** At most 4 files and about 40,000 tokens in total, estimated from each file's size at about four
+      characters to a token. Each file has a share of about 10,000 tokens. The candidates are read in rank order until
+      the files or the total are used up; a candidate beyond them is not read.
+    - **How a file is read.** A file within its share is read in full, from `resources/` (its path from
+      `ragnart ls-files --links` for its label), or from `collateral/`. A file over its share is read in the sections
+      around its hits: for each hit, find its `content` in the file and read the parent text, extended to the enclosing
+      section, slide range or sheet, in rank order, until the share is used. A hit outside the share is not read.
+    - **Meeting records named by the question.** A meeting record is a resource whose front matter has a start and an end
+      time together with a transcript-style body: many short lines, each opening with a time. A host's add-on may name a
+      further front-matter marker of its own system's rendering; that marker makes a meeting record too. When the question
+      names or points at a meeting or conversation (a date, a title, "the meeting", "what did we agree"), or a hit or the
+      resource list (`ragnart ls-files`) shows a meeting record relevant to the question, that record is read first,
+      whatever its rank, and in full: it may take the whole budget, and the other candidates share what is left. Search
+      chunks of a meeting record are short and sparse, so they rank below dense prose, and a strict search alone can miss
+      what the record says. This is the one case where a file is read in full beyond its share.
+    - **No folder on this host.** When the notebook folder is not on this host, nothing can be read: answer from the hits
+      and say so.
+    - **Entries.** Every resource read and every good hit gives one entry, `<label> (<mode>)`, comma-separated, with the
+      mode `full` (read in full), `sections` (read in sections), `hit` (a good hit that was not read) or `full, hit` and
+      `sections, hit` (a good hit that was read). Collateral printed by `ragnart collateral show` is `full`. A candidate
+      that is not a good hit and was not read gives no entry. With nothing to list, the entries are `none`.
+11. Record the stage `answer` (the session state section). Then answer ONLY from the good hits, the resources read in
+    step 10 and the `collateral show` output. Rules:
     - Cite every statement as a link. The link text is `[<registry>/<file name>]`, the file's name on disk, and the
       target is where the source is. Three kinds of source:
       - a collateral item (the section it came from, its file name from the status line's `summary from` clause): its
         notebook-relative target, `collateral/<file name>` (D81), relative to the notebook root;
-      - a resource of the notebook (one a collateral entry names, or a search hit whose label is a resource of this
-        notebook): its notebook-relative target, `resources/<file>`, with the path from `ragnart ls-files --links` for
+      - a resource of the notebook (one a collateral entry names, a search hit whose label is a resource of this
+        notebook, or a candidate read in step 10): its notebook-relative target, `resources/<file>`, with the path from `ragnart ls-files --links` for
         that label; the target is always the local file (D78). Its file name is the last part of its path;
       - a search hit that is not a resource of this notebook (an extra term of the `scope:` line can reach other
         sources): its `source_path`, as the CLI prints it on the hit's second line. It is the one target that is not
@@ -196,22 +230,19 @@ drafts in `drafts/` are not read here unless the operator names one.
       origin's identity), `url` (its openable form) and `origins` (each origin as `{uri, url}`, primary first).
     - End with a sources list, one line per cited source, each source once: its link as above, with the origin after
       it as ` — <url>` when there is one.
-    - Meeting records are read in full. A meeting record is a resource whose front matter has a start and an end time
-      together with a transcript-style body: many short lines, each opening with a time. A host's add-on may name a
-      further front-matter marker of its own system's rendering; that marker makes a meeting record too. When the
-      question names or points at a meeting or conversation (a date, a title, "the meeting", "what did we agree"), or
-      when a search hit or the resource list (`ragnart ls-files`) shows a meeting record relevant to the question, read
-      that resource's file in full from `resources/` (its path from `ragnart ls-files --links` for its label), and
-      answer from it, as well as from the good hits. Search chunks of a meeting record are short and sparse, so they rank
-      below dense prose, and a strict search alone can miss what the record says. The file is notebook material, so it is
-      evidence under `strict` as any resource is. Cite it as any resource (the link and origin rules above), and give the
-      time of each line or block relied on after the link, as a locator, for example ` (at 10:32:05)`. When the notebook
-      folder is not on this host, the file cannot be read: answer from the hits and say so.
+    - Meeting records are read in full, as step 10 says. A meeting record is cited as any resource (the link and origin
+      rules above), and each statement drawn from it gives the time of the line or block it rests on, as a locator, for
+      example ` (at 10:32:05)`.
     - Use no outside knowledge. Under `strict`, a statement without a citation is a fault. Under `open` (the `grounding`
       section), the model's own knowledge follows the cited answer, marked uncited.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
       plainly what they do not cover.
-    - If the sources do not answer the question, say so plainly. Do not guess.
+    - Locators for every resource read in step 10: a line time for a meeting record (` (at 10:32:05)`), a slide or section
+      for a deck, a sheet or range for a spreadsheet, a heading for a document. Each statement drawn from such a resource
+      gives its locator after the link. A statement drawn from a good hit gives a locator when the hit's content shows one.
+    - If the good hits, the resources read in step 10 and the collateral output do not answer the question, say so
+      plainly, name the resources that were read, and do not guess. When the question is not in the notebook at all,
+      say that it is not in this notebook.
 
 ## ask --notebook <name> <question>
 
@@ -237,27 +268,29 @@ call, no `done`, no grounding change, no mode change. Its status line names the 
    ```
 
    Read `registries[0]` as ask step 5 does: a status that is not `ok` is shown as the CLI prints it, and the answer stops.
-   The good hits are the results whose `evidence` is true.
+   The good hits are the results whose `evidence` is true. The candidate reads of ask step 10 are not made by this
+   one-off: no CLI command gives the resource paths of a named notebook, so the answer rests on the good hits and the
+   collateral, as before.
 5. Collateral, when the folder is on this host and either holds: the search gave 0 good hits; or the request asks for an
    overview or an enumeration (ask step 6). Then run `ragnart collateral show --notebook <name>` (from the working
    directory, with no `cd`). Read its sections as ask step 6 does, and copy the collateral part of the status line from its
    status lines word for word. Exit 1 means the notebook has no collateral; the answer is then search only.
 6. Status line, the first line of the answer:
-   `[ragnart · <registry> · notebook <name> (outside) · scope <terms> · good_hits K · reranked yes|no · grounding
+   `[ragnart · <registry> · notebook <name> (outside) · scope <terms> · good_hits K · via <entries> · reranked yes|no · grounding
    strict|open]`,
-   with `reranked no` when the registry says so. When collateral was read, add the collateral clause of ask step 7 after
-   `good_hits K`, in the same form.
-7. The rest is ask steps 8 to 10, with the notebook named by `<name>`: the stale-collateral note, the no-hit rule, and the
+   with `reranked no` when the registry says so. `<entries>` lists the good hits as `<label> (hit)` and the collateral read as `<label> (full)`, or `none`. When collateral was read, add the collateral clause of ask step 7 after
+   `via <entries>`, in the same form.
+7. The rest is ask steps 8 to 11, with the notebook named by `<name>`: the stale-collateral note, the no-hit rule, and the
    answer with its citations. Under `strict` with 0 good hits and no collateral, reply with the status line and exactly
    this text, then stop:
 
    `No good hits in this scope.`
 
-   The notebook's own sources are cited with the notebook-relative targets of ask step 10 (`collateral/<file name>`,
+   The notebook's own sources are cited with the notebook-relative targets of ask step 11 (`collateral/<file name>`,
    `resources/<file>`), and the sources list is headed `Sources (from notebook <name>)`, so those targets read against
    the
    named notebook. When the notebook is not on this host, only search hits are cited, by their `source_path`, and each
-   one's origin is its `origin_uri` from the `--json` output (ask step 10's origin rule; `ls-files --links` is not run
+   one's origin is its `origin_uri` from the `--json` output (ask step 11's origin rule; `ls-files --links` is not run
    for it).
 8. Never write session state for this one-off: no `ragnart-stage` call of any kind, not `enter-registry`, not `done`.
 
@@ -284,7 +317,7 @@ as typed. `@all` is every registry on the card. There is no default registry.
 4. Show the per-registry blocks exactly as the CLI printed them, in the order it printed them. Do not merge them. After
    each block, record its result and the next stage (the session state section).
    Each block starts with its status line.
-5. Answer from good hits only: the hits marked `evidence`, in each block. Cite each one as a link, as `ask` step 10
+5. Answer from good hits only: the hits marked `evidence`, in each block. Cite each one as a link, as `ask` step 11
    gives it: `[<registry>/<file name>](<source_path>)`.
    Say which registry each statement comes from. Blocks that are `no good hits`, `unreachable`, `401` or `error`
    contribute nothing; say so for each. Under `open`, when every block contributes nothing, say there is no evidence at this scope, then give the model's own knowledge alone, under `Own knowledge (uncited)` (the `grounding` section).
@@ -302,7 +335,7 @@ Under `open`, an answer from `ask`, and an answer from a search, has two parts:
 2. Then the model's own knowledge beyond that evidence, under the heading `Own knowledge (uncited)`, each statement
    in it marked `(uncited)`. Nothing in part 2 is cited, and it does not replace part 1.
 
-With no good hits, under `strict` the no-good-hits stop of `ask` step 9 applies as written: the answer ends there (design §8.3). Under `open`, part 1 is empty: say plainly that there is no evidence at this scope, then give part 2 alone — the model's own knowledge, under the heading `Own knowledge (uncited)`, every statement marked `(uncited)`.
+With no good hits and no candidate resource, under `strict` the no-good-hits stop of `ask` step 9 applies as written: the answer ends there (design §8.3). With a candidate, `ask` reads it (step 10) first. Under `open`, part 1 is empty: say plainly that there is no evidence at this scope, then give part 2 alone — the model's own knowledge, under the heading `Own knowledge (uncited)`, every statement marked `(uncited)`.
 
 The setting lasts for the session, with one reset. In a notebook, a resume, a compaction or `/clear` brings back the
 project's grounding from its `project.toml`, because the session-start hook re-enters the notebook with that value
