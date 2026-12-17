@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-17--17-10 -- lf-24: a meeting record is read in full for an answer
 
-**What was done.** Built on the branch `lf-24` (off `main` 06824ac), in the core (skill and documentation only, no code). Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made by the orchestrator (`<commit>`).
+**What was done.** Built on the branch `lf-24` (off `main` 06824ac), in the core (skill and documentation only, no code). Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made by the orchestrator (`102137c`).
 
 - `skills/ragnart/SKILL.md`, the ask procedure, step 10: the bullet "Meeting records are read in full". A meeting record is recognised by its front matter (a start and an end time with a transcript-style body, plus an add-on's own system marker). When a question names a meeting or conversation, or a hit or the resource list shows one relevant, its file is read in full from `resources/` and answers from it, cited as any resource with the line times as locators.
 - `docs/RAGNART-workflows.md` §2.3.5: a row for `/ragnart ask` about a meeting record.
