@@ -2875,7 +2875,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_cmd.add_argument(
         "--scope", action="append", metavar="TERM",
-        help="a scope term: all, name:<notebook>, source:<id>, tag:<key>=<value>, or <source>:<path>; repeatable. "
+        help="a scope term: all, name:<notebook>, source:<id>, tag:<key>=<value>, <source>:<path>, or label:<label> "
+             "(with a project term); repeatable. "
              "Default: all, when no --scope is given",
     )
     search_cmd.add_argument("--top-k", type=int, default=5, metavar="N", help="hits per registry (default 5)")

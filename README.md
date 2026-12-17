@@ -82,6 +82,11 @@ Reciprocal Rank Fusion. The pool is then reordered by a **cross-encoder
 reranker** (bge-reranker-v2-m3). Results can be filtered by owner and file
 type. Each hit carries its source path, scores and parent text.
 
+**Notebook answers.** A notebook's `/ragnart ask` (the client skill over the registry's search) runs one strict
+search, then reads the resources it ranks first and any resource the question names, within a budget of four files,
+and answers from the good hits and what it read, cited. An enumeration, or a question whose answer needs a search per
+entity, first establishes the set, then searches each entity, and combines the cited results in one answer.
+
 **Ownership.** Every chunk records an owner (a person, or a shared
 "family" space). A search with `user=<owner>` is limited to that owner plus
 the shared space; without `user` it covers everything. There is no

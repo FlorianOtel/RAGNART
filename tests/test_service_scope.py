@@ -20,7 +20,7 @@ import pytest
 from conftest import TEST_ALIAS, answer_alias, authed_client
 import ragnart.service as service
 from ragnart.cli import FatalError
-from ragnart.schema import FIELD_PROJECT_ID, FIELD_SOURCE_ID, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS
+from ragnart.schema import FIELD_LABEL, FIELD_PROJECT_ID, FIELD_SOURCE_ID, SOURCE_ID_CLAUDE_LINUX_SHARED_NFS, SOURCE_ID_NAS
 
 RAGNART_PATH = "/srv/nas/owner-a/work/projects/RAGNART"
 OTHER_PATH = "/srv/nas/owner-a/work/projects/Other"
@@ -320,3 +320,30 @@ def test_search_passes_no_shared_owner_without_the_key(seeded, served):
 
     assert response.status_code == 200
     assert served.calls[-1]["shared_owner"] is None
+
+
+def test_search_label_term_with_a_name_term_filters_on_label_and_project(seeded, served):
+    with authed_client(service.app) as client:
+        response = client.get(
+            "/v1/search",
+            params={"q": "hello", "scope": ["name:ragnart", "label:Resource-18"]},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["scope"]["projects"] == [
+        {"id": "proj-ragnart", "path": RAGNART_PATH, "name": "RAGNART", "source_id": SOURCE_ID_NAS},
+    ]
+    query_filter = served.calls[0]["project_filter"]
+    (project_condition,) = [c for c in query_filter.must if c.key == FIELD_PROJECT_ID]
+    assert project_condition.match.any == ["proj-ragnart"]
+    (label_condition,) = [c for c in query_filter.must if c.key == FIELD_LABEL]
+    assert label_condition.match.any == ["Resource-18"]
+
+
+def test_search_bare_label_term_returns_422(seeded, served):
+    with authed_client(service.app) as client:
+        response = client.get("/v1/search", params={"q": "hello", "scope": "label:Resource-18"})
+
+    assert response.status_code == 422
+    assert "needs a project term" in response.json()["detail"]
+    assert served.calls == []

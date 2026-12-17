@@ -20,6 +20,7 @@ import pytest
 from conftest import TEST_CATALOGUE
 from ragnart.store import StoreDB
 from ragnart.schema import (
+    FIELD_LABEL,
     FIELD_PROJECT_ID,
     FIELD_SOURCE_ID,
     GLOBAL_PROJECT_ID,
@@ -570,3 +571,109 @@ def test_project_terms_without_a_source_term_echo_no_sources(tmp_path):
     assert _source_ids_in(query_filter) is None
     assert echo["sources"] == []
 
+
+
+def _label_values_in(query_filter):
+    """The sorted label values a filter restricts to, or None when it has no label condition."""
+    if query_filter is None:
+        return None
+    conditions = [c for c in query_filter.must if c.key == FIELD_LABEL]
+    if not conditions:
+        return None
+    (condition,) = conditions
+    return sorted(condition.match.any)
+
+
+def test_label_term_is_anded_with_a_name_term(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    query_filter, echo = resolve_scope(["name:Root", "label:Resource-18"], store_db)
+
+    assert _project_ids_in(query_filter) == ["p-root"]
+    assert _label_values_in(query_filter) == ["Resource-18"]
+    assert _source_ids_in(query_filter) is None
+    assert len(query_filter.must) == 2
+    assert _selected_ids(echo) == {"p-root"}
+    # The label is not echoed: the echo keeps its shape.
+    assert set(echo) == {"all", "global", "projects", "sources"}
+    assert echo["sources"] == []
+
+
+def test_label_term_is_anded_with_a_tag_and_a_source_term(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    query_filter, _ = resolve_scope(
+        ["tag:kind=customer", f"source:{SOURCE_ID_NAS}", "label:Collateral-2"], store_db,
+    )
+
+    assert _project_ids_in(query_filter) == ["p-other", "p-root"]
+    assert _source_ids_in(query_filter) == [SOURCE_ID_NAS]
+    assert _label_values_in(query_filter) == ["Collateral-2"]
+    assert len(query_filter.must) == 3
+
+
+def test_label_term_is_anded_with_an_exact_path_term(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    query_filter, echo = resolve_scope([_nas(ROOT_PATH), "label:Resource-1"], store_db)
+
+    assert _project_ids_in(query_filter) == ["p-root"]
+    assert _label_values_in(query_filter) == ["Resource-1"]
+    assert _selected_ids(echo) == {"p-root"}
+
+
+def test_several_label_terms_are_ored_within_the_project_selection(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    query_filter, _ = resolve_scope(
+        ["name:Root", "label:Resource-18", "label:Resource-3", "label:Resource-18"], store_db,
+    )
+
+    assert _project_ids_in(query_filter) == ["p-root"]
+    assert _label_values_in(query_filter) == ["Resource-18", "Resource-3"]
+
+
+def test_label_term_is_matched_as_written_not_casefolded(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    query_filter, _ = resolve_scope(["name:Root", "label:resource-18"], store_db)
+
+    assert _label_values_in(query_filter) == ["resource-18"]
+
+
+def test_label_term_alone_is_refused(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="needs a project term"):
+        resolve_scope(["label:Resource-18"], store_db)
+
+
+def test_label_term_beside_only_a_source_term_is_refused(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="needs a project term"):
+        resolve_scope(["label:Resource-18", f"source:{SOURCE_ID_NAS}"], store_db)
+
+
+def test_label_term_beside_all_is_refused(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="cannot be combined with all"):
+        resolve_scope(["all", "label:Resource-18"], store_db)
+    with pytest.raises(ScopeError, match="cannot be combined with all"):
+        resolve_scope(["all", "name:Root", "label:Resource-18"], store_db)
+
+
+@pytest.mark.parametrize("bad_term", ["label:", "label:   "])
+def test_empty_label_term_raises(tmp_path, bad_term):
+    store_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="non-empty label"):
+        resolve_scope(["name:Root", bad_term], store_db)
+
+
+def test_label_term_beside_a_bad_project_term_still_fails(tmp_path):
+    store_db = _new_db(tmp_path)
+
+    with pytest.raises(ScopeError, match="no ragnart project has this name"):
+        resolve_scope(["name:NoSuchProject", "label:Resource-18"], store_db)

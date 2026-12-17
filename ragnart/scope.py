@@ -10,11 +10,20 @@ The grammar, one term per `scope` value. Repeated terms are unioned.
     tag:<key>=<value>         every ragnart project carrying that tag
     name:<name>               the ragnart project with this name (case-insensitive)
     source:<id>               every item of this source (case-insensitive id); no project restriction
+    label:<label>             the items whose reference label is this one, e.g. label:Resource-18 (exact,
+                              case-sensitive, as stored); needs a project term in the same scope
 
 Combination (v0.4b S3): the source: terms are ORed with each other, and the source selection is ANDed with
 the project selection that the other terms make. So `source:claude-aws-mba name:CCC` is the items of project
 CCC that come from that source. A bare `source:<id>` (with no other project term) restricts to the source only.
 `all` is unrestricted by projects: combined with source: terms it means every item of those sources.
+
+Labels (LF-27): a label is only unique within a notebook (a ragnart project), so a label: term is refused
+unless a project term (name:, tag:, or a path) is in the same scope, and it is refused beside `all`. The
+label: terms are ORed with each other, and the label selection is ANDed with the project and source selections.
+So `name:CCC label:Resource-18` is the items of project CCC whose label is Resource-18. A label is matched as
+written, not casefolded: the labels live in the item payloads, not in the store, so there is nothing to
+resolve a casefolded label against (the tag and path terms are exact in the same way).
 
 A path term names its source first. The text before the first ':' is the source id
 (for example `nas`), and the rest is the path. A path term with no ':' is refused: a
@@ -41,7 +50,7 @@ from qdrant_client.models import FieldCondition, Filter, MatchAny
 
 from .catalogue import has_projects
 from .store import StoreDB
-from .schema import FIELD_PROJECT_ID, FIELD_SOURCE_ID, GLOBAL_PROJECT_ID
+from .schema import FIELD_LABEL, FIELD_PROJECT_ID, FIELD_SOURCE_ID, GLOBAL_PROJECT_ID
 
 # The single term that selects everything (global items plus all ragnart projects).
 ALL_TERM = "all"
@@ -54,6 +63,9 @@ NAME_PREFIX = "name:"
 
 # Prefix of a source term. The text after it is a source id, compared case-insensitively against the catalogue.
 SOURCE_PREFIX = "source:"
+
+# Prefix of a label term. The text after it is a reference label (FIELD_LABEL), compared exactly as stored.
+LABEL_PREFIX = "label:"
 
 
 class ScopeError(ValueError):
@@ -93,11 +105,14 @@ def resolve_scope(
         the two conditions ANDed. `echo` is {"all": bool, "global": bool, "projects": [...], "sources": [...]},
         where each project is {"id", "path", "name", "source_id"} and `sources` lists the source ids
         applied as a restriction (the stored ids, in sorted order; [] when no source term was given).
+        A label term adds a FIELD_LABEL condition (the labels it names, ORed) to the same filter; it is not
+        echoed, so the echo keeps its shape.
 
     Raises:
         ScopeError: if there are no terms, a term is empty, a path term is not qualified
                     by a usable source, a source term names no configured source, or a path, name
-                    or tag term matches no ragnart project.
+                    or tag term matches no ragnart project; or a label term is given with `all` or
+                    without a project term.
     """
     if not scope_terms:
         raise ScopeError(
@@ -115,11 +130,13 @@ def resolve_scope(
     # The project ids the project terms (tag, name, path) select, and the source ids the source terms select.
     matched_ids: set[str] = set()
     matched_sources: set[str] = set()
+    # The labels the label: terms name, in request order. They are ORed, and ANDed with the project selection.
+    label_terms: list[str] = []
     for term in scope_terms:
         if term.strip() == "":
             raise ScopeError(
                 "empty scope term: use 'all', '<source>:<path>', '<source>:<path>/', 'tag:<key>=<value>', "
-                "'name:<name>' or 'source:<id>'"
+                "'name:<name>', 'source:<id>' or 'label:<label>'"
             )
         if term == ALL_TERM:
             select_all = True
@@ -129,12 +146,28 @@ def resolve_scope(
             matched_ids |= _ids_for_name_term(term, projects)
         elif term.startswith(SOURCE_PREFIX):
             matched_sources.add(_source_for_source_term(term, source_ids))
+        elif term.startswith(LABEL_PREFIX):
+            label_terms.append(_label_for_label_term(term))
         else:
             matched_ids |= _ids_for_path_term(term, projects, source_ids, catalogue)
 
     applied_sources = sorted(matched_sources)
     source_condition = (
         [FieldCondition(key=FIELD_SOURCE_ID, match=MatchAny(any=applied_sources))] if matched_sources else []
+    )
+    # A label is only unique within a notebook, so a label term needs the project selection it is ANDed with.
+    if label_terms and select_all:
+        raise ScopeError(
+            f"{LABEL_PREFIX}{label_terms[0]}: a label term cannot be combined with all, since a label is only "
+            "unique within a notebook: name the project with name:, tag:, or a path"
+        )
+    if label_terms and not matched_ids:
+        raise ScopeError(
+            f"{LABEL_PREFIX}{label_terms[0]}: a label term needs a project term (name:, tag:, or a path) in the "
+            "same scope, since a label is only unique within a notebook"
+        )
+    label_condition = (
+        [FieldCondition(key=FIELD_LABEL, match=MatchAny(any=sorted(set(label_terms))))] if label_terms else []
     )
 
     if select_all:
@@ -153,6 +186,7 @@ def resolve_scope(
         must.append(FieldCondition(key=FIELD_PROJECT_ID, match=MatchAny(any=sorted(matched_ids))))
         selected = [p for p in projects if p["id"] in matched_ids]
     must.extend(source_condition)
+    must.extend(label_condition)
     return Filter(must=must), {
         "all": False,
         "global": False,
@@ -175,6 +209,19 @@ def _source_for_source_term(term: str, source_ids: dict[str, str]) -> str:
     if stored is None:
         raise ScopeError(f"{term}: unknown source '{typed}'")
     return stored
+
+
+def _label_for_label_term(term: str) -> str:
+    """
+    Return the reference label that `label:<label>` names, as written.
+
+    The label must be non-empty. It is not casefolded: the labels live in the item payloads, so there is
+    no store row to resolve a casefolded label against (like the tag and path terms, which are exact).
+    """
+    label = term[len(LABEL_PREFIX):]
+    if not label.strip():
+        raise ScopeError(f"{term}: label term must be label:<label> with a non-empty label")
+    return label
 
 
 def _ids_for_path_term(
