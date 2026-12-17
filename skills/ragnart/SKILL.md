@@ -196,6 +196,17 @@ drafts in `drafts/` are not read here unless the operator names one.
       origin's identity), `url` (its openable form) and `origins` (each origin as `{uri, url}`, primary first).
     - End with a sources list, one line per cited source, each source once: its link as above, with the origin after
       it as ` — <url>` when there is one.
+    - Meeting records are read in full. A meeting record is a resource whose front matter has a start and an end time
+      together with a transcript-style body: many short lines, each opening with a time. A host's add-on may name a
+      further front-matter marker of its own system's rendering; that marker makes a meeting record too. When the
+      question names or points at a meeting or conversation (a date, a title, "the meeting", "what did we agree"), or
+      when a search hit or the resource list (`ragnart ls-files`) shows a meeting record relevant to the question, read
+      that resource's file in full from `resources/` (its path from `ragnart ls-files --links` for its label), and
+      answer from it, as well as from the good hits. Search chunks of a meeting record are short and sparse, so they rank
+      below dense prose, and a strict search alone can miss what the record says. The file is notebook material, so it is
+      evidence under `strict` as any resource is. Cite it as any resource (the link and origin rules above), and give the
+      time of each line or block relied on after the link, as a locator, for example ` (at 10:32:05)`. When the notebook
+      folder is not on this host, the file cannot be read: answer from the hits and say so.
     - Use no outside knowledge. Under `strict`, a statement without a citation is a fault. Under `open` (the `grounding`
       section), the model's own knowledge follows the cited answer, marked uncited.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
@@ -520,7 +531,8 @@ invent a URI. A file added with `ragnart add <path>` records its own path, so it
 ## external material: add from outside the notebook
 
 Material the operator asks to keep from an external system (a mail message or attachment, a chat download, a document
-library, a meeting record) is added with its origin, one file at a time.
+library, a meeting record) is added with its origin, one file at a time. A request that names an item only by its
+date or title ("add the meeting of 14 Dec") is such an add: read the add-ons, which say how to find the item.
 
 **Add-ons of this host.** Before the first external add in a session, list `~/.ragnart/skill-addons/*.md`. Each file
 there is part of this skill on this host, installed by the instance (the registry's own deployment): read every one
