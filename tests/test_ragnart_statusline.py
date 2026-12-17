@@ -103,6 +103,8 @@ class Home:
                     "reason": None,
                     "updated_at": entry["updated_at"],
                 }
+                if "chunk_count" in entry:
+                    item["chunk_count"] = entry["chunk_count"]
                 if kind == "collateral":
                     item["validated_at"] = entry["validated_at"]
                     # The labels the item cites, as commit records them (D79): given, or the link-form citations.
@@ -1110,6 +1112,21 @@ def test_a_notebook_that_never_had_a_resource_keeps_today_s_resources_row(box):
     assert plain_lines(box, cwd=root)[2] == (
         "Resources: 0 -- indexed: 0 · pending: 0 · refused: 0 · failed: 0 · uncommitted: 0"
     )
+
+
+def test_an_empty_indexed_resource_is_counted_apart_in_the_resources_row(box):
+    resources, collateral = two_resources_and_a_summary()
+    resources[0]["chunk_count"] = 0
+    resources[1]["chunk_count"] = 3
+    root = box.make_notebook(resources, collateral, changed_at=ts(9, 30))
+    assert "indexed: 2 (1 empty: no text was extracted) · pending: 0" in plain_lines(box, cwd=root)[2]
+
+
+def test_a_resource_with_no_chunk_count_is_not_counted_empty(box):
+    resources, collateral = two_resources_and_a_summary()
+    root = box.make_notebook(resources, collateral, changed_at=ts(9, 30))
+    line = plain_lines(box, cwd=root)[2]
+    assert "indexed: 2 · pending: 0" in line and "empty" not in line
 
 
 def test_the_json_form_carries_the_change_time_as_a_field_and_the_same_lines(box):

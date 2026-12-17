@@ -61,6 +61,8 @@ set_builtin_find_tests
 #                                              resources/ items and their outcomes, then the notebook's change time
 #                                              (resources_changed_at, else the newest resource updated_at); both
 #                                              time fields are empty when there is no time
+#   E|empty                                    indexed resources/ items whose registry reported 0 chunks (no text was
+#                                              extracted, D92(i)); an item with no chunk_count is not empty
 #   U|uncommitted|removed                      files not in the index or newer than it; index items with no file
 #   I|registry                                 the index's registry
 #   C|label|outcome|content_hash|stale|changed|since|path   one per collateral item, in label order (the status
@@ -123,6 +125,7 @@ def cites($cited; $lab): $cited == null or any($cited[]; . == $lab);
            else 0 end)})
   | sort_by((if .kind == "unknown" then 1 else 0 end), -.e, .n)) as $dr
 | ("R|\($res | length)|\([$res[] | select(.outcome == "indexed")] | length)|\([$res[] | select(.outcome == "pending")] | length)|\([$res[] | select(.outcome == "refused")] | length)|\([$res[] | select(.outcome == "failed")] | length)|\(if $rca == null then "" else ($rca[0:10] + " " + $rca[11:16] + "Z") end)|\(if $rca == null then "" else ($rca[0:19] + "Z") end)"),
+  ("E|\([$res[] | select(.outcome == "indexed" and .chunk_count == 0)] | length)"),
   ("U|\($unc)|\($rem)"),
   ("I|\(($ix.registry // "") | clean)"),
   ( $coll | sort_by(.label | lnum) | .[] as $c
@@ -437,7 +440,7 @@ build_unclear() {
 build_notebook() {
   local root="$1" name reg="" gproject="" disp line kind a b c d e f g rest fw hm dn
   local data committed word fresh ok trailer wf inbox lines=() coll=() drafts=()
-  local count=0 indexed=0 pending=0 refused=0 failed=0 total=0 uncommitted=0 removed=0 nindex="" committed=0
+  local count=0 indexed=0 pending=0 refused=0 failed=0 total=0 uncommitted=0 removed=0 nindex="" committed=0 empty=0
   local rca_text=""
   local project="$root/.ragnart/project.toml" index="$root/.ragnart/index.json"
   [ -f "$project" ] && [ -f "$index" ] || return 1
@@ -461,6 +464,9 @@ build_notebook() {
         # The change time: rca_text for the Resources row (empty when there is none), RCA_ISO for the json field.
         rca_text=$f
         RCA_ISO=$g
+        ;;
+      E)
+        empty=$a
         ;;
       U)
         uncommitted=$a; removed=$b
@@ -525,8 +531,10 @@ build_notebook() {
   [ -n "$trailer" ] && wf="$wf · $trailer"
   lines[${#lines[@]}]="$wf"
 
-  line="Resources: $total -- indexed: $indexed · pending: $pending · refused: $refused · failed: $failed · uncommitted: $uncommitted"
-  [ -n "$rca_text" ] && line="Resources (updated: $rca_text): $total -- indexed: $indexed · pending: $pending · refused: $refused · failed: $failed · uncommitted: $uncommitted"
+  local indexed_text="$indexed"
+  [ "$empty" -gt 0 ] && indexed_text="$indexed ($empty empty: no text was extracted)"
+  line="Resources: $total -- indexed: $indexed_text · pending: $pending · refused: $refused · failed: $failed · uncommitted: $uncommitted"
+  [ -n "$rca_text" ] && line="Resources (updated: $rca_text): $total -- indexed: $indexed_text · pending: $pending · refused: $refused · failed: $failed · uncommitted: $uncommitted"
   [ "$removed" -gt 0 ] && line="$line · removed: $removed"
   lines[${#lines[@]}]="$line"
 
