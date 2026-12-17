@@ -41,7 +41,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -204,6 +204,59 @@ DOCLING_MARKDOWN_BLOCKED_META = frozenset({"classification"})
 
 # tiktoken cl100k_base — consistent encoding across ingest and search
 _enc = tiktoken.get_encoding("cl100k_base")
+
+# tiktoken's BPE is quadratic in the length of one pre-token, and a run of letters or of punctuation with no whitespace
+# is one pre-token. Measured on cl100k_base: 65,536 letters encode in 0.8 s and 262,144 in 13 s. Base64 is fast (its
+# digits and symbols cut the runs short), but a long run of letters is not. A run longer than _MAX_RUN_CHARS is cut into
+# pieces of that length before encoding. 1,000 characters costs about 0.2 ms per piece, and the cut touches only text
+# that is not a word: a long URL, a token dump, an unbroken string.
+_MAX_RUN_CHARS = 1000
+_LONG_RUN = re.compile(r"\S{%d,}" % (_MAX_RUN_CHARS + 1))
+
+
+def _encode(text: str) -> list[int]:
+    """
+    Encode text to cl100k_base tokens. Every encode call of this module goes through here (chunking and the short check).
+
+    Text with no run of non-whitespace longer than _MAX_RUN_CHARS encodes exactly as _enc.encode(text). In a longer run,
+    each piece of _MAX_RUN_CHARS characters is encoded on its own and the tokens are joined. Decoding the tokens gives the
+    text back unchanged: the only difference from one encode is the token boundaries at the cuts. Deterministic.
+    """
+    if _LONG_RUN.search(text) is None:
+        return _enc.encode(text)
+    tokens: list[int] = []
+    position = 0
+    for match in _LONG_RUN.finditer(text):
+        tokens.extend(_enc.encode(text[position:match.start()]))
+        run = match.group()
+        for start in range(0, len(run), _MAX_RUN_CHARS):
+            tokens.extend(_enc.encode(run[start:start + _MAX_RUN_CHARS]))
+        position = match.end()
+    tokens.extend(_enc.encode(text[position:]))
+    return tokens
+
+
+# A data URI (RFC 2397) with a base64 payload, for example "data:image/png;base64,iVBORw0KGgo...". The payload is base64
+# characters, and a mail or a page may wrap it over lines. It ends at the first character outside that, so the text
+# after it is kept. Base64 has no searchable words, so its payload is dropped from the text to chunk.
+_DATA_URI = re.compile(
+    r"data:(?P<mime>[\w.+-]+/[\w.+-]+)?(?P<params>(?:;[\w.=+-]+)*);base64,"
+    r"(?P<payload>[A-Za-z0-9+/_-]+=*(?:\r?\n[A-Za-z0-9+/_-]+=*)*)",
+    re.IGNORECASE,
+)
+
+
+def _drop_data_uris(text: str) -> str:
+    """
+    Replace each base64 data URI of text with "[data URI: <mime>, N bytes]". N is the decoded size, computed from the
+    payload length without decoding it. A data URI with no media type is taken as text/plain (RFC 2397's default).
+    """
+    def placeholder(match: re.Match[str]) -> str:
+        payload = re.sub(r"\s", "", match.group("payload")).rstrip("=")
+        mime = match.group("mime") or "text/plain"
+        return f"[data URI: {mime}, {len(payload) * 3 // 4} bytes]"
+
+    return _DATA_URI.sub(placeholder, text)
 
 # Thread-local DocumentConverter — one instance per OS thread so concurrent
 # asyncio.to_thread() calls don't share docling's internal conversion state.
@@ -501,7 +554,7 @@ def _html_markdown(file_path: str) -> str:
     """
     try:
         result = _get_html_converter().convert(source=str(file_path))
-        return result.document.export_to_markdown(blocked_meta_names={"classification"})
+        return _drop_data_uris(result.document.export_to_markdown(blocked_meta_names={"classification"}))
     except Exception as exc:
         raise RuntimeError(f"docling failed: {exc}") from exc
 
@@ -1225,6 +1278,8 @@ async def _parse_connector_item(
             parts, fetch_dir, image_description_url, where,
             max_parts=max_parts, max_total_bytes=max_total_bytes, conversion=conversion, rag_cfg=rag,
         )
+    # The URL's text: a data URI in any part (HTML or not) is dropped before the text is chunked (_drop_data_uris).
+    parsed_parts = [replace(part, text=_drop_data_uris(part.text)) for part in parsed_parts]
     return ParsedDocument(
         "\n\n".join(part.text for part in parsed_parts),
         [],
@@ -1272,7 +1327,7 @@ def fffd_ratio(text: str) -> float:
 
 def _split_tokens(text: str, chunk_size: int, overlap: int) -> list[str]:
     """Split text into token-bounded chunks with overlap. Preserves order."""
-    tokens = _enc.encode(text)
+    tokens = _encode(text)
     if not tokens:
         return []
     chunks: list[str] = []
@@ -1344,7 +1399,7 @@ def _select_chunks(text: str, file_type: str) -> tuple[list[tuple[str, str]], st
     """
     if file_type in _flat_chunked_types():
         return _chunk_flat(text), "flat"
-    if len(_enc.encode(text)) < _SHORT_DOC_TOKENS:
+    if len(_encode(text)) < _SHORT_DOC_TOKENS:
         return _chunk_flat(text), "flat(short)"
     return _chunk_parent_child(text), "parent-child"
 
