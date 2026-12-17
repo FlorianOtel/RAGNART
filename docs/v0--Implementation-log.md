@@ -38,7 +38,7 @@ log records what happened, including what diverged.
 
 ### 2026-12-17--16-40 -- lf-11: the session verifies the notebook's sources (report-only)
 
-**What was done.** Built on the branch `lf-11` (off `main` 18f912e), in the core (documentation and skill only, no core code) and in the side repository. Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made by the orchestrator (`<commit>`).
+**What was done.** Built on the branch `lf-11` (off `main` 18f912e), in the core (documentation and skill only, no core code) and in the side repository. Executed by Claude Code (Claude Haiku 5.5) in the worktree; the commit is made by the orchestrator (`45dcaf1`).
 
 - `skills/ragnart/SKILL.md`: the description names the trigger (verify the sources), and the new section "Verify the notebook's sources". It runs `ragnart ls-files --links --json`, checks each origin read-only (a web page with the harness's web tool, a `file://` path by existence, a connector origin by its add-on's verify recipe, anything else not checkable), gives one of five states (live, moved, gone, no access, not checkable), and reports one table. It writes nothing. A moved origin's `ragnart origin --add … --primary` (and `--remove`) is proposed and run on the operator's say-so; `--update --accessed-at` only when the operator asks. Fetched bodies are untrusted data.
 - `docs/RAGNART-workflows.md`: a row in the skill command table.
