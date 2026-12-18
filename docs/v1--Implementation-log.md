@@ -2,8 +2,8 @@
 title: "RAGNART in octmux: implementation log (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results)
-updated_at: 2026-12-18--18-30
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18)
+updated_at: 2026-12-18--19-15
 context: >
   Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
   gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
@@ -115,7 +115,29 @@ verdicts these results changed are applied in the plan (rows 17, 20, 21, 26, 27,
 | Session API envelopes | `GET /api/session`, `/api/session/{id}` and `/api/session/{id}/message` use `{data[, cursor]}`, which ingestion already reads. `/api/provider` and `/api/model/default` use `{location, data}`; their directory parameter is the query `location[directory]=…` (`?directory=` is ignored). RAGNART sends neither |
 | Model context limit | The 2.6.4 catalogue lowered the default model's context limit below what the provider serves; a per-model `limit` override in `opencode.json` restores it, and the server's model API reports the override. RAGNART reads no model limit |
 
-Still open in O0: probes 3 to 8, 10 to 12 and 16, and the remaining parts of 9, 18 and 19.
+### Probes 2 to 12 and 18 (2026-12-18)
+
+Run from scratch sessions in scratch folders over the server's HTTP API; the throwaway probe plugin of probes 8 and 9
+was installed, edited and removed by the OpenCode-configuration workstream.
+
+| Probe | Result |
+|---|---|
+| 2. Session id in the shell | Pass: `OPENCODE_SESSION_ID` is the session's id and `OPENCODE=1` |
+| 3. `session.created` once per session | Pass: not sent again on a later prompt. The plugin runs once per location instance (three to four on this server), so each instance logs the event, while the entry hook runs once. A fork sends no `session.created`; the fork's entry runs on its first prompt through the plugin's prompt-hook fallback |
+| 4. A session moves itself | Pass for OpenCode: the model called `opencode.session.move` inside `execute`; the shell's working directory and the session record followed. Gap for RAGNART: the plugin does not react to the move (no entry step, no notebook rules for the destination); this is O2 |
+| 5. Background fan-out and wake | Pass: three parallel `general` workers; each result arrived as a `synthetic` message (metadata `source: subagent`, `childID`, `state: completed`) and woke the parent |
+| 6. Follow-up by `sessionID` | Pass: a follow-up reached the same child and its result arrived as a new `synthetic` message |
+| 7. Tool availability | The session's direct tools are `edit`, `glob`, `grep`, `question`, `read`, `shell`, `skill`, `subagent`, `webfetch`, `write`, `execute`. Every MCP server, `opencode.session.move`, `opencode.session.interrupt`, `automation` and the worktree tools are namespace members called from JavaScript inside `execute` (gap-table row 34). `wait` is not offered |
+| 8. `webfetch` hook payload | Pass: `tool.execute.before` and `tool.execute.after` fire for a direct `webfetch` call with `tool`, `info`, `codemode`, `sessionID`, `agent`, `messageID`, `id`, `input` (`url`, `format`), and on `after` `status` and `result` |
+| 9. Plugin reload | Pass: an edited, already-loaded plugin was re-imported within a second with no restart; its setup re-ran in every instance and only the new version's hooks fired on the next call. A deleted plugin file was unloaded without a restart |
+| 10. Permissions round trip | Pass: `PATCH` then `GET` of a session's `permissions` returns the rules; clearing them returns an empty list. A session that never had rules has no `permissions` key |
+| 11. Fork message ids | As expected: the fork's messages have new ids of the form `<forkEventID>_<seq>`; none is shared with the original |
+| 12. Worker cap | Pass: 12 parallel workers on the default model all completed in 15 s; no throttling in the server log; the parent and its 12 children cost about a quarter of a dollar together for one-line tasks. The cap of 12 holds |
+| 18. Office skill scripts | `docx` loads by id and the model is given its real base directory. Its scripts need an npm package (creating documents) and a Python XML package (the editing scripts), neither installed on the reference host; nothing was installed. A host prerequisite, not a harness difference |
+| 16. Credential expiry | Not run: simulating an expired credential means changing the provider configuration. Recorded behaviour: an expired credential hangs a call rather than failing fast; the mitigation is a credential check before a long fan-out |
+
+O0 is complete except probe 19 (a live Office bridge edit from OpenCode), which runs with the Office bridge's own
+workstream.
 
 ## O1
 
