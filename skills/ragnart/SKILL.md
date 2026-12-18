@@ -295,15 +295,16 @@ says what (step 11).
       origin's identity), `url` (its openable form) and `origins` (each origin as `{uri, url}`, primary first).
     - End with a sources list, one line per cited source, each source once: its link as above, with the origin after
       it as ` — <url>` when there is one.
-    - A meeting record (a resource whose front matter has a start and an end time with a transcript-style body; a host's
-      add-on may name a further front-matter marker of its own system's rendering, which also marks one) is cited as any
-      resource, and each statement drawn from it gives the time of the line or block it rests on, as a locator, for
-      example ` (at 10:32:05)`.
+    - A meeting record (a resource whose front matter has a start time and an end time, or a status for a meeting
+      still under way, with a transcript-style body: lines or speaker turns, each opening with its time or time range;
+      a host's add-on may name a further front-matter marker of its own system's rendering, which also marks one) is
+      cited as any resource, and each statement drawn from it gives the time of the line or turn it rests on, as a
+      locator, for example ` (at 10:32:05)`.
     - Use no outside knowledge. Under `strict`, a statement without a citation is a fault. Under `open` (the `grounding`
       section), the model's own knowledge follows the cited answer, marked uncited.
     - Customer and pitch questions ("what should I pitch to this customer"): say only what the sources say, and state
       plainly what they do not cover.
-    - Locators for every resource read in steps 10 and 10a: a line time for a meeting record (` (at 10:32:05)`), a slide
+    - Locators for every resource read in steps 10 and 10a: the time of a line or turn for a meeting record (` (at 10:32:05)`), a slide
       or section for a deck, a sheet or range for a spreadsheet, a heading for a document. Each statement drawn from such
       a resource gives its locator after the link. A statement drawn from a good hit gives a locator when the hit's
       content shows one.
