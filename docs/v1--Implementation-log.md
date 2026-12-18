@@ -3,7 +3,7 @@ title: "RAGNART in octmux: implementation log (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2 (live test written, not yet run), O3 sections)
-updated_at: 2026-12-18--17-57
+updated_at: 2026-12-18--18-59
 context: >
   Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
   gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
@@ -235,7 +235,84 @@ definition of done) runs at the merge step (M), not here.
 
 ## O4
 
+### Extensions: web search, capture hook, MCP rules, office skills, side repository (2026-12-18)
+
+The core docs now state the OpenCode web-search route. `docs/RAGNART-workflows.md` §2.4.3 names both OpenCode routes
+generically: a native `websearch` tool backed by third-party services (consent on first use, a `policies` entry with
+action `websearch.use` denies it), or a web-search MCP server registered in OpenCode's configuration, with `webfetch`
+available either way. The instance's route is recorded in its external-systems side repository.
+
+The capture-hook text is corrected to what O2 built. `docs/RAGNART-workflows.md` (the v0.4c capture paragraph) and
+`docs/RAGNART-design.md` §7.3 now say the hook runs on both harnesses: Claude Code's `PostToolUse` hook on `WebFetch`
+runs `skills/ragnart/hooks/capture-hook.sh` directly, and the OpenCode plugin (`skills/ragnart/opencode/ragnart.js`)
+runs the same script on a completed `webfetch` call, translating the event into the hook's stdin shape and
+de-duplicating by session and call id. The header comment of `capture-hook.sh` (line 2) says the same; the script's
+behaviour is unchanged, and `bash -n` passes. No "OpenCode has no capture hook" or "OpenCode plugin is not built"
+text remains in the design or workflow documents.
+
+`docs/RAGNART-design.md` §4.7 gained the generic rule "MCP registration is per harness": each harness registers its own
+MCP servers and enforces its own per-tool permissions; OpenCode uses the `mcp.servers` map of `opencode.json` (or
+`opencode-cli mcp add`), names a tool `<server>_<tool>` (single underscore), and uses that name as its permission
+action. The capability-provider rule above it is unchanged.
+
+The gap table (`docs/v1--Implementation-plan.md` §4) records the outcome for rows 19, 20, 21, 22 and 32. Row 19: the
+side repository's recipes already name tools by server and action, and the double-underscore form appears only as a
+labelled contrast, so no recipe rewrite was needed. Row 20: the generic rule is in §4.7. Row 21: the office skills'
+host dependencies are installed and named in the side repository's setup, and were checked live on both harnesses.
+Row 22: confirmed by source (the tool list is relisted on `list_changed`) and by the MCP servers registered live on
+2026-12-18, which connected without further steps. Row 32: the instance records its route in its side repository.
+Row 30 is unchanged; its remaining part, the Office bridge live edit from OpenCode, stays open under O0. §8 marks O4
+`done`.
+
+Install results (2026-12-18). `defusedxml` is present in the RAGNART venv and was installed in the operator's default
+Python 3.12 venv; `lxml` (imported by the office skill's validator) was already in the RAGNART venv and is now in the
+default venv too. `npm install -g docx` was run; a script that requires `docx` needs `NODE_PATH="$(npm root -g)"`,
+because Node does not search the global folder otherwise. `pandoc` and LibreOffice (`soffice`) are not installed and
+remain missing host prerequisites; they were recorded, not installed. Live check: the `docx` skill, loaded from Claude
+Code and from OpenCode 2.6.4, created a document, and the skill's `validate.py` passed in both harnesses.
+
+Two OpenCode live findings (batch 3, 2026-12-18). First, a tool call through OpenCode's `execute` tool returned about
+23.6k characters: the result came back inline and untruncated, and no file was saved, which differs from Claude Code's
+behaviour of saving a large result to a file. Second, a tool result can be read afterwards from the session's message
+API (the `execute` part, its `metadata.toolCalls`, and the tool's `state.content` text). Image-returning results were
+not checked: the office render path needs a connected document pane, which is not available headless, so this stays
+unverified, as in row 30. Because the transcript-based recipe reader needs a Claude Code transcript file that OpenCode
+does not write, the side repository's recipe tool gained an OpenCode-session mode that reads the message API (it
+follows the cursor pages), with its own tests; the mode was checked against a real session, where authentication and
+paging work.
+
+Side repository (`RAGNART-external-systems-<instance>`, committed locally, not pushed). Its setup documentation gained
+an office-skill dependency rule (the Python and npm packages above, the `NODE_PATH` rule, and the two missing
+prerequisites), mirrored in the add-on's Office section. OpenCode notes were added to the lines that assume Claude Code
+only (the registration commands, the reconnect step and the removal command, plus a note that the Cowork row does not
+apply to either coding harness). The README now says that its Claude Code setup pointer is Claude-Code-specific and
+names where OpenCode's setup is. The side repository's per-harness recipe notes record the two live findings above, so a recipe
+states what each harness does with a large result and which reader applies to it.
+
 ## O5
+
+### octmux: subagent rows, background-result notices, default model, bundled client (2026-12-18)
+
+The octmux-owned items of the plan were built in octmux's own public repository (branch to be merged into its main).
+The Stage 15.11 items (subagent rows, transcript lines, tmux notice, README) are octmux commits 98e8bae and 347f10a. Results:
+
+- **Subagent rows.** Plain subagent children, such as background workers dispatched with the `subagent` tool, now show
+  as status-line rows. They carry no RAGNART badge; the badge rows are unchanged. The separate octmux tracking item
+  about badge rows not being drawn is untouched.
+- **Transcript system lines.** A subagent's background result and a session's location switch appear as compact system
+  lines in the transcript, live and on resync. Known limit: after a gap resync a live result can repeat, because the
+  live frame carries no message id.
+- **Notice for an idle session.** When a subagent result arrives while the session is idle and its tmux window is not
+  focused, a tmux notice (`display-message`, 4 seconds) is shown. It is rate-limited, and nothing is shown outside tmux.
+- **Question prompts.** On OpenCode 2.6.4 question prompts arrive as forms. Confirmed by reading the code: they render
+  in octmux's form modal, unchanged by this stage.
+- **Same-host limit.** octmux's README now states the same-host limit of the RAGNART status-line badge (gap-table item 9).
+- **Default model and bundled client (gap-table items 26 and 31, octmux Stages 15.8 to 15.10).** A session created
+  without a named model gets the server's configured default model. octmux's bundled OpenCode client was updated to
+  2.6.4 by the OpenCode-configuration workstream, matching the reference server.
+- **Verification.** octmux tests: 769 pass, with one failure that predates this work. Type-check is unchanged. Not yet
+  verified live in a real tmux session. The deployed octmux build is pending: the configuration workstream rebuilds and
+  deploys after the merge.
 
 ## O6
 

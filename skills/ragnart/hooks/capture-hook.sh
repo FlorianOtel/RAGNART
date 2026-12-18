@@ -1,5 +1,5 @@
 #!/bin/bash
-# RAGNART capture hook (design §7.3, NB-B7). Claude Code runs it after a tool call (PostToolUse, matcher "WebFetch").
+# RAGNART capture hook (design §7.3, NB-B7). Claude Code runs it directly after a tool call (PostToolUse, matcher "WebFetch"); the OpenCode plugin (skills/ragnart/opencode/ragnart.js) runs this same script on a completed webfetch call, translating the event into this script's stdin shape first.
 # When the call was a WebFetch, and the session's working directory is in a notebook (a folder with
 # .ragnart/project.toml at it or above it) whose project.toml does not set capture = false, it starts
 # `ragnart capture <url>` detached, so the page lands in the notebook's inbox/ and waits there until the operator keeps
