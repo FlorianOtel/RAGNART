@@ -124,7 +124,7 @@ function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {}, getEm
   const store = new Map(Object.entries(sessions).map(([id, s]) => [id, { id, ...s }]));
 
   const execFile = (file, args, options, callback) => {
-    calls.execs.push({ file, args });
+    calls.execs.push({ file, args, options });
     if (fail.exec) {
       callback(new Error("hook exploded"), "", "");
       return { stdin: { end: () => {} } };
@@ -585,6 +585,7 @@ test("a completed webfetch call runs the capture hook once, with the session's d
 
     assert.equal(captureExecs(host).length, 1);
     assert.equal(host.calls.execs.length, 1);
+    assert.equal(captureExecs(host)[0].options.cwd, "/nb");
     assert.deepEqual(JSON.parse(host.calls.captureStdins[0]), {
       tool_name: "WebFetch",
       tool_input: { url: "https://example.org" },

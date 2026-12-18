@@ -424,7 +424,7 @@ export function createPlugin(deps = {}) {
       const child = execFile(
         "/bin/bash",
         [captureHookPath],
-        { timeout: HOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 },
+        { cwd: directory, timeout: HOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 },
         (err) => {
           if (err) log("ragnart: capture hook failed:", errorText(err));
         },

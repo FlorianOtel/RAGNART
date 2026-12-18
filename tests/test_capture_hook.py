@@ -159,3 +159,26 @@ def test_malformed_input_exits_0_silently(tmp_path, stub_env):
     done, _elapsed = _run_hook("not json at all", env)
     assert done.returncode == 0
     assert done.stdout == ""
+
+
+def test_the_capture_runs_in_the_notebook_root_whatever_the_hook_cwd_is(tmp_path, stub_env):
+    env, argv_file = stub_env
+    root = _notebook(tmp_path)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    pwd_file = tmp_path / "pwd.txt"
+    stub = tmp_path / "bin" / "ragnart"
+    stub.write_text(
+        '#!/bin/bash\npwd > "$RAGNART_STUB_PWD"\nprintf \'%s\\0\' "$@" > "$RAGNART_STUB_ARGV"\nsleep 2\n',
+        encoding="utf-8",
+    )
+    env["RAGNART_STUB_PWD"] = str(pwd_file)
+    done = subprocess.run(
+        ["bash", str(HOOK)], input=_payload(cwd=root / "sub"), capture_output=True, text=True, env=env,
+        timeout=10, cwd=outside,
+    )
+    assert done.returncode == 0 and done.stdout == ""
+    assert _wait_for(argv_file)
+    assert _wait_for(pwd_file)
+    assert Path(pwd_file.read_text(encoding="utf-8").strip()).resolve() == root.resolve()
+    assert _argv(argv_file) == ["capture", URL]

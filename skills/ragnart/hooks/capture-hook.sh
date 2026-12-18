@@ -66,12 +66,13 @@ capture_setting() {
 }
 
 # Starts `ragnart capture` with the URL $1 as its one argument, detached from this hook: stdin from /dev/null, stdout
-# and stderr appended to the log $2. setsid is used where it exists (Linux); macOS has nohup only.
+# and stderr appended to the log $2. It runs in the notebook root $3, whatever the hook's own working directory is.
+# setsid is used where it exists (Linux); macOS has nohup only.
 run_detached() {
   if command -v setsid >/dev/null 2>&1; then
-    setsid ragnart capture "$1" </dev/null >>"$2" 2>&1 &
+    (cd "$3" && setsid ragnart capture "$1") </dev/null >>"$2" 2>&1 &
   else
-    nohup ragnart capture "$1" </dev/null >>"$2" 2>&1 &
+    (cd "$3" && nohup ragnart capture "$1") </dev/null >>"$2" 2>&1 &
   fi
 }
 
@@ -94,7 +95,7 @@ main() {
   capture_setting "$root/.ragnart/project.toml"
   [ "$CAPTURE_SETTING" = on ] || return 0
   command -v ragnart >/dev/null 2>&1 || return 0
-  run_detached "$url" "$root/.ragnart/capture.log"
+  run_detached "$url" "$root/.ragnart/capture.log" "$root"
   return 0
 }
 
