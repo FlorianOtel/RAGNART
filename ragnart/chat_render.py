@@ -377,6 +377,54 @@ def _parse_claude_chat(path: Path) -> tuple[str, dict, str | None]:
 # ---------------------------------------------------------------------------
 
 
+def _walk_opencode_messages(oc_api_url: str, password: str, session_id: str, page_limit: int = 200) -> list[dict]:
+    """All messages of a session, oldest first, walked page by page (the loop _parse_opencode_session used inline)."""
+    messages: list[dict] = []
+    params: dict[str, str] = {"order": "asc", "limit": str(page_limit)}
+    for _page_index in range(200):
+        page = get_json(oc_api_url, f"/api/session/{session_id}/message", password, params)
+        items = page.get("data", [])
+        if not items:
+            break
+        messages.extend(items)
+        next_cursor = (page.get("cursor") or {}).get("next")
+        if not next_cursor:
+            break
+        # The cursor carries the order; the server rejects cursor + order together.
+        params = {"cursor": next_cursor, "limit": str(page_limit)}
+    return messages
+
+
+def _synthesize_opencode_session_title(messages: list[dict], fallback: str, max_chars: int = 60) -> str:
+    """The title synthesised from the first non-slash user message's text (oldest first), or `fallback` when none."""
+    for message in messages:
+        if message.get("type") != "user":
+            continue
+        text = (message.get("text") or "").strip()
+        if not text or text.startswith("/"):
+            continue
+        truncated = text.lstrip("<").replace("\n", " ").strip()[:max_chars]
+        return truncated + "..." if len(text) > max_chars else truncated
+    return fallback
+
+
+def _opencode_model_label(messages: list[dict]) -> str:
+    """"<providerID>/<id>" of the first assistant message that names a model, or just "<id>" when providerID is
+    empty, or "" when no assistant message of `messages` names one."""
+    for message in messages:
+        if message.get("type") != "assistant":
+            continue
+        model = message.get("model")
+        if not isinstance(model, dict):
+            continue
+        model_id = (model.get("id") or "").strip()
+        if not model_id:
+            continue
+        provider_id = (model.get("providerID") or "").strip()
+        return f"{provider_id}/{model_id}" if provider_id else model_id
+    return ""
+
+
 def _parse_opencode_session(
     path: str, oc_api_url: str, password_env_file: str | None = None
 ) -> tuple[str, dict, str | None]:
@@ -424,19 +472,41 @@ def _parse_opencode_session(
 
     # All messages, oldest first, walked page by page. The page cap only guards
     # against a self-referential cursor (200 x 200 = 40,000 messages).
-    messages: list[dict] = []
-    params: dict[str, str] = {"order": "asc", "limit": "200"}
-    for _page_index in range(200):
-        page = get_json(oc_api_url, f"/api/session/{session_id}/message", password, params)
-        items = page.get("data", [])
-        if not items:
-            break
-        messages.extend(items)
-        next_cursor = (page.get("cursor") or {}).get("next")
-        if not next_cursor:
-            break
-        # The cursor carries the order; the server rejects cursor + order together.
-        params = {"cursor": next_cursor, "limit": "200"}
+    messages = _walk_opencode_messages(oc_api_url, password, session_id)
+
+    # A fork copies its parent's messages through a boundary; trim that copied prefix.
+    fork_info = session.get("fork")
+    if isinstance(fork_info, dict):
+        parent_session_id = fork_info.get("sessionID")
+        boundary = fork_info.get("boundary")
+        boundary = boundary if isinstance(boundary, dict) else {}
+        boundary_type = boundary.get("type")
+        boundary_message_id = boundary.get("messageID")
+        if (
+            isinstance(parent_session_id, str) and parent_session_id
+            and boundary_type in ("through", "before")
+            and isinstance(boundary_message_id, str) and boundary_message_id
+        ):
+            try:
+                parent_messages = _walk_opencode_messages(oc_api_url, password, parent_session_id)
+                boundary_index = next(
+                    (i for i, m in enumerate(parent_messages) if m.get("id") == boundary_message_id), None
+                )
+                if boundary_index is None:
+                    logger.warning(
+                        "opencode: fork boundary message %s not found in parent session %s of %s; rendering in full",
+                        boundary_message_id, parent_session_id, session_id,
+                    )
+                else:
+                    skip = boundary_index + 1 if boundary_type == "through" else boundary_index
+                    messages = messages[skip:]
+            except Exception as exc:
+                logger.warning(
+                    "opencode: parent session %s of fork %s unreachable (%s); rendering %s in full",
+                    parent_session_id, session_id, exc, session_id,
+                )
+
+    model_label = _opencode_model_label(messages)
 
     turns: list[str] = []
 
@@ -478,14 +548,33 @@ def _parse_opencode_session(
         else:
             session_title = session_id  # Fallback to session_id
 
+    # A child session (a subagent) is titled after its parent.
+    parent_id = session.get("parentID")
+    if isinstance(parent_id, str) and parent_id:
+        try:
+            parent_record = get_json(oc_api_url, f"/api/session/{parent_id}", password).get("data", {})
+            parent_title = (parent_record.get("title") or "").strip()
+            if not parent_title:
+                parent_messages = _walk_opencode_messages(oc_api_url, password, parent_id)
+                parent_title = _synthesize_opencode_session_title(parent_messages, parent_id)
+        except Exception as exc:
+            logger.warning(
+                "opencode: parent session %s of child %s unreachable (%s); using %s as its title",
+                parent_id, session_id, exc, parent_id,
+            )
+            parent_title = parent_id
+        session_title = f"{parent_title} [subagent]"
+
     # Build header block. "Launched from" is forensic information about cwd
     # at session start — NOT a project classification (opencode sessions have
     # no genuine path-derived project; see schema.py FIELD_PROJECT comment).
+    model_line = f"Model: {model_label}\n" if model_label else ""
     header = (
         f"# Opencode Session\n\n"
         f"Session: {session_id}\n"
         f"Launched from: {launched_from}\n"
         f"Date: {created_timestamp}\n"
+        f"{model_line}"
         f"Title: {session_title}\n\n"
         f"---\n\n"
     )

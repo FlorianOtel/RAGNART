@@ -2,8 +2,8 @@
 title: "RAGNART in octmux: implementation log (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18)
-updated_at: 2026-12-18--19-15
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2 (live test written, not yet run), O3 sections)
+updated_at: 2026-12-18--17-57
 context: >
   Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
   gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
@@ -141,9 +141,97 @@ workstream.
 
 ## O1
 
+### Skill text made harness-neutral (2026-12-18)
+
+`skills/ragnart/SKILL.md` updated: "create and open a notebook" describes move-in on both harnesses (Claude
+Code's operator `/cd`, OpenCode's own `opencode.session.move` call inside `execute`), with a single entry step shown
+in both flag forms; the fork-and-resume fallback is marked Claude Code only, with OpenCode needing no such fallback
+(gap-table item 6). LF-27's Tier 2 states the 12-worker cap explicitly holds on both harnesses and that a worker
+never dispatches a subagent of its own. The external-add-ons and resource-refresh sections name `execute` as
+where such a tool is reached on OpenCode. The project-memory paragraph names `~/.claude/projects` as Claude Code's
+own, and states OpenCode's own convention (a note goes in the notebook's `AGENTS.md`; OpenCode reads a folder's
+`CLAUDE.md` only where it has no `AGENTS.md`).
+
+O1 touched no code, only the skill's prose. `tests/test_opencode_templates.py` passes.
+
 ## O2
 
+### Plugin: session.moved reaction, capture hook, live test harness (2026-12-18)
+
+`skills/ragnart/opencode/ragnart.js`: a new handler reacts to `session.moved` (the agent's own
+`opencode.session.move`, gap-table item 5): it updates the session's cached directory, re-runs the entry hook and
+re-applies the RAGNART permissions for a root session, the same way as `session.created` does. When this plugin
+instance never saw the session's parent, the parent is read with `ctx.session.get` first, so a child session is never
+given root permissions; when that read fails, the parent stays unknown and no permissions are applied (fail closed).
+This runs independently in every plugin instance; both steps are idempotent (the hook records the same state again,
+`rulesToAdd` adds nothing once the rules are already present), so no cross-instance coordination is needed for the
+move.
+
+A new capture hook reacts to a completed `webfetch` tool call (the `execute.after` tool hook the plugin registers
+with `ctx.tool.hook`, gap-table item 10): it calls `skills/ragnart/hooks/capture-hook.sh` unchanged, with the same
+stdin shape as Claude Code's `PostToolUse` hook. Because the plugin runs in 3 to 4 instances for one server, each
+instance would otherwise see the same tool call; the plugin claims each call once, across every instance, with an
+atomic marker file (`fs.openSync(path, "wx")`; `EEXIST` means another instance already claimed it) under
+`$XDG_STATE_HOME/ragnart/capture-dedupe/`, or `~/.local/state/ragnart/capture-dedupe/` when `XDG_STATE_HOME` is
+unset. Markers older than an hour are pruned. The marker folder is injectable through `deps.captureDedupeDir` for
+tests. A direct `webfetch` call is covered by the unit tests with a fake host, and the code-mode case by a unit test
+as well. The live run (below) observed the move reaction and the capture claim (one marker per `webfetch` call)
+on a live server; whether `ragnart capture` itself ran was not checked.
+
+A new opt-in live test file, `skills/ragnart/opencode/ragnart.live.test.js`, is skipped unless `RAGNART_OC_LIVE=1`; when run, it exercises a real server: a real `session.created`, a real
+`session.moved` (the model calling `opencode.session.move` from inside `execute`, from a short prompt), and a real
+`webfetch` call, asserting only what is observable without touching a registry (the plugin's own log lines, and a
+capture-dedupe marker file). It never assumes `ragnart` is on the server's own `PATH`. The server address comes from
+`RAGNART_OC_URL` and `RAGNART_OC_PASSWORD`, or from the service registration file (`RAGNART_OC_SERVICE_FILE`, default
+`$XDG_STATE_HOME/opencode/service.json` or `~/.local/state/opencode/service.json`), which holds the keys `url` and
+`password`. Its routes and the registration file's keys were verified against the reference build. Without the flag its
+3 tests are skipped, as checked in this batch.
+
+`skills/ragnart/opencode/ragnart.test.js` (the fake-host unit tests): the existing cases still pass with the fake host
+extended, and new cases cover the move handler (including the child-session and unreadable-parent cases), the
+capture hook (once per call, the code-mode case, dedupe) and the marker claim and prune. 38 tests pass.
+
+### Live run (2026-12-18)
+
+`RAGNART_OC_LIVE=1 node --test skills/ragnart/opencode/ragnart.live.test.js` against the reference build: 3 of 3 passed
+(entry in a scratch notebook; a session that moved itself into a scratch notebook got the entry hook and the notebook
+rules, with the `moved:` line logged by each of the plugin's four instances; one `webfetch` call wrote exactly one
+capture-dedupe marker). Whether `ragnart capture` itself then ran was not checked: it depends on `ragnart` being on the
+server's own PATH. A first run failed for the move and the capture because the server still ran the previous plugin:
+repointing the plugin symlink is not picked up by a hot reload; the service must restart (editing a plugin file in
+place is picked up without a restart).
+
 ## O3
+
+### Ingestion: forks, child titles and the model line (2026-12-18)
+
+`ragnart/chat_render.py`'s `_parse_opencode_session`: a forked session (`fork {sessionID, boundary {type,
+messageID}}` on its session record) is rendered without its copied prefix — the parent's messages are walked in the
+same order, the boundary message's position gives the count of copied messages, and that many of the fork's own
+leading messages are skipped before its turns, its title synthesis and its model line are built; a parent that
+cannot be read (network error, or the boundary message not found) falls back to rendering the fork in full, with a
+logged warning, never a crash. This is RAGNART's NB-6 equivalent for OpenCode (gap-table item 18): one turn is
+rendered in one place, keyed on the fork's own boundary position, never on a shared message id (ids are not
+preserved across a fork). A child session (`parentID` on its session record) is titled `"<parent title>
+[subagent]"`, the parent's own title when it has one, else synthesised from the parent's first user message, else
+the parent's id; a parent that cannot be read falls back to the parent's id as the title, with a logged warning. The
+header gains a `Model:` line when any assistant message of the (trimmed) session names one (`model {id,
+providerID}`, rendered `<providerID>/<id>`, or just `<id>` without a provider), and is omitted otherwise, so a
+session with no model information renders exactly as before this change.
+
+`ragnart/scanner.py` and `ragnart/opencode_client.py` needed no change: the queue row synthesised by
+`scan_opencode_sessions` already carries no fork or parent information, and the fork and parent record fields are
+read only when a session's full content is fetched, in `chat_render.py`.
+
+Tests (`tests/test_chat_render_opencode.py`, 10 tests) cover a forked session (`boundary.type` `"through"` and
+`"before"`, a parent that cannot be reached, and a boundary message not found), a child session (parent with and
+without its own title, and a parent that cannot be reached), and the model line (present, absent, and a bare model id
+without a provider). The existing OpenCode parity fixture (`tests/fixtures/payload_parity_expected.json`, case
+`opencode_session`) is unchanged, because its session carries no fork, no `parentID`, and no message names a model.
+
+No pipeline version bump (operator decision, `docs/v1--Implementation-plan.md` §6 O3); ingestion of these sessions
+changes only on the next natural re-submission after the branch merges into `main`. The bench gate (O3's own
+definition of done) runs at the merge step (M), not here.
 
 ## O4
 

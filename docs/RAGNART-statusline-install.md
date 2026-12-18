@@ -2,8 +2,8 @@
 title: "RAGNART -- status line and session-start hook: operator install"
 created_at: 2026-12-02--09-06
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- the OPEN clause in the project-name colour); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C2: /cd fires no hook on Claude Code 2.1.337, so the skill runs the entry step; the status line follows workspace.project_dir; the notebook unclear line); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B7 capture hook, PostToolUse WebFetch)
-updated_at: 2026-12-08--19-03
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O3 OpenCode section); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O3 review fixes: main session only, skill discovery to confirm); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-02 -- O5 live-test fix: ctx.session.get/update request objects); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- the OPEN clause in the project-name colour); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C2: /cd fires no hook on Claude Code 2.1.337, so the skill runs the entry step; the status line follows workspace.project_dir; the notebook unclear line); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B7 capture hook, PostToolUse WebFetch); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O2 session.moved reaction and the capture-hook cross-instance dedupe)
+updated_at: 2026-12-18--17-57
 context: >
   Part 2 of the RAGNART status line (the agreed badge of RESEARCH-part2-statusline.md, PLAN-part2 step 7, decision D68).
   The repository holds the renderer (skills/ragnart/statusline/ragnart-statusline.sh), the session-state helper
@@ -205,6 +205,20 @@ glue is two templates in `skills/ragnart/opencode/`, installed by hand as symlin
   source commit 445143a4b3, `packages/protocol/src/groups/session.ts`, `PublicSessionInfo`). On a build that drops the
   field, a session that has rules cannot be told apart from one without, so the RAGNART rules would replace them; do not
   run the plugin on such a build.
+- The plugin also reacts to `session.moved` (the agent calling `opencode.session.move` from inside `execute`, D71's
+  move-in item): it re-runs the entry hook for the session's new directory and re-applies the RAGNART permissions for
+  a root session, the same way as at `session.created`. This runs independently in every plugin instance; both steps
+  are idempotent (the hook records the same state again, and `rulesToAdd` adds nothing once the rules are already
+  present), so no cross-instance coordination is needed for it. A child session whose parent the instance never saw is
+  given no permissions when its parent cannot be read.
+- The plugin also runs the capture hook on a completed `webfetch` tool call (the `execute.after` tool hook):
+  it calls `skills/ragnart/hooks/capture-hook.sh` unchanged, with the same stdin shape as Claude Code's `PostToolUse`
+  hook (`tool_name: "WebFetch"`, `tool_input.url`, `cwd` from the session's directory). Because the plugin runs in 3 to
+  4 instances for one server, each instance would otherwise see the same tool call and run the hook more than once;
+  the plugin claims each tool call once, across every instance, with an atomic marker file under
+  `$XDG_STATE_HOME/ragnart/capture-dedupe/` (`fs.openSync(path, "wx")`; a marker older than an hour is pruned), so the
+  hook runs once per webfetch call. The hook event for a direct `webfetch` call has been observed live on OpenCode
+  2.6.4. The move reaction and the capture claim were checked live on 2.6.4 (the opt-in live test).
 - `ragnart.md`, the command `/ragnart`. It loads the `ragnart` skill and treats the text after the command as the
   `/ragnart` request, with the same syntax as in Claude Code. It adds no command of its own.
 
@@ -252,7 +266,7 @@ Delete that link to return to the `~/.claude/skills` copy.
 
 ### Restart and the plugin log
 
-Restart the OpenCode server after the links are made, and after every change to `ragnart.js`. Quitting and reopening the
+Restart the OpenCode server after the links are made or repointed; a later edit of the linked `ragnart.js` is picked up without a restart. Quitting and reopening the
 OpenCode app is not enough: the plugin watcher re-imports a changed plugin, but the server process keeps the old module
 in its cache. Restart the process that runs `opencode-cli serve` (stop it and start it again, or restart its service
 when a service manager runs it). The plugin is set up once per server instance and location, so a server with several

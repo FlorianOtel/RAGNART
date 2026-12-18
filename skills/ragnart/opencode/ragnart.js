@@ -131,6 +131,52 @@ export function defaultLog(...args) {
   }
 }
 
+// The capture hook: the same script Claude Code's PostToolUse hook runs for WebFetch, called unchanged.
+const CAPTURE_HOOK_PATH = path.join(HERE, "..", "hooks", "capture-hook.sh");
+// Far longer than any plugin instance needs to see the same tool call.
+export const CAPTURE_DEDUPE_TTL_MS = 60 * 60 * 1000;
+
+// The folder of the capture markers: one empty file per claimed tool call, shared by every plugin instance of a server.
+export function captureDedupeDir(env = process.env) {
+  const stateHome = env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state");
+  return path.join(stateHome, "ragnart", "capture-dedupe");
+}
+
+// Deletes every marker in `dir` older than CAPTURE_DEDUPE_TTL_MS. Best-effort; never throws.
+export function pruneCaptureMarkers(dir) {
+  try {
+    const now = Date.now();
+    for (const name of fs.readdirSync(dir)) {
+      const file = path.join(dir, name);
+      try {
+        if (now - fs.statSync(file).mtimeMs > CAPTURE_DEDUPE_TTL_MS) fs.unlinkSync(file);
+      } catch {
+        // another instance may already have removed it
+      }
+    }
+  } catch {
+    // pruning is best-effort
+  }
+}
+
+// True the first time `key` is claimed (across every plugin instance of this server): the marker file is created
+// with O_EXCL, so only the instance that creates it gets true. A pre-existing marker, or any filesystem error,
+// returns false, so a webfetch call is captured by at most one instance, never by none through a race it cannot
+// detect, and never by more than one.
+export function claimCapture(key, dir = captureDedupeDir()) {
+  const safeKey = key.replace(/[^A-Za-z0-9_.-]/g, "_");
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    pruneCaptureMarkers(dir);
+    fs.closeSync(fs.openSync(path.join(dir, safeKey), "wx"));
+    return true;
+  } catch (err) {
+    if (err && err.code === "EEXIST") return false;
+    defaultLog("ragnart: capture dedupe marker not written:", errorText(err));
+    return false;
+  }
+}
+
 // How a session's parent reads in a log line.
 function parentText(parentID) {
   if (parentID === undefined) return "unknown";
@@ -138,13 +184,15 @@ function parentText(parentID) {
 }
 
 // Creates the plugin. `deps` replaces the process-level helpers for tests: execFile, readFile(path) -> text, hookPath,
-// rulesPath, log(...args). The defaults are the real ones (log: defaultLog). All state (the session cache, the rules)
-// is per instance.
+// rulesPath, captureHookPath, captureDedupeDir, log(...args). The defaults are the real ones (log: defaultLog). All
+// state (the session cache, the rules) is per instance.
 export function createPlugin(deps = {}) {
   const execFile = deps.execFile ?? nodeExecFile;
   const readFile = deps.readFile ?? ((file) => fs.readFileSync(file, "utf8"));
   const hookPath = deps.hookPath ?? HOOK_PATH;
   const rulesPath = deps.rulesPath ?? RULES_PATH;
+  const captureHookPath = deps.captureHookPath ?? CAPTURE_HOOK_PATH;
+  const captureDir = deps.captureDedupeDir ?? captureDedupeDir();
   const log = deps.log ?? defaultLog;
   const info = (message) => log(`ragnart: info: ${message}`);
 
@@ -156,6 +204,15 @@ export function createPlugin(deps = {}) {
   //   permsRun   promise of the permission update (null until it runs, or after a failed run)
   //   pushLogged true once the first context push of the session has been logged
   const cache = new Map();
+
+  function getEntry(sessionID) {
+    let entry = cache.get(sessionID);
+    if (!entry) {
+      entry = { directory: null, parentID: undefined, started: null, context: null, permsRun: null, pushLogged: false };
+      cache.set(sessionID, entry);
+    }
+    return entry;
+  }
 
   // The RAGNART rules, loaded once at setup. Empty when the file cannot be read: no rules are then added (fail closed).
   let RULES = [];
@@ -244,11 +301,7 @@ export function createPlugin(deps = {}) {
   // `parentID` is a string (child), null (root) or undefined (unknown; then no permissions are applied).
   async function ensure(ctx, sessionID, { directory, parentID }) {
     if (typeof sessionID !== "string" || sessionID === "") return;
-    let entry = cache.get(sessionID);
-    if (!entry) {
-      entry = { directory: null, parentID: undefined, started: null, context: null, permsRun: null, pushLogged: false };
-      cache.set(sessionID, entry);
-    }
+    let entry = getEntry(sessionID);
     if (typeof directory === "string" && directory !== "") entry.directory = directory;
     if (parentID !== undefined) entry.parentID = parentID;
     info(
@@ -281,6 +334,30 @@ export function createPlugin(deps = {}) {
     }
   }
 
+  // Reacts to session.moved (opencode.session.move, called by the agent inside `execute`): updates the cached
+  // directory, re-runs the entry hook for the new directory, and (for a root session) re-applies the RAGNART
+  // permissions, the same way as at session.created. Safe in every plugin instance: the hook records the same state
+  // again, and rulesToAdd adds nothing once the rules are already present, so no cross-instance coordination is
+  // needed here. When this instance never saw the session's parent, the parent is read first, so a child session is
+  // never given root permissions; a failed read leaves the parent unknown, which applies no permissions.
+  async function handleMoved(ctx, sessionID, directory) {
+    if (typeof sessionID !== "string" || sessionID === "" || typeof directory !== "string" || directory === "") return;
+    const entry = getEntry(sessionID);
+    entry.directory = directory;
+    entry.started = null;
+    entry.permsRun = null;
+    info(`moved: sessionID=${sessionID} directory=${directory}`);
+    let parentID = entry.parentID;
+    if (parentID === undefined) {
+      try {
+        parentID = parentOf(await ctx.session.get({ sessionID }));
+      } catch (err) {
+        log("ragnart: session parent not read after move:", errorText(err));
+      }
+    }
+    await ensure(ctx, sessionID, { directory, parentID });
+  }
+
   // Subscribes to the event bus. Runs detached; any failure is logged only.
   function startEventWatch(ctx) {
     const subscribe = ctx.event?.subscribe;
@@ -296,19 +373,66 @@ export function createPlugin(deps = {}) {
           return;
         }
         for await (const event of stream) {
-          if (event?.type !== "session.created") continue;
-          info(`event received: type=${event.type} sessionID=${event?.data?.sessionID ?? "-"}`);
-          const data = event.data;
-          try {
-            await ensure(ctx, data?.sessionID, { directory: data?.location?.directory, parentID: parentOf(data) });
-          } catch (err) {
-            log("ragnart: session start failed:", errorText(err));
+          if (event?.type === "session.created") {
+            info(`event received: type=${event.type} sessionID=${event?.data?.sessionID ?? "-"}`);
+            const data = event.data;
+            try {
+              await ensure(ctx, data?.sessionID, { directory: data?.location?.directory, parentID: parentOf(data) });
+            } catch (err) {
+              log("ragnart: session start failed:", errorText(err));
+            }
+          } else if (event?.type === "session.moved") {
+            info(`event received: type=${event.type} sessionID=${event?.data?.sessionID ?? "-"}`);
+            try {
+              await handleMoved(ctx, event?.data?.sessionID, event?.data?.location?.directory);
+            } catch (err) {
+              log("ragnart: session moved handling failed:", errorText(err));
+            }
           }
         }
       } catch (err) {
         log("ragnart: event watch stopped:", errorText(err));
       }
     })();
+  }
+
+  // The directory of a session: the cached one, else the session record's location.directory (null when unknown).
+  async function resolveDirectory(ctx, sessionID) {
+    const entry = cache.get(sessionID);
+    if (entry?.directory) return entry.directory;
+    try {
+      const session = await ctx.session.get({ sessionID });
+      return session?.location?.directory ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Runs the capture hook for one completed webfetch call, at most once across every plugin instance.
+  async function runCaptureHook(ctx, event) {
+    try {
+      if (event?.tool !== "webfetch" || event?.status !== "completed") return;
+      const url = event?.input?.url;
+      const sessionID = event?.sessionID;
+      const callID = event?.id;
+      if (typeof url !== "string" || url === "") return;
+      if (typeof sessionID !== "string" || sessionID === "" || typeof callID !== "string" || callID === "") return;
+      if (!claimCapture(`${sessionID}_${callID}`, captureDir)) return;
+      const directory = await resolveDirectory(ctx, sessionID);
+      if (!directory) return;
+      const stdin = JSON.stringify({ tool_name: "WebFetch", tool_input: { url }, cwd: directory });
+      const child = execFile(
+        "/bin/bash",
+        [captureHookPath],
+        { timeout: HOOK_TIMEOUT_MS, maxBuffer: 64 * 1024 },
+        (err) => {
+          if (err) log("ragnart: capture hook failed:", errorText(err));
+        },
+      );
+      if (child && child.stdin) child.stdin.end(stdin);
+    } catch (err) {
+      log("ragnart: capture hook not run:", errorText(err));
+    }
   }
 
   return {
@@ -365,6 +489,15 @@ export function createPlugin(deps = {}) {
           log("ragnart: context not added:", errorText(err));
         }
       });
+
+      // A completed webfetch call runs the capture hook (also for a code-mode call: the tool is still "webfetch").
+      if (typeof ctx.tool?.hook === "function") {
+        await ctx.tool.hook("execute.after", async (event) => {
+          await runCaptureHook(ctx, event);
+        });
+      } else {
+        log("ragnart: ctx.tool.hook unavailable; the capture hook is not wired for this server");
+      }
 
       info(`setup done: rules=${RULES.length}`);
     },

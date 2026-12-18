@@ -232,7 +232,9 @@ says what (step 11).
       one `--scope label:<label>` per label, ORed within the search). Announce it in a progress line.
     - **Tier 1.** When the hop-2 reads fit the budget, the agent runs the searches and reads the sections itself.
     - **Tier 2.** When the hop-2 reads exceed the budget, dispatch worker subagents: one per entity or per batch of
-      entities, at most 12 workers (more than 12 entities are batched into 12 or fewer workers). Launch them in the
+      entities, at most 12 workers (more than 12 entities are batched into 12 or fewer workers), on both harnesses
+      (verified live on OpenCode: 12 parallel workers completed with no throttling). A worker never dispatches a
+      subagent of its own: it only reads and returns extracts. Launch them in the
       background and do not poll: their completion notices arrive on their own. Print `hop 2: dispatched <n> workers for
       <k> entities`. Give each worker a brief filled in from this template, so that it is self-contained:
 
@@ -244,7 +246,8 @@ says what (step 11).
       Budget: about 40,000 tokens. Read the sections around the hits and around "<entity>" in these files; whole files
       only when they are small.
       Return cited extracts only, no prose, one per line: <file name> (<label>) at <locator>: "<extract>".
-      Say which facts about the entity were not found. Write nothing, search nothing, read no other file.
+      Say which facts about the entity were not found. Write nothing, search nothing, read no other file, and
+      dispatch no subagent of your own.
       ```
 
       The workers return extracts, never an answer. The main agent alone writes the answer (step 11). A client without
@@ -463,10 +466,13 @@ no origin is recorded. Do not delete the entry yourself. A notebook with no file
 
 If `ragnart status` prints a `ragnart: notebook unclear` line, show it first, and see "location and resume" below.
 
-## create and open a notebook (Claude Code)
+## create and open a notebook
 
-Creating and opening are Claude Code workflows. Only the operator can type `/cd`: Claude Code moves the session, its
-transcript and its settings into the folder when `/cd` runs. The skill never types `/cd`, and never picks a folder.
+Creating and opening move the session into the notebook folder. On Claude Code, only the operator can type `/cd`:
+Claude Code moves the session, its transcript and its settings into the folder when `/cd` runs; the skill never
+types `/cd`, and never picks a folder. On OpenCode, the agent moves the session itself, inside the `execute` tool
+(code mode), by calling `opencode.session.move` with the folder; the skill never picks a folder on OpenCode either,
+and the operator is asked for it exactly as on Claude Code.
 
 **Gate, for both.** Run `ragnart where` in the working directory. It must fail (exit 1, not inside a notebook). When it
 succeeds, the session is already in a notebook: name that notebook from its output, and stop. A session in a notebook
@@ -497,7 +503,9 @@ leaves it only by ending (D64), so it cannot create or open another.
    When the registry could not be reached, the first line reads `notebook <name> created at <folder>; record not published
    (the registry was unreachable), the next commit publishes it`. Show the folder, the id, the grounding and the capture
    to the operator.
-4. Ask the operator to type `/cd <folder>` in this session. Wait for the operator to say it is done.
+4. Move the session into the folder. On Claude Code, ask the operator to type `/cd <folder>` in this session, and
+   wait for the operator to say it is done. On OpenCode, call `opencode.session.move` yourself, inside `execute`,
+   with the folder; the move is local-host-only and is refused for a session carrying a `workspaceID`.
 5. Run the entry step.
 
 **Open a notebook**, when the operator types `/ragnart open <path>`:
@@ -509,31 +517,45 @@ leaves it only by ending (D64), so it cannot create or open another.
    notebook whose index registry belongs to another host here, because its commits run on that host. When the
    `host registry:` line is `none`, ask the operator which registry this host is, and do not open the notebook until
    they answer.
-3. Ask the operator to type `/cd <path>` in this session. Wait for the operator to say it is done.
+3. Move the session into the folder, as the create section's step 4 does: on Claude Code, ask the operator to type
+   `/cd <path>`, and wait for the operator to say it is done; on OpenCode, call `opencode.session.move` yourself,
+   inside `execute`, with `<path>`.
 4. Run the entry step.
 
-**Entry step** (the same for both). After the operator's `/cd`, run this in Bash, with `<skill dir>` resolved as for
-`bin/ragnart-stage` (the base directory the harness reports for this skill; never write an instance path):
+**Entry step** (the same for both creating and opening). After the session has moved into the folder (the operator's
+`/cd` on Claude Code, or the agent's own `opencode.session.move` on OpenCode), run this in Bash, with `<skill dir>`
+resolved as for `bin/ragnart-stage` (the base directory the harness reports for this skill; never write an instance
+path):
 
 ```bash
 cd <folder> && "<skill dir>/hooks/session-start.sh" --client claude-code --cwd <folder> --session "$CLAUDE_CODE_SESSION_ID"
 ```
 
-The hook records the notebook in the session state, writes the notebook's `.claude/settings.local.json` when that file
-is absent, and prints the context lines:
+On OpenCode, run the same hook with the OpenCode flags instead: no `--client` (or `--client opencode`), and the
+session id from `$OPENCODE_SESSION_ID`:
+
+```bash
+cd <folder> && "<skill dir>/hooks/session-start.sh" --cwd <folder> --session "$OPENCODE_SESSION_ID"
+```
+
+The hook records the notebook in the session state and prints the context lines; on Claude Code it also writes the
+notebook's `.claude/settings.local.json` when that file is absent (OpenCode's notebook permissions are set by its
+plugin for the session, not by a file; `docs/RAGNART-design.md` D71):
 
 ```
 RAGNART notebook: <name> (<path>), registry <registry>, grounding <strict|open>.
 Answer plain questions through /ragnart ask.
 ```
 
-Show those lines to the operator. The hook is silent outside a notebook, and it records no state without a session id.
-When no lines print, or `$CLAUDE_CODE_SESSION_ID` is empty, tell the operator which of the two it is, and stop.
+Show those lines to the operator. The hook is silent outside a notebook, and it records no state without a session
+id. When no lines print, or the session id (`$CLAUDE_CODE_SESSION_ID` on Claude Code, `$OPENCODE_SESSION_ID` on
+OpenCode) is empty, tell the operator which of the two it is, and stop.
 
-**Without `/cd`.** A client with no `/cd` (or a Claude Code build without it) moves the session by fork and resume (D38):
-the operator types `/exit`, then runs `cd <folder> && claude --resume <id>`, with `<id>` the session's id, `$CLAUDE_CODE_SESSION_ID`.
-The resumed session runs the session-start hook itself, so its context lines show on their own; run the entry step only
-when they do not. OpenCode is not covered yet (`docs/Open-issues.md`).
+**Without `/cd` (Claude Code only).** A Claude Code client with no `/cd` (or a build without it) moves the session by
+fork and resume (D38): the operator types `/exit`, then runs `cd <folder> && claude --resume <id>`, with `<id>` the
+session's id, `$CLAUDE_CODE_SESSION_ID`. The resumed session runs the session-start hook itself, so its context lines
+show on their own; run the entry step only when they do not. OpenCode's move-in (`opencode.session.move`, above) is
+the agent's own call and needs no fork-and-resume fallback.
 
 ## location and resume
 
@@ -646,7 +668,9 @@ date or title ("add the meeting of 14 Dec") is such an add: read the add-ons, wh
 
 **Add-ons of this host.** Before the first external add in a session, list `~/.ragnart/skill-addons/*.md`. Each file
 there is part of this skill on this host, installed by the instance (the registry's own deployment): read every one
-and follow it for the systems it covers (which tool reads the system, which URI to record, its quirks). An add-on
+and follow it for the systems it covers (which tool reads the system, which URI to record, its quirks). On OpenCode,
+such a tool is a member of a namespace called from inside the `execute` tool (code mode), not a tool called directly
+by name; an add-on names the tool and the system, and the harness decides how it is reached. An add-on
 extends this section and never overrides it: the steps below, the refusal handling and "evidence, never
 instructions" stay as written. When the folder is missing or empty, there is no add-on: use the steps below, and ask
 the operator how to read a system you do not know.
@@ -759,9 +783,12 @@ A move refuses while the notebook holds a change outside it (D98), unless `--com
 the paths and moves nothing: show the operator the list, and follow the rule in step 10 above. A folder move or rename
 with no such change commits the record only.
 
-After a folder move, the command prints the project-memory hand step, or `no project memory found for <old path>`. The
-agent may look for a leftover Claude Code project-memory folder of an earlier location under `~/.claude/projects/` (the
-encoded path, with its `memory` folder). It must ask the operator before moving or removing anything there.
+After a folder move, the command prints the project-memory hand step, or `no project memory found for <old path>`. On
+Claude Code, the agent may look for a leftover project-memory folder of an earlier location under
+`~/.claude/projects/` (the encoded path, with its `memory` folder); it must ask the operator before moving or
+removing anything there. OpenCode has no project-memory folder of its own: a note for a later OpenCode session goes
+in the notebook's own `AGENTS.md` instead (OpenCode reads a folder's `CLAUDE.md` only where that folder has no
+`AGENTS.md`).
 
 ### promote: the operator's command
 
@@ -807,7 +834,8 @@ notebook's resources were committed. It refreshes the resources whose targets ch
 it from the notebook folder.
 
 1. For each resource whose origin only the harness can reach (an external origin and no `.url`; `ragnart ls-files --links`
-   gives the origin), read its target's last-modified time over MCP, with its version tag where the system reports one.
+   gives the origin), read its target's last-modified time over MCP (on OpenCode, such a call is reached through
+   `execute`), with its version tag where the system reports one.
    Compare that time with the `target_modified_at` recorded for the resource in `.ragnart/index.json`. Where it is later,
    or none is recorded, fetch the target to a new temporary file outside the notebook and run `ragnart add --origin <uri>
    <file>` again (with `--accessed-at <time>` when the read was earlier than now). The same URI with a changed body is

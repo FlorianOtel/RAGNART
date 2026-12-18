@@ -9,6 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   appendBounded,
+  CAPTURE_DEDUPE_TTL_MS,
+  claimCapture,
   createPlugin,
   LOG_KEEP_BYTES,
   LOG_MAX_BYTES,
@@ -16,6 +18,7 @@ import {
   parentOf,
   parseContext,
   permissionsOf,
+  pruneCaptureMarkers,
   rulesToAdd,
   sessionStartArgs,
 } from "./ragnart.js";
@@ -117,17 +120,18 @@ function requireSessionRequest(name, request) {
 // every other folder prints nothing. `fail` makes single methods reject or throw; `getEmpty` makes get return nothing.
 function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {}, getEmpty = false } = {}) {
   const hooks = {};
-  const calls = { execs: [], gets: [], updates: [], logs: [] };
+  const calls = { execs: [], gets: [], updates: [], logs: [], captureStdins: [] };
   const store = new Map(Object.entries(sessions).map(([id, s]) => [id, { id, ...s }]));
 
   const execFile = (file, args, options, callback) => {
     calls.execs.push({ file, args });
     if (fail.exec) {
       callback(new Error("hook exploded"), "", "");
-      return;
+      return { stdin: { end: () => {} } };
     }
     const directory = args[args.indexOf("--cwd") + 1];
     callback(null, notebooks.includes(directory) ? NOTEBOOK_TEXT + "\n" : "", "");
+    return { stdin: { end: (text) => calls.captureStdins.push(text) } };
   };
 
   const ctx = {
@@ -152,6 +156,11 @@ function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {}, getEm
         hooks[name] = fn;
       },
     },
+    tool: {
+      async hook(name, fn) {
+        hooks[`tool:${name}`] = fn;
+      },
+    },
     event: {
       subscribe() {
         if (fail.subscribe) throw new Error("subscribe threw");
@@ -166,8 +175,8 @@ function fakeHost({ sessions = {}, notebooks = [], events = [], fail = {}, getEm
   return { ctx, hooks, calls, store, execFile, log };
 }
 
-async function startPlugin(host) {
-  const plugin = createPlugin({ execFile: host.execFile, log: host.log });
+async function startPlugin(host, deps = {}) {
+  const plugin = createPlugin({ execFile: host.execFile, log: host.log, ...deps });
   await plugin.setup(host.ctx);
   await settle();
   return plugin;
@@ -484,6 +493,172 @@ test("appendBounded never throws, even when its folder cannot be created", () =>
     const blocker = path.join(dir, "file");
     fs.writeFileSync(blocker, "not a folder");
     assert.doesNotThrow(() => appendBounded(path.join(blocker, "opencode-plugin.log"), "y\n"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- session.moved ---------------------------------------------------------------------------------------------------
+
+function sessionMoved(sessionID, directory) {
+  return { type: "session.moved", data: { sessionID, location: { directory } } };
+}
+
+test("session.moved re-runs the entry hook for the new directory and applies the rules to a root session", async () => {
+  const host = fakeHost({
+    sessions: { ses_m: { location: { directory: "/elsewhere" }, permissions: [] } },
+    notebooks: ["/nb2"],
+    events: [sessionCreated("ses_m", { location: { directory: "/elsewhere" } }), sessionMoved("ses_m", "/nb2")],
+  });
+  await startPlugin(host);
+
+  assert.ok(host.calls.execs.some((e) => e.args[e.args.indexOf("--cwd") + 1] === "/nb2"));
+  assert.equal(host.calls.updates.length, 1);
+  assert.deepEqual(host.calls.updates[0].permissions, rulesToAdd([], TEMPLATE_RULES));
+  assert.deepEqual(await contextOf(host, "ses_m"), [{ type: "text", text: NOTEBOOK_TEXT }]);
+});
+
+test("a second session.moved to the same notebook applies no further permission update", async () => {
+  const host = fakeHost({
+    sessions: { ses_m2: { location: { directory: "/elsewhere" }, permissions: [] } },
+    notebooks: ["/nb2"],
+    events: [
+      sessionCreated("ses_m2", { location: { directory: "/elsewhere" } }),
+      sessionMoved("ses_m2", "/nb2"),
+      sessionMoved("ses_m2", "/nb2"),
+    ],
+  });
+  await startPlugin(host);
+
+  assert.equal(host.calls.updates.length, 1);
+  assert.ok(host.calls.logs.includes("ragnart: info: update skipped: every RAGNART rule is present sessionID=ses_m2"));
+});
+
+test("a moved child session never gets root permissions, even when this instance never saw its parent", async () => {
+  const host = fakeHost({
+    sessions: { ses_k: { parentID: "ses_parent", location: { directory: "/elsewhere" }, permissions: [] } },
+    notebooks: ["/nb"],
+    events: [sessionMoved("ses_k", "/nb")],
+  });
+  await startPlugin(host);
+
+  assert.ok(host.calls.execs.some((e) => e.args[e.args.indexOf("--cwd") + 1] === "/nb"));
+  assert.equal(host.calls.updates.length, 0);
+  assert.deepEqual(await contextOf(host, "ses_k"), [{ type: "text", text: NOTEBOOK_TEXT }]);
+});
+
+test("a moved session whose parent cannot be read gets no permission update, and the skip is logged", async () => {
+  const host = fakeHost({
+    sessions: { ses_u: { location: { directory: "/elsewhere" }, permissions: [] } },
+    notebooks: ["/nb"],
+    events: [sessionMoved("ses_u", "/nb")],
+    fail: { get: true },
+  });
+  await startPlugin(host);
+
+  assert.equal(host.calls.updates.length, 0);
+  assert.ok(host.calls.logs.some((line) => line.includes("session parent not read after move")));
+  assert.ok(host.calls.logs.some((line) => line.includes("session parent unknown; permissions not applied")));
+});
+
+// ---- the capture hook ------------------------------------------------------------------------------------------------
+
+const CAPTURE_HOOK_FILE = path.join("hooks", "capture-hook.sh");
+
+function captureEvent(extra = {}) {
+  return { tool: "webfetch", status: "completed", sessionID: "ses_c", id: "call_1", input: { url: "https://example.org" }, ...extra };
+}
+
+function captureExecs(host) {
+  return host.calls.execs.filter((e) => e.args.length === 1 && e.args[0].endsWith(CAPTURE_HOOK_FILE));
+}
+
+test("a completed webfetch call runs the capture hook once, with the session's directory and the URL on stdin", async () => {
+  const dedupe = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-dedupe-"));
+  try {
+    const host = fakeHost({
+      sessions: { ses_c: { location: { directory: "/nb" }, permissions: [] } },
+      notebooks: ["/nb"],
+    });
+    await startPlugin(host, { captureDedupeDir: dedupe });
+    await host.hooks["tool:execute.after"](captureEvent());
+
+    assert.equal(captureExecs(host).length, 1);
+    assert.equal(host.calls.execs.length, 1);
+    assert.deepEqual(JSON.parse(host.calls.captureStdins[0]), {
+      tool_name: "WebFetch",
+      tool_input: { url: "https://example.org" },
+      cwd: "/nb",
+    });
+  } finally {
+    fs.rmSync(dedupe, { recursive: true, force: true });
+  }
+});
+
+test("a webfetch call that is not completed, or not webfetch, runs nothing", async () => {
+  const dedupe = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-dedupe-"));
+  try {
+    const host = fakeHost({ sessions: { ses_c: { location: { directory: "/nb" }, permissions: [] } }, notebooks: ["/nb"] });
+    await startPlugin(host, { captureDedupeDir: dedupe });
+    await host.hooks["tool:execute.after"](captureEvent({ status: "running" }));
+    await host.hooks["tool:execute.after"](captureEvent({ tool: "shell", id: "call_2" }));
+    assert.equal(captureExecs(host).length, 0);
+    assert.equal(host.calls.captureStdins.length, 0);
+  } finally {
+    fs.rmSync(dedupe, { recursive: true, force: true });
+  }
+});
+
+test("the same tool-call id is captured once even when the handler runs twice", async () => {
+  const dedupe = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-dedupe-"));
+  try {
+    const host = fakeHost({ sessions: { ses_c: { location: { directory: "/nb" }, permissions: [] } }, notebooks: ["/nb"] });
+    await startPlugin(host, { captureDedupeDir: dedupe });
+    await host.hooks["tool:execute.after"](captureEvent());
+    await host.hooks["tool:execute.after"](captureEvent());
+    assert.equal(captureExecs(host).length, 1);
+    assert.equal(host.calls.captureStdins.length, 1);
+  } finally {
+    fs.rmSync(dedupe, { recursive: true, force: true });
+  }
+});
+
+test("a code-mode webfetch call is captured the same way", async () => {
+  const dedupe = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-dedupe-"));
+  try {
+    const host = fakeHost({ sessions: { ses_c: { location: { directory: "/nb" }, permissions: [] } }, notebooks: ["/nb"] });
+    await startPlugin(host, { captureDedupeDir: dedupe });
+    await host.hooks["tool:execute.after"](captureEvent({ codemode: true, id: "call_cm" }));
+    assert.equal(captureExecs(host).length, 1);
+  } finally {
+    fs.rmSync(dedupe, { recursive: true, force: true });
+  }
+});
+
+test("claimCapture returns true once and false on a repeat for the same key, under a temp dir", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-claim-"));
+  try {
+    assert.equal(claimCapture("ses_a_call_1", dir), true);
+    assert.equal(claimCapture("ses_a_call_1", dir), false);
+    assert.equal(claimCapture("ses_a_call_2", dir), true);
+    assert.ok(fs.existsSync(path.join(dir, "ses_a_call_1")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pruneCaptureMarkers removes a marker older than its TTL and keeps a fresh one", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ragnart-prune-"));
+  try {
+    const stale = path.join(dir, "stale");
+    const fresh = path.join(dir, "fresh");
+    fs.writeFileSync(stale, "");
+    fs.writeFileSync(fresh, "");
+    const old = (Date.now() - CAPTURE_DEDUPE_TTL_MS - 1000) / 1000;
+    fs.utimesSync(stale, old, old);
+    pruneCaptureMarkers(dir);
+    assert.equal(fs.existsSync(stale), false);
+    assert.equal(fs.existsSync(fresh), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
