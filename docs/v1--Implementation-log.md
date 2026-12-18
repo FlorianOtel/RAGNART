@@ -1,0 +1,111 @@
+---
+title: "RAGNART in octmux: implementation log (branch opencode)"
+created_at: 2026-12-18--13-00
+created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
+updated_at: 2026-12-18--16-00
+context: >
+  Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
+  gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
+  they run.
+---
+
+# RAGNART in octmux: implementation log
+
+## E — evaluation (2026-12-18)
+
+### What was checked
+
+- The RAGNART skill (`skills/ragnart/SKILL.md`), its hooks (`skills/ragnart/hooks/`), its OpenCode plugin and templates (`skills/ragnart/opencode/`), its status line (`skills/ragnart/statusline/ragnart-statusline.sh`) and its ingestion code (`ragnart/scanner.py`, `ragnart/chat_render.py`, `ragnart/opencode_client.py`).
+- OpenCode's release tags, read with `git show <tag>:<path>`, never the local checkout. This entry's first pass read `v2.4.3`, the desktop app's version at the time; the operator updated the desktop app to `v2.6.4` the same day and asked for a re-check, and every finding below was re-read and re-verified against `v2.6.4` before the plan was finalised.
+- octmux, at its current HEAD and its Stage 16 badge integration.
+- An OpenCode orchestration plugin, read as prior art for its patterns only (a native `subagent` tool, agents with permission rules, `session.update` for metadata); its code is not merged here.
+- The external-systems add-ons, described generically, naming no instance.
+
+### Versions
+
+- OpenCode 2.6.4: the desktop app's own built-in server (the "sidecar"), the reference build for every finding in this entry. At this version the app itself is a native (Rust) application; the server process is separate from the app's own window process.
+- The recalibration: this entry's first pass read the release tag `v2.4.3`; the desktop app was updated to `2.6.4` the same day, and this entry, the gap table (plan section 4) and every verdict were re-run against `v2.6.4` before the plan was written. No finding from the first pass is carried over unverified.
+- The local OpenCode checkout was not used as a source of fact in either pass: only release tags, read with `git show`, were. Reading the checkout first, before any tag, produced a contradiction on background subagents in the first pass (see "The corrected premise," below).
+- octmux: current HEAD, Stage 16; its bundled OpenCode client (2.0.28) is older than the 2.6.4 reference server.
+
+### Key findings (mirrors the gap-table verdicts)
+
+1. Skill discovery: works, confirmed live.
+2. `/ragnart` command shim: works, built (D71).
+3. Session identity env (`OPENCODE_SESSION_ID`): works, built.
+4. SessionStart-equivalent entry on `session.created`: works, built (D71); a separate `experimental.step` hook exists but is not a once-per-session substitute; fires-once behaviour still needs a live probe (O0).
+5. Move-in via `opencode_session_move`: a real capability, local-host-only, refuses a session carrying a `workspaceID`, not yet wired into RAGNART (port, O1/O2).
+6. Fork-and-resume (D38): fork message ids are not preserved on OpenCode (irreconcilable); the native move tool replaces the need for the fallback there.
+7. Notebook permissions via the session Ruleset: works, built (D71), live round trip unverified (O0).
+8. Auto-mode classifier: no OpenCode equivalent exists, and none is needed; the Ruleset already covers it.
+9. Status line via `--format json` and the octmux badge: works, built (D71), same-host limitation stands.
+10. Capture hook on `webfetch`/`tool.execute.after`: not built on OpenCode (port, O2).
+11. LF-27 background workers: the `subagent` tool's own background-and-wake mechanism already does this, with no foreground option and no concurrency cap found; subagent nesting now defaults to depth 2, so the skill text must say a worker never dispatches its own subagent; the 12-worker cap is RAGNART's own wording, not an OpenCode limit (O1 states both explicitly; O0 sizes the cap against cost and provider throttling).
+12. A subagent follow-up by `sessionID` (SendMessage equivalent): available on OpenCode; RAGNART uses neither form.
+13. `interrupt`/`wait`: `interrupt` is always registered, ungated; a new `wait` tool exists, gated off by default; HTTP wait/list is unchanged and available regardless — works, nothing irreconcilable here.
+14. The `question` tool: always on; matches CC's `AskUserQuestion` use.
+15. `todowrite`: opt-in, off by default; not used by RAGNART on either harness.
+16. Skill reload mid-session: unreliable on CC; on OpenCode, skills are re-scanned by a file watcher and the next call sees the change — works; live confirmation against the reference build still pending (O0).
+17. Plugin reload: the loader's reload-generation cache-busting and the operational fact that project plugins and `opencode.json` load only at service start disagree for a *global* plugin like `ragnart.js`; a probe is needed (O0), with the restart procedure as the fallback meanwhile.
+18. Ingestion of OpenCode sessions and child sessions, with NB-6-equivalent dedup: the `{data[, cursor]}` envelope is already unwrapped correctly by the existing ingestion code (see "The API envelope check," below); the dedup itself is not built (port, O3).
+19. MCP tool naming (`server_tool` vs `mcp__server__tool`): a wording fix in add-on recipes (port, O4); the same name is also the per-tool permission action.
+20. MCP registration and per-tool permissions on OpenCode: the `mcp` key of `opencode.json`, local or remote servers; OpenCode does not read Claude Code's MCP configuration, so each harness registers its own servers. On the reference host, OpenCode has 3 MCP servers registered; the add-on recipes need 5 more (a meeting-transcript server, an M365 server, a chat server, a sales-content server, and the Office bridge server) (port, O4; registration owned by the OpenCode-configuration workstream).
+21. Capability providers `{skill: docx|pptx|xlsx}`: CC's office skills are synced onto disk a few levels under the Claude skill root, and OpenCode's Claude-compatibility scan reads that same root for a `SKILL.md`, to a depth of 6, with the skill's id taken from its directory name — so OpenCode probably already discovers them, but this was not confirmed live in Phase 0 (check, O0; the "absent unless discovered" fallback and the `capability_resolve.py` reporting check stay in O4 if the probe fails).
+22. New tool schemas picked up live: MCP tools are relisted on connect and on `list_changed` — works.
+23. Instructions file handling (`AGENTS.md` vs `CLAUDE.md`): `AGENTS.md` is primary, `CLAUDE.md` a per-directory fallback, the global `CLAUDE.md` read only if the global `AGENTS.md` is missing, each gated by its own env var; a global OpenCode `AGENTS.md` hides the global `CLAUDE.md`, so a RAGNART instruction relying on the latter needs an `AGENTS.md` equivalent too (works, mechanism confirmed; the consequence is an O1 item).
+24. `allowed-tools` skill frontmatter: not read at all by OpenCode's compatibility layer (irreconcilable); the Ruleset is the one enforcement point on both harnesses.
+25. Commands loaded only from OpenCode's own commands directories, never `.claude/commands`: already true of RAGNART's install (works).
+26. Session default model for a client that names none: the reference server's restricted provider policy may block the fallback model; `octmux`'s older bundled client may be exposed to this (check, O0, O5).
+27. Subagent child model under the restricted provider policy: not guaranteed by the runtime on its own (check, O0).
+28. Provider throttling bounding the worker cap: the real limit on the cap of item 11 is the provider's own throttling and quota, not anything OpenCode enforces (check, O0).
+29. Server lifecycle on macOS: the server must be started by the desktop app; a restart is quit-stop-reopen (works, with this rule; section 3).
+30. MCP servers an add-on recipe's tools need, registered in OpenCode: 5 of them are not yet registered, against 3 already registered; the rest is a registration request to the OpenCode-configuration workstream; whether the Office bridge's document pane works when OpenCode launches that server is a separate check (port, O4; O0 Office-bridge check).
+31. `octmux`'s bundled client (2.0.28), older than the reference server (2.6.4): an open item owned by octmux, flagged here only as a dependency (check, O5).
+32. Web search: a native `websearch` tool backed by third-party search services (consent asked on first use; denied by a `policies` entry with action `websearch.use`), or a web-search MCP server registered in OpenCode's config: works, by configuration (O4).
+
+### The corrected premise
+
+The local OpenCode checkout was older than the desktop app's server, in both passes of this evaluation. Read against the checkout's `HEAD`, background subagents looked unsupported; read against a release tag, the `subagent` tool always runs in the background, and a synthetic `<background-result kind="subagent">` message wakes an idle parent on completion. The plan and its gap table (section 4 of `docs/v1--Implementation-plan.md`) are built against a release tag, never the checkout, in both passes.
+
+### The API envelope check
+
+`GET /api/session`, `/api/session/{id}` and `/api/session/{id}/message` return `{data[, cursor]}` on v2.6.4; RAGNART's ingestion already unwraps `data` and follows `cursor.next` (`ragnart/chat_render.py:417-439`, `ragnart/scanner.py:981-992`), so this needed no code change. `/api/config` now returns a list of config documents; `/api/provider` and `/api/model/default` are wrapped `{location, data}`; none of the three is read by RAGNART today.
+
+### Coordination with the OpenCode-configuration workstream
+
+OpenCode's installation and configuration on the reference host — its config file, providers, MCP registration and per-tool permissions, service registration, the restart tool, desktop updates — is owned by a separate workstream; this evaluation reads that configuration but does not change it. Pending from it, recorded here for O0/O4/O5 to pick up: MCP parity registration for the 5 servers the add-on recipes' tools need (a meeting-transcript server, an M365 server, a chat server, a sales-content server, and the Office bridge server) against the 3 already registered, and the tool names OpenCode exposes once registered (items 19, 20, 30); whether the Office bridge's document pane works when OpenCode itself launches that server (items 20, 30); a plugin load/reload check after a restart (item 17); the session model `octmux` gets by default (item 26); the model a fan-out subagent child gets under the restricted provider policy (item 27).
+
+### The restart-procedure finding
+
+On macOS, a server started from a terminal, `tmux` or an SSH session is blocked by the macOS Local Network privacy check, and its model calls fail; the desktop app itself must start the server. The server process, once started, outlives the app, so restarting it is quit the app, stop the background service, then reopen the app; an operator-facing restart tool exists for this and is named here only generically. The bundled CLI is staged in a per-version directory whose name carries a build fingerprint, so no doc or script may hardcode that path.
+
+### The external-systems side repository's documentation gap
+
+An instance's external-systems side repository's own setup documentation is written for one harness only today: its registration commands and its permission files assume Claude Code, and its MCP server table does not list all the servers an add-on recipe's tools actually need (see "Coordination with the OpenCode-configuration workstream," above, for the 3-registered-vs-5-needed count). The recommendation this evaluation records, generically, is that such a repository add the OpenCode registration and permission form alongside the existing Claude Code one, with a per-harness column, so the same table states both harnesses' registration commands and permission files side by side (O4).
+
+### Doc inconsistencies found
+
+- `docs/RAGNART-workflows.md:2225`: "OpenCode | The same skill in OpenCode | **Not built (v0.4c)**" — contradicted by D71, which the same document already records as built.
+- `docs/Implementation-plan.md` §8, row 8: "OpenCode skill loading from `~/.claude/skills` | unverified per OpenCode docs — test early" — contradicted by the live confirmation already recorded in `docs/RAGNART-statusline-install.md:238`.
+- Both fixes are a plan item (O6) and are applied on `main` at the merge step, not here.
+
+### The conflict to probe
+
+Plugin hot reload vs. restart, for a global plugin: the plugin loader's reload-generation cache-busting (source) and the operational fact that project plugins and `opencode.json` are read only when the service starts disagree for a plugin like `ragnart.js`, which is global, not project-scoped. O0's probe 9 settles which is true in practice; the restart procedure above is the fallback meanwhile.
+
+## O0
+
+## O1
+
+## O2
+
+## O3
+
+## O4
+
+## O5
+
+## O6
+
+## M
