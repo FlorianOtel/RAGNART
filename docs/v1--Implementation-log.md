@@ -2,8 +2,8 @@
 title: "RAGNART in octmux: implementation log (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2 (live test written, not yet run), O3 sections)
-updated_at: 2026-12-18--19-45
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2 (live test written, not yet run), O3 sections); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O6 parity run)
+updated_at: 2026-12-18--22-26
 context: >
   Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
   gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
@@ -335,5 +335,42 @@ configured default model. All passed. Known limits: rows carry no model tag (the
 move the label or fire the notice.
 
 ## O6
+
+### Parity run in Claude Code and octmux (2026-12-18)
+
+The parity run drove both harnesses on this host through the same flows, each in tmux. The host's registry clone was moved
+to the branch for the run. OpenCode ran through the desktop app's built-in server, with octmux attached to it, and each
+harness had one scratch notebook on the host's registry.
+
+- **Create and open.** Pass on both. Claude Code: the skill created the notebook and the operator typed `/cd` to move the
+  session in. OpenCode: the agent created the notebook and moved the session itself with `opencode.session.move`. Starting
+  Claude Code in the notebook folder shows the status rows; starting octmux in the folder shows the badge.
+- **Move-in.** Pass on both.
+- **Ask.** Tier 1 passed on both: the plan, hop 1 and hop 2 (nine searches), with citations and coverage lines. Tier 2 on
+  OpenCode passed with background workers: three workers were dispatched for three ended meeting transcripts, and octmux
+  showed their rows and result lines. On Claude Code, the same question and a many-entity question in a fresh session were
+  answered by reading the files in sections within the budget, and no workers were dispatched. The skill's budget rule
+  allows this, so the worker path on Claude Code was not exercised by this run. This is agent judgment under the same
+  rule, not a harness gap.
+- **Search `@registry`.** Pass on both, with the same hits.
+- **Add an external item through an add-on.** Pass on both: the item was rendered, added with its origin and indexed.
+  Claude Code asked before deleting the staged copy, which is the notebook's own permission rule. OpenCode did not ask,
+  because its notebook permissions come from the plugin.
+- **Capture a page.** Explicit capture and add passed on both. Automatic capture of a web-fetched page (a public
+  encyclopedia page) passed on Claude Code. On OpenCode it failed first: `ragnart capture` ran in the server's working
+  directory and refused with "not inside a ragnart project". This is fixed in this stage: the capture hook runs
+  `ragnart capture` from the notebook root, and the plugin starts the hook in the session folder (commit c9845f0). The
+  re-check passed after the plugin hot-reloaded, with no server restart.
+- **Status line and badge.** Pass on Claude Code. On octmux, after the agent's own move-in the badge kept octmux's launch
+  folder and showed "notebook unclear". With octmux started in the notebook folder the badge rows were complete. The
+  octmux side is fixed in octmux Stage 15.16: the badge follows the session's folder after a move; with a server directory
+  map the folder is mapped back; with a fixed server directory it is not followed. Its live re-check after the deploy is
+  recorded below.
+- **Verify a citation.** Pass on both: every resource's origin was checked live, read-only.
+
+Also observed: both harnesses returned zero good hits on the notebook ask, the same on both. This is not a parity
+difference.
+
+**Badge re-check after the octmux deploy:** pending.
 
 ## M

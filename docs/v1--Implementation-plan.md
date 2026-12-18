@@ -2,8 +2,8 @@
 title: "RAGNART in octmux: implementation plan (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results: rows 17, 20, 21, 26, 27, 30-32 updated, row 33 added); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 18: rows 3-5, 7, 10-13, 17, 19, 21, 28 updated, row 34 added); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2, O3 built: gap rows 5, 10, 18, 27 verdicts; §8 status)
-updated_at: 2026-12-18--19-45
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results: rows 17, 20, 21, 26, 27, 30-32 updated, row 33 added); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 18: rows 3-5, 7, 10-13, 17, 19, 21, 28 updated, row 34 added); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2, O3 built: gap rows 5, 10, 18, 27 verdicts; §8 status); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O6 parity run)
+updated_at: 2026-12-18--22-26
 context: >
   Original ask: port RAGNART and its extensions to OpenCode/octmux, bringing "RAGNART in octmux" on par
   with "RAGNART in Claude Code" (CC). The task crosses repositories: RAGNART core (the skill, its
@@ -86,6 +86,7 @@ context: >
 | 32 | Web search | The harness's own web search tool | A native `websearch` tool backed by third-party search services (the first use asks for consent to a provider; a `policies` entry with action `websearch.use` denies it, after which the tool is no longer offered), or a web-search MCP server registered in OpenCode's config. The reference host denies the native tool for every provider and uses a web-search MCP server; `webfetch` is a separate tool and stays available (log, O0) | Works (by configuration) | O4 (the instance chooses its route; a native provider sends queries to a third-party service); done: the instance records its route in its side repository |
 | 33 | A model's context limit | The harness's model configuration | The built-in catalogue states each model's context limit, and input is capped at it; a catalogue update can lower a limit below what the provider serves. An instance sets a per-model `limit {context, output}` override in `opencode.json`; the server's model API then reports the override. RAGNART reads no model limit from the server; its read budget is fixed in the skill text | Works (by configuration) | §3 (the post-update checklist also re-checks each override) |
 | 34 | The session's tool surface (code mode) | Every tool, MCP tools included, is a direct tool the model calls by name | On the reference build a session has a small set of direct tools (`edit`, `glob`, `grep`, `question`, `read`, `shell`, `skill`, `subagent`, `webfetch`, `write`, `execute`); everything else is a namespace member called from JavaScript inside `execute`: each MCP server, `opencode.session.move`, `opencode.session.interrupt`, `automation`, and the worktree tools. Permission rules still name a tool by its effective name `<server>_<tool>` | Works (different form) | O1 (the skill text says where a tool is reached through `execute`), O4 (the add-on recipes say the same) |
+| 35 | Session-to-session messaging | N/A | `opencode.session.prompt` (one session prompts another) | N/A — not used by RAGNART | none |
 
 ## 5. Irreconcilable differences
 
@@ -188,5 +189,5 @@ context: >
 | O3 | done |
 | O4 | done |
 | O5 | done |
-| O6 | planned |
+| O6 | done (octmux badge re-check after deploy pending) |
 | M | planned |
