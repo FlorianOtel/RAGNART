@@ -3,7 +3,7 @@ title: "RAGNART in octmux: implementation log (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2 (live test written, not yet run), O3 sections)
-updated_at: 2026-12-18--18-59
+updated_at: 2026-12-18--19-45
 context: >
   Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
   gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
@@ -313,6 +313,26 @@ The Stage 15.11 items (subagent rows, transcript lines, tmux notice, README) are
 - **Verification.** octmux tests: 769 pass, with one failure that predates this work. Type-check is unchanged. Not yet
   verified live in a real tmux session. The deployed octmux build is pending: the configuration workstream rebuilds and
   deploys after the merge.
+
+### Live check in tmux, and the fix it needed (2026-12-18)
+
+The first live check of octmux Stage 15.11 against the reference build found that the location-switch line worked, but
+plain subagent rows, the live subagent-result line and the tmux notice did not: 15.11 had relied on events the server
+does not send. A capture of the server's event stream for one `subagent` dispatch showed that the tool call ends at once
+(`session.tool.success` right after the child's `session.created`), that the child's lifetime is reported to the parent by
+`experimental.job.updated` (`kind: "subagent"`, `status` running, then completed), and that the result reaches the parent
+as `session.inbox.enqueued` with a `synthetic` item (`metadata.source: "subagent"`); no `session.synthetic` frame is
+sent. octmux Stage 15.12 (commits 4954966, 0ebf690, 7db0249) drives the rows from the job frames, renders the result from
+the inbox item (`▷ subagent <agent> <state> — <description>: <first line>`, the same line live and on replay), fires the
+notice from it, and updates the status line's project label after a move; the capture is recorded in octmux's protocol
+capture document.
+
+Live check of Stage 15.12, with a real tmux client attached and octmux's window not focused, two background workers:
+both rows shown while the workers ran (after the parent's tool call had ended) and removed when they completed; one
+result line per worker, each followed by the parent's wake-up reply; the notice shown in the attached client's status
+line for each result, about 4 seconds; the project label updated after a session move; a cold-directory start on the
+configured default model. All passed. Known limits: rows carry no model tag (the job frame has none); a replay does not
+move the label or fire the notice.
 
 ## O6
 

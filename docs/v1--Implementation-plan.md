@@ -3,7 +3,7 @@ title: "RAGNART in octmux: implementation plan (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
 updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results: rows 17, 20, 21, 26, 27, 30-32 updated, row 33 added); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 18: rows 3-5, 7, 10-13, 17, 19, 21, 28 updated, row 34 added); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2, O3 built: gap rows 5, 10, 18, 27 verdicts; §8 status)
-updated_at: 2026-12-18--18-59
+updated_at: 2026-12-18--19-45
 context: >
   Original ask: port RAGNART and its extensions to OpenCode/octmux, bringing "RAGNART in octmux" on par
   with "RAGNART in Claude Code" (CC). The task crosses repositories: RAGNART core (the skill, its
@@ -187,6 +187,6 @@ context: >
 | O2 | done |
 | O3 | done |
 | O4 | done |
-| O5 | done (live check in tmux pending) |
+| O5 | done |
 | O6 | planned |
 | M | planned |
