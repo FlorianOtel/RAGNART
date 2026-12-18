@@ -2,8 +2,8 @@
 title: "RAGNART in octmux: implementation log (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_at: 2026-12-18--16-00
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results)
+updated_at: 2026-12-18--18-30
 context: >
   Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
   gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
@@ -95,6 +95,27 @@ An instance's external-systems side repository's own setup documentation is writ
 Plugin hot reload vs. restart, for a global plugin: the plugin loader's reload-generation cache-busting (source) and the operational fact that project plugins and `opencode.json` are read only when the service starts disagree for a plugin like `ragnart.js`, which is global, not project-scoped. O0's probe 9 settles which is true in practice; the restart procedure above is the fallback meanwhile.
 
 ## O0
+
+### Live results on the reference build (2026-12-18)
+
+Run on the reference host against the desktop app's server (2.6.4), together with the OpenCode-configuration
+workstream, which made every configuration change; this plan's session only read the configuration. The gap-table
+verdicts these results changed are applied in the plan (rows 17, 20, 21, 26, 27, 30 to 32; row 33 added).
+
+| Probe | Result |
+|---|---|
+| Post-update checklist, baseline (17) | Pass: loopback only; 401 without and 200 with Basic auth; the model catalogue re-curated against the approved list; default-model round trips succeed; all MCP servers connected; `octmux` attaches; the restart tool's app-start check passes after it was made independent of the bundled CLI's versioned path |
+| Session default model from `octmux` (14) | Failed first: an `octmux` session sent its prompt without a model, the server applied its built-in fallback model, and the restricted provider policy blocked it. Cause: `GET /api/model/default` answers `data: null` on the first call for a directory the running server has not seen yet, and `octmux` asked once. Fixed in `octmux` (retry a null default; fetch the default at send time when none is set). Pass after the fix: an `octmux` session in a never-used directory runs on the configured default and answers |
+| Subagent child model (15) | Pass: a `subagent` child (agent `general`) ran on the configured default model and succeeded. The child's session record has no model field; the model is on its assistant messages |
+| Plugin load and reload (9) | `ragnart.js` loads at service start and is listed active (`/api/plugin`). A new plugin file in the global plugins folder loads about half a second after it appears, without a restart. Not yet observed: an edited, already-loaded plugin re-imported without a restart |
+| Synced office skills (18) | The server's skill list includes `docx`, `pptx`, `xlsx` and `pdf` from the synced Claude skill folder. Not yet observed: running one of their scripts from an OpenCode session |
+| MCP parity (13) | The servers the add-on recipes need and a web-search server are registered under `mcp.servers` with the same commands as in Claude Code; all connect. The M365 server's write tools are denied by `policies` entries, its two file-transfer tools are `ask`, its read tools `allow`. MCP tools are reached through the session's tool-search namespace; their effective names are `<server>_<tool>`. `opencode-cli mcp list` can print "No MCP servers configured" or "pending" right after a restart or from some folders while the server's log shows them connected |
+| Office bridge (19) | OpenCode's copy of the bridge runs as a follower of the bridge process started first, which holds the document pane's listener; the code is client-agnostic. No pane was connected, so a live edit from OpenCode is not yet observed. After a bridge update, OpenCode needs a server restart (MCP servers start with it) |
+| Web search | The native `websearch` tool is denied for every provider by a `policies` entry and is no longer offered; the web-search MCP server is the route. `webfetch` stays available |
+| Session API envelopes | `GET /api/session`, `/api/session/{id}` and `/api/session/{id}/message` use `{data[, cursor]}`, which ingestion already reads. `/api/provider` and `/api/model/default` use `{location, data}`; their directory parameter is the query `location[directory]=…` (`?directory=` is ignored). RAGNART sends neither |
+| Model context limit | The 2.6.4 catalogue lowered the default model's context limit below what the provider serves; a per-model `limit` override in `opencode.json` restores it, and the server's model API reports the override. RAGNART reads no model limit |
+
+Still open in O0: probes 3 to 8, 10 to 12 and 16, and the remaining parts of 9, 18 and 19.
 
 ## O1
 
