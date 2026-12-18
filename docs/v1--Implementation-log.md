@@ -2,8 +2,8 @@
 title: "RAGNART in octmux: implementation log (branch opencode)"
 created_at: 2026-12-18--13-00
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2 (live test written, not yet run), O3 sections); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O6 parity run)
-updated_at: 2026-12-18--22-26
+updated_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 live results); Claude Code (Claude Opus 5.5, 2026-12-18 -- O0 probes 2-12, 16, 18); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O1, O2 (live test written, not yet run), O3 sections); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- O6 parity run); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- v1 OpenCode parity merged (O6, M))
+updated_at: 2026-12-18--22-49
 context: >
   Companion to docs/v1--Implementation-plan.md. Records the Phase 0 evaluation that produced the plan's
   gap table and staged plan, and records each stage (O0 to O6) and the merge-or-drop decision (M) as
@@ -371,6 +371,29 @@ harness had one scratch notebook on the host's registry.
 Also observed: both harnesses returned zero good hits on the notebook ask, the same on both. This is not a parity
 difference.
 
-**Badge re-check after the octmux deploy:** pending.
+**Badge re-check after the octmux deploy:** pass — after the agent's own move-in, a fresh octmux showed the full RAGNART badge rows.
 
 ## M
+
+### Merge into main (2026-12-18)
+
+**Decision:** merged into main on 2026-12-18 by the operator. Every O6 flow passed on both harnesses. The Claude Code
+worker path was not exercised by this run: that was an agent judgment under the budget rule, recorded here so it is not
+implicit. The badge same-host limit is an accepted difference (§5, gap item 9).
+
+**Main since the O6 branch:** main had one later commit, on a meeting record's locator (the time of a line or of a
+speaker turn). It is merged into the O6 branch as 79c0536. The one conflict was the front matter of one file, taken
+from main.
+
+**Plan and log:** the v1 plan and this log stay as they are on main, with a pointer from `docs/Implementation-plan.md`
+§8.
+
+**Open-issues items closed by the merge** (deleted from `docs/Open-issues.md`, as its §0 requires): the OpenCode
+move-in item (2026-12-08) and the plugin-restart item (2026-12-02). A repointed plugin symlink still needs a server
+restart; that is documented in `docs/RAGNART-statusline-install.md`. The badge same-host item stays open as an accepted
+difference of this plan. The tenancy item keeps only its Claude Desktop check, since the OpenCode Desktop check is done.
+
+**Bench gate:** a baseline of the 14 bench queries (rerank false and true) was captured before the merge, on the
+registry that indexes OpenCode sessions. No OpenCode session has been re-rendered by the new code yet, so the
+comparison runs after the first ingest run that re-renders one. **Open follow-up:** that comparison, triggered by the
+first re-render.
