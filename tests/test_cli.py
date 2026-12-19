@@ -863,12 +863,14 @@ def test_parser_reads_the_notebook_commands_and_their_options():
     add_args = parser.parse_args(["add", "a.md", "folder", "--no-commit"])
     page_args = parser.parse_args(["add", "page.md", "--page-url", "https://example.test/", "--fetched-at", "T"])
     commit_args = parser.parse_args(["commit"])
+    refresh_args = parser.parse_args(["commit", "--refresh"])
     where_args = parser.parse_args(["where"])
 
     assert init_args.name == "ACME-Q2" and init_args.dir == "/nas/projects" and init_args.handler is cli.cmd_init
     assert add_args.paths == ["a.md", "folder"] and add_args.no_commit is True and add_args.handler is cli.cmd_add
     assert page_args.page_url == "https://example.test/" and page_args.fetched_at == "T" and page_args.no_commit is False
-    assert commit_args.handler is cli.cmd_commit
+    assert commit_args.handler is cli.cmd_commit and commit_args.refresh is False
+    assert refresh_args.refresh is True and refresh_args.handler is cli.cmd_commit
     assert where_args.handler is cli.cmd_where
 
 
@@ -1330,7 +1332,7 @@ def test_commit_exits_one_when_a_file_was_refused_or_failed(notebook_here, capsy
         _row("Resource-1", "indexed", "resources/a.md"),
         _row("Resource-2", "refused", "resources/b.pdf", "file is too large"),
     ])
-    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config, **_kwargs: result)
 
     rc, out, _ = _run(capsys, "commit")
 
@@ -1344,7 +1346,7 @@ def test_commit_exits_zero_when_every_file_is_indexed(notebook_here, capsys, mon
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     result = _commit_result(files=[_row("Resource-1", "indexed", "resources/a.md")])
-    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config, **_kwargs: result)
 
     rc, _out, _ = _run(capsys, "commit")
 
@@ -1355,7 +1357,7 @@ def test_commit_exits_one_when_the_deletion_phase_was_skipped(notebook_here, cap
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     result = _commit_result(deletion_skipped="the marker now names id other")
-    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config: result)
+    monkeypatch.setattr(notebook_module, "commit", lambda root, registry, config, **_kwargs: result)
 
     rc, out, _ = _run(capsys, "commit")
 
@@ -1368,7 +1370,7 @@ def test_commit_lock_held_exits_75_through_the_notebook_logic(notebook_here, cap
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def held(root, registry, config):
+    def held(root, registry, config, **_kwargs):
         raise SystemExit(75)
 
     monkeypatch.setattr(notebook_module, "commit", held)
@@ -1383,7 +1385,7 @@ def test_commit_with_the_registry_unreachable_exits_one(notebook_here, capsys, m
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def unreachable(root, registry, config):
+    def unreachable(root, registry, config, **_kwargs):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr(notebook_module, "commit", unreachable)
@@ -1398,7 +1400,7 @@ def test_commit_answered_by_the_registry_with_an_error_exits_one(notebook_here, 
     monkeypatch.setattr(cli, "load_config", lambda *args: {})
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
 
-    def rejected(root, registry, config):
+    def rejected(root, registry, config, **_kwargs):
         raise RegistryError(422, "bad key")
 
     monkeypatch.setattr(notebook_module, "commit", rejected)

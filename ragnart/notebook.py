@@ -1074,7 +1074,9 @@ class _Candidate:
     item: dict | None
 
 
-def commit(project_root: Path, registry_client, config: dict, *, only: set[str] | None = None) -> dict:
+def commit(
+    project_root: Path, registry_client, config: dict, *, only: set[str] | None = None, refresh: bool = False,
+) -> dict:
     """
     Make the registry's copy of the notebook's managed files match the folder, and report what was done.
 
@@ -1107,6 +1109,8 @@ def commit(project_root: Path, registry_client, config: dict, *, only: set[str] 
         registry_client: A RegistryClient, or a fake with publish_project, items, upsert_bytes, wait and delete.
         config: The loaded ragnart.yaml. The filesystem source's secret proves the host; the crawl roots give the owner.
         only: None for the whole sweep, or the set of relative paths (for example {"collateral/x.md"}) to submit alone.
+        refresh: True to resubmit every resources/ .url, so the registry checks each target again (D92(d)). Only a
+            whole-folder commit (only None) refreshes; with only set, refresh is ignored.
 
     Returns:
         A dict with name, id, path; files (one row per file submitted this run: path, label, outcome, reason);
@@ -1130,7 +1134,7 @@ def commit(project_root: Path, registry_client, config: dict, *, only: set[str] 
 
     lock_fd = acquire_commit_lock(root)
     try:
-        return _commit_locked(registry_client, config, root, marker, owner, only=only)
+        return _commit_locked(registry_client, config, root, marker, owner, only=only, refresh=refresh)
     finally:
         # Closing the descriptor releases the lock. A commit started under a `run` wrapper holds no fd (None).
         if lock_fd is not None:
@@ -1146,6 +1150,7 @@ def _commit_locked(
     *,
     only: set[str] | None,
     publish: bool = True,
+    refresh: bool = False,
 ) -> dict:
     """
     The body of commit, for a caller that already holds the notebook's commit lock (D69, `promote` takes it once for its
@@ -1154,6 +1159,8 @@ def _commit_locked(
 
     `publish` False skips step 3 for a caller that has published the project record already (`promote` does, before it
     writes the snapshot, so a refused record leaves nothing behind).
+
+    `refresh` resubmits every resources/ .url of a whole-folder commit (D92(d)); see commit.
     """
     project_id = marker["id"]
     # gc runs first, best-effort (NB-B7): a failure is reported as a warning and never aborts the commit.
@@ -1183,7 +1190,7 @@ def _commit_locked(
     polled_rels = {item["path"] for item in polled}
     plan_files = {rel: path for rel, path in plan_files.items() if rel not in polled_rels}
     candidates = _plan_submissions(
-        plan_files, index, registry_hashes, project_id, result, full_commit=(only is None),
+        plan_files, index, registry_hashes, project_id, result, refresh_urls=(only is None and refresh),
     )
     # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
     # below sees it (and its provenance origin). Then the collateral, format-checked against that index.
@@ -1436,7 +1443,8 @@ def _needs_submit(item: dict | None, digest: str, registry_hash: str | None) -> 
     - A file with no index item is new: submit it.
     - A file whose recorded hash differs from the digest is changed: submit it under its existing label.
     - A file the index recorded as refused, with the same hash, is not resubmitted. It is resubmitted once its
-      content changes (design C3).
+      content changes (design C3). A refused resources/ .url is also resubmitted by a whole-folder commit with refresh
+      (D92(d)).
     - A file the index recorded as indexed, with the same hash, is submitted only when the registry does not hold it with
       that hash (the registry lost it, or holds another version).
     - Any other outcome (pending, failed) with the same hash is submitted again. A pending item with a recorded request
@@ -1489,16 +1497,16 @@ def _plan_submissions(
     project_id: str,
     result: dict,
     *,
-    full_commit: bool = False,
+    refresh_urls: bool = False,
 ) -> list[_Candidate]:
     """
     Hash each file and return the ones this run must submit. Unchanged files are counted; skipped files are listed.
 
     A file that could not be hashed unchanged goes to result["skipped"] and is not submitted.
 
-    A full commit (`full_commit`) also submits every resources/ .url, whatever _needs_submit says, including one the
-    index recorded as refused, so the registry checks its target again (D92). A partial commit (commit(only=...)) does
-    not. Other files keep _needs_submit's refusal rule.
+    A .url in resources/ is planned by _needs_submit like every other file: it is submitted when it is new, changed, or
+    missing from the registry, and a refused one only when its pointer changes. `refresh_urls` (commit --refresh) also
+    submits every resources/ .url, whatever _needs_submit says, so the registry checks each target again (D92(d)).
     """
     items_by_path = {item["path"]: item for item in index["items"]}
     candidates: list[_Candidate] = []
@@ -1509,7 +1517,7 @@ def _plan_submissions(
             continue
         digest, modified_at = stable
         item = items_by_path.get(rel)
-        recheck = full_commit and _is_url_resource(rel)
+        recheck = refresh_urls and _is_url_resource(rel)
         if recheck or _needs_submit(item, digest, registry_hashes.get(_key_for(project_id, rel))):
             candidates.append(_Candidate(rel, files[rel], digest, modified_at, item))
         else:
@@ -3392,10 +3400,10 @@ def observe(project_root: Path, rel: str, modified_at: str, version: str | None 
     that changes content (D92(d)).
 
     Precedence (D92(e)): observe is the only writer of these fields for a resource with an external or page origin and
-    no .url, and for every .url draft. For a resource whose .url target a connector claims, the full commit's result is
-    the authoritative writer, and it runs on every full commit and overwrites what observe recorded, so an observation
-    of such a resource is transient until the next commit. Do not refuse observe on a connector-claimed .url: the CLI
-    loads no connectors, so it cannot know.
+    no .url, and for every .url draft. For a resource whose .url target a connector claims, the commit's result is the
+    authoritative writer: it is written by each commit that submits the .url (a new or changed pointer, or commit
+    --refresh), and overwrites what observe recorded, so an observation of such a resource is transient until the next
+    such commit. Do not refuse observe on a connector-claimed .url: the CLI loads no connectors, so it cannot know.
 
     Refusals (NotebookError, nothing written): the path is neither an indexed resource nor a draft; a resource with no
     external or page origin and no .url content; a local draft that is not a .url (its time is its mtime); a draft that

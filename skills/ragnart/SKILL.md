@@ -843,9 +843,10 @@ it from the notebook folder.
    `updated`, in place, under the same label.
    Then, on every check, changed or not, record the time you read: `ragnart observe <resources/file> --modified-at <time>
    [--version <tag>]`.
-2. Run `ragnart commit`. It resubmits every `.url` resource and checks its target: a changed target is fetched again and
-   indexed (`changed true`), an unchanged one completes with `changed false` and is not indexed again. The commit's result
-   is the recorded target time of a `.url` resource, so do not `observe` one.
+2. Run `ragnart commit --refresh`. It resubmits every `.url` resource and checks its target: a changed target is fetched
+   again and indexed (`changed true`), an unchanged one completes with `changed false` and is not indexed again. The
+   commit's result is the recorded target time of a `.url` resource, so do not `observe` one. A plain `ragnart commit`
+   does not check targets; use it only for the other changes, and the `.url` resources keep their last observed times.
 3. Report what changed, from the outcome lines the CLI prints, verbatim: each resource indexed as changed, each unchanged,
    and each refused or failed. `resources_changed_at` moves only when a target changed, and the status line's Resources
    row shows it as `Resources (updated: <date time>Z)`. If nothing changed, say so.

@@ -1372,7 +1372,7 @@ def cmd_commit(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     root = _notebook_here()
     registry = build_registry_client(config)
-    result = notebook.commit(root, registry, config)
+    result = notebook.commit(root, registry, config, refresh=args.refresh)
     code = EXIT_NOTEBOOK_REFUSED if _print_commit_result(result) else EXIT_OK
     session_stage.write_stage_after("commit", "✓" if code == EXIT_OK else "✗")
     return code
@@ -2568,10 +2568,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="submit the notebook's files to the registry and record each outcome",
         description=(
             "Submit the notebook's new, changed and missing files to the registry under ragnart:// keys, wait for each "
-            "outcome, record it in .ragnart/index.json, and delete the registry items of files that are gone. Exit 1 when "
-            "a file was refused or failed. Exit 75 when another commit of this notebook holds its lock "
+            "outcome, record it in .ragnart/index.json, and delete the registry items of files that are gone. A .url "
+            "resource is submitted like any other file: when it is new, changed or missing from the registry, and a refused "
+            "one only when its pointer changes. With --refresh every .url resource is submitted again, so the registry "
+            "checks each target (a changed target is indexed again). "
+            "Exit 1 when a file was refused or failed. Exit 75 when another commit of this notebook holds its lock "
             "(.ragnart/commit.lock); a commit never waits for the scheduled NAS run."
         ),
+    )
+    commit_cmd.add_argument(
+        "--refresh", action="store_true",
+        help="also resubmit every resources/ .url, so the registry checks each link's target again (D92(d))",
     )
     commit_cmd.set_defaults(handler=cmd_commit)
 
@@ -2697,7 +2704,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Record the target's last-modified time (and its version tag, when it has one) of a resources/ file with "
             "an external or page origin, or a .url, or of a drafts/ .url, as the harness read it over MCP. The time is "
             "trusted as given, as with add --origin's --accessed-at. A commit of a .url resource whose target a connector "
-            "claims overwrites it. Exit 1 on a refusal (a path that is neither an indexed resource nor a draft, a "
+            "claims is overwritten by the commit that submits it (a new or changed pointer, or commit --refresh). Exit 1 on a refusal (a path that is neither an indexed resource nor a draft, a "
             "resource with no external or page origin and no .url, a local draft, an unparsable time); exit 75 when another "
             "commit holds the lock."
         ),
