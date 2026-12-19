@@ -26,8 +26,10 @@ from ragnart.url_fetch import (
     claim_connector_type,
     declared_connector_for_uri,
     fetch_url,
+    file_fetcher,
     fetcher_for_uri,
     http_fetcher,
+    ItemTooLarge,
     load_callable,
     is_shortcut_target,
     last_path_segment,
@@ -756,3 +758,89 @@ def test_a_declared_connector_with_capabilities_does_not_break_the_fetcher_looku
     assert fetcher_for_uri("fakestore://drive/item", cfg) is load_callable(f"{path}:fetch")
     assert declared_connector_for_uri("fakestore://drive/item", cfg).capabilities[0].operation == "read"
     assert claim_connector_type("fakestore://drive/item", cfg) == "fake-store"
+
+
+# ---------------------------------------------------------------------------
+# The built-in file connector (D100): a bare file:// URI, copied as bytes.
+# ---------------------------------------------------------------------------
+
+
+def _file_uri(path) -> str:
+    return path.as_uri()
+
+
+def test_file_fetcher_copies_the_file_bytes_as_one_part(tmp_path):
+    source = tmp_path / "notes" / "a report.pdf"
+    source.parent.mkdir()
+    source.write_bytes(b"%PDF-1.4 body")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    item = file_fetcher(_file_uri(source), str(dest))
+    assert item.uri == _file_uri(source)
+    assert len(item.parts) == 1
+    part = item.parts[0]
+    assert part.file_type == "pdf"
+    assert part.part_uri == _file_uri(source)
+    assert part.title == "a report.pdf"
+    assert (dest / "target.pdf").read_bytes() == b"%PDF-1.4 body"
+    assert item.modified_at is not None and item.modified_at.endswith("+00:00")
+    assert item.version is None
+
+
+def test_file_fetcher_says_a_missing_or_broken_file_is_gone(tmp_path):
+    with pytest.raises(ItemGone):
+        file_fetcher(_file_uri(tmp_path / "absent.pdf"), str(tmp_path))
+    link = tmp_path / "link.pdf"
+    link.symlink_to(tmp_path / "target-gone.pdf")
+    with pytest.raises(ItemGone):
+        file_fetcher(_file_uri(link), str(tmp_path))
+
+
+def test_file_fetcher_says_an_unreadable_file_is_access_denied(tmp_path, monkeypatch):
+    source = tmp_path / "locked.txt"
+    source.write_text("x")
+
+    def refuse(self, *args, **kwargs):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(url_fetch.shutil, "copyfile", refuse)
+    with pytest.raises(ItemAccessDenied):
+        file_fetcher(_file_uri(source), str(tmp_path))
+
+
+def test_file_fetcher_refuses_a_folder_a_suffixless_file_and_a_host(tmp_path):
+    folder = tmp_path / "folder.d"
+    folder.mkdir()
+    with pytest.raises(ValueError, match="folder"):
+        file_fetcher(_file_uri(folder), str(tmp_path))
+    bare = tmp_path / "README"
+    bare.write_text("x")
+    with pytest.raises(ValueError, match="suffix"):
+        file_fetcher(_file_uri(bare), str(tmp_path))
+    with pytest.raises(ValueError, match="no connector claims"):
+        file_fetcher(f"file://host{tmp_path}/a.pdf", str(tmp_path))
+
+
+def test_file_fetcher_refuses_a_file_over_the_fetch_byte_cap_before_reading_it(tmp_path, monkeypatch):
+    source = tmp_path / "big.pdf"
+    source.write_bytes(b"0123456789")
+    monkeypatch.setattr(url_fetch, "DEFAULT_FETCH_MAX_TOTAL_BYTES", 4)
+    with pytest.raises(ItemTooLarge):
+        file_fetcher(_file_uri(source), str(tmp_path))
+
+
+def test_the_file_connector_claims_only_bare_file_uris(tmp_path):
+    assert claim_connector_type("file:///abs/a.pdf", {}) == "file"
+    assert claim_connector_type("file://localhost/abs/a.pdf", {}) == "file"
+    assert claim_connector_type("file://host/abs/a.pdf", {}) is None
+    assert fetcher_for_uri("file:///abs/a.pdf", {}) is file_fetcher
+    with pytest.raises(ValueError, match="no connector claims"):
+        fetcher_for_uri("file://host/abs/a.pdf", {})
+
+
+def test_a_declared_connector_may_not_claim_the_file_scheme():
+    from ragnart.connector_decl import DeclarationError
+
+    cfg = {"connectors": [{"type": "fake-store", "schemes": ["file"], "fetcher": "/no/such/file.py:fetch"}]}
+    with pytest.raises(DeclarationError, match="built-in file connector"):
+        declared_connectors(cfg)

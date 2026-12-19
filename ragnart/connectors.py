@@ -27,7 +27,7 @@ from typing import Any
 from .chat_render import _parse_claude_chat, _parse_opencode_session
 from .ingest import _parse_to_text
 from .scanner import scan_claude_chats, scan_nfs_roots, scan_opencode_sessions
-from .url_fetch import FetchedItem, http_fetcher
+from .url_fetch import FetchedItem, file_fetcher, http_fetcher
 
 # Trait name for a connector that can hold ragnart projects: it needs a tree
 # and write access (design §4.5). Only the filesystem connector has it in v0.3.
@@ -91,6 +91,9 @@ class Connector:
     # URI and its parts, each written into dest_dir (ragnart/url_fetch.py). The web connector has one; a connector
     # declared in the configuration takes its fetcher from there (ragnart/connector_decl.py).
     fetch_by_uri: Callable[[str, str], FetchedItem] | None = None
+    # Whether one fetch of an origin returns several fragments (a mail with its attachments, a Slack message with its
+    # files). Declared by each connector; a multi-part fetch is refused until the fragments are built (D100).
+    multi_part: bool = False
 
 
 # The filesystem connector: the files under the NAS crawl roots.
@@ -158,6 +161,22 @@ WEB = Connector(
     duplicate_rule="One URL is one item; the URL is its identity",
 )
 
+# The built-in file connector: a bare file:// URI naming one local file, read in place and copied as bytes (file_fetcher).
+# Its items are submitted by URI, like the web connector's. A file is one part, and a file that is gone is missing.
+FILE = Connector(
+    connector_type="file",
+    schemes=frozenset({"file"}),
+    payload="bytes",
+    lifecycle="submitted",
+    key_format="The file:// URL of the local file",
+    locator_format="The same URL, with its path",
+    display_format="The file name",
+    fetch_by_uri=file_fetcher,
+    traits=frozenset(),
+    duplicate_rule="One file:// URL is one item; the URL is its identity",
+    multi_part=False,
+)
+
 # The OpenCode connector: sessions read from the OpenCode server's HTTP API.
 OPENCODE = Connector(
     connector_type="opencode",
@@ -182,6 +201,7 @@ BY_CONNECTOR_TYPE: dict[str, Connector] = {
     CLAUDE_CODE.connector_type: CLAUDE_CODE,
     OPENCODE.connector_type: OPENCODE,
     WEB.connector_type: WEB,
+    FILE.connector_type: FILE,
 }
 
 # The names of every built connector type.

@@ -96,7 +96,7 @@ def test_an_add_records_the_generation_it_placed_under_and_passes_it_on(nb, monk
     seen = []
     original = notebook._commit_or_wait
 
-    def spy(root, registry_client, config, marker, since_generation, placed, timeout_s=None):
+    def spy(root, registry_client, config, marker, since_generation, placed, timeout_s=None, config_dir=None):
         seen.append((since_generation, list(placed)))
         return original(root, registry_client, config, marker, since_generation, placed, timeout_s)
 

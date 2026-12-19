@@ -773,3 +773,33 @@ def test_a_markdown_type_resolves_native_for_read_and_edit(tmp_path, empty_path)
     assert resolution.native is True
     assert _available(resolution, "read") is True
     assert _available(resolution, "edit") is True
+
+
+# ---------------------------------------------------------------------------
+# The built-in file connector (D100) and the multi_part flag of the claiming connector.
+# ---------------------------------------------------------------------------
+
+
+def test_a_bare_file_uri_is_claimed_by_the_file_connector_and_is_single_part(tmp_path, empty_path):
+    resolution = resolve("file:///srv/share/a%20report.pdf", _sub(tmp_path))
+
+    assert resolution.connector_type == "file"
+    assert resolution.item_type == "pdf"
+    assert resolution.multi_part is False
+
+
+def test_a_built_in_web_connector_is_single_part(tmp_path, empty_path):
+    assert resolve(DOCX_URI, _sub(tmp_path)).multi_part is False
+
+
+def test_a_declared_connector_shows_the_multi_part_flag_it_declares(tmp_path, empty_path):
+    config = {"connectors": [dict(EXAMPLE_SCHEME_CONNECTOR, multi_part=True)]}
+
+    assert resolve(EXAMPLE_ITEM_URI, _sub(tmp_path), config, tmp_path).multi_part is True
+
+
+def test_the_configurations_multi_part_flag_wins_over_the_card_entry(tmp_path, empty_path):
+    card = _sub(tmp_path, connectors={"connectors": [dict(EXAMPLE_SCHEME_CONNECTOR, multi_part=False)]})
+    config = {"connectors": [dict(EXAMPLE_SCHEME_CONNECTOR, multi_part=True)]}
+
+    assert resolve(EXAMPLE_ITEM_URI, card, config, tmp_path).multi_part is True

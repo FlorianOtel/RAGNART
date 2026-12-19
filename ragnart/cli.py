@@ -515,8 +515,9 @@ def _print_commit_result(result: dict) -> bool:
     deletions, and a summary.
 
     Returns True when the commit did not complete cleanly: a file was refused, failed or format-refused, a registry item
-    could not be deleted, or the deletion phase was skipped (its reason is printed). Changed-while-read files are not a
-    failure: the next commit submits them.
+    could not be deleted, a cached or non-cached origin is missing (its last copy is kept, D100), or the deletion phase
+    was skipped (its reason is printed). Changed-while-read files are not a failure: the next commit submits them. A stale
+    origin (a fetch that failed for now) is printed and counted, but is not a failure: the next --refresh retries it.
     """
     for row in result["files"]:
         _print_outcome_row(row)
@@ -533,14 +534,19 @@ def _print_commit_result(result: dict) -> bool:
     for warning in result.get("warnings", []):
         print(f"ragnart: warning: {warning}", file=sys.stderr)
     counts = result["counts"]
+    # The origin counts (missing, stale) are named only when a commit has one, so the line of a commit without one is the
+    # same as before.
+    origin_counts = "".join(
+        f", {state} {counts[state]}" for state in ("missing", "stale") if counts.get(state)
+    )
     print(
         f"commit {result['name']}: indexed {counts['indexed']}, refused {counts['refused']}, "
         f"failed {counts['failed']}, pending {counts['pending']}, unchanged {counts['unchanged']}, "
-        f"deleted {counts['deleted']}, format refused {counts['format_refused']}"
+        f"deleted {counts['deleted']}, format refused {counts['format_refused']}{origin_counts}"
     )
     return bool(
         counts["refused"] or counts["failed"] or counts["delete_failed"] or counts["format_refused"]
-        or result["deletion_skipped"]
+        or counts.get("missing") or result["deletion_skipped"]
     )
 
 
@@ -562,6 +568,11 @@ def _status_counts_line(name: str, rows: list[dict]) -> str:
     of _STATUS_OUTCOME_LABELS, a zero count included.
     """
     counts = [f"{word} {sum(1 for row in rows if row['outcome'] == outcome)}" for outcome, word in _STATUS_OUTCOME_LABELS]
+    # D100: the origin states follow the fixed counts, and only when non-zero, so a notebook with none reads as before.
+    for state in ("missing", "stale"):
+        number = sum(1 for row in rows if row["outcome"] == state)
+        if number:
+            counts.append(f"{state} {number}")
     return f"status {name}: " + ", ".join(counts)
 
 
@@ -964,6 +975,8 @@ def cmd_add(args: argparse.Namespace) -> int:
     """
     if not args.paths and args.origin is None and args.url is None:
         return _usage_error(ADD_PATH_REQUIRED)
+    if args.non_cached:
+        return _add_non_cached(args)
     if args.url is not None:
         if args.origin is None and _notebook_at_cwd() is None:
             return _usage_error("--url goes only inside a notebook; add --origin <uri> works outside one")
@@ -990,10 +1003,63 @@ def cmd_add(args: argparse.Namespace) -> int:
         title=args.title,
         accessed_at=args.accessed_at,
         primary=args.primary,
+        config_dir=_connector_config_dir(args.config),
     )
     code = _print_add_result(result)
     session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
     return code
+
+
+def _add_non_cached(args: argparse.Namespace) -> int:
+    """
+    `ragnart add --non-cached <target>...` inside a notebook (D100, decision C): one pointer per origin, no copy kept.
+
+    Each target is a file (its file:// URI) or a URI a connector claims; the notebook adds the pointers and, unless
+    --no-commit, commits them. Outside a notebook it is a usage error: there is no notebook to point into.
+    """
+    if _notebook_at_cwd() is None:
+        return _usage_error("--non-cached goes only inside a notebook")
+    for flag, attribute in _NON_CACHED_CONFLICTING_FLAGS:
+        if getattr(args, attribute) not in (None, False):
+            raise notebook.NotebookError(f"--non-cached is its own route for a file or URI: give it alone, not with {flag}")
+    config = load_config(args.config)
+    cwd = Path(logical_cwd())
+    targets = [given if notebook.URI_PATTERN.fullmatch(given) else str(cwd / given) for given in args.paths]
+    result = notebook.add_non_cached(
+        targets,
+        _notebook_here(),
+        None if args.no_commit else build_registry_client(config),
+        config,
+        no_commit=args.no_commit,
+        title=args.title,
+        accessed_at=args.accessed_at,
+        config_dir=_connector_config_dir(args.config),
+    )
+    code = _print_add_result(result)
+    session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
+    return code
+
+
+# The flags that cannot go with --non-cached, by the name the refusal prints.
+_NON_CACHED_CONFLICTING_FLAGS = (
+    ("--origin", "origin"),
+    ("--page-url", "page_url"),
+    ("--fetched-at", "fetched_at"),
+    ("--parent", "parent"),
+    ("--primary", "primary"),
+    ("--url", "url"),
+)
+
+
+def _connector_config_dir(explicit: str | None) -> Path | None:
+    """
+    The folder declared connector paths resolve against: the folder of the configuration file, or None when no
+    configuration path can be named (the notebook then falls back as connector_base_dir does).
+    """
+    try:
+        return Path(os.path.abspath(resolve_config_path(explicit))).parent
+    except ConfigError:
+        return None
 
 
 def _add_url(args: argparse.Namespace) -> int:
@@ -1031,6 +1097,7 @@ def _add_url(args: argparse.Namespace) -> int:
             url=link,
             title=args.title,
             accessed_at=args.accessed_at,
+            config_dir=_connector_config_dir(args.config),
         )
     code = _print_add_result(result)
     session_stage.write_stage_after("add", "✓" if code == EXIT_OK else "✗")
@@ -1372,7 +1439,7 @@ def cmd_commit(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     root = _notebook_here()
     registry = build_registry_client(config)
-    result = notebook.commit(root, registry, config, refresh=args.refresh)
+    result = notebook.commit(root, registry, config, refresh=args.refresh, config_dir=_connector_config_dir(args.config))
     code = EXIT_NOTEBOOK_REFUSED if _print_commit_result(result) else EXIT_OK
     session_stage.write_stage_after("commit", "✓" if code == EXIT_OK else "✗")
     return code
@@ -1732,8 +1799,9 @@ def cmd_capture(args: argparse.Namespace) -> int:
     refusal or a fetch error (the message names it), 75 when another commit holds the lock.
     """
     config = load_config(args.config)
+    config_dir = Path(os.path.abspath(resolve_config_path(args.config))).parent
     root = _notebook_here()
-    result = notebook.capture(root, args.url, config)
+    result = notebook.capture(root, args.url, config, config_dir=config_dir)
     note_text = f"; already a resource: {result['already_resource']}" if result["already_resource"] else ""
     print(f"captured {args.url} -> {result['path']} ({result['kind']}, {result['size']} bytes){note_text}")
     return EXIT_OK
@@ -2170,6 +2238,7 @@ def cmd_capabilities(args: argparse.Namespace) -> int:
             "connector": resolution.connector_type,
             "type": resolution.item_type,
             "native": resolution.native,
+            "multi_part": resolution.multi_part,
             "operations": {
                 name: {"available": found.available, "detail": found.detail}
                 for name, found in resolution.operations.items()
@@ -2186,6 +2255,7 @@ def cmd_capabilities(args: argparse.Namespace) -> int:
         kind = f"unknown ({resolution.type_detail})"
     print(f"target: {resolution.target}")
     print(f"connector: {resolution.connector_type}")
+    print(f"multi_part: {'yes' if resolution.multi_part else 'no'}")
     print(f"type: {kind}{' (native)' if resolution.native else ''}")
     if resolution.origin is not None:
         print(f"origin: {resolution.origin}")
@@ -2561,6 +2631,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--name", metavar="<file>.url",
         help="the resource's file name under resources/ (with --url); default: derived from --title or the link",
     )
+    add_cmd.add_argument(
+        "--non-cached", action="store_true",
+        help="keep each <path> or URI as a pointer (.ptr) holding its origin instead of a copy; the origin is fetched by "
+        "commit and at commit --refresh. A <path> is a file (not in the inbox, dropped items or a temporary folder); a "
+        "URI is one a connector claims. Exclusive with --origin, --page-url, --fetched-at, --parent, --primary and --url",
+    )
     add_cmd.set_defaults(handler=cmd_add)
 
     commit_cmd = sub.add_parser(
@@ -2578,7 +2654,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commit_cmd.add_argument(
         "--refresh", action="store_true",
-        help="also resubmit every resources/ .url, so the registry checks each link's target again (D92(d))",
+        help=(
+            "fetch again every resource whose origin can be fetched: each cached resource with a refresh URI (a changed "
+            "origin replaces its copy under the same label), each non-cached pointer, and resubmit every resources/ .url, "
+            "so the registry checks each link's target again (D92(d)). A failed fetch keeps the last copy and is reported "
+            "missing (exit 1) or stale (exit 0)"
+        ),
     )
     commit_cmd.set_defaults(handler=cmd_commit)
 
@@ -2733,11 +2814,12 @@ def build_parser() -> argparse.ArgumentParser:
         "capture",
         help="fetch a web page into the notebook's inbox/ (no label, no commit)",
         description=(
-            "Fetch <url> (http or https only) into inbox/: an HTML page becomes Markdown with docling, a "
-            "PDF is kept as fetched, text is kept as it is. Markdown gets front matter (title, url, fetched_at). A "
+            "Fetch <url> (http or https only) into inbox/ through the web connector of the configuration (its "
+            "web_connector hosts and exclude_hosts apply). The connector's output is kept as it was fetched: an HTML "
+            "page is kept as raw .html, a PDF as .pdf, any other type under its own suffix, with no conversion. A "
             "sidecar .ragnart/inbox/<name>.json records the origin. A second capture of the same URL replaces the item "
             "and restarts its expiry. Nothing is indexed until `ragnart add inbox/<name>` keeps it. The page is "
-            "untrusted data. Exit 1 when the URL is refused or the fetch or conversion fails (the message says why), "
+            "untrusted data. Exit 1 when the URL is refused or the fetch fails (the message says why), "
             "75 "
             "when another commit holds the lock."
         ),

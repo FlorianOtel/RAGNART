@@ -25,13 +25,14 @@ from ragnart.connectors import (
     TRAIT_RAGNART_PROJECTS,
     CLAUDE_CODE,
     CONNECTOR_TYPE_NAMES,
+    FILE,
     FILESYSTEM,
     OPENCODE,
     WEB,
     connectors_with_payload,
     schemes_of,
 )
-from ragnart.url_fetch import http_fetcher
+from ragnart.url_fetch import file_fetcher, http_fetcher
 from ragnart.schema import CLAUDE_KEY_PREFIX, OPENCODE_KEY_PREFIX
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -59,6 +60,29 @@ def test_by_connector_type_maps_each_type_to_its_connector():
         "claude_code": CLAUDE_CODE,
         "opencode": OPENCODE,
         "web": WEB,
+        "file": FILE,
+    }
+
+
+def test_file_connector_fields_are_the_bare_file_scheme_submitted_connector():
+    assert FILE.connector_type == "file"
+    assert FILE.schemes == frozenset({"file"})
+    assert FILE.payload == "bytes"
+    assert FILE.lifecycle == "submitted"
+    assert FILE.fetch_by_uri is file_fetcher
+    assert FILE.enumerate is None
+    assert FILE.fetch is None
+    assert FILE.traits == frozenset()
+
+
+def test_every_connector_carries_a_multi_part_flag_and_no_built_in_one_is_multi_part():
+    # Built-in connectors return one part per origin (D100); the flag is declared on each and read by capability_resolve.
+    assert {connector.connector_type: connector.multi_part for connector in BY_CONNECTOR_TYPE.values()} == {
+        "filesystem": False,
+        "claude_code": False,
+        "opencode": False,
+        "web": False,
+        "file": False,
     }
 
 
@@ -170,7 +194,7 @@ def test_schemes_of_matches_the_key_prefixes_of_the_schema():
 
 
 def test_payload_helper_partitions_the_connector_types():
-    assert connectors_with_payload("bytes") == frozenset({"filesystem", "web"})
+    assert connectors_with_payload("bytes") == frozenset({"filesystem", "web", "file"})
     assert connectors_with_payload("text") == frozenset({"claude_code", "opencode"})
     assert connectors_with_payload("bytes") | connectors_with_payload("text") == CONNECTOR_TYPE_NAMES
 
@@ -180,7 +204,14 @@ def test_catalogue_connector_constants_equal_the_registry():
     assert catalogue.CONNECTOR_FILESYSTEM == FILESYSTEM.connector_type
     assert catalogue.CONNECTOR_CLAUDE_CODE == CLAUDE_CODE.connector_type
     assert catalogue.CONNECTOR_OPENCODE == OPENCODE.connector_type
+    assert catalogue.CONNECTOR_FILE == FILE.connector_type
     assert catalogue.CONNECTOR_TYPES == CONNECTOR_TYPE_NAMES
+
+
+def test_catalogue_multi_part_connectors_agree_with_the_connector_flags():
+    # catalogue.py keeps the names of the connectors that return several parts; they must be the flagged ones.
+    flagged = {connector.connector_type for connector in BY_CONNECTOR_TYPE.values() if connector.multi_part}
+    assert catalogue.MULTI_PART_CONNECTOR_TYPES == frozenset(flagged)
 
 
 def test_endpoint_connectors_are_the_named_subset_the_endpoint_supports():

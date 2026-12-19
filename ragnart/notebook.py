@@ -50,9 +50,8 @@ import httpx
 
 from .capture import (
     CaptureError,
-    convert_html,
-    fetch_item,
-    markdown_front_matter,
+    _check_url,
+    html_title,
     markdown_title,
     slug_for_url,
     slug_of,
@@ -66,6 +65,11 @@ from .inbox import (
     keep_kind, new_dropped_sidecar, new_inbox_sidecar, read_sidecar, sidecar_origins, stamp_or_mtime, write_sidecar,
 )
 from .lock import acquire_or_exit, acquire_or_wait, held_by_ancestor, exit_lock_held
+from .origin_fetch import (
+    POINTER_SUFFIX, STATE_MISSING, STATE_STALE, FetchedOrigin, OriginFetchError, connector_base_dir, fetch_origin,
+    pointer_text, read_pointer,
+)
+from .url_fetch import claim_connector_type
 from .moves import detect_moves
 from .ragignore import RAGIGNORE_FILENAME, RagIgnoreMatcher, append_pattern, builtin_verdict
 from .projects import parse_project_toml
@@ -100,6 +104,14 @@ CONTENT_FOLDERS = ("resources", "collateral")
 
 # The label kind a content folder's files are given when they enter the index (design §4.5).
 _KIND_OF_FOLDER = {"resources": "Resource", "collateral": "Collateral"}
+
+# The add-time mode of a resource (D100, decision B): an index item's `cache` field. A legacy item (no field) is cached
+# and is never refreshed (decision E). `refresh_uri` is the origin URI a cached resource is re-fetched from; absent
+# means never re-fetched. A non-cached item holds `pointer_hash`, the md5 of its .ptr file, in place of its content hash.
+CACHE_CACHED = "cached"
+CACHE_NON_CACHED = "non_cached"
+# The index fields a fork carries over from the source item (_fork_plan), beside the fixed ones.
+_CARRIED_FORK_FIELDS = ("cache", "refresh_uri", "pointer_hash")
 
 # The name prefix of an in-progress `add` copy (C.7). commit skips any file whose name starts with it, so a copy
 # that has not been linked into place yet is never indexed (design §10.6 R3).
@@ -648,7 +660,7 @@ def _fork_plan(source_root: Path, registry_name: str, with_drafts: bool, with_co
         source_item = _item_for_path(source_index, rel)
         if source_item is None:
             continue
-        items.append({
+        entry = {
             "path": rel,
             "label": source_item["label"],
             "registry": registry_name,
@@ -657,7 +669,11 @@ def _fork_plan(source_root: Path, registry_name: str, with_drafts: bool, with_co
             "outcome": None,
             "reason": None,
             "updated_at": None,
-        })
+        }
+        # The add-time mode and its refresh origin describe how the resource is kept, not what the fork holds, so a
+        # fork keeps them (a legacy item has none of these fields, and gets none).
+        entry.update({key: source_item[key] for key in _CARRIED_FORK_FIELDS if key in source_item})
+        items.append(entry)
         if provenance_path(source_root, source_item["label"]).is_file():
             labels.append(source_item["label"])
     index = {
@@ -1072,10 +1088,19 @@ class _Candidate:
     content_hash: str
     modified_at: str
     item: dict | None
+    # The file type the registry is given: the fetched fragment's for a non-cached pointer, else the file's own suffix.
+    file_type: str | None = None
+    # The md5 of the .ptr file, for a non-cached pointer whose origin was fetched (None for every other file).
+    pointer_hash: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.file_type is None:
+            self.file_type = _file_type(self.rel)
 
 
 def commit(
     project_root: Path, registry_client, config: dict, *, only: set[str] | None = None, refresh: bool = False,
+    config_dir: Path | None = None,
 ) -> dict:
     """
     Make the registry's copy of the notebook's managed files match the folder, and report what was done.
@@ -1111,6 +1136,8 @@ def commit(
         only: None for the whole sweep, or the set of relative paths (for example {"collateral/x.md"}) to submit alone.
         refresh: True to resubmit every resources/ .url, so the registry checks each target again (D92(d)). Only a
             whole-folder commit (only None) refreshes; with only set, refresh is ignored.
+        config_dir: The folder declared connector paths resolve against, for the fetch of a non-cached pointer (None: the
+            folder of the configuration file, when one can be named).
 
     Returns:
         A dict with name, id, path; files (one row per file submitted this run: path, label, outcome, reason);
@@ -1134,7 +1161,9 @@ def commit(
 
     lock_fd = acquire_commit_lock(root)
     try:
-        return _commit_locked(registry_client, config, root, marker, owner, only=only, refresh=refresh)
+        return _commit_locked(
+            registry_client, config, root, marker, owner, only=only, refresh=refresh, config_dir=config_dir,
+        )
     finally:
         # Closing the descriptor releases the lock. A commit started under a `run` wrapper holds no fd (None).
         if lock_fd is not None:
@@ -1151,6 +1180,7 @@ def _commit_locked(
     only: set[str] | None,
     publish: bool = True,
     refresh: bool = False,
+    config_dir: Path | None = None,
 ) -> dict:
     """
     The body of commit, for a caller that already holds the notebook's commit lock (D69, `promote` takes it once for its
@@ -1160,7 +1190,8 @@ def _commit_locked(
     `publish` False skips step 3 for a caller that has published the project record already (`promote` does, before it
     writes the snapshot, so a refused record leaves nothing behind).
 
-    `refresh` resubmits every resources/ .url of a whole-folder commit (D92(d)); see commit.
+    `refresh` resubmits every resources/ .url of a whole-folder commit (D92(d)); see commit. `config_dir` is the folder the
+    declared connectors of the configuration resolve against, for the fetch of a non-cached pointer (see commit).
     """
     project_id = marker["id"]
     # gc runs first, best-effort (NB-B7): a failure is reported as a warning and never aborts the commit.
@@ -1189,16 +1220,33 @@ def _commit_locked(
     polled = _poll_pending(registry_client, root, index, plan_files, project_id, renamed)
     polled_rels = {item["path"] for item in polled}
     plan_files = {rel: path for rel, path in plan_files.items() if rel not in polled_rels}
+    # A whole-folder refresh re-fetches each cached resource first (D100, decision B), so its copy is planned below.
+    if only is None and refresh:
+        _refresh_cached(root, plan_files, index, result, config=config, config_dir=config_dir)
+    fetch_states = _fetch_state_paths(index)
     candidates = _plan_submissions(
         plan_files, index, registry_hashes, project_id, result, refresh_urls=(only is None and refresh),
     )
-    # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
-    # below sees it (and its provenance origin). Then the collateral, format-checked against that index.
-    resource_candidates = [cand for cand in candidates if not cand.rel.startswith("collateral/")]
-    collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
-    submissions = _submit_candidates(
-        registry_client, root, index, resource_candidates, project_id, owner, renamed=renamed,
-    )
+    # The index is written when a row of an origin or a refused pointer (origin_rows) or a cleared fetch state changed
+    # an item in _plan_submissions: a gone link is missing, a restored one is cleared, a renamed pointer is refused.
+    if result.get("origin_rows") or _fetch_state_paths(index) != fetch_states:
+        write_index(root, index)
+    # The non-cached pointers are fetched here, in a folder that lasts until they are submitted (D100 step 8).
+    with tempfile.TemporaryDirectory(prefix="ragnart-fetch-") as fetch_root:
+        pointer_candidates = _plan_pointers(
+            root, plan_files, index, registry_hashes, project_id, result, config=config, config_dir=config_dir,
+            fetch_root=fetch_root, refresh=(only is None and refresh),
+        )
+        # Resources first: a resource new in this commit gets its label here, so the format check of the collateral
+        # below sees it (and its provenance origin). Then the collateral, format-checked against that index.
+        resource_candidates = sorted(
+            [cand for cand in candidates if not cand.rel.startswith("collateral/")] + pointer_candidates,
+            key=lambda cand: cand.rel,
+        )
+        collateral_candidates = [cand for cand in candidates if cand.rel.startswith("collateral/")]
+        submissions = _submit_candidates(
+            registry_client, root, index, resource_candidates, project_id, owner, renamed=renamed,
+        )
     # A new collateral file of an interrupted promote keeps the label its promote record gives it (D69), or is refused.
     collateral_candidates, orphan_labels, orphan_refusals = _adopt_orphans(collateral_candidates, index, root)
     collateral_candidates = _format_gate(collateral_candidates, root, index, result)
@@ -1209,8 +1257,12 @@ def _commit_locked(
     # label order (_result_row_sort_key), the refusals of orphans (_adopt_orphans) merged in with the submitted items.
     submissions.sort(key=lambda pair: pair[0]["path"])
     _settle_submissions(registry_client, root, index, submissions, renamed=renamed, polled=polled)
+    # The rows of a failed or missing origin (_plan_pointers) join the rows of the submitted files; they are not a key of
+    # the result of their own.
+    origin_rows = result.pop("origin_rows", [])
     result["files"] = sorted(
-        _file_rows([item for item, _request_id in submissions] + polled) + orphan_refusals, key=_result_row_sort_key,
+        _file_rows([item for item, _request_id in submissions] + polled) + orphan_refusals + origin_rows,
+        key=_result_row_sort_key,
     )
     _delete_phase(
         registry_client, root, index, files, registry_hashes, project_id, walk_errors, result,
@@ -1490,6 +1542,51 @@ def _is_url_resource(rel: str) -> bool:
     return _top_folder(rel) == "resources" and _file_type(rel) == "url"
 
 
+def _is_pointer_resource(rel: str) -> bool:
+    """True for a resources/ .ptr: the pointer of a non-cached resource (D100), which holds an origin's URI, not content."""
+    return _top_folder(rel) == "resources" and rel.endswith(POINTER_SUFFIX)
+
+
+def _tracked_hash(item: dict) -> str | None:
+    """
+    The hash commit compares a file's bytes with for an index item: the md5 of its .ptr file for a non-cached item
+    (pointer_hash), else its content hash. A cached item has no pointer_hash, so it is its content hash, as before.
+    """
+    if item.get("cache") == CACHE_NON_CACHED:
+        return item.get("pointer_hash")
+    return item.get("content_hash")
+
+
+GONE_LINK_REASON = "the link's target is gone; the last indexed copy is kept"
+POINTER_ELSEWHERE_REASON = "a pointer is kept only as resources/<name>.ptr; rename it back or remove it"
+
+
+def _is_gone_symlink(path: Path) -> bool:
+    """True for a symbolic link whose target no longer exists (it cannot be hashed, and is not a file that changed)."""
+    return path.is_symlink() and not path.exists()
+
+
+def _stray_pointer_refusal(rel: str, item: dict | None) -> str | None:
+    """
+    The reason a file outside resources/*.ptr is refused because it holds a pointer (D100): a pointer is kept only as
+    resources/<name>.ptr, so its text is never uploaded as the bytes of another file. Refused are any .ptr under
+    collateral/, and a file that is not a pointer but whose item is non-cached (a .ptr renamed to another suffix). None
+    for every other file.
+    """
+    if _is_pointer_resource(rel):
+        return None
+    if _top_folder(rel) == "collateral" and rel.endswith(POINTER_SUFFIX):
+        return POINTER_ELSEWHERE_REASON
+    if item is not None and item.get("cache") == CACHE_NON_CACHED:
+        return POINTER_ELSEWHERE_REASON
+    return None
+
+
+def _fetch_state_paths(index: dict) -> set[str]:
+    """The paths of the index items that carry a fetch_state (missing or stale), to see whether a commit changed any."""
+    return {item["path"] for item in index["items"] if "fetch_state" in item}
+
+
 def _plan_submissions(
     files: dict[str, Path],
     index: dict,
@@ -1507,16 +1604,47 @@ def _plan_submissions(
     A .url in resources/ is planned by _needs_submit like every other file: it is submitted when it is new, changed, or
     missing from the registry, and a refused one only when its pointer changes. `refresh_urls` (commit --refresh) also
     submits every resources/ .url, whatever _needs_submit says, so the registry checks each target again (D92(d)).
+
+    A file that holds a pointer outside resources/*.ptr is refused, not submitted (_stray_pointer_refusal). A file that
+    hashes fine and has a fetch_state has it cleared when it has no refresh URI, or when the state is a gone link (the link
+    is back). A cached copy with a refresh URI keeps a state that --refresh set, until --refresh fetches it again. The
+    refused rows and the cleared items reach the index: commit writes it when they exist (_fetch_state_paths).
     """
     items_by_path = {item["path"]: item for item in index["items"]}
     candidates: list[_Candidate] = []
     for rel in sorted(files):
+        if _is_pointer_resource(rel):
+            # A resources/ .ptr is never uploaded as its own bytes: _plan_pointers fetches the origin it names (D100).
+            continue
+        item = items_by_path.get(rel)
+        refusal = _stray_pointer_refusal(rel, item)
+        if refusal is not None:
+            if item is not None:
+                _set_fields(item, outcome="refused", reason=refusal)
+            result.setdefault("origin_rows", []).append(
+                {"path": rel, "label": item["label"] if item is not None else None, "outcome": "refused",
+                 "reason": refusal},
+            )
+            continue
         stable = _hash_if_unchanged(files[rel])
         if stable is None:
+            if _is_gone_symlink(files[rel]) and item is not None and item.get("content_hash") is not None:
+                # A link whose target is gone is a missing origin: the last indexed copy stays (D100), it is not a
+                # file that changed while it was read.
+                reason = GONE_LINK_REASON
+                _set_origin_state(item, STATE_MISSING, reason)
+                result.setdefault("origin_rows", []).append(
+                    {"path": rel, "label": item["label"], "outcome": STATE_MISSING, "reason": reason},
+                )
+                continue
             result["skipped"].append(rel)
             continue
         digest, modified_at = stable
-        item = items_by_path.get(rel)
+        if item is not None and "fetch_state" in item and (
+            not item.get("refresh_uri") or item.get("fetch_reason") == GONE_LINK_REASON
+        ):
+            # The file hashes fine again: a restored link, or a copy whose origin is not checked by a plain commit.
+            _clear_origin_state(item)
         recheck = refresh_urls and _is_url_resource(rel)
         if recheck or _needs_submit(item, digest, registry_hashes.get(_key_for(project_id, rel))):
             candidates.append(_Candidate(rel, files[rel], digest, modified_at, item))
@@ -1530,6 +1658,242 @@ def _top_folder(rel: str) -> str:
     return rel.split("/", 1)[0]
 
 
+def _set_origin_state(item: dict, state: str, reason: str, at: str | None = None) -> None:
+    """
+    Record on an indexed item that its origin could not be fetched (D100): fetch_state ("missing" or "stale"), the
+    reason, and the time checked. It is an overlay on the outcome: the item keeps its outcome, its copy and its hash.
+    """
+    item["fetch_state"] = state
+    item["fetch_reason"] = reason
+    item["fetch_checked_at"] = at if at is not None else _utc_now()
+
+
+def _clear_origin_state(item: dict) -> None:
+    """Drop the fetch_state fields of an item whose origin fetched again (_set_origin_state's counterpart)."""
+    for field in ("fetch_state", "fetch_reason", "fetch_checked_at"):
+        item.pop(field, None)
+
+
+def _pointer_uri(pointer: Path, config: dict, base_dir: Path | None) -> tuple[str | None, str | None]:
+    """
+    Return (the origin URI a .ptr holds, None) when a connector claims it, else (None, why it cannot be fetched). A
+    pointer that is not one readable line, a URI that is not well formed, or a URI no connector claims is not fetched:
+    its resource fails (no upload).
+    """
+    try:
+        uri = read_pointer(pointer)
+    except ValueError as exc:
+        return None, str(exc)
+    problem = composite_uri_problem(uri)
+    if problem is not None:
+        return None, f"'{uri}' {problem}"
+    if claim_connector_type(uri, config, base_dir) is None:
+        return None, f"unsupported item type: no connector claims {uri}"
+    return uri, None
+
+
+def _pointer_settled(item: dict | None, digest: str, registry_hash: str | None) -> bool:
+    """
+    True when a non-cached pointer needs no fetch on a plain commit: it is indexed, its pointer file is unchanged, and the
+    registry holds the content the item records for its key. A new pointer, a changed one, one whose last fetch failed or
+    is pending, and one the registry lost (or holds under another hash, or under no key after a rename) is fetched.
+
+    A pointer the registry refused (outcome refused) with the same pointer hash is settled too: like a refused .url
+    (_needs_submit), it is fetched again only by commit --refresh or once its pointer changes. The exception is a pointer
+    refused for being kept outside resources/*.ptr (POINTER_ELSEWHERE_REASON): renamed back to .ptr, it is fetched.
+    """
+    if item is None or item.get("cache") != CACHE_NON_CACHED or item.get("pointer_hash") != digest:
+        return False
+    if item.get("outcome") == "refused":
+        return item.get("reason") != POINTER_ELSEWHERE_REASON
+    return (
+        item.get("outcome") == "indexed"
+        and item.get("content_hash") is not None
+        and registry_hash == item.get("content_hash")
+    )
+
+
+def _origin_reason(exc: OriginFetchError) -> str:
+    """The reason a failed fetch shows: 'origin gone' for a missing origin, 'origin not fetched' for a stale one."""
+    lead = "origin gone" if exc.state == STATE_MISSING else "origin not fetched"
+    return f"{lead}: {exc.reason}"
+
+
+def _plan_pointers(
+    root: Path,
+    files: dict[str, Path],
+    index: dict,
+    registry_hashes: dict[str, str | None],
+    project_id: str,
+    result: dict,
+    *,
+    config: dict,
+    config_dir: Path | None,
+    fetch_root: str,
+    refresh: bool,
+) -> list[_Candidate]:
+    """
+    Fetch each non-cached pointer of resources/ that needs it, and return the candidates whose fetched bytes must be
+    uploaded (D100, step 8). A pointer needs a fetch when `refresh` is set, or when _pointer_settled is False.
+
+    A fetched fragment whose bytes equal the item's content hash, which the registry holds, is unchanged: no upload, the
+    pointer hash and fetch time are kept. Any other fragment is a candidate, uploaded with its fetched file type under
+    the pointer's key (_submit_candidates).
+
+    A pointer whose content is not a claimable URI fails its resource, with no fetch and no upload. A fetch that fails
+    with no copy held (the first fetch) fails the resource. A fetch that fails with a copy held keeps the copy and the
+    last indexed content: the item takes fetch_state (missing or stale) through _set_origin_state, and its pointer hash
+    stays the one it had, so the next plain commit fetches a changed pointer again. Every row of a failure goes to
+    result["origin_rows"], merged into the commit's rows by commit (which then drops the key).
+    """
+    items_by_path = {item["path"]: item for item in index["items"]}
+    base_dir = connector_base_dir(config_dir)
+    candidates: list[_Candidate] = []
+    changed = False
+    for number, rel in enumerate(sorted(files)):
+        if not _is_pointer_resource(rel):
+            continue
+        item = items_by_path.get(rel)
+        stable = _hash_if_unchanged(files[rel])
+        if stable is None:
+            result["skipped"].append(rel)
+            continue
+        pointer_digest = stable[0]
+        key = _key_for(project_id, rel)
+        if not refresh and _pointer_settled(item, pointer_digest, registry_hashes.get(key)):
+            result["unchanged"] += 1
+            continue
+
+        uri, problem = _pointer_uri(files[rel], config, base_dir)
+        fetched: FetchedOrigin | None = None
+        failure: tuple[str, str] | None = None
+        if problem is not None:
+            failure = ("failed", problem)
+        else:
+            dest = Path(fetch_root) / str(number)
+            dest.mkdir()
+            try:
+                fetched = fetch_origin(uri, config, dest, config_dir=config_dir)
+            except OriginFetchError as exc:
+                failure = (exc.state, _origin_reason(exc))
+
+        if failure is not None:
+            state, reason = failure
+            kept_copy = item is not None and item.get("content_hash") is not None and state != "failed"
+            if kept_copy:
+                _set_origin_state(item, state, reason)
+                changed = True
+                result.setdefault("origin_rows", []).append(
+                    {"path": rel, "label": item["label"], "outcome": state, "reason": reason},
+                )
+                continue
+            if item is None:
+                item = _new_item(index, rel)
+            _set_fields(
+                item, key=key, cache=CACHE_NON_CACHED, pointer_hash=pointer_digest, outcome="failed", reason=reason,
+            )
+            changed = True
+            result.setdefault("origin_rows", []).append(
+                {"path": rel, "label": item["label"], "outcome": "failed", "reason": reason},
+            )
+            continue
+
+        _size, digest = hash_file(fetched.path)
+        if (
+            item is not None and item.get("outcome") == "indexed" and item.get("content_hash") == digest
+            and registry_hashes.get(key) == digest
+        ):
+            item.update(cache=CACHE_NON_CACHED, pointer_hash=pointer_digest, fetched_at=_utc_now())
+            _clear_origin_state(item)
+            changed = True
+            result["unchanged"] += 1
+            continue
+        modified_at = fetched.modified_at or _utc_now()
+        candidates.append(_Candidate(
+            rel, Path(fetched.path), digest, modified_at, item,
+            file_type=fetched.file_type, pointer_hash=pointer_digest,
+        ))
+    if changed:
+        write_index(root, index)
+    return candidates
+
+
+def _refresh_cached(
+    root: Path,
+    files: dict[str, Path],
+    index: dict,
+    result: dict,
+    *,
+    config: dict,
+    config_dir: Path | None,
+) -> None:
+    """
+    Fetch the origin of each cached resource that has a refresh URI, for commit --refresh (D100, decision B), and bring its
+    copy up to date.
+
+    Only a resources/ item with cache "cached", a refresh_uri and a file on disk is fetched. A .url is never here (the
+    registry checks it, D92), nor is a legacy item with no cache field (decision E: it is never refreshed). Each origin is
+    fetched once, through fetch_origin, into a folder that lasts for this function:
+      - the fetched bytes equal the copy's content hash: unchanged; fetched_at is stamped and any fetch state is dropped;
+      - the fetched file type differs from the copy's: the copy is kept and the resource is stale, with the reason that
+        names both types (a re-add replaces it, decision C);
+      - otherwise the copy is replaced in place under its own label and path (_replace_in_place), and the item is pending
+        with the new hash, so _plan_submissions uploads it;
+      - a fetch that fails (OriginFetchError): the file and the outcome are untouched; the item takes fetch_state (missing or
+        stale) and a row goes to result["origin_rows"].
+    """
+    items = sorted(index["items"], key=lambda item: item["path"])
+    refreshable = [
+        item for item in items
+        if item.get("cache") == CACHE_CACHED and item.get("refresh_uri") and _in_folder(item, "resources")
+        and not _is_url_resource(item["path"]) and item["path"] in files
+        and files[item["path"]].is_file()
+    ]
+    if not refreshable:
+        return
+    changed = False
+    with tempfile.TemporaryDirectory(prefix="ragnart-refresh-") as fetch_root:
+        for number, item in enumerate(refreshable):
+            rel = item["path"]
+            final = files[rel]
+            dest = Path(fetch_root) / str(number)
+            dest.mkdir()
+            try:
+                fetched = fetch_origin(item["refresh_uri"], config, dest, config_dir=config_dir)
+            except OriginFetchError as exc:
+                reason = _origin_reason(exc)
+                _set_origin_state(item, exc.state, reason)
+                changed = True
+                result.setdefault("origin_rows", []).append(
+                    {"path": rel, "label": item["label"], "outcome": exc.state, "reason": reason},
+                )
+                continue
+            if fetched.file_type != _file_type(rel):
+                reason = (
+                    f"the origin now delivers a {fetched.file_type} file but the copy is {_file_type(rel)}; "
+                    "re-add it to replace it"
+                )
+                _set_origin_state(item, STATE_STALE, reason)
+                changed = True
+                result.setdefault("origin_rows", []).append(
+                    {"path": rel, "label": item["label"], "outcome": STATE_STALE, "reason": reason},
+                )
+                continue
+            _size, digest = hash_file(fetched.path)
+            if digest == item.get("content_hash"):
+                item["fetched_at"] = _utc_now()
+                _clear_origin_state(item)
+                changed = True
+                continue
+            _touch_resources_changed(index, item, digest)
+            replaced = _replace_in_place(final, Path(fetched.path))
+            _set_fields(item, content_hash=replaced, outcome="pending", reason=None, fetched_at=_utc_now())
+            _clear_origin_state(item)
+            changed = True
+    if changed:
+        write_index(root, index)
+
+
 def _detect_renames(files: dict[str, Path], index: dict) -> dict[str, str]:
     """
     Return {new relative path: label} for each file that renames an indexed item (D81: a label survives a rename).
@@ -1541,9 +1905,9 @@ def _detect_renames(files: dict[str, Path], index: dict) -> dict[str, str]:
     unchanged is not paired.
     """
     vanished = {
-        item["path"]: item["content_hash"]
+        item["path"]: _tracked_hash(item)
         for item in index["items"]
-        if item["path"] not in files and item.get("content_hash")
+        if item["path"] not in files and _tracked_hash(item)
     }
     known = {item["path"] for item in index["items"]}
     new_hashes: dict[str, str] = {}
@@ -1765,6 +2129,10 @@ def _submit_candidates(
             item, key=key, content_hash=cand.content_hash, outcome="pending", reason=None, keep_stamp=keep_stamp,
         )
         item.pop("request_id", None)
+        if cand.pointer_hash is not None:
+            # A re-indexed pointer's origin state is past: its fetch is the one that just succeeded (_plan_pointers).
+            _clear_origin_state(item)
+            item.update(cache=CACHE_NON_CACHED, pointer_hash=cand.pointer_hash, fetched_at=_utc_now())
         if _is_collateral_markdown(cand.rel):
             # The labels this version cites (D79), recorded so the status line decides staleness from the index alone.
             item["cited"] = sorted(_cited_labels(cand.path.read_text(encoding="utf-8", errors="replace")))
@@ -1785,7 +2153,7 @@ def _submit_candidates(
             answer = registry_client.upsert_bytes(
                 str(cand.path),
                 key,
-                _file_type(cand.rel),
+                cand.file_type,
                 modified_at=cand.modified_at,
                 owner=owner,
                 project_id=project_id,
@@ -1899,7 +2267,7 @@ def _poll_pending(
         if rel not in files:
             continue
         stable = _hash_if_unchanged(files[rel])
-        if stable is None or stable[0] != item.get("content_hash"):
+        if stable is None or stable[0] != _tracked_hash(item):
             continue
         try:
             status = registry_client.status(request_id)
@@ -2008,8 +2376,9 @@ def _new_result(marker: dict, root: Path) -> dict:
 def _with_counts(result: dict) -> dict:
     """Add the 'counts' entry to the result: the number of rows per outcome, and the other lists' lengths."""
     counts = {"indexed": 0, "refused": 0, "failed": 0, "pending": 0}
+    # An origin outcome (missing, stale) is counted only when a row has it, so a commit without one keeps the same keys.
     for row in result["files"]:
-        counts[row["outcome"]] += 1
+        counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
     counts["unchanged"] = result["unchanged"]
     counts["skipped"] = len(result["skipped"])
     counts["deleted"] = len(result["deleted"])
@@ -2897,6 +3266,76 @@ def _record_origin_on_present_copy(
     return _origin_outcome(root, item, rel, external, added_at, primary, "same bytes as")
 
 
+def _temp_roots() -> tuple[str, ...]:
+    """
+    The real folders a file counts as temporary in (D100, decision F): the system temporary folder, $TMPDIR, /tmp and
+    /var/tmp, each with its real path (on macOS /tmp is /private/tmp). A file under one does not last, so its origin is
+    not re-fetched. Tests monkeypatch this function, since pytest's own folders lie under the system temporary folder.
+    """
+    candidates = (
+        tempfile.gettempdir(), os.environ.get("TMPDIR", ""), "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp",
+    )
+    return tuple(sorted({os.path.realpath(path) for path in candidates if path}))
+
+
+def _under_any(path: str, folders: tuple[str, ...]) -> bool:
+    """True when the real path of `path` is one of `folders` or lies below one."""
+    real = os.path.realpath(path)
+    return any(real == folder or real.startswith(folder.rstrip(os.sep) + os.sep) for folder in folders)
+
+
+def _refresh_uri_for(origin: dict | None, root: Path, config: dict, config_dir: Path | None) -> str | None:
+    """
+    The origin URI a copy is re-fetched from by commit --refresh, or None when it is never re-fetched (D100, decision
+    F).
+
+    - a page origin: its URL, when a connector claims it;
+    - an external origin: its URI, when a connector claims it;
+    - a path origin: the file's own file:// URI, unless the file is in a temporary folder (_temp_roots) or in the
+      notebook's inbox/ or .ragnart/dropped/ (the file does not last there, so it is not re-fetched);
+    - any other origin (an indexed item, a draft, none): None.
+    The claim is url_fetch.claim_connector_type on the configuration, so nothing is fetched here.
+    """
+    if origin is None:
+        return None
+    kind = origin.get("kind")
+    if kind == "page":
+        uri = origin.get("url")
+    elif kind == "external":
+        uri = origin.get("uri")
+    elif kind == "path":
+        path = origin.get("path")
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return None
+        notebook_folder = str(root)
+        kept = (os.path.join(notebook_folder, INBOX_DIRNAME),
+                os.path.join(notebook_folder, RAGNART_DIRNAME, DROPPED_DIRNAME))
+        if _under_any(path, _temp_roots()) or any(_under_any(path, (folder,)) for folder in kept):
+            return None
+        uri = Path(path).as_uri()
+    else:
+        return None
+    if not isinstance(uri, str) or not uri:
+        return None
+    if claim_connector_type(uri, config, connector_base_dir(config_dir)) is None:
+        return None
+    return uri
+
+
+def _cache_fields(rel: str, origin: dict | None, root: Path, config: dict, config_dir: Path | None) -> dict:
+    """
+    The index fields a new copy of `rel` gets for its add-time mode (D100): cached, with its refresh URI when one is
+    derivable (_refresh_uri_for). A resources/ .url gets none: it is re-checked by the registry's own .url path (D92).
+    """
+    if _is_url_resource(rel):
+        return {}
+    fields = {"cache": CACHE_CACHED}
+    uri = _refresh_uri_for(origin, root, config, config_dir)
+    if uri is not None:
+        fields["refresh_uri"] = uri
+    return fields
+
+
 def _add_one(
     root: Path,
     index: dict,
@@ -2910,6 +3349,7 @@ def _add_one(
     external: dict | None = None,
     primary: bool = False,
     origins: list[dict] | None = None,
+    config_dir: Path | None = None,
 ) -> dict:
     """
     Copy one file into the notebook and record it. Returns its row: path, label, outcome and reason.
@@ -2927,6 +3367,8 @@ def _add_one(
     A file already in the index under the same path keeps its label, since it is the same file coming back. A
     provenance file that already exists is kept, not replaced: its origin is the first copy's origin. The one exception
     is an external --origin given for a file already present (_record_origin_on_present_copy).
+
+    A new copy is cached (CACHE_CACHED), with the refresh URI its origin gives when one is derivable (_cache_fields).
     """
     final = root / rel
     item = _item_for_path(index, rel)
@@ -2938,12 +3380,6 @@ def _add_one(
             return {"path": rel, "label": item["label"] if item else None, "outcome": "already present", "reason": None}
         return _record_origin_on_present_copy(root, item, rel, external, added_at, primary)
 
-    if item is None:
-        item = _new_item(index, rel)
-    _touch_resources_changed(index, item, digest)
-    _set_fields(item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None)
-    write_index(root, index)
-
     if external is not None:
         origin = external
     elif page_url is not None:
@@ -2954,6 +3390,15 @@ def _add_one(
         origin, further = origins[0], origins[1:]
     else:
         further = []
+    if item is None:
+        item = _new_item(index, rel)
+    _touch_resources_changed(index, item, digest)
+    _set_fields(
+        item, key=_key_for(project_id, rel), content_hash=digest, outcome="pending", reason=None,
+        **_cache_fields(rel, origin, root, config, config_dir),
+    )
+    write_index(root, index)
+
     if not provenance_path(root, item["label"]).exists():
         write_provenance(root, item["label"], rel, origin, added_at)
         for extra in further:
@@ -3017,7 +3462,7 @@ def _consume_source(original: Path, sidecar: Path) -> None:
 
 def _keep_one(
     root: Path, index: dict, maps: tuple[dict, dict, dict], project_id: str, config: dict, original: Path, rel: str,
-    kind: str, added_at: str,
+    kind: str, added_at: str, config_dir: Path | None = None,
 ) -> dict:
     """
     Keep one inbox item (kind "inbox") or restore one dropped item (kind "dropped") into resources/ (design §7.3).
@@ -3048,6 +3493,7 @@ def _keep_one(
     if row is None:
         row = _add_one(
             root, index, project_id, config, original, rel, None, None, added_at, origins=origins or None,
+            config_dir=config_dir,
         )
         if row["outcome"] == "pending":
             _register_pending(maps, root, _item_for_label(index, row["label"]), keep_origin)
@@ -3070,6 +3516,7 @@ def add(
     accessed_at: str | None = None,
     primary: bool = False,
     url: str | None = None,
+    config_dir: Path | None = None,
 ) -> dict:
     """
     Copy files or folders into the notebook's resources/ folder, and by default commit them (design §7.3, §10.6 R3).
@@ -3107,6 +3554,8 @@ def add(
             connector claims (add does not re-validate its form or claim here). Its origin is the external origin of
             that URI (kind external, uri the link). Exclusive with origin and page_url; title and accessed_at go with it
             as with origin, parent does not.
+        config_dir: The folder declared connector paths resolve against, for the refresh URI a new copy is given (D100).
+            None: the folder of the configuration file, when one can be named.
 
     Returns:
         A dict: copies (one row per file: path, label, outcome, reason), and commit (the commit result, or None when
@@ -3162,7 +3611,9 @@ def add(
                 # An inbox or dropped item is already inside the notebook: keep (or restore) moves it into resources/,
                 # so the crawl-root admission does not apply to it. _keep_one keeps its other checks: a symbolic link is
                 # refused there, so its row names the link and not the location of its target; CF-8 and the lock apply.
-                rows.append(_keep_one(root, index, maps, marker["id"], config, original, rel, kind, added_at))
+                rows.append(_keep_one(
+                    root, index, maps, marker["id"], config, original, rel, kind, added_at, config_dir=config_dir,
+                ))
                 continue
             # A saved web page and an external file belong to no crawl root (D28, D73): each is admitted from anywhere
             # but a denied real path. Files under another registry's crawl roots are refused by listing them in the
@@ -3179,7 +3630,7 @@ def add(
             if row is None:
                 row = _add_one(
                     root, index, marker["id"], config, original, rel, page_url, fetched_at, added_at,
-                    external=external, primary=primary,
+                    external=external, primary=primary, config_dir=config_dir,
                 )
                 if row["outcome"] == "pending":
                     _register_pending(maps, root, _item_for_label(index, row["label"]), identity_origin)
@@ -3194,8 +3645,146 @@ def add(
 
     result = {"copies": rows, "commit": None}
     if not no_commit:
-        result["commit"] = _commit_or_wait(root, registry_client, config, marker, since_generation, placed)
+        result["commit"] = _commit_or_wait(
+            root, registry_client, config, marker, since_generation, placed, config_dir=config_dir,
+        )
     return result
+
+
+def add_non_cached(
+    targets: list[str],
+    project_root: Path,
+    registry_client,
+    config: dict,
+    *,
+    no_commit: bool = False,
+    title: str | None = None,
+    accessed_at: str | None = None,
+    config_dir: Path | None = None,
+) -> dict:
+    """
+    Add origins as non-cached resources (D100, decision C): one pointer file per origin in resources/, holding the
+    origin's URI, and no copy of its content.
+
+    Each target is either a URI (`<scheme>://...`, claimed by a connector of the configuration) or an existing file, which
+    becomes the file:// URI of its absolute path. A folder is refused, as is a file the notebook would lose (in the
+    inbox, the dropped folder or a temporary folder: those are cached), a file inside the notebook, an ignored file name,
+    and a file the registry's filesystem source does not admit (a refused row, as add does).
+
+    A URI already held by a resource (its provenance) gives 'already present' and no new pointer. A new pointer is
+    indexed at once as `pending` with cache 'non_cached', its pointer_hash (the md5 of the pointer file) and no content
+    hash, and its provenance records the URI (external origin, with title and accessed_at). The first fetch is commit's
+    (D100 step 8); with no_commit nothing is submitted.
+
+    Raises:
+        NotebookError: a target is not a URI or a file that may be added, the URI is not claimed by a connector, or the
+            folder has no readable marker (nothing is changed).
+        SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
+    """
+    root = Path(os.path.abspath(project_root))
+    if not targets:
+        raise NotebookError("add --non-cached needs at least one file or URI")
+    _refuse_off_host(config)
+    marker = _read_marker_or_none(root)
+    if marker is None:
+        raise NotebookError(f"{root} has no readable .ragnart/project.toml; add needs a notebook")
+    added_at = datetime.now(timezone.utc).isoformat()
+    accessed = accessed_at if accessed_at is not None else added_at
+    cfg_dir = connector_base_dir(config_dir)
+    planned = [_non_cached_target(root, config, given, cfg_dir) for given in targets]
+    lock_fd = acquire_commit_lock(root)
+    try:
+        index = read_index(root)
+        _refuse_registry_mismatch(index, config)
+        maps = _build_identity_maps(root, index)
+        rows: list[dict] = []
+        for uri, original, name in planned:
+            if original is not None:
+                refusal = filesystem_path_refusal(str(original), config, under_crawl_root=True)
+                if refusal is not None:
+                    rows.append(_refused_by_admission(index, original, f"{ADD_FOLDER}/{original.name}", refusal, config))
+                    continue
+            held = maps[0].get(_normalised_uri_for_match(uri))
+            if held is not None:
+                item = _item_for_label(index, held)
+                rows.append({
+                    "path": item["path"] if item is not None else uri, "label": held, "outcome": "already present",
+                    "reason": f"same origin as {held} ({item['path']})" if item is not None else None,
+                })
+                continue
+            rel = _free_pointer_rel(root, index, name)
+            origin = external_origin(uri, None, title, accessed)
+            with tempfile.TemporaryDirectory(prefix="ragnart-pointer-") as staging:
+                staged = Path(staging) / "pointer"
+                staged.write_text(pointer_text(uri), encoding="utf-8")
+                outcome, reason, digest = _place_copy(staged, root / rel, rel, index, None)
+            if outcome != "pending":
+                rows.append({"path": rel, "label": None, "outcome": outcome, "reason": reason})
+                continue
+            item = _new_item(index, rel)
+            _touch_resources_changed(index, item, digest)
+            _set_fields(
+                item, key=_key_for(marker["id"], rel), pointer_hash=digest, content_hash=None, outcome="pending",
+                reason=None, cache=CACHE_NON_CACHED,
+            )
+            write_index(root, index)
+            if not provenance_path(root, item["label"]).exists():
+                write_provenance(root, item["label"], rel, origin, added_at)
+            _register_pending(maps, root, item, origin)
+            rows.append({"path": rel, "label": item["label"], "outcome": "pending", "reason": None})
+        since_generation = generation_of(index)
+        placed = [row["label"] for row in rows if row.get("outcome") == "pending" and row.get("label")]
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+    result = {"copies": rows, "commit": None}
+    if not no_commit:
+        result["commit"] = _commit_or_wait(
+            root, registry_client, config, marker, since_generation, placed, config_dir=config_dir,
+        )
+    return result
+
+
+def _non_cached_target(root: Path, config: dict, given: str, cfg_dir: Path | None) -> tuple[str, Path | None, str]:
+    """
+    Check one target of add --non-cached and return (its URI, its file or None for a URI, the pointer's stem name).
+
+    Raises NotebookError for a target that may not be added as a pointer (see add_non_cached). Nothing is written here.
+    """
+    if URI_PATTERN.fullmatch(given) is not None:
+        problem = composite_uri_problem(given)
+        if problem is not None:
+            raise NotebookError(f"'{given}' {problem}")
+        if claim_connector_type(given, config, cfg_dir) is None:
+            raise NotebookError(f"unsupported item type: no connector claims {given}")
+        return given, None, f"{slug_for_url(given)}{POINTER_SUFFIX}"
+    original = Path(os.path.abspath(given))
+    if not os.path.lexists(original):
+        raise NotebookError(f"{given} does not exist")
+    if not original.is_file():
+        raise NotebookError("--non-cached takes files and URIs, one pointer per origin")
+    kind = keep_kind(root, original)
+    if kind is not None:
+        where = INBOX_DIRNAME if kind == "inbox" else f"{RAGNART_DIRNAME}/{DROPPED_DIRNAME}"
+        raise NotebookError(f"{given} is in {where}/, which does not last; add it cached (without --non-cached)")
+    if original == root or root in original.parents:
+        raise NotebookError(f"{given} overlaps the notebook folder {root}; add takes files from outside the notebook")
+    if _under_any(str(original), _temp_roots()):
+        raise NotebookError(f"{given} is in a temporary folder, which does not last; add it cached (without --non-cached)")
+    verdict = builtin_verdict(original.name)
+    if verdict.ignored:
+        raise NotebookError(f"{given} matches the built-in ignore pattern '{verdict.pattern}'; nothing was added")
+    return original.as_uri(), original, f"{original.name}{POINTER_SUFFIX}"
+
+
+def _free_pointer_rel(root: Path, index: dict, name: str) -> str:
+    """The resources/ path of a new pointer named `name`, with -2, -3 ... before .ptr on a clash (_free_name)."""
+    def taken(candidate: str) -> bool:
+        rel = f"{ADD_FOLDER}/{candidate}"
+        return (root / rel).exists() or _item_for_path(index, rel) is not None
+
+    stem = name[: -len(POINTER_SUFFIX)]
+    return f"{ADD_FOLDER}/{_free_name(stem, POINTER_SUFFIX, taken)}"
 
 
 # R4 and R5 (design §10.6): an add does not exit 75 when a commit is running. It waits for the next commit, which covers
@@ -3255,7 +3844,7 @@ def _covered_result(root: Path, marker: dict, placed: list[str]) -> dict:
 
 def _commit_or_wait(
     root: Path, registry_client, config: dict, marker: dict, since_generation: int, placed: list[str],
-    timeout_s: float | None = None,
+    timeout_s: float | None = None, *, config_dir: Path | None = None,
 ) -> dict:
     """
     The commit that follows an add (design §10.6 R4, R5): run it, or report from the commit that covers the add's files.
@@ -3296,7 +3885,7 @@ def _commit_or_wait(
             if _newer_generation(root, since_generation):
                 return _covered_result(root, marker, placed)
             owner = _notebook_owner(root, config)
-            return _commit_locked(registry_client, config, root, marker, owner, only=None)
+            return _commit_locked(registry_client, config, root, marker, owner, only=None, config_dir=config_dir)
         finally:
             _release_lock(fd)
 
@@ -3827,7 +4416,11 @@ def project_status(project_root: Path) -> dict:
         if item is None:
             rows.append(_status_row(None, rel, "not indexed (not committed)", None))
         else:
-            row = _status_row(item["label"], rel, item.get("outcome"), item.get("reason"))
+            if item.get("fetch_state"):
+                # D100: a failed origin fetch shows as the outcome 'missing' or 'stale', with its reason.
+                row = _status_row(item["label"], rel, item["fetch_state"], item.get("fetch_reason"))
+            else:
+                row = _status_row(item["label"], rel, item.get("outcome"), item.get("reason"))
             if _is_empty_item(item):
                 row["empty"] = True
             rows.append(row)
@@ -4852,6 +5445,9 @@ def ls_links(project_root: Path, *, as_json: bool = False) -> list[dict]:
             held = [uri for uri in (_origin_location(origin) for origin in origins) if uri]
             row["uri"] = primary
             row["origins"] = [{"uri": uri, "url": opened_url(uri)} for uri in held]
+            # D100: the mode (cached, non_cached; null for a legacy item) and the URI a cached copy is refreshed from.
+            row["cache"] = res.get("cache")
+            row["refresh_uri"] = res.get("refresh_uri") or None
         rows.append(row)
     return rows
 
@@ -5885,7 +6481,7 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
     """
     Check the notebook's own state against its index and its registry record, and report what does not agree.
 
-    Report only: nothing is changed, and each finding names the command or the edit that fixes it. The seven checks:
+    Report only: nothing is changed, and each finding names the command or the edit that fixes it. The eight checks:
       1. a file of resources/ or collateral/ that has no index item: fix `ragnart commit`;
       2. an index item whose file is not listed (gone, or ignored by a `.ragignore`): fix `ragnart commit`;
       3. a provenance file with no file and no item (_orphan_provenance_detail): informational; its fix is the hint
@@ -5903,6 +6499,9 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
          `the provenance of <label> at <path> cannot be read` (fix: repair or remove the file by hand).
          Check 7 findings are reported before check 3's.
     A draft's target-time record (index["drafts"]) whose file is gone is also reported, with the fix `ragnart commit`.
+    Check 8 (D100): an index item whose origin could not be fetched (fetch_state missing or stale) is reported as
+         `<label> <path>: origin <state>: <reason>`, fix `ragnart commit --refresh retries it; ragnart rm <path>
+         stops indexing it`.
     Checks 1 and 2 are skipped when a managed folder cannot be read (the listing would be wrong). Checks 5 and 6 come
     from `lookup(name)`, a search-side lookup returning an object with status, reason and project (the registry row).
     When the registry did not answer, checks 5 and 6 are skipped and one finding says so.
@@ -5941,6 +6540,14 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
                     f"{item['label']} {item['path']} has an index item but no listed file (gone, or ignored)",
                     "ragnart commit",
                 ))
+    # Check 8 (D100): an origin that the last fetch could not get (missing: the origin is gone; stale: it is unreachable
+    # for now). The copy is kept; the operator retries or removes the item.
+    for item in index["items"]:
+        if item.get("fetch_state"):
+            findings.append(_fsck_finding(
+                f"{item['label']} {item['path']}: origin {item['fetch_state']}: {item.get('fetch_reason') or 'no reason recorded'}",
+                f"ragnart commit --refresh retries it; ragnart rm {item['path']} stops indexing it",
+            ))
     # Check 7 (D97): every external origin of every resource can be opened. Reported before the provenance findings.
     for item in index["items"]:
         if not _in_folder(item, "resources"):
@@ -6039,32 +6646,6 @@ def fsck(project_root: Path, lookup: Callable[[str], object], config: dict) -> d
 
 # The largest note `ragnart note` takes, in bytes (design §7.3).
 NOTE_MAX_BYTES = 1024 * 1024
-# The suffix a captured file gets: Markdown for a converted page or text, the PDF as fetched. Any other kept type is
-# saved as fetched, under the suffix of its file type (capture_form).
-CAPTURE_SUFFIXES = {"markdown": ".md", "pdf": ".pdf"}
-
-
-def capture_form(fetched: dict) -> tuple[str, bytes, str | None]:
-    """
-    The kind, bytes and title a fetched item (capture.fetch_item) is kept as in the inbox. This is the notebook's own
-    step on top of the fetch, and the only place that decides what a capture keeps:
-      - html is converted to Markdown by docling (capture.convert_html); its title is the HTML title;
-      - text/plain and text/markdown (file types txt and md) are kept as Markdown; the title is the first heading;
-      - pdf is kept as fetched;
-      - every other type is kept as fetched, and its kind is its file type (docx, xlsx, pptx, png, jpg, csv, json, ...).
-    Raises CaptureError when the conversion fails.
-    """
-    file_type = fetched["file_type"]
-    content = fetched["content"]
-    if file_type == "html":
-        return "markdown", convert_html(content).encode("utf-8"), fetched["title"]
-    if file_type in ("txt", "md"):
-        return "markdown", content, markdown_title(content.decode("utf-8", errors="replace"))
-    if file_type == "pdf":
-        return "pdf", content, None
-    return file_type, content, None
-
-
 def _prior_capture(root: Path, url: str) -> str | None:
     """
     The inbox name of an earlier capture of `url`, found by scanning the inbox sidecars for a page origin with that
@@ -6097,44 +6678,54 @@ def _free_name(stem: str, suffix: str, taken: Callable[[str], bool]) -> str:
     return name
 
 
-def capture(project_root: Path, url: str, config: dict, *, transport=None) -> dict:
+def capture(
+    project_root: Path, url: str, config: dict, *, transport=None, config_dir: Path | None = None,
+) -> dict:
     """
     Fetch `url` and put it in the notebook's inbox/ (design §7.3, NB-B7). No label is reserved, no index item is made,
     and nothing is committed: the file waits in the inbox until `ragnart add inbox/<name>` keeps it.
 
+    The fetch is the one origin fetch (ragnart/origin_fetch.py): the web connector of the configuration claims the URL
+    (web_connector hosts and exclude_hosts apply), and the file is kept as the connector returned it, raw, with no
+    conversion. Only an http or https URL is accepted. config_dir is the folder declared connector paths resolve against.
+
     A prior capture of the same URL (found by its inbox sidecar) is replaced: the file and its sidecar are written
-    again, and captured_at restarts the expiry. A new capture is named from the URL (ragnart/capture.py
-    slug_for_url), with -2,
-    -3 ... when the name is taken. Markdown gets front matter (title, url, fetched_at). The sidecar is
-    .ragnart/inbox/<name>.json: origin is the page origin of the URL as given, final_url is recorded when redirects
-    changed it.
+    again, and captured_at restarts the expiry. A new capture is named from the URL (ragnart/capture.py slug_for_url)
+    with the suffix of its file type, and -2, -3 ... when the name is taken. The sidecar is .ragnart/inbox/<name>.json:
+    origin is the page origin of the URL as given.
 
     The fetch runs before the commit lock is taken; the lock is held only while the file and sidecar are written. When
     the URL is already a resource (its URI is held by a provenance file), the capture still goes to the inbox, and the
     result gives the label of that resource (already_resource).
 
     Returns:
-        A dict: name, path ('inbox/<name>'), kind ('markdown', 'pdf', or the file type of an item kept as fetched, e.g.
-        'docx'), size (bytes written), url, title, replaced (True when a prior capture was replaced) and
-        already_resource (the label, or None).
+        A dict: name, path ('inbox/<name>'), kind (the file type the file is kept as, e.g. 'html', 'pdf' or 'docx'), size
+        (bytes written), url, title (the HTML title of an html page, else None), replaced (True when a prior capture was
+        replaced) and already_resource (the label, or None).
 
     Raises:
-        NotebookError: the folder is not a notebook, or the fetch or conversion was refused or failed (the CaptureError
-            message); nothing is written.
+        NotebookError: the folder is not a notebook, or the URL is not http or https, or the fetch was refused or failed
+            (the reason is the message); nothing is written.
         SystemExit: with code EXIT_LOCK_HELD (75) when another process holds the commit lock.
     """
     root = Path(os.path.abspath(project_root))
     if _read_marker_or_none(root) is None:
         raise NotebookError(f"{root} has no readable .ragnart/project.toml; capture needs a notebook")
     try:
-        fetched = fetch_item(url, transport=transport)
-        kind, content, title = capture_form(fetched)
+        _check_url(url)
     except CaptureError as exc:
         raise NotebookError(str(exc)) from exc
+    with tempfile.TemporaryDirectory(prefix="ragnart-capture-") as staging:
+        try:
+            origin = fetch_origin(url, config, staging, config_dir=config_dir, transport=transport)
+        except OriginFetchError as exc:
+            raise NotebookError(exc.reason) from exc
+        file_type = origin.file_type
+        content = Path(origin.path).read_bytes()
+        title = html_title(content) if file_type == "html" else None
+    kind = file_type
     fetched_at = _utc_now()
-    if kind == "markdown":
-        content = markdown_front_matter(title, url, fetched_at).encode("utf-8") + content
-    suffix = CAPTURE_SUFFIXES.get(kind, f".{kind}")
+    suffix = f".{kind}"
     lock_fd = acquire_commit_lock(root)
     try:
         index = read_index(root)
@@ -6146,10 +6737,7 @@ def capture(project_root: Path, url: str, config: dict, *, transport=None) -> di
             stem = prior[: prior.rfind(".")] if prior is not None else slug_for_url(url)
             name = _free_name(stem, suffix, lambda taken: _inbox_name_taken(root, taken))
         _write_bytes_atomic(inbox_dir(root) / name, content, mode=_default_file_mode())
-        origin = page_origin(url, fetched_at)
-        sidecar = new_inbox_sidecar(f"{INBOX_DIRNAME}/{name}", origin, title, fetched_at)
-        if fetched["final_url"] != url:
-            sidecar["final_url"] = fetched["final_url"]
+        sidecar = new_inbox_sidecar(f"{INBOX_DIRNAME}/{name}", page_origin(url, fetched_at), title, fetched_at)
         write_sidecar(inbox_sidecar_path(root, name), sidecar)
         if prior is not None and prior != name:
             for stale in (inbox_dir(root) / prior, inbox_sidecar_path(root, prior)):

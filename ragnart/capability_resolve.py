@@ -36,7 +36,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import notebook, url_fetch
-from .catalogue import CONNECTOR_FILESYSTEM, CONNECTOR_WEB
+from .catalogue import CONNECTOR_FILE, CONNECTOR_FILESYSTEM, CONNECTOR_WEB, MULTI_PART_CONNECTOR_TYPES
 from .client_card import ClientSubmission
 from .connector_decl import (
     WEB_CONNECTOR_KEY,
@@ -101,8 +101,8 @@ class Resolution:
     The resolved item: target (the URI, or the local path), connector_type (the connector that claims it), item_type
     (the lower-case extension, None when there is none or it is unknown), native (True for a type the harness's native
     tools cover), operations: {operation: Availability} for every name in OPERATIONS, in that order, type_detail (why the
-    type is unknown, None when it is known) and origin (the recorded external or page origin of a notebook resource,
-    None when there is none).
+    type is unknown, None when it is known), origin (the recorded external or page origin of a notebook resource,
+    None when there is none) and multi_part (the claiming connector's flag: several fragments per origin, D100).
     """
 
     target: str
@@ -112,6 +112,7 @@ class Resolution:
     operations: dict[str, Availability] = field(default_factory=dict)
     type_detail: str | None = None
     origin: str | None = None
+    multi_part: bool = False
 
     @property
     def type_known(self) -> bool:
@@ -286,6 +287,7 @@ def _resolved(
     is_uri: bool,
     observe: Availability | None = None,
     origin: str | None = None,
+    multi_part: bool = False,
 ) -> Resolution:
     native = typed.known and (typed.value is None or typed.value in URL_TARGET_TEXT_TYPES)
     operations: dict[str, Availability] = {}
@@ -309,6 +311,7 @@ def _resolved(
         operations=operations,
         type_detail=None if typed.known else typed.detail,
         origin=origin,
+        multi_part=multi_part,
     )
 
 
@@ -359,13 +362,25 @@ def declarations(
 
 
 def _claim(uri: str, decl: Declarations) -> tuple[str | None, DeclaredConnector | None]:
-    """The connector type that claims the URI, and its declared connector (None for the built-in web connector)."""
+    """
+    The connector type that claims the URI, and its declared connector (None for a built-in connector). The order is the
+    one of url_fetch.claim_connector_type: a declared connector, then the web connector, then the file connector.
+    """
     claimant = url_fetch.claimant_among(uri, list(decl.connectors))
     if claimant is not None:
         return claimant.type, claimant
     if url_fetch.web_claims(uri, decl.web_hosts, decl.web_excluded):
         return CONNECTOR_WEB, None
+    if url_fetch.file_claims(uri):
+        return CONNECTOR_FILE, None
     return None, None
+
+
+def _multi_part(connector_type: str, claimant: DeclaredConnector | None) -> bool:
+    """The multi_part flag of the connector that claims an item (D100): declared, or the built-in one."""
+    if claimant is not None:
+        return claimant.multi_part
+    return connector_type in MULTI_PART_CONNECTOR_TYPES
 
 
 def _resolve_uri(uri: str, submission: ClientSubmission, decl: Declarations) -> Resolution:
@@ -373,7 +388,9 @@ def _resolve_uri(uri: str, submission: ClientSubmission, decl: Declarations) -> 
     if connector_type is None:
         raise CapabilityResolveError(f"unsupported item type: no connector claims {uri}")
     typed = _uri_item_type(uri, claimant, connector_type)
-    return _resolved(uri, connector_type, typed, submission, is_uri=True)
+    return _resolved(
+        uri, connector_type, typed, submission, is_uri=True, multi_part=_multi_part(connector_type, claimant),
+    )
 
 
 def _origin_observe(origin: str, submission: ClientSubmission, decl: Declarations) -> Availability:

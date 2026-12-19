@@ -1,8 +1,7 @@
 """
-Tests for capture (NB-B7, design §7.3): ragnart/capture.py fetches and converts, and notebook.capture puts the result in
-inbox/ with its sidecar. No network is used: every fetch goes through an httpx.MockTransport. The HTML conversion is
-replaced by a fake in most tests; one test runs real docling on a tiny HTML string (skipped when docling is
-missing).
+Tests for capture (NB-B7, design §7.3): notebook.capture fetches the origin through the one origin fetch
+(ragnart/origin_fetch.py, the web connector) and puts the connector's output in inbox/ with its sidecar, as fetched. No
+network is used: every fetch goes through an httpx.MockTransport. Nothing is converted (D100 point 4).
 """
 
 from __future__ import annotations
@@ -20,16 +19,11 @@ from ragnart.notebook import NotebookError, page_origin, provenance_path, read_i
 URL = "https://example.test/reports/q2"
 FETCHED = "2026-12-01T10:00:00+00:00"
 HTML = b"<html><head><title>Quarterly report</title></head><body><h1>Q2</h1><p>Sales rose.</p></body></html>"
-# The real converter, kept before any test replaces it, for the one test that runs docling.
-REAL_CONVERT_HTML = capture.convert_html
 
 
 @pytest.fixture
 def nb(tmp_path, monkeypatch):
-    notebook_obj = make_notebook(tmp_path, monkeypatch)
-    monkeypatch.setattr(capture, "convert_html", lambda body: "# Q2\n\nSales rose.\n")
-    monkeypatch.setattr(notebook, "convert_html", lambda body: "# Q2\n\nSales rose.\n")
-    return notebook_obj
+    return make_notebook(tmp_path, monkeypatch)
 
 
 def _inbox_names(root) -> list[str]:
@@ -58,22 +52,21 @@ def _sidecar(root, name: str) -> dict:
     return json.loads(inbox.inbox_sidecar_path(root, name).read_text(encoding="utf-8"))
 
 
-def test_html_becomes_markdown_with_front_matter_and_sidecar(nb, monkeypatch):
+def test_html_is_kept_raw_with_sidecar(nb, monkeypatch):
     _clock(monkeypatch, FETCHED)
     before = read_index(nb.root)
     result = notebook.capture(nb.root, URL, nb.config, transport=_transport())
-    assert result["name"] == "example-test-reports-q2.md"
-    assert result["path"] == "inbox/example-test-reports-q2.md"
-    assert result["kind"] == "markdown"
+    assert result["name"] == "example-test-reports-q2.html"
+    assert result["path"] == "inbox/example-test-reports-q2.html"
+    assert result["kind"] == "html"
     assert result["title"] == "Quarterly report"
     assert result["already_resource"] is None
-    text = (nb.root / "inbox" / result["name"]).read_text(encoding="utf-8")
-    assert text.startswith("---\ntitle: \"Quarterly report\"\nurl: \"https://example.test/reports/q2\"\n")
-    assert f'fetched_at: "{FETCHED}"\n---\n\n# Q2\n' in text
+    assert (nb.root / "inbox" / result["name"]).read_bytes() == HTML
+    assert result["size"] == len(HTML)
     sidecar = _sidecar(nb.root, result["name"])
     assert sidecar == {
         "format": 1,
-        "path": "inbox/example-test-reports-q2.md",
+        "path": "inbox/example-test-reports-q2.html",
         "origin": page_origin(URL, FETCHED),
         "title": "Quarterly report",
         "captured_at": FETCHED,
@@ -88,23 +81,13 @@ def test_title_falls_back_to_first_heading(nb, monkeypatch):
     body = b"<html><body><h2>Only a heading</h2><p>text</p></body></html>"
     result = notebook.capture(nb.root, URL, nb.config, transport=_transport(body=body))
     assert result["title"] == "Only a heading"
+    assert _sidecar(nb.root, result["name"])["title"] == "Only a heading"
 
 
 def test_html_title_is_decoded_and_falls_back_to_heading_or_none():
     assert capture.html_title(b"<title>Plain &amp; simple  </title><h1>Other</h1>") == "Plain & simple"
     assert capture.html_title(b"<h3>Only</h3><h1>Later</h1>") == "Only"
     assert capture.html_title(b"<p>no title here</p>") is None
-
-
-def test_real_docling_converts_a_tiny_html_page(nb, monkeypatch):
-    pytest.importorskip("docling")
-    monkeypatch.setattr(capture, "convert_html", REAL_CONVERT_HTML)
-    monkeypatch.setattr(notebook, "convert_html", REAL_CONVERT_HTML)
-    _clock(monkeypatch, FETCHED)
-    result = notebook.capture(nb.root, URL, nb.config, transport=_transport())
-    text = (nb.root / "inbox" / result["name"]).read_text(encoding="utf-8")
-    assert "Sales rose" in text
-    assert result["title"] == "Quarterly report"
 
 
 def test_pdf_is_stored_as_fetched(nb, monkeypatch):
@@ -132,16 +115,16 @@ def test_pdf_url_with_other_type_needs_pdf_magic(nb, monkeypatch):
         )
 
 
-def test_text_plain_is_stored_as_markdown_with_front_matter(nb, monkeypatch):
+def test_text_plain_is_kept_as_fetched_under_its_suffix(nb, monkeypatch):
     _clock(monkeypatch, FETCHED)
     result = notebook.capture(
         nb.root, "https://example.test/notes.txt", nb.config,
         transport=_transport(content_type="text/plain; charset=utf-8", body=b"plain words\n"),
     )
-    assert result["kind"] == "markdown"
-    assert result["name"] == "example-test-notes-txt.md"
-    text = (nb.root / "inbox" / result["name"]).read_text(encoding="utf-8")
-    assert text.endswith("---\n\nplain words\n")
+    assert result["kind"] == "txt"
+    assert result["name"] == "example-test-notes-txt.txt"
+    assert (nb.root / "inbox" / result["name"]).read_bytes() == b"plain words\n"
+    assert result["title"] is None
 
 
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://example.test/a", "javascript:alert(1)", "example.test/a"])
@@ -173,7 +156,7 @@ def test_redirect_chain_is_capped(nb):
         notebook.capture(nb.root, URL, nb.config, transport=httpx.MockTransport(handler))
 
 
-def test_final_url_is_recorded_when_a_redirect_moved_the_page(nb, monkeypatch):
+def test_a_redirect_keeps_the_requested_url_and_records_no_final_url(nb, monkeypatch):
     _clock(monkeypatch, FETCHED)
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -183,7 +166,7 @@ def test_final_url_is_recorded_when_a_redirect_moved_the_page(nb, monkeypatch):
 
     result = notebook.capture(nb.root, URL, nb.config, transport=httpx.MockTransport(handler))
     sidecar = _sidecar(nb.root, result["name"])
-    assert sidecar["final_url"] == "https://example.test/reports/q2-final"
+    assert "final_url" not in sidecar
     assert sidecar["origin"] == page_origin(URL, FETCHED)
 
 
@@ -216,7 +199,7 @@ def test_declared_length_over_the_cap_is_refused_without_reading(nb):
 def test_non_2xx_is_refused_naming_the_status(nb):
     with pytest.raises(NotebookError, match="HTTP 404"):
         notebook.capture(nb.root, URL, nb.config, transport=_transport(status=404, body=b"gone"))
-    assert not inbox.inbox_sidecar_path(nb.root, "example-test-reports-q2.md").exists()
+    assert not inbox.inbox_sidecar_path(nb.root, "example-test-reports-q2.html").exists()
 
 
 def test_unknown_type_is_refused_naming_the_type_before_the_body_is_read(nb):
@@ -275,11 +258,11 @@ def test_a_generic_type_takes_the_extension_of_the_url_in_the_notebook(nb, monke
     assert result["name"].endswith(".pptx")
 
 
-def test_html_is_still_converted_to_markdown_not_kept_as_html(nb, monkeypatch):
+def test_xhtml_is_kept_raw_as_html(nb, monkeypatch):
     _clock(monkeypatch, FETCHED)
     result = notebook.capture(nb.root, URL, nb.config, transport=_transport(content_type="application/xhtml+xml"))
-    assert result["kind"] == "markdown"
-    assert result["name"] == "example-test-reports-q2.md"
+    assert result["kind"] == "html"
+    assert result["name"] == "example-test-reports-q2.html"
 
 
 def test_repeat_capture_replaces_the_file_and_restarts_captured_at(nb, monkeypatch):
@@ -292,17 +275,17 @@ def test_repeat_capture_replaces_the_file_and_restarts_captured_at(nb, monkeypat
     assert second["replaced"] is True
     assert sorted(p.name for p in (nb.root / "inbox").iterdir()) == [second["name"]]
     assert _sidecar(nb.root, second["name"])["captured_at"] == "2026-12-05T08:00:00+00:00"
-    assert "Sales rose" in (nb.root / "inbox" / second["name"]).read_text(encoding="utf-8")
+    assert (nb.root / "inbox" / second["name"]).read_bytes() == b"<html><title>New</title><p>v2</p></html>"
 
 
 def test_name_clash_with_another_url_gets_a_suffix(nb, monkeypatch):
     _clock(monkeypatch, FETCHED)
     first = notebook.capture(nb.root, "https://example.test/a/b", nb.config, transport=_transport())
     second = notebook.capture(nb.root, "https://example.test/a-b", nb.config, transport=_transport())
-    assert first["name"] == "example-test-a-b.md"
-    assert second["name"] == "example-test-a-b-2.md"
+    assert first["name"] == "example-test-a-b.html"
+    assert second["name"] == "example-test-a-b-2.html"
     third = notebook.capture(nb.root, "https://example.test/a_b", nb.config, transport=_transport())
-    assert third["name"] == "example-test-a-b-3.md"
+    assert third["name"] == "example-test-a-b-3.html"
 
 
 def test_capture_of_a_url_already_a_resource_still_lands_in_the_inbox(nb, monkeypatch):
@@ -327,8 +310,7 @@ def test_capture_outside_a_notebook_is_refused(tmp_path):
         notebook.capture(tmp_path, URL, {}, transport=_transport())
 
 
-def test_refused_url_never_reaches_conversion(monkeypatch):
-    monkeypatch.setattr(capture, "convert_html", lambda body: pytest.fail("no conversion for a refused URL"))
+def test_file_url_is_refused_by_the_fetch_too(monkeypatch):
     with pytest.raises(capture.CaptureError):
         capture.fetch_item("file:///etc/hosts", transport=_transport())
 

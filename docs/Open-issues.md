@@ -2,8 +2,8 @@
 title: "RAGNART -- open issues, to be decided later"
 created_at: 2026-11-30--17-03
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks session)
-updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added); Claude Code (Claude Opus 5.5, 2026-12-08 -- new item: ask for a notebook from a session outside it); Claude Code (Claude Opus 5.5, 2026-12-08 -- ask-from-outside item tracked as NB-22, NB-B10); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask-from-outside item closed; CF-7 backfill and D80 deferral items added; collateral format item as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- Drafts item, rename label clause as-is (D81 built); badge line without a References line (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 and D83 entry); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- four items closed, the NB-21 item added, CF-8 text as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 as-is wording: normalised text ignores capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 review fix: empty normalised text is no text identity; D84 limitation on capture-only front matter; page-URL open item closed by CF-8 and ls-files --links); Claude Code (Claude Opus 5.5, 2026-12-08 -- CF-2 to CF-5 parked as items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-10 -- intake: a request that kills the worker is retried without limit; intake memory to test); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: the two 2026-12-10 intake items closed, recorded in the multimodal-RAG implementation log); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality); Claude Code (Claude Opus 5.5, 2026-12-10 -- D88 follow-up: budget stops caused by neighbouring conversions); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-11 -- D89 .url parser: connector redesign and the .url page-window limit as §3 items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url as a dispatcher; multi-part items; D91: the resolved .url item removed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-14 -- D92 draft case decided; two new items: citation references for other file types, conditional request for .url target checks); Claude Code (Claude Haiku 5.5, 2026-12-14 -- 2026-12-03 item: draft case built, collateral case open; four 2026-12-14 items added or amended after the CF-10 build); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-15 -- CF-11 citation item, two new §3 items (synced-folder connector, MCP providers not checkable; review fixes: deck item brought as-is with D92(f))); Claude Code (Claude Haiku 5.5, 2026-12-15 -- CF-12, add --url (D94): §3 item on D90's in-notebook add --origin without a file); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-1 live fixes: two open items on `ragnart types` and the template); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-2 LF-7: a rename leaves another notebook's name scope term stale); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- v1 OpenCode parity merged (M): move-in and plugin-restart items closed, the badge item an accepted difference, the tenancy clause narrowed); Claude Code (Claude Haiku 5.5, 2026-12-19 -- LF-29: the conditional-request item states the refresh rule)
-updated_at: 2026-12-19--04-30
+updated_by: Claude Code (Claude Opus 5.5, N0 first-notebook trial, observer session -- items from creating the trial notebook on aws); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording in the init-registry item); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- new §3 item for the registry search workflow's mode, grounding and exit, D66; references to the workflows doc renamed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- status line (D68): the status-line item is Status: built with its open parts; the registry search item: grounding and exit built, persistence open); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Opus 5.5, 2026-12-03 -- forking a notebook; copy bug first; two closed items removed; N batches pointer); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: thirteen items removed, the init item retitled to grounding and capture, the status-line and forking items trimmed); Claude Code (Claude Opus 5.5, 2026-12-03 -- RAGNART_CONFIG item: N0 evidence); Claude Code (Claude Opus 5.5, 2026-12-03 -- project memory and absolute paths on a notebook rename, move or copy); Claude Code (Claude Opus 5.5, 2026-12-03 -- work products outside the notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- add outside every crawl root; RAGNART_CONFIG item: second notebook's evidence; mail material, duplicate check, the `all` scope's echo; meeting transcripts); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- D72 to D75: RAGNART_CONFIG and add-outside-crawl-roots items decided; meeting-transcript origin decided; new item: updates and duplicates by uri); Claude Code (Claude Opus 5.5, 2026-12-07 -- references to A4, A5 and the external-origin part of NB6a now cite CF6 to CF8); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- item "No default `RAGNART_CONFIG` on a notebook's host" closed by NB6a, named in the log); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: two items closed, the meeting-transcript origin built); Claude Code (Claude Opus 5.5, 2026-12-07 -- N checkpoint: detecting (re)ingestion of partial duplicates, tentative solution); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- N checkpoint: ten items closed (named in the log), four items updated, "Detecting (re)ingestion of partial duplicates" linked from D80); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6: the init item and the registry search mode item closed; OpenCode move-in and the Claude desktop /cd items added); Claude Code (Claude Opus 5.5, 2026-12-08 -- new item: ask for a notebook from a session outside it); Claude Code (Claude Opus 5.5, 2026-12-08 -- ask-from-outside item tracked as NB-22, NB-B10); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask-from-outside item closed; CF-7 backfill and D80 deferral items added; collateral format item as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- Drafts item, rename label clause as-is (D81 built); badge line without a References line (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 and D83 entry); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- four items closed, the NB-21 item added, CF-8 text as built); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 as-is wording: normalised text ignores capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 review fix: empty normalised text is no text identity; D84 limitation on capture-only front matter; page-URL open item closed by CF-8 and ls-files --links); Claude Code (Claude Opus 5.5, 2026-12-08 -- CF-2 to CF-5 parked as items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Opus 5.5, 2026-12-10 -- intake: a request that kills the worker is retried without limit; intake memory to test); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: the two 2026-12-10 intake items closed, recorded in the multimodal-RAG implementation log); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality); Claude Code (Claude Opus 5.5, 2026-12-10 -- D88 follow-up: budget stops caused by neighbouring conversions); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-11 -- D89 .url parser: connector redesign and the .url page-window limit as §3 items); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url as a dispatcher; multi-part items; D91: the resolved .url item removed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-14 -- D92 draft case decided; two new items: citation references for other file types, conditional request for .url target checks); Claude Code (Claude Haiku 5.5, 2026-12-14 -- 2026-12-03 item: draft case built, collateral case open; four 2026-12-14 items added or amended after the CF-10 build); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-15 -- CF-11 citation item, two new §3 items (synced-folder connector, MCP providers not checkable; review fixes: deck item brought as-is with D92(f))); Claude Code (Claude Haiku 5.5, 2026-12-15 -- CF-12, add --url (D94): §3 item on D90's in-notebook add --origin without a file); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-1 live fixes: two open items on `ragnart types` and the template); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-2 LF-7: a rename leaves another notebook's name scope term stale); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- v1 OpenCode parity merged (M): move-in and plugin-restart items closed, the badge item an accepted difference, the tenancy clause narrowed); Claude Code (Claude Haiku 5.5, 2026-12-19 -- LF-29: the conditional-request item states the refresh rule); Claude Code (Claude Haiku 5.5 via /brain Actor, session 20261219T032600Z-94120, 2026-12-19 -- cached and non-cached resources (D100): the five next-session items of §3, and the conditional-request item's as-built text); Claude Code (Claude Haiku 5.5 via Actor, session 20261219T032600Z-94120, 2026-12-19 -- D100 review round 2: partial-commit pointer rename item); Claude Code (Claude Opus 5.5, 2026-12-19 -- one place for connector declarations in the registry workflow)
+updated_at: 2026-12-19--12-30
 context: >
   RAGNART's one register of open issues, created in the F1 notebooks session (2026-11-30), when the operator asked for a
   place to keep questions that are open but not yet decided. Its structure follows the register of the same purpose in
@@ -185,6 +185,179 @@ the answer.
 **Tracked:** this register.
 
 ## 3. Future / to decide
+
+### 2026-12-19 -- A pointer renamed to another name and committed alone is uploaded as its one-line URI text
+
+**What it is:** A non-cached pointer (`resources/<name>.ptr`) renamed to a non-`.ptr` name, and then committed with a
+partial `ragnart commit <path>` that names only the new file, is not refused. A partial commit has no rename detection,
+so the new name is a new file with no index item, and its one-line URI is uploaded as the file's bytes. A whole-folder
+commit refuses the same file (`_stray_pointer_refusal`: a non-cached item under another name), so the defect is only in
+the partial commit. Minor: the registry then holds the URI text under the new name, and a later whole-folder commit
+refuses it and reports it refused. A possible guard: a partial commit could check the new file's text for a single
+claimable URI line, and refuse it with the same reason, or the partial commit could run the stray-pointer check against
+the index for the named paths. No code fix is made; the item is recorded for a decision.
+
+**Area:** notebook (`ragnart/notebook.py`, commit: `_plan_submissions`, `_stray_pointer_refusal`)
+
+**Concern:** Core functionality thread (D100 point 3)
+
+**Discovered:** 2026-12-19, the review of the D100 fix round (review round 2, flag 2)
+
+**Trigger:** a hand-renamed pointer committed by a partial commit is found in a registry, or the commit guard is taken up
+
+**Status:** open; minor; the whole-folder commit is correct, the partial one is not
+
+**Tracked:** `docs/v0--Implementation-log.md` (D100 review round 1 and round 2 entries)
+
+### 2026-12-19 -- The `.url` fetch moves to the client (reverses D92's registry-side notebook fetch)
+
+**What it is:** A notebook's `.url` resource is fetched by the registry at ingestion, with the registry's connector
+configuration: the registry reads the `.url` target, its modified time, version and hash, and the commit's result carries
+the target time (D92, D92(d), LF-29). D100 (point 5) moves that fetch to the client, as capture, `add --non-cached` and
+`commit --refresh` already do for web, file and declared-connector origins: `ragnart commit` on the notebook's host reads
+the `.url` pointer, runs the connector that claims its target, and records the target's time there. It changes the
+notebook path only (the `.url` submission rule of LF-29, and `commit --refresh`'s re-check of every `.url`, which both
+move with it); the crawl's handling of `.url` files outside notebooks is a different path and is not decided here. The
+registry's D92(d) target-time logic moves with the fetch (see the entry on D92(d) below).
+
+**Area:** notebook (`ragnart/notebook.py`, commit and `_needs_submit`), `.url` handling (`ragnart/url_fetch.py`), registry
+ingest for `.url` (`ragnart/ingest.py`)
+
+**Concern:** Core functionality thread (D100 point 5; reverses D92; changes LF-29)
+
+**Discovered:** 2026-12-19, while specifying D100 (one fetch path: the connector that claims the URI, run on the client).
+Point 5 was not built in that session, by the operator's decision.
+
+**Trigger:** the next session that takes up D100
+
+**Status:** open; decided in principle (D100, point 5); not built
+
+**Tracked:** `docs/RAGNART-design.md` D92, D92(d), D100; `docs/v0--Implementation-log.md` LF-29;
+`docs/Implementation-plan.md` §6 (the lf-29 and lf-30 paragraphs)
+
+### 2026-12-19 -- The registry workflow fetches in two places, with two connector configurations
+
+**What it is:** Outside notebooks, an origin is fetched by two different processes, each with its own connector
+declarations. A `.url` file found by a registry crawl is fetched by the registry service at ingestion, through the
+connectors of the registry configuration (`connectors:`, `web_connector:`). A registry-level `ragnart add --origin <uri>`
+without a file is fetched on the client host, through the connectors of the client card, and the fetched bytes are
+uploaded. The same origin can therefore be claimed and fetched differently depending on the route, and an instance keeps
+two lists of connectors in step by hand (nothing checks that they agree). The crawled case must stay on the registry
+host, since no client takes part in a crawl. The proposal is to keep one list: the connector declarations live in the
+registry configuration only, the registry-level add uses them as the crawl does, and the client card keeps only the
+client-side capabilities (read, edit, render, observe). Notebooks are not concerned: D100 already fetches with the
+configuration the commit loads, and the next session moves the notebook `.url` fetch there too (entry above).
+
+**Area:** registry workflow (`ragnart/cli.py` registry-level add, `_submit_fetched`; `ragnart/client_card.py`
+connectors; `ragnart/connector_decl.py`; `ragnart/ingest.py` `.url` fetch)
+
+**Concern:** Core functionality thread (D100 point 1, one fetch path, extended to the registry workflow; D90, D93)
+
+**Discovered:** 2026-12-19, after the D100 session, when the operator asked how the registry itself treats `.url` files
+
+**Trigger:** the next session that takes up D100 (with the notebook `.url` move)
+
+**Status:** open; proposed, not decided
+
+**Tracked:** `docs/RAGNART-design.md` D90, D91, D93, D100; `example/client/client.yaml.example`,
+`example/registry/ragnart.yaml.example`
+
+### 2026-12-19 -- Multi-part origins: one resource per fragment
+
+**What it is:** A multi-part origin is one URI whose connector returns several fragments: a mail with its attachments, a
+message with its files. This session records the design (D100, addendum A to E) and builds the flag only:
+`multi_part` is declared, validated and shown for built-in and declared connectors, and a fetch that returns several
+fragments is refused with `multi-part origins are not built yet`. The next session builds the split into resources:
+each fragment is a resource whose origin is `<origin URI>#<fragment>` (A); a fragment's file keeps the fragment's own
+name, and the body, which has no name, takes the origin's slug with the suffix of its file type, and is the fragment
+`#body` (B); the body is stored as the connector returned it, typically `.html` (C); a fragment of a file type the
+registry does not take is reported on the commit, add or refresh line and ignored (D); and no archive connector is built:
+a `.tar.gz` is a single-part origin of the file connector (E). A single-part connector that returns several fragments is
+an error, as built.
+
+**Area:** notebook (`ragnart/notebook.py`, add and commit), origin fetch (`ragnart/origin_fetch.py`), the connectors
+(`ragnart/connectors.py`, `ragnart/connector_decl.py`)
+
+**Concern:** Core functionality thread (D100 point 3)
+
+**Discovered:** 2026-12-19, the operator's smoke test with a compressed archive, and the mail and message cases that
+follow from it (the smoke test was an example only; no archive is built)
+
+**Trigger:** the first real multi-part origin added to a notebook (a mail with attachments, a message with its files)
+
+**Status:** open; the design is recorded in D100 (addendum); the flag is built, the split is not
+
+**Tracked:** `docs/RAGNART-design.md` D100 and D97(j); `docs/RAGNART-workflows.md` §2.6 (`ragnart add`, multi-part
+origins); `docs/Implementation-plan.md` §6 (the lf-30 paragraph)
+
+### 2026-12-19 -- D92(d) says the modified time and version decide a `.url` re-check; the code compares the hash only
+
+**What it is:** D92(d) says that the registry fetches a `.url` target again when its modified time or version changed,
+and that the commit's `resources_changed_at` moves only when a target changed. The code (`_target_hash` in
+`ragnart/ingest.py`) compares the hash of the fetched target and nothing else: the modified time and version are recorded
+but not compared. The two disagree. The next session that moves the `.url` fetch (the first item of this section) decides
+which one is the intent, and corrects the other: the design text, or the code.
+
+**Area:** registry ingest for `.url` (`ragnart/ingest.py`), design (`docs/RAGNART-design.md` D92(d))
+
+**Concern:** Core functionality thread (CF-10 follow-up; D92)
+
+**Discovered:** 2026-12-19, by reading the code while writing D100; the caveat is recorded in the RESEARCH of that session
+
+**Trigger:** the `.url` fetch moves to the client, or a changed target is not re-indexed when its time has moved
+
+**Status:** open; a text-versus-code mismatch, not decided
+
+**Tracked:** `docs/RAGNART-design.md` D92(d), D100; this register (the conditional-request entry)
+
+### 2026-12-19 -- Deprecate "item" in user-facing text in favour of "origin" and "fragment"
+
+**What it is:** The word "item" is used in user-facing text for two different things: the thing a URI names (a page, a
+file, a mail, a message), and the parts of a multi-part origin. D100 and the new text of the notebook workflow and the
+skill use **origin** for the first (a single-part origin is one resource; a multi-part origin is several resources, one
+per fragment) and **fragment** for the second, written `<origin URI>#<fragment>`. "Item" stays only for the registry's
+stored unit, the key of an upload, which is what the code and the registry call an item. Deprecating "item" in
+user-facing text (CLI output, the skill, the guides, the design) is open; the older text still uses it in many places.
+A full rename in the code is out of scope. The operator notes the irony that this register is itself built on items
+(§0: "an item is added when it is opened") and that its file is called Open-issues; that is acknowledged, and this entry
+does not rename either.
+
+**Area:** documentation and user-facing text (CLI output, `skills/ragnart/SKILL.md`, `docs/RAGNART-workflows.md`,
+`docs/RAGNART-design.md`); code names are not changed
+
+**Concern:** Terminology (D100)
+
+**Discovered:** 2026-12-19, the operator's remark while the cached and non-cached feature was specified
+
+**Trigger:** the next change to user-facing text in the notebook workflow or the skill, or a decision to rename in code
+
+**Status:** open; the new text uses origin and fragment; the older text is not yet changed
+
+**Tracked:** `docs/RAGNART-design.md` D100; `docs/RAGNART-workflows.md` (the cached and non-cached text);
+`skills/ragnart/SKILL.md` (the add and refresh text)
+
+### 2026-12-19 -- `ragnart cache <label> on|off`: a resource's mode cannot be switched in place
+
+**What it is:** A resource is cached (a copy of its origin's bytes in `resources/`) or non-cached (a pointer file holding
+its origin's URI), chosen at add (D100, decision C). Switching it is not built. A switch changes the resource's file name
+(a copy keeps its file's name, a pointer takes `.ptr`), so it is a delete and an upload, not a rename, and it changes the
+resource's key. Until a verb exists, a switch is a removal and a new add: `ragnart rm <path>`, then a commit, then
+`ragnart add` (or `ragnart add --non-cached`). The label changes, since labels are never reused. A plain second add of
+the same origin gives `already present`, which is why the removal comes first. The verb name `ragnart cache
+<label> on|off` is the proposal.
+
+**Area:** notebook (`ragnart/notebook.py`, `ragnart/cli.py`)
+
+**Concern:** Core functionality thread (D100 point 2)
+
+**Discovered:** 2026-12-19, the planning of the cached and non-cached feature (decision C)
+
+**Trigger:** an operator needs a resource's mode changed without a new label, or such changes become frequent enough to
+build the verb
+
+**Status:** open; not built; the workaround above is written in `docs/RAGNART-workflows.md` (§2.6, `ragnart add`)
+
+**Tracked:** `docs/RAGNART-design.md` D100; `docs/RAGNART-workflows.md` §2.6 (`ragnart add`, cached and non-cached)
 
 ### 2026-12-16 21:45 -- The hash check cannot see a same-size edit within one mtime tick
 
@@ -372,7 +545,8 @@ time nor a version is fetched in full either way.
 
 As built (CF-10 C, `b5842c9` and `27c15a3`; lf-29), a commit fetches each `.url` resource's target once, in full, whether
 or not it changed, when it submits the `.url`. A plain commit submits only a new, changed, or unfinished `.url`; `commit
---refresh` submits every `.url`, so it fetches every target once. A partial commit fetches none.
+--refresh` submits every `.url`, so it fetches every target once. A partial commit fetches none. The fetch runs in the registry
+today; D100 moves it to the client, a change the next session builds (see the §3 item "The `.url` fetch moves to the client").
 
 **Area:** `.url` connectors, the web connector (`ragnart/capture.py`), registry ingest
 

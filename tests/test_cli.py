@@ -1285,7 +1285,8 @@ def test_add_forwards_the_external_origin_flags_to_the_notebook(notebook_here, c
     monkeypatch.setattr(cli, "build_registry_client", lambda config: _NoRegistry())
     seen = {}
 
-    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at, **external):
+    def fake_add(paths, root, registry, config, no_commit, page_url, fetched_at, config_dir=None, **external):
+        # config_dir is the folder declared connector paths resolve against (D100); it is not an add flag.
         seen.update(external)
         return {"copies": [], "commit": _commit_result()}
 

@@ -2,8 +2,8 @@
 title: "RAGNART — registry search and notebook workflows"
 created_at: 2026-11-21--19-30
 created_by: Claude Code (Claude Opus 5.5)
-updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-09 -- CF-9 follow-up: citation targets as CommonMark, angle form for a path with spaces or parentheses); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88: the failed outcome of an unprocessable file); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url as a dispatcher; multi-part items; D91); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url outcomes: gone, denied and unclaimed targets ignored; web_connector exclude_hosts (D89, D91)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-14 -- CF-10 F2: drafts of any supported type and remote drafts, ragnart observe, the resource refresh, promote of any type, Markdown-only citations, the status line's Resources and Drafts rows); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-15 -- §2.4.4 drafts paragraph, §2.6 capabilities row); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-15 -- D93 hot fix: the verb's connectors from the configuration and the card, the item type hook, unknown types); Claude Code (Claude Haiku 5.5, 2026-12-15 -- CF-12, add --url (D94): command table row for a link kept as a resource); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-1 live fixes: init --folder, the draft rename and its record, the built-in ignore patterns, `ragnart types`); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-2: pending row needs repeated commit runs; mv --name and the folder move as built); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-3 LF-8: ls-files --links prints the openable URL and --json, the origin verb, D97); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-3 fix round: phase C recorded as built, fsck check 7 count and text, D97(g) form-only clause, citation rule `— <url>`, tests for the locked notebook and the registry lock); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-4 LF-13: the mv rows and examples for the pending-change refusal, `--commit-all` and the publish-only folder move, D98); Claude Code (Claude Haiku 5.5, 2026-12-16 -- lf-batch-6: LF-16 (no-origin and gone-source fsck findings, path origin URIs, origin --parent and --update) and LF-6 (status-line jq filter on jq 1.6)); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-7 LF-17: the indexed outcome with no chunks, the status and fsck rows); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-11: the verify-the-sources row of the skill table); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-24: the ask row for a meeting record); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-25: the ask route, status line, answer and table rows, the notebook's resources read); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-27: §2.3.2 route with the question shapes, the plan, progress and hops, the named resource first; §2.3.5 meeting row and ask row; §2.6 ask row; §1.4 label term); Claude Code (Claude Opus 5.5, 2026-12-18 -- a meeting record's locator is the time of a line or speaker turn); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- OpenCode built in the registry search and notebook workflows (D71); v1 OpenCode parity merged (O6, M)); Claude Code (Claude Haiku 5.5, 2026-12-19 -- LF-29: a commit submits a `.url` only when its rule says so; `commit --refresh` re-checks every `.url`; resource refresh and the commit reference updated)
-updated_at: 2026-12-19--04-30
+updated_by: Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-26 -- v0.4b renamed v0.4c (hubs inserted as v0.4b)); Claude Code (Claude Opus 5.5, 2026-11-27 -- v0.4b terminology: hub renamed registrar, hub registry renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-27 -- v0.4b S1: configuration note for the commands, registrar naming); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 1: registry renamed store); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- v0.4b terminology pass 2: registrar renamed registry); Claude Code (Claude Opus 5.5 orchestrating, Claude Haiku 5.5 editing, 2026-11-28 -- §6 Searching registries; §7 command reference split into notebooks and registries; Not built moved to §8); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating; F1 notebooks, 2026-11-30 -- notebook commands as built on f1-notebooks: init owner rule, where's registry field, add admission, commit mismatch guard, ask reads the registry from where); Claude Code (Claude Opus 5.5, 2026-12-01 -- N0 pilot hot fix: the file of `add --page-url` is admitted from outside the crawl roots); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 2: ask answers overviews from collateral; ragnart collateral show); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 3: collateral citations name the primary resources); Claude Code (Claude Opus 5.5 orchestrating, implementation subagent, 2026-12-01 -- N0 hot fix 4: several collateral files are shown together); Claude Code (Claude Opus 5.5, 2026-12-01 -- D65: role-based wording (index registry host, filesystem source, crawl run)); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- restructured into the registry search workflow and the notebook workflow, D66; renamed from RAGNART-workflow.md); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D67 collateral freshness as a cache; collateral confirm); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- the status line (D68); /ragnart grounding and /ragnart exit built, minimal); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fixes: open grounding with no good hits answers uncited); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- review fix: control characters stripped from status-line values); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 drafts, promote, collateral format); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D69 review fixes); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D70 notebook permissions; D69 follow-ups); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- O1/O2 harness-neutral wording; session-start hook flags path for OpenCode)); Claude Code (Claude Opus 5.5, 2026-12-02 -- promote is a one-off copy, D69 simplified)); Claude Code (Claude Haiku 5.5 via Actor, Claude Opus 5.5 orchestrating, 2026-12-02 -- D71 OpenCode/octmux deployment); Claude Code (Claude Haiku 5.5 via /brain Actor, copilot session, 2026-12-03 -- NB1: copy guard, promote rollback in two kinds, init and status output, draft touch step, skill-facing text); Claude Code (Claude Opus 5.5, 2026-12-03 -- notebook-specific tools; what a rename, move or copy carries); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-07 -- §2.2 pointer to batch NB6a (D75)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- §2.2 configuration pointer as built, NB6a); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6: add --origin, its flags, refusals and the allowlist, documented); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- CF6 fix: origin on a resource already present); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-07 -- NB6 fixes: a delete is sent once and remembered until applied; status names provenance with no file); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-07 -- status: the provenance line follows the count line, or the no-files line on an empty notebook); Claude Code (Claude Opus 5.5, 2026-12-07 -- item IDs renumbered into thread prefixes); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 C1: init --dir and its output lines; creating and opening a notebook from Claude Code; the session folder and notebook unclear; registry search follow-ups built; /ragnart scope dropped (D77)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B6 fix round: the current project by location (§2.3.1, §3), NB-B8 for references); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-08 -- NB-B6 closing: where prints labelled lines with the host registry; the live test passed); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10: where <name> [@<registry>] and its not-local form, the grounding line, collateral show --notebook); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B10 and NB-B5 with CF-7 -- ask --notebook and where (NB-22); collateral show without coverage; citation target and origin after the link; Drafts newest first); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B4 verbs in §2.5 and §2.6 (init --from, mv, rm, fsck with real output), the scope line and scope key (§2.3.4, §2.6 where), relative citations (§2.3.2), references dropped (D83)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- NB-B7 with CF-8 -- section 2 narrative and command reference for the inbox, capture, keep, drop, note, gc and CF-8 outcomes, section 3); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-08 -- CF-8 normalised text leaves out capture front matter; same-URI match by normalised text); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-09 -- CF-9); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-09 -- CF-9 follow-up: citation targets as CommonMark, angle form for a path with spaces or parentheses); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88: the failed outcome of an unprocessable file); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-11 -- connectors: declared connectors, submitted items at registry level, D90); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url as a dispatcher; multi-part items; D91); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-12 -- .url outcomes: gone, denied and unclaimed targets ignored; web_connector exclude_hosts (D89, D91)); Claude Code (Claude Haiku 5.5 via /brain Actor, 2026-12-14 -- CF-10 F2: drafts of any supported type and remote drafts, ragnart observe, the resource refresh, promote of any type, Markdown-only citations, the status line's Resources and Drafts rows); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-15 -- §2.4.4 drafts paragraph, §2.6 capabilities row); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-15 -- D93 hot fix: the verb's connectors from the configuration and the card, the item type hook, unknown types); Claude Code (Claude Haiku 5.5, 2026-12-15 -- CF-12, add --url (D94): command table row for a link kept as a resource); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-1 live fixes: init --folder, the draft rename and its record, the built-in ignore patterns, `ragnart types`); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-2: pending row needs repeated commit runs; mv --name and the folder move as built); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-3 LF-8: ls-files --links prints the openable URL and --json, the origin verb, D97); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-3 fix round: phase C recorded as built, fsck check 7 count and text, D97(g) form-only clause, citation rule `— <url>`, tests for the locked notebook and the registry lock); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-4 LF-13: the mv rows and examples for the pending-change refusal, `--commit-all` and the publish-only folder move, D98); Claude Code (Claude Haiku 5.5, 2026-12-16 -- lf-batch-6: LF-16 (no-origin and gone-source fsck findings, path origin URIs, origin --parent and --update) and LF-6 (status-line jq filter on jq 1.6)); Claude Code (Claude Haiku 5.5 via Actor, 2026-12-16 -- lf-batch-7 LF-17: the indexed outcome with no chunks, the status and fsck rows); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-11: the verify-the-sources row of the skill table); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-24: the ask row for a meeting record); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-25: the ask route, status line, answer and table rows, the notebook's resources read); Claude Code (Claude Haiku 5.5, 2026-12-17 -- lf-27: §2.3.2 route with the question shapes, the plan, progress and hops, the named resource first; §2.3.5 meeting row and ask row; §2.6 ask row; §1.4 label term); Claude Code (Claude Opus 5.5, 2026-12-18 -- a meeting record's locator is the time of a line or speaker turn); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-18 -- OpenCode built in the registry search and notebook workflows (D71); v1 OpenCode parity merged (O6, M)); Claude Code (Claude Haiku 5.5, 2026-12-19 -- LF-29: a commit submits a `.url` only when its rule says so; `commit --refresh` re-checks every `.url`; resource refresh and the commit reference updated); Claude Code (Claude Haiku 5.5 via /brain Actor, session 20261219T032600Z-94120, 2026-12-19 -- cached and non-cached resources (D100): capture stores the raw fetch, add --non-cached, commit --refresh, missing and stale, the command reference and the skill's procedures); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-19 -- D100 review fixes)
+updated_at: 2026-12-19--10-45
 context: >
   Operator's request after v0.4a was finished (2026-11-21): a document of the lifecycle of a
   notebook (a ragnart project) — how it is created, how it is used from a Claude Code session,
@@ -847,11 +847,11 @@ indexed, otherwise its path. Then `add` commits and waits.
 An existing file is never overwritten. Before it copies, `add` compares the file with what the notebook already holds,
 in this order, and the line it prints says which case held (the words are §2.6):
 
-- **The same URI** (`--origin`) as a resource already holds: with the same bytes, or for a text file the same normalised text (capture front matter left out), the file is
+- **The same URI** (`--origin`) as a resource already holds: with the same bytes, or for a text file the same normalised text (the front matter of a capture made before raw capture left out), the file is
   `already present`; with different content the resource is **updated** in place. Its bytes are replaced under its existing label, which is kept,
   and the next commit re-indexes it. Collateral that cites it becomes stale (§2.4.4).
 - **The same bytes** as a resource, or, for a `.md`, `.markdown` or `.txt` file, the same text once line endings,
-  trailing spaces and a capture's front matter (`title`, `url`, `fetched_at`) are set aside: a new URI makes the file a **further origin** of that resource (`origin added`); no
+  trailing spaces and, for a capture made before raw capture, its front matter (`title`, `url`, `fetched_at`) are set aside: a new URI makes the file a **further origin** of that resource (`origin added`); no
   URI given is `already present`, naming the resource.
 - **Otherwise** the file is new and is copied under a new label (`indexed`; `pending` with `--no-commit`).
 
@@ -866,13 +866,21 @@ or a note takes over as primary without `--primary`.
 A primary change with unchanged bytes is not re-uploaded, so the registry's chunks keep the origin of the file's last
 upload (`docs/Open-issues.md`, "A resource's chunks carry the origin of its last upload").
 
+**Cached or non-cached.** Every resource has a mode, chosen when it is added. A **cached** resource (the default) keeps a
+copy of its origin's bytes in `resources/`, and `ragnart commit --refresh` re-fetches the origin and replaces the copy
+when the origin changed. A **non-cached** resource (`ragnart add --non-cached`) keeps no copy: a pointer file in
+`resources/` holds the origin's URI, and each commit fetches the origin through the connector that claims it, so the
+registry indexes what was fetched. A file added from a temporary folder, from `inbox/` or from `.ragnart/dropped/` is
+cached and is never re-fetched, since its original does not last. The options and refusals are in §2.6 under
+`ragnart add`, and the refresh in §2.4.4.
+
 #### 2.4.2 Adding a web page
 
 A page enters a notebook through capture, never as the harness's fetch tool returned it. Ask the agent to add the page.
 The skill:
 
-1. runs `ragnart capture <url>`, which fetches the page over http or https, converts it to Markdown and puts it in
-   `inbox/` (§2.4.6);
+1. runs `ragnart capture <url>`, which fetches the page over http or https through the web connector, stores it as
+   fetched (an HTML page as `.html`, with no conversion) and puts it in `inbox/` (§2.4.6);
 2. when the capture is refused, tells you the refusal and stops; when the captured page is a sign-in wall, tells you
    and does not keep it. A host's own add-on may name a browser route for such a page;
 3. otherwise runs `ragnart add inbox/<name>`, which moves the item into `resources/` under a new label, with its page
@@ -1102,17 +1110,32 @@ procedures below from the notebook folder, in this order. Neither touches collat
 
 **Resource refresh** (the canonical statement the skill follows, `skills/ragnart/SKILL.md`, "resource refresh"):
 
-1. For each resource with an external origin and no `.url`, whose target only the harness can reach, read the target's
+1. For each resource with an external origin and no `.url`, that no connector claims (`ragnart ls-files --links --json` gives
+   its `refresh_uri` as `null`), whose target only the harness can reach, read the target's
    last-modified time over MCP, with its version tag where the system reports one. Where that time is later than the
    `target_modified_at` recorded for the resource, or none is recorded, fetch the target and run `ragnart add --origin
    <uri> <file>` again: the same URI with a changed body is `updated`, in place, under the same label (D84(4)).
    Then, on every check, changed or not, record the time read with `ragnart observe`.
-2. Run `ragnart commit --refresh`. It resubmits every `.url` resource, so the registry checks each target. The registry compares each target's modified time and version,
+2. Run `ragnart commit --refresh`. It re-fetches, through the connector that claims each origin, every cached resource
+   with a `refresh_uri` and every non-cached pointer (the rules in §2.5), and it resubmits every `.url` resource, so the
+   registry checks each target. The registry compares each target's modified time and version,
    or the hash of the fetched content when neither is reported: an unchanged target completes with `changed false` and is
    not indexed again; a changed one is indexed, with `changed true`. The commit's result is the recorded target time of a
    `.url` resource.
 3. Report what changed. `resources_changed_at` moves only when a target changed (D92(d)), and the status line's Resources
-   row shows it.
+   row shows it. Report each `missing` and `stale` row the command prints, with its reason, as it is printed.
+
+**Cached and non-cached resources (D100).** The commit fetches an origin only on the host where `ragnart commit` runs,
+and only through the connector that claims its URI. A refresh never removes
+a resource: a failed fetch keeps the last indexed content and reports the resource as `missing` (the origin is gone) or
+`stale` (the origin could not be read this time). Removing a resource whose origin is gone is the operator's decision
+(`ragnart rm <path>`, or `ragnart drop <path>`). An origin that moved, rather than went: for a cached resource,
+`ragnart rm <path>`, then commit, then add it again from the new origin (the label changes); for a non-cached resource, edit
+its `resources/<name>.ptr` to hold the new URI and commit (a changed pointer is fetched). A pointer kept anywhere else is
+refused, with the reason `a pointer is kept only as resources/<name>.ptr; rename it back or remove it`, and its text is never
+uploaded: a `.ptr` under `collateral/`, or a `.ptr` renamed to another suffix in `resources/` whose item is non-cached.
+The procedure above covers the agent-only origins, those no connector
+claims; the others are the commit's.
 
 A `.url` resource is submitted by a plain `ragnart commit` as any other file: when it is new, when its pointer changed, when
 the registry does not hold it, or when its last submission is pending or failed. A `.url` that a plain commit does not
@@ -1164,10 +1187,12 @@ notebook without the key counts as on. Set it to `false` to stop capture. While 
 every web search and fetch with the harness's own tools, never `curl` or a shell command, so that the capture hook
 sees each page. The hook is `skills/ragnart/hooks/capture-hook.sh`, run for each page the fetch tool reads on both harnesses: Claude Code's own `PostToolUse` hook on `WebFetch` runs it directly; the OpenCode plugin (`skills/ragnart/opencode/ragnart.js`) runs the same script on a completed `webfetch` call, translating the event into the hook's stdin shape first, and de-duplicating by session and call id so one call runs the hook at most once across every plugin instance. It runs `ragnart capture <url>` in the background, so a slow fetch never holds up the conversation, and it prints nothing. Its output goes to `.ragnart/capture.log`.
 
-`ragnart capture <url>` fetches the page itself, over http or https only, with a timeout and a size limit. An HTML page
-is converted to Markdown, with its title, URL and fetch time in the front matter. A PDF is kept as the file, and a
-plain text or Markdown file as it is. Any other type is refused. A capture reserves no label and is not indexed.
-A second capture of the same URL replaces the item and restarts its expiry. When the item is kept or restored, a re-capture whose body is unchanged is `already present` (or `origin added` at a new URL), since the capture's front matter is left out of the comparison (CF-8, D84); `updated` means the body changed. Search result lists are not captured:
+`ragnart capture <url>` fetches the page itself, over http or https only, through the web connector: the connector that claims
+the URL, so the `web_connector` hosts and `exclude_hosts` of the registry apply, and a host it excludes is refused. The
+page is kept as the connector returned it, raw, with no conversion and no front matter: an HTML page as `.html`, a PDF as
+`.pdf`, and any other type in the file-type table (`ragnart types`) as its own type. A type the table does not list is
+refused by name. A capture reserves no label and is not indexed.
+A second capture of the same URL replaces the item and restarts its expiry. When the item is kept or restored, a re-capture whose bytes are unchanged is `already present` (or `origin added` at a new URL); `updated` means the bytes changed. A raw HTML page is compared by its bytes, so a page that changes on every fetch counts as `updated` each time. Search result lists are not captured:
 each page the agent then reads is.
 
 **Expiry.** An inbox item expires `inbox_expiry_days` (default 30, set in `project.toml`) after its capture time; a
@@ -1177,7 +1202,8 @@ origin, empty when it has none) and the date it expires. `ragnart status` counts
 `Inbox-<n>` while there are any.
 
 **Keep.** `ragnart add inbox/<item>` moves the item into `resources/` under a new label, with the page origin it was
-captured with, then commits. That is the skill's "keep". A kept item is indexed like any added file.
+captured with, then commits. That is the skill's "keep". A kept item is indexed like any added file. A kept page is a cached
+resource: `ragnart commit --refresh` fetches its URL again and replaces the copy when the page changed (§2.4.4).
 
 **Drop and restore.** `ragnart drop <path>` sets an inbox item aside. It moves to `.ragnart/dropped/`, with its origins,
 its label if it had one, and the time it was dropped. Dropping a resource does the same and then commits, so it
@@ -1223,7 +1249,9 @@ Indexing of a notebook happens only when you ask for it.
 |---|---|
 | `ragnart add <path>` | Copies, then commits the notebook. If a commit is already running, the add waits up to 60 seconds for a commit that covers its files, and exits 75 naming the holder when none comes |
 | `ragnart add --no-commit <path>` | Copies and labels only. The files wait for the next commit |
+| `ragnart add --non-cached <file or URI>…` | Writes one pointer per origin (§2.6, `ragnart add`), then commits, which makes the first fetch of each pointer |
 | `ragnart commit` | Compares `resources/` and `collateral/` with `.ragnart/index.json` and the registry's listing; checks the format of the collateral it would submit (§2.4.4); submits new and changed files; removes from the index the files that are gone; waits for each outcome |
+| `ragnart commit --refresh` | As `commit`, and first re-fetches every cached resource with a `refresh_uri` and every non-cached pointer through its connector (§2.4.4). Whole-folder only: a commit that covers some files, and `add`, never refresh |
 | The scheduled crawl run (on the instance's timer) | Never enters a notebook folder and never changes a notebook's index entries. It publishes each notebook's record, and removes a notebook whose folder is gone |
 | The intake worker (every minute) | Applies submitted requests on the registry. A commit waits on it, so a file is indexed about a minute after it is submitted |
 
@@ -1237,6 +1265,9 @@ What a commit does with each file:
 | Refused before, unchanged | Not submitted again until it changes |
 | Gone from the folder | Its index entry is deleted at once (no grace period); its label is never reused. The delete is sent once: until the registry has applied it, later commits neither send it again nor count it as deleted again |
 | Changed while it was being read | Skipped; the next commit takes it |
+| Broken symlink, with a copy indexed | `missing`, reason `the link's target is gone; the last indexed copy is kept`: the copy stays indexed and the command exits 1. A link whose target changed while it was being read is still `skipped` |
+| Non-cached pointer, `resources/<name>.ptr` | Fetched through its connector when new, when its pointer changed, when not indexed yet, or at `--refresh`; the bytes fetched are uploaded under the pointer's label, and the pointer file itself is never uploaded. A refused pointer waits for a changed pointer or `--refresh`, as a `.url` does |
+| Cached resource with a `refresh_uri` | Re-fetched at `commit --refresh` only (below); otherwise nothing |
 | Collateral, new or changed, that fails the format check | Refused on its own row with its findings, not submitted; the other files go on; the command exits 1 |
 | `drafts/` and `inbox/` | Not read, not indexed. `status` and `ls-files` list the drafts as `not indexed (draft)`; `ls-files --others` lists the inbox (§2.4.6) |
 | `ragnart gc`, at the start of a commit | Deletes the expired inbox items and the dropped items past their grace period (§2.4.6). It changes no index |
@@ -1249,6 +1280,26 @@ Each file ends with one outcome:
 | `refused` | An admission rule rejected it (for example, a binary file); the reason is shown | 1 |
 | `failed` | Parsing or embedding failed. A file the registry cannot convert within its memory budget is `failed` too, with an `unprocessable:` reason (D88) | 1 |
 | `pending` | The wait ended before the registry finished. Each `ragnart commit` run does one status check, so the row may need `ragnart commit` run again more than once until it is no longer pending | 0 |
+| `missing` | The origin of a resource is gone: a 404 or 410, a name that does not resolve, or a file that no longer exists. The last indexed copy stays; the row shows the reason | 1 |
+| `stale` | The origin could not be read this time: access denied, a transient error, a size or a multi-part origin the connector refuses, or an origin that now delivers another file type. The last indexed copy stays, and the next `commit --refresh` tries again | 0 |
+
+A failed fetch keeps the last indexed content (D100). Where the resource has no copy yet (a pointer whose first fetch
+fails), its outcome is `failed`, with the reason `origin gone: …` or `origin not fetched: …`, and the next commit tries
+again. The rows of a resource whose origin could not be fetched, by surface:
+
+| Surface | `missing` | `stale` | First fetch failed (no copy yet) |
+|---|---|---|---|
+| `commit`, `add`, `commit --refresh` | row, exit 1 | row, exit 0 | `failed`, exit 1 |
+| `status` | row (outcome `missing`), exit 0 | row (outcome `stale`), exit 0 | `failed` row, exit 0 |
+| `ls-files` | the same as `status`, exit 0 | the same, exit 0 | the same, exit 0 |
+| `fsck` | finding, exit 1 | finding, exit 1 | the `failed` row is already shown |
+
+At `commit --refresh`, a cached resource whose origin fetches again is handled as follows: unchanged, its copy stays and only
+its fetch time moves, with nothing uploaded; changed with the same file type, the copy is replaced under the same label
+and indexed again (`resources_changed_at` moves, as for any changed file); changed to another file type, the copy is kept
+and the resource is `stale`, with the reason `the origin now delivers a <type> file but the copy is <type>; re-add it to
+replace it`. A legacy resource (one added before modes existed, with no mode recorded) is never re-fetched, and nor is a
+resource whose origin is a file in `inbox/`, `.ragnart/dropped/` or a temporary folder.
 
 Inside a notebook, a file you put in `resources/`, `collateral/` or `drafts/` is material, whatever its name, unless
 a `.ragignore` beside it excludes it (`ragnart rm` writes that rule). Some files are never material: the built-in
@@ -1284,7 +1335,7 @@ so a run of quick adds costs at most two commits. A `commit` does not wait: it e
 
 `ragnart rm <path>` stops indexing a file or a folder of a content folder by appending its rule to the `.ragignore`
 beside it; it deletes nothing, and the file stays on disk. `ragnart fsck` reports what does not agree in the notebook,
-in seven checks, and a draft target-time record whose file is gone, with one line each and its fix, and changes nothing; it exits 1 when it has findings. The marker guards
+in eight checks, and a draft target-time record whose file is gone, with one line each and its fix, and changes nothing; it exits 1 when it has findings. The marker guards
 keep the index right when the marker of a notebook folder is damaged: a malformed marker keeps the last good record,
 and a missing one is removed from the index after 24 hours.
 
@@ -1313,26 +1364,26 @@ The commands that create, read and index a notebook. They need the instance's co
 | Command | Does | Writes |
 |---|---|---|
 | `ragnart init <name> (--dir <dir> \| --folder <path>) [--from <notebook>] [--with-drafts] [--with-collateral]` | Creates the notebook folder `<dir>/<name>` (`--dir`) or exactly `<path>` (`--folder`, whose parent must exist) and publishes it; with `--from`, forks a notebook (new id, copied resources and labels) | Yes |
-| `ragnart add <path>…` | Copies files or folders into `resources/`, then commits; `add inbox/<item>` keeps a captured item and `add .ragnart/dropped/<item>` restores a dropped one | Yes |
-| `ragnart capture <url>` | Fetches a web page into `inbox/`, with no label and no commit (§2.4.6) | Yes (`inbox/`, `.ragnart/inbox/`) |
+| `ragnart add [--non-cached] <path>…` | Copies files or folders into `resources/`, then commits; `add --non-cached <file or URI>…` keeps a pointer to each origin instead of a copy (below); `add inbox/<item>` keeps a captured item and `add .ragnart/dropped/<item>` restores a dropped one | Yes |
+| `ragnart capture <url>` | Fetches a web page through the web connector and stores it as fetched (an HTML page stays `.html`), into `inbox/`, with no label and no commit (§2.4.6) | Yes (`inbox/`, `.ragnart/inbox/`) |
 | `ragnart drop <path>` | Sets an inbox item, or a resource, aside in `.ragnart/dropped/`; a resource is committed (§2.4.6) | Yes |
 | `ragnart gc` | Deletes the expired inbox items and the dropped items past their grace period; also runs at the start of every commit (§2.4.6) | Yes |
 | `ragnart note <file\|->` | Saves the operator's own words as a Markdown resource in `resources/`, then commits (§2.4.6) | Yes |
-| `ragnart commit [--refresh]` | Indexes the notebook's new and changed files; refuses a collateral file that fails the format check, on its own row; submits a `.url` resource as it submits any file (new, changed, or missing from the registry, or pending or failed), and records the result's target time (§2.4.4). `--refresh` also resubmits every `.url` resource, so the registry checks each target again | Yes |
+| `ragnart commit [--refresh]` | Indexes the notebook's new and changed files; refuses a collateral file that fails the format check, on its own row; fetches each non-cached pointer through its connector when it is new or changed; submits a `.url` resource as it submits any file (new, changed, or missing from the registry, or pending or failed), and records the result's target time (§2.4.4). `--refresh` (whole folder only) also re-fetches every cached resource with a `refresh_uri` and every non-cached pointer, and resubmits every `.url` resource so the registry checks each target again; a failed fetch keeps the last copy and reports `missing` or `stale` (§2.5). A partial commit (`only`) fetches a pointer it names only when that pointer needs it, and never refreshes (`--refresh` is whole-folder only) | Yes |
 | `ragnart observe <path> --modified-at <time> [--version <tag>]` | Records a target's last-modified time (and its version tag) as the harness read it, for a `.url` draft (`drafts/<file>.url`) or a resource in `resources/` with an external or page origin, or a `.url`; fetches nothing, does not move `resources_changed_at`. A local draft and a resource with neither origin are refused (exit 1); exit 75 when the commit lock is held (§2.4.4) | Yes (`index.json`) |
-| `ragnart capabilities <path\|uri> [--json]` | For one local file, `.url` shortcut or URI, prints each operation (`read`, `edit`, `live_edit`, `render`, `fetch`, `observe`) as available, with the provider that enables it, or as not available on this host. A `cli` provider is checked on PATH, a `skill` provider by its folder, and an `mcp` provider is not checked (reported available). The connectors are the registry configuration's, when one resolves (`--config`, `RAGNART_CONFIG`, or `~/.ragnart/config-path`), merged with the client card's; the capability entries come from the card. An item's type comes from its connector's `item_type` hook, else the path's extension (for the web connector, `html`); a non-web connector's item with no type is of unknown type. Without a configuration and a card, only the native tools and the web connector's default hosts apply. Exit 1 when the input is neither an existing file nor a URI, or no connector claims the URI (D93) | No |
+| `ragnart capabilities <path\|uri> [--json]` | For one local file, `.url` shortcut or URI, prints each operation (`read`, `edit`, `live_edit`, `render`, `fetch`, `observe`) as available, with the provider that enables it, or as not available on this host. A `cli` provider is checked on PATH, a `skill` provider by its folder, and an `mcp` provider is not checked (reported available). For a URI it also prints the connector that claims it and that connector's `multi_part` flag (`yes` or `no`; the flag is declared in the configuration or the card, and a multi-part fetch is refused until fragments are built, D100). The connectors are the registry configuration's, when one resolves (`--config`, `RAGNART_CONFIG`, or `~/.ragnart/config-path`), merged with the client card's; the capability entries come from the card. An item's type comes from its connector's `item_type` hook, else the path's extension (for the web connector, `html`); a non-web connector's item with no type is of unknown type. Without a configuration and a card, only the native tools and the web connector's default hosts apply. Exit 1 when the input is neither an existing file nor a URI, or no connector claims the URI (D93) | No |
 | `ragnart types [--json] [--registry <name>] [--config PATH]` | Lists each file type the core knows: its parser; whether this host's registry policy accepts it (the registry's `rag.scanner.include_extensions`, from the configuration, or from `/v1/info` of `--registry`; `not known` when neither resolves); the connector whose capability entries name it, or `none declared`; and the operations this host's capabilities enable for it. The capability is the core's table (`ragnart/schema.py`, `FILE_TYPES`); the policy is the registry's | No |
 | `ragnart mv <src> <dst> [--name <new>] [--commit-all]` | Moves a file within its content folder, or the notebook folder (and renames it with `--name`), then commits; refused while another change is pending unless `--commit-all` (D98); for a folder, prints the project-memory hand step; a draft under `drafts/` is renamed within `drafts/` with no commit (prints `(draft)`) | Yes (not for a draft) |
 | `ragnart rm <path>` | Stops indexing a file or folder of a content folder: appends its rule to the `.ragignore` beside it; deletes nothing | Yes (`.ragignore`) |
-| `ragnart fsck` | Reports what does not agree in the notebook: seven checks, and a draft target-time record whose file is gone, one line each with its fix; check 6 compares the registry's item count with the indexed items whose chunk count is not 0 (an empty completion has none in the registry); changes nothing | No |
+| `ragnart fsck` | Reports what does not agree in the notebook: eight checks (check 8: a resource whose origin could not be fetched, `missing` or `stale`), and a draft target-time record whose file is gone, one line each with its fix; check 6 compares the registry's item count with the indexed items whose chunk count is not 0 (an empty completion has none in the registry); changes nothing | No |
 | `ragnart promote drafts/<file> [--as <name>] [--replace]` | Makes a draft of any supported type (not a `.url`) into collateral: a snapshot in `collateral/`, with its provenance, committed as that one file | Yes |
 | `ragnart where [<name>] [@<registry>] [--json]` | Names the notebook the working directory is in, or the notebook called `<name>` on a registry: its folder (on this host), its index registry, its scope, this host's registry and its grounding; `--json` prints them as one object | No |
 | `ragnart collateral show [<label-or-path>] [--notebook <name>]` | Prints the collateral items (all, or the one named): each item's committed state and its fresh or stale state (`staleness: not tracked` for a non-Markdown item, whose text is not shown); `--notebook` reads the named notebook on this host's registry, from any folder | No |
 | `ragnart collateral check [<label-or-path>]` | Checks the links of the collateral: every file, or the one named; prints each finding (exit 1) | No |
 | `ragnart collateral confirm <label-or-path>` | Resets one committed collateral item to fresh after its resources changed, and names those resources; refused for a non-Markdown item | Yes (`index.json`) |
-| `ragnart status` | Inside a notebook: the files not indexed, each indexed file with no chunks as `indexed (empty: no text was extracted)`, and a count line. Elsewhere: queue and index counts | No |
+| `ragnart status` | Inside a notebook: the files not indexed, each indexed file with no chunks as `indexed (empty: no text was extracted)`, a resource whose origin could not be fetched as `missing` or `stale` (§2.5), and a count line that gains `missing N` and `stale N` when there are any. Elsewhere: queue and index counts | No |
 | `ragnart ls-files` | Inside a notebook: its files. Elsewhere: indexed filesystem files | No |
-| `ragnart ls-files --links [--json]` | Inside a notebook: each resource's label, path and openable URL (empty when it has none; a file added from this host gives the file URI of its path); `--json` prints one object per line with the identity and every origin | No |
+| `ragnart ls-files --links [--json]` | Inside a notebook: each resource's label, path and openable URL (empty when it has none; a file added from this host gives the file URI of its path); `--json` prints one object per line with the identity and every origin, and the mode (`cache`: `cached`, `non_cached`, or `null` for a legacy resource) and `refresh_uri` (`null` when none) | No |
 | `ragnart origin <label> (--add <uri> [--primary] \| --remove <uri> \| --primary <uri> \| --update <uri>) [--parent <uri>] [--title] [--accessed-at]` | Adds, removes, makes primary or updates the fields (`--title`, `--parent`, `--accessed-at`) of one external origin of a resource (D97); `--remove` and `--primary` also name a path origin by its file URI; the provenance only, under the commit lock; the last origin is never removed; a resource with no origin takes its first one with `--add` | Provenance file |
 | `ragnart migrate-origins --map <file> [--apply]` | Rewrites the external origins of this host's notebooks (crawl roots and the registries' notebooks on this host) from the old form to the `<connector>+<url>` form, as the TSV map (`old<TAB>new` per line) gives them (D97); dry-run unless `--apply`; provenance files only, each notebook under its commit lock; a collision is reported and skipped, and any collision, locked notebook or unreadable provenance file exits 1 | Provenance files, with `--apply` |
 | `ragnart check-ignore <path>…` | Which `.ragignore` rule excludes each path | No |
@@ -1411,7 +1462,7 @@ registry than this host's; a source whose files cannot be listed completely (a c
 `.ragignore`
 cannot be read), so nothing was copied. The source is only read: it is never changed.
 
-#### `ragnart add [--no-commit] [--page-url URL --fetched-at TIME | --origin URI [--parent URI] [--title TEXT] [--accessed-at TIME]] <path>…`
+#### `ragnart add [--no-commit] [--page-url URL --fetched-at TIME | --origin URI [--parent URI] [--title TEXT] [--accessed-at TIME] | --non-cached] <path>…`
 
 ```
 $ ragnart add ~/docs/RAG-troubleshoot.md
@@ -1432,6 +1483,40 @@ Resource-2  indexed  resources/zorblax.md
 | `--title TEXT` | The file's title in the external system (with `--origin` only) |
 | `--accessed-at TIME` | When the file was read from the external system, ISO-8601 with a UTC offset (with `--origin` only; default: the time of the add) |
 | `--primary` | With `--origin` only: makes the URI the primary origin of the resource the file matches, whether the URI is new or already recorded (§2.4.1) |
+| `--non-cached` | Keeps a pointer to each origin instead of a copy. Each `<path>` is a file (kept as its file URI) or a URI (`<scheme>://…`) that a connector claims. Cached is the default. Exclusive with `--origin`, `--page-url`, `--fetched-at`, `--parent`, `--primary` and `--url`; `--title` and `--accessed-at` go with it. See below |
+
+**Cached and non-cached (D100).** A resource's mode is chosen when it is added. A **cached** resource keeps a copy of its
+origin's bytes in `resources/`; `commit --refresh` re-fetches the origin and replaces the copy when it changed. A
+**non-cached** resource keeps no copy: `resources/<name>.ptr` holds the origin's URI on one line (`#` comment lines and
+blank lines are ignored), and each commit fetches the origin through its connector when the pointer is new or changed,
+and each `commit --refresh` fetches it again. The bytes fetched are what the registry indexes, under the pointer's label,
+with the file type the fetch returned.
+
+- **Naming.** A file's pointer is named by the file's name with `.ptr` added (`Notes.docx.ptr`); a URI's is the URI's slug
+  (as a capture names its page) with `.ptr`. A name in use takes the `-2` suffix before `.ptr`.
+- **Refusals**, each printed as `ragnart: refused: …` with exit 1, and nothing is added:
+  - a folder: `--non-cached takes files and URIs, one pointer per origin`;
+  - a file in `inbox/`, `.ragnart/dropped/`, or a temporary folder (`/tmp`, `$TMPDIR`, the system temporary folder):
+    `<file> is in <where>/, which does not last; add it cached (without --non-cached)`, or `is in a temporary folder, which
+    does not last; add it cached (without --non-cached)`;
+  - a file inside the notebook: `<file> overlaps the notebook folder <root>; add takes files from outside the notebook`;
+  - a name the built-in ignore patterns match: `<file> matches the built-in ignore pattern '<pattern>'; nothing was added`;
+  - a URI no connector claims: `unsupported item type: no connector claims <uri>`;
+  - a file that does not exist: `<path> does not exist`;
+  - a file the notebook's registry does not admit is refused as a plain add refuses it.
+- **Already held.** A URI the notebook already has (as a resource's origin) gives `already present`, and the row names the
+  resource. To change a resource's mode, remove it (`ragnart rm <path>`, then `ragnart commit`) and add it again in the
+  other mode: the label changes, since a label is never reused. `ragnart cache <label> on|off` is not built (D100).
+- **Outside a notebook**, `add --non-cached` is a usage error (exit 2): `--non-cached goes only inside a notebook`.
+- **Multi-part origins.** A URI whose connector returns several fragments (a mail with its attachments, a message with its
+  files) is not fetched: the commit reports it with the reason `origin not fetched: multi-part origins are not built yet:
+  <uri> returned N fragments`. Splitting such an origin into a resource per fragment is the next session's work (D100; `docs/Open-issues.md`).
+- **The commit.** `add --non-cached` writes the pointers and, unless `--no-commit`, commits them, and the commit does the
+  first fetch. A pointer whose first fetch fails is `failed` (exit 1) with the reason `origin gone: …` or `origin not
+  fetched: …`; its pointer stays, and each later commit tries again.
+
+`add <file>` and a folder add keep reading the local file in place, with no connector: only a pointer's origin is fetched
+through a connector.
 
 `--origin` admits one file of any format, binary included, from outside every crawl root. The URI is checked for
 shape only and is never resolved. Its scheme must be on the registry's `external_origins.schemes` list in
@@ -1463,8 +1548,8 @@ in the notebook is reported against that resource's label, with the reason that 
 
 - `indexed`: a new copy, committed (`pending` with `--no-commit`, and `pending` while the registry works; the commit
   line gives the final outcome).
-- `already present`: the same URI and the same bytes, or for a text file the same normalised text (capture front matter
-  ignored), or the same bytes with no URI given. Nothing changes, unless
+- `already present`: the same URI and the same bytes, or for a text file the same normalised text (for a capture made before
+  raw capture, its front matter is ignored), or the same bytes with no URI given. Nothing changes, unless
   `--primary` makes a recorded URI the primary origin, which is then reported as `already present` with the reason
   `now the primary origin of <label>`.
 - `origin added`: the same bytes (or the same normalised text) as a resource, under a URI the resource does not yet
@@ -1522,17 +1607,20 @@ belongs to another registry than the host's `registry.name`.
 
 ```
 $ ragnart capture https://example.org/zorblax
-captured https://example.org/zorblax -> inbox/zorblax.md (markdown, 14210 bytes)
-captured https://example.org/pricing -> inbox/pricing.md (markdown, 9120 bytes); already a resource: Resource-2
+captured https://example.org/zorblax -> inbox/zorblax.html (html, 14210 bytes)
+captured https://example.org/pricing -> inbox/pricing.html (html, 9120 bytes); already a resource: Resource-2
 ```
 
-- Fetches over http and https only, with a timeout, a size limit checked while the body arrives, and the RAGNART
-  User-Agent. Each redirect is checked, and a non-2xx status is refused. The type decides what is kept: an HTML page is
-  converted to Markdown (`kind markdown`), a PDF is kept (`kind pdf`), `text/plain` and `text/markdown` are kept as they
-  are, and any other type is refused by name.
-- Writes `inbox/<name>` and its sidecar `.ragnart/inbox/<name>.json` (the page origin, the title and the capture time).
-  No label is reserved, no index item is made, and nothing is committed. A capture of a URL already in the inbox replaces
-  it and restarts its expiry; a name in use by another item takes a `-2` suffix.
+- Fetches over http and https only, through the web connector that claims the URL, so the registry's `web_connector`
+  `hosts` and `exclude_hosts` apply (a host it excludes is refused as `unsupported item type: no connector claims <url>`).
+  The fetch has a timeout, a size limit checked while the body arrives, and the RAGNART User-Agent. Each redirect is
+  checked, and a non-2xx status is refused. The bytes are kept as the connector returned them: no conversion, no front
+  matter. A type the file-type table lists (`ragnart types`) is kept as its own type, and any other type is refused by
+  name.
+- Writes `inbox/<name>`, the raw bytes, where `<name>` is the URL's slug with the suffix of its file type, and its sidecar
+  `.ragnart/inbox/<name>.json` (the page origin, the title and the capture time). The title is the HTML title of an HTML
+  page, else none. No label is reserved, no index item is made, and nothing is committed. A capture of a URL already in
+  the inbox replaces it and restarts its expiry; a name in use by another item takes a `-2` suffix.
 - The line ends `; already a resource: <label>` when the URL is already a resource of the notebook; the page is still
   captured.
 - Exit 0 when captured. Exit 1 for a refusal or a failed fetch, with the reason on stderr; exit 75 when another commit
@@ -1623,6 +1711,21 @@ secret of the filesystem source); a notebook whose index belongs to another regi
 `registry.name` (a refusal that changes nothing); the notebook's name taken by another notebook. The
 deletion phase is skipped, and the reason printed, when the
 folder's `project.toml` no longer carries this notebook's id or a managed folder cannot be read.
+
+`ragnart commit --refresh` is the whole-folder commit with the refresh of the origins it can fetch (§2.4.4, D100): it
+first fetches each cached resource that has a `refresh_uri` and each non-cached pointer, through the connector that claims
+its origin, then commits as above, and resubmits every `.url` resource as before (LF-29). A commit that covers only some
+files, and the commit of `add`, `mv`, `drop`, `note` and `promote`, never refreshes. A resource whose origin cannot be
+fetched keeps its last indexed copy and is printed as `missing` (exit 1) or `stale` (exit 0), with its reason, on its own
+row; the summary's count line gains `missing N` and `stale N` only when there are any:
+
+```
+$ ragnart commit --refresh
+Resource-3  indexed  resources/zorblax.html
+Resource-7  missing  resources/report.docx  [origin gone: no file at <folder>/report.docx]
+Resource-8  stale    resources/budget.xlsx  [origin not fetched: cannot read <folder>/budget.xlsx]
+commit ACME-Q2: indexed 1, refused 0, failed 0, pending 0, unchanged 4, deleted 0, missing 1, stale 1
+```
 
 #### `ragnart mv <src> <dst>`
 
@@ -1719,14 +1822,14 @@ label counter Resource is 2 but Resource-5 is in use; fix: edit .ragnart/index.j
 fsck ACME-Q2: 2 finding(s)
 ```
 
-The seven checks: a file of `resources/` or `collateral/` with no index item (fix `ragnart commit`); an index item whose
+The eight checks: a file of `resources/` or `collateral/` with no index item (fix `ragnart commit`); an index item whose
 file
 is not listed, gone or ignored (fix `ragnart commit`); a provenance file with no file and no item (informational; its
 fix is the hint: re-add from its origin to restore it, or remove the entry by hand when it has no origin); a label counter at or below the highest label in use (fix an edit of `.ragnart/index.json`); the registry's
 record
 of the notebook, missing or at another folder (fix `ragnart commit`); the registry's item count against the indexed
 items
-(fix `ragnart commit`); check 7 (D97): every external origin of every resource is in the `<connector>+<url>` form with an absolute openable URL, an origin in a bare non-web scheme is in the old form (fix `ragnart migrate-origins`), and a composite origin with a bad URL is fixed by `ragnart origin <label> --remove ... --add ...`; a resource that records no origin at all is reported as `<label> has no origin, so it cannot be verified` (fix `ragnart origin <label> --add <uri>`, an external URI; a file's own path is recorded by `ragnart add <path>`), a path origin whose file is gone as `the source <path> of <label> is gone` (fix `ragnart origin <label> --add <uri> --primary, then --remove <file URI>`), and a provenance file that cannot be read as `the provenance of <label> at <path> cannot be read` (fix: repair or remove the file by hand, then `ragnart origin <label> --add <uri>`); check 7 findings come before check 3's. Checks 1 and 2 are skipped when a managed folder cannot be read, and checks 5 and 6 when the
+(fix `ragnart commit`); check 7 (D97): every external origin of every resource is in the `<connector>+<url>` form with an absolute openable URL, an origin in a bare non-web scheme is in the old form (fix `ragnart migrate-origins`), and a composite origin with a bad URL is fixed by `ragnart origin <label> --remove ... --add ...`; a resource that records no origin at all is reported as `<label> has no origin, so it cannot be verified` (fix `ragnart origin <label> --add <uri>`, an external URI; a file's own path is recorded by `ragnart add <path>`), a path origin whose file is gone as `the source <path> of <label> is gone` (fix `ragnart origin <label> --add <uri> --primary, then --remove <file URI>`), and a provenance file that cannot be read as `the provenance of <label> at <path> cannot be read` (fix: repair or remove the file by hand, then `ragnart origin <label> --add <uri>`); check 7 findings come before check 3's. Check 8 (D100) reports a resource whose origin could not be fetched at its last fetch, as `<label> <path>: origin <missing|stale>: <reason>` (fix `ragnart commit --refresh` retries it; `ragnart rm <path>` stops indexing it); it exits 1. Checks 1 and 2 are skipped when a managed folder cannot be read, and checks 5 and 6 when the
 registry
 cannot answer, and each skip is a finding of its own. Exit 0 when clean, 1 with findings, 3 when the registry did not
 answer.
@@ -2107,6 +2210,10 @@ no index item at all, such as the copy of an `add --no-commit` awaiting its firs
 Inside a notebook with inbox items, `status` prints `inbox: <n> item(s)` after the count line. The inbox itself is
 listed by `ls-files --others` (below).
 
+A resource whose origin could not be fetched at its last fetch shows `missing` or `stale` as its outcome, with its
+reason, in both `status` and `ls-files` (§2.5); the count line gains `missing N` and `stale N` only when there are any.
+Neither command changes anything or fails on them.
+
 When the session state names a notebook other than the one this folder is in (a Claude Code session that moved, or was
 resumed, elsewhere), `ragnart status` first prints one line on stderr,
 `ragnart: notebook unclear: session state says <A>, this folder is <B>`, where `<B>` is the folder's notebook or `outside
@@ -2168,7 +2275,10 @@ ragnart: refused: not inside a ragnart project: run this in a notebook folder, o
 Exit 0 inside a notebook, 1 outside it.
 
 `ragnart ls-files --links --json` prints one JSON object per line instead: `label`, `path`, `uri` (the primary origin's
-identity, as stored), `url` (its openable form) and `origins`, every origin with a URI as `{uri, url}`, primary first.
+identity, as stored), `url` (its openable form) and `origins`, every origin with a URI as `{uri, url}`, primary first. It
+also gives `cache` (`cached`, `non_cached`, or `null` for a resource with no mode: a legacy resource, which is never re-fetched, or a `.url`)
+and `refresh_uri` (the URI `commit --refresh` fetches, or `null`). The agent's resource refresh reads `refresh_uri` to see
+which origins only the harness can reach (§2.4.4).
 `--json` goes only with `--links`; without it the command is a usage error (exit 128).
 
 #### `ragnart origin` (inside a notebook)
@@ -2239,6 +2349,9 @@ Source: `skills/ragnart/SKILL.md` in the repository, installed as a symlink at
 
 | Part | Design |
 |---|---|
+| Multi-part origins (one resource per fragment, named `<origin URI>#<fragment>`; `#body` for the body; an unsupported fragment type reported and ignored; no archive connector). Until then a multi-part fetch is refused, and `multi_part` is declared and shown only | `docs/RAGNART-design.md` D100 (addendum A to E); `docs/Open-issues.md` |
+| Moving the fetch of an existing `.url` to the client (the registry still fetches `.url` files it crawls, and `commit --refresh` re-checks them there) | `docs/RAGNART-design.md` D100 (point 5); `docs/Open-issues.md` |
+| Changing a resource's mode in place (`ragnart cache <label> on\|off`); a change is remove and add again | `docs/RAGNART-design.md` D100 (point 2); `docs/Open-issues.md` |
 | Calibration (NB-21, deferred by the operator, 2026-12-08): `type_weights`, the fetch sizes at three levels, the labelled set, `ragnart expect`, `ragnart calibrate` (`min_relevance` is set by hand) | `docs/RAGNART-design.md` §9.1 to §9.4; `docs/Open-issues.md` |
 | The Claude desktop app's `/cd` | `docs/RAGNART-design.md` §7.3; `docs/Open-issues.md` |
 | Deck collateral with a primary copy (D80, tentative) | `docs/RAGNART-design.md` §4.5; `docs/Open-issues.md` |

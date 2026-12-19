@@ -465,6 +465,10 @@ again, restores the orphan under its label (see "Add outcomes"), and `the proven
 no origin is recorded. Do not delete the entry yourself. A notebook with no files says so. Outside a notebook it prints the queue view. For every file's outcome, including the indexed ones, run
 `ragnart ls-files` (inside a notebook, the full listing with no header and no count line) and show that.
 
+A row whose outcome is `missing` or `stale` is a resource whose origin could not be fetched at the last `commit --refresh`
+(see "resource refresh"); show it with its reason, as printed. The count line's `missing N` and `stale N` appear only when
+there are any.
+
 If `ragnart status` prints a `ragnart: notebook unclear` line, show it first, and see "location and resume" below.
 
 ## create and open a notebook
@@ -573,9 +577,10 @@ usual fix is a `/cd` into the folder the session should be in, then the entry st
 
 A page enters the notebook only through capture: never by saving the output of the harness's web-fetch tool.
 
-1. Run `ragnart capture <url>`. It fetches the page and puts it in `inbox/`: an HTML page as Markdown, any other type it
-   parses as fetched, and prints
-   `captured <url> -> inbox/<name> (<kind>, <size> bytes)`. Note the `<name>`.
+1. Run `ragnart capture <url>`. It fetches the page through the web connector that claims the URL (the hosts this instance
+   allows) and puts it in `inbox/` as fetched: an HTML page stays HTML (`.html`), with no conversion and no front matter,
+   and any other type the file-type table lists is kept as its own type. It prints
+   `captured <url> -> inbox/<name> (<kind>, <size> bytes)`, where `<kind>` is the file type. Note the `<name>`.
 2. When capture is refused (exit 1; for example `ragnart: refused: <url> answered HTTP <n>; nothing was captured`, or a
    type of page that cannot be captured), tell the operator the refusal line verbatim, and stop. Do not save the page
    another way. A host add-on may name a browser route for such a page; name it only as the add-on gives it, and let the
@@ -584,7 +589,8 @@ A page enters the notebook only through capture: never by saving the output of t
    file to judge), tell the operator that the page is a sign-in wall, and do not keep it. Capture cannot tell a sign-in
    wall from a page, so this judgement is yours. A host add-on may name a browser route, as in step 2.
 4. Otherwise keep the item: run `ragnart add inbox/<name>` (see "inbox, capture, keep, drop, note" below), and report
-   its outcome line verbatim (see "Add outcomes").
+   its outcome line verbatim (see "Add outcomes"). A kept page is a cached resource: `ragnart commit --refresh` fetches its
+   URL again and replaces the copy when the page changed.
 
 The harness's web-fetch tool stays available for reading a page and for searching. Its output is never the source of a
 resource, and is never saved as one.
@@ -645,6 +651,15 @@ outcome word and reason, and do not reword it. The outcome words:
 `--primary` goes with `--origin` only. Use it when the operator says a URI is the material's home origin (the system it
 is kept in), so that citations name that URI; the reason then reads `now the primary origin of <label>`.
 
+**Cached or non-cached.** `ragnart add --non-cached <file or URI>…` keeps a pointer to each origin instead of a copy, so
+that `ragnart commit --refresh` fetches the origin again later. Use it only when the operator asks for a pointer; the
+default is a cached copy. Its rows are `indexed` or `pending`, and the commit line that follows gives the first fetch's
+result: `failed`, with `origin gone: …` or `origin not fetched: …`, when the origin cannot be fetched, and the pointer
+is tried again at the next commit. Refusals print `ragnart: refused: …` with exit 1 and add nothing: a folder; a file in
+`inbox/`, `.ragnart/dropped/` or a temporary folder (add it cached instead); a URI no connector claims (`unsupported item
+type: no connector claims <uri>`). Report each refusal verbatim. A multi-part origin is not fetched yet: report its reason
+as printed. To change a resource's mode, remove it with `ragnart rm <path>` and add it again; the label changes.
+
 To change a resource's origins after it was added, use the origin verb (D97): `ragnart origin <label> --add <uri>`
 (`--primary` with it makes the new origin primary), `ragnart origin <label> --remove <uri>` (a path origin is removed by its file URI; the last origin is never
 removed), or `ragnart origin <label> --primary <uri>`. It writes the provenance only: nothing is copied and no commit
@@ -692,8 +707,8 @@ the operator how to read a system you do not know.
    Report the refusal line to the operator verbatim. Do not retry with another scheme or another URI.
 5. Report the outcome line that `ragnart add` prints, verbatim, as for a page (the outcome words are under "Add
    outcomes" above). The same URI with the same bytes is `already present`; the same bytes under a new URI is
-   `origin added`, with the URI as a further origin of that resource; the same URI with a changed body is `updated`; a re-capture that differs only in its capture front matter is
-   `already present`.
+   `origin added`, with the URI as a further origin of that resource; the same URI with a changed body is `updated`; a
+   re-capture with unchanged bytes is `already present`.
 
 ### A link the operator keeps as a resource: `add --url`
 
@@ -834,8 +849,9 @@ Use this on the same triggers as the drafts refresh: the operator asks, or a sch
 notebook's resources were committed. It refreshes the resources whose targets changed, and never touches collateral. Run
 it from the notebook folder.
 
-1. For each resource whose origin only the harness can reach (an external origin and no `.url`; `ragnart ls-files --links`
-   gives the origin), read its target's last-modified time over MCP (on OpenCode, such a call is reached through
+1. For each resource whose origin only the harness can reach (an external origin and no `.url`, and no `refresh_uri`:
+   `ragnart ls-files --links --json` gives the origin and the `refresh_uri`, which is `null` when no connector claims the
+   origin), read its target's last-modified time over MCP (on OpenCode, such a call is reached through
    `execute`), with its version tag where the system reports one.
    Compare that time with the `target_modified_at` recorded for the resource in `.ragnart/index.json`. Where it is later,
    or none is recorded, fetch the target to a new temporary file outside the notebook and run `ragnart add --origin <uri>
@@ -843,13 +859,25 @@ it from the notebook folder.
    `updated`, in place, under the same label.
    Then, on every check, changed or not, record the time you read: `ragnart observe <resources/file> --modified-at <time>
    [--version <tag>]`.
-2. Run `ragnart commit --refresh`. It resubmits every `.url` resource and checks its target: a changed target is fetched
-   again and indexed (`changed true`), an unchanged one completes with `changed false` and is not indexed again. The
-   commit's result is the recorded target time of a `.url` resource, so do not `observe` one. A plain `ragnart commit`
-   does not check targets; use it only for the other changes, and the `.url` resources keep their last observed times.
+2. Run `ragnart commit --refresh`. It re-fetches, through the connector that claims each origin, every cached resource with a
+   `refresh_uri` and every non-cached pointer, and it resubmits every `.url` resource and checks its target: a changed
+   target is fetched again and indexed (`changed true`), an unchanged one completes with `changed false` and is not
+   indexed again. The commit's result is the recorded target time of a `.url` resource, so do not `observe` one. A plain
+   `ragnart commit` does not check targets; use it only for the other changes, and the `.url` resources keep their last
+   observed times.
 3. Report what changed, from the outcome lines the CLI prints, verbatim: each resource indexed as changed, each unchanged,
    and each refused or failed. `resources_changed_at` moves only when a target changed, and the status line's Resources
    row shows it as `Resources (updated: <date time>Z)`. If nothing changed, say so.
+   Report each `missing` and `stale` row verbatim, with its reason. The refresh never removes a resource, and neither do
+   you:
+   - `missing`: the origin is gone and the last copy is kept. Tell the operator, and ask whether the origin moved or the
+     resource should go. A moved origin of a cached resource: `ragnart rm <path>`, then commit, then add it again from
+     the new origin (`ragnart add <new uri or file>`; the label changes). A moved origin of a non-cached resource: edit
+     its `resources/<name>.ptr` to hold the new URI, and commit (a changed pointer is fetched). A resource that should go:
+     `ragnart rm <path>`, then commit.
+   - `stale`: the origin could not be read this time (access denied, a transient error, or another file type now), and
+     the copy is kept; the next refresh tries again. For a file type change, tell the operator the reason as printed and
+     ask; do not re-add the origin yourself.
 4. Then run the drafts refresh below.
 
 ## refresh: stale drafts, run unattended

@@ -235,9 +235,10 @@ def test_ls_files_links_json_prints_one_object_per_line_with_uri_url_and_origins
             "url": "https://example.org/zorblax/zorblax-tide-tables",
             "origins": [{"uri": "https://example.org/zorblax/zorblax-tide-tables",
                          "url": "https://example.org/zorblax/zorblax-tide-tables"}],
+            "cache": "cached", "refresh_uri": "https://example.org/zorblax/zorblax-tide-tables",
         },
         {"label": "Resource-2", "path": "resources/b.md", "uri": b_uri, "url": b_uri,
-         "origins": [{"uri": b_uri, "url": b_uri}]},
+         "origins": [{"uri": b_uri, "url": b_uri}], "cache": "cached", "refresh_uri": None},
     ]
 
 

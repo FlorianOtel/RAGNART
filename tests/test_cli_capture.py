@@ -29,17 +29,20 @@ def nb(tmp_path, monkeypatch):
     return notebook_obj
 
 
+HTML = b"<html><head><title>Q2</title></head><body><p>Sales rose.</p></body></html>"
+
+
 def _fake_fetch(monkeypatch, result=None, error: Exception | None = None):
-    """Make notebook.capture's fetch return `result` (or raise `error`), whatever the URL."""
+    """Make the web connector's fetch (capture.fetch_item, under http_fetcher) return `result` (or raise `error`)."""
     def fetch(url, **kwargs):
         if error is not None:
             raise error
         return {
-            "file_type": "md", "media_type": "text/markdown", "content": b"# Q2\n", "title": None,
-            "final_url": url, **(result or {}),
+            "file_type": "html", "media_type": "text/html", "content": HTML, "title": "Q2",
+            "final_url": url, "modified_at": None, "version": None, **(result or {}),
         }
 
-    monkeypatch.setattr(notebook, "fetch_item", fetch)
+    monkeypatch.setattr(capture, "fetch_item", fetch)
 
 
 def _run(capsys, *argv: str) -> tuple[int, str, str]:
@@ -58,8 +61,8 @@ def test_capture_prints_the_line_and_exits_0(nb, monkeypatch, capsys):
     _fake_fetch(monkeypatch)
     code, out, err = _run(capsys, "capture", URL)
     assert code == 0
-    size = (nb.root / "inbox" / "example-test-reports-q2.md").stat().st_size
-    assert out == f"captured {URL} -> inbox/example-test-reports-q2.md (markdown, {size} bytes)\n"
+    size = (nb.root / "inbox" / "example-test-reports-q2.html").stat().st_size
+    assert out == f"captured {URL} -> inbox/example-test-reports-q2.html (html, {size} bytes)\n"
     assert err == ""
 
 
@@ -72,7 +75,7 @@ def test_capture_names_the_resource_that_already_holds_the_url(nb, monkeypatch, 
 
 
 def test_capture_of_a_refused_scheme_exits_1_with_the_message(nb, monkeypatch, capsys):
-    monkeypatch.setattr(capture, "convert_html", lambda body: pytest.fail("no conversion"))
+    _fake_fetch(monkeypatch, error=AssertionError("no fetch may run for a refused scheme"))
     code, out, err = _run(capsys, "capture", "file:///etc/passwd")
     assert code == 1
     assert out == ""
@@ -108,4 +111,4 @@ def test_capture_exits_75_when_another_commit_holds_the_lock(nb, monkeypatch):
     finally:
         child.terminate()
         child.join(timeout=10)
-    assert not (nb.root / "inbox" / "example-test-reports-q2.md").exists()
+    assert not (nb.root / "inbox" / "example-test-reports-q2.html").exists()

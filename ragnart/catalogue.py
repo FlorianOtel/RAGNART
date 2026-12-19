@@ -40,7 +40,14 @@ CONNECTOR_FILESYSTEM = "filesystem"
 CONNECTOR_CLAUDE_CODE = "claude_code"
 CONNECTOR_OPENCODE = "opencode"
 CONNECTOR_WEB = "web"
-CONNECTOR_TYPES = frozenset({CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE, CONNECTOR_WEB})
+CONNECTOR_FILE = "file"
+CONNECTOR_TYPES = frozenset({
+    CONNECTOR_FILESYSTEM, CONNECTOR_CLAUDE_CODE, CONNECTOR_OPENCODE, CONNECTOR_WEB, CONNECTOR_FILE,
+})
+
+# The built-in connector types that fetch a multi-part origin (several fragments). Empty: no built-in connector returns
+# several parts. Kept equal to connectors.BY_CONNECTOR_TYPE's multi_part flags by tests/test_connectors.py.
+MULTI_PART_CONNECTOR_TYPES = frozenset()
 
 # The connector types the endpoint supports (ragnart/endpoint.py, the B1 subset). A named subset of
 # CONNECTOR_TYPES, kept here and not in connectors.py: the endpoint is a separate process, and importing

@@ -498,6 +498,7 @@ def test_ls_links_json_gives_uri_url_and_every_origin_primary_first(nb):
              "url": "https://team.example.invalid/archives/C1/p1"},
             {"uri": "https://wiki.example.invalid/page/9", "url": "https://wiki.example.invalid/page/9"},
         ],
+        "cache": "cached", "refresh_uri": None,
     }
 
 

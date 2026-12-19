@@ -11,13 +11,16 @@ whose items the connector owns, the http or https host globs it resolves, and th
       fetcher: "/path/to/fetchers/examplestore.py:fetch"
 
   type:     a name of lowercase letters, digits, '-' or '_', starting with a letter. It is not a built-in type
-            (filesystem, claude_code, opencode, web) and it is unique among the declared connectors.
-  schemes:  optional, a list of URI schemes, compared lowercased. http and https are the built-in web connector's.
+            (filesystem, claude_code, opencode, web, file) and it is unique among the declared connectors.
+  schemes:  optional, a list of URI schemes, compared lowercased. http and https are the built-in web connector's;
+            file is the built-in file connector's.
   hosts:    optional, a list of host globs, matched case-insensitively. The first entry whose glob matches a
             http or https URL's host is the one that fetches it.
   fetcher:  "<file.py>:<callable>" or "<package.module>:<callable>". A relative file path resolves against the folder
             of the configuration file. The callable is loaded when it is first needed (ragnart/url_fetch.py
             load_callable), not when the configuration is read.
+  multi_part: optional, yes or no (default no): whether one fetch of an origin returns several fragments. Recorded and
+            shown, not built yet: a multi-part fetch is refused (ragnart/origin_fetch.py).
   item_type: optional, the same reference form as fetcher. The callable is item_type(uri) -> str | None: a lower-case
             extension ("docx") of an item this connector claims, or None when it does not know. It is loaded only when
             a capability check needs the item's type (ragnart/capability_resolve.py). Without it, or when it returns
@@ -82,8 +85,9 @@ DEFAULT_WEB_HOSTS: tuple[str, ...] = ("*",)
 # The keys of the web_connector block.
 _WEB_CONNECTOR_KEYS = frozenset({"hosts", "exclude_hosts"})
 
-# The keys of one declared connector entry. item_type is optional (the item type hook, D93).
-_ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher", "item_type"})
+# The keys of one declared connector entry. item_type is optional (the item type hook, D93); multi_part is optional and
+# defaults to no (D100).
+_ENTRY_KEYS = frozenset({"type", "schemes", "hosts", "fetcher", "item_type", "multi_part"})
 _REQUIRED_ENTRY_KEYS = frozenset({"type", "fetcher"})
 
 # The key of a connector's capabilities (D93). Accepted only in the client card (allow_capabilities below); a
@@ -105,13 +109,15 @@ _PROVIDER_FORMS = (frozenset({"mcp"}), frozenset({"mcp", "tool"}), frozenset({"s
 # for a built-in type or for a connector declared in the configuration or elsewhere on the card, enables operations on
 # this host; it never declares a connector.
 _CAPABILITY_ONLY_KEYS = frozenset({"type", CAPABILITIES_KEY})
-_CONNECTOR_ONLY_KEYS = ("schemes", "hosts", "fetcher", "item_type")
+_CONNECTOR_ONLY_KEYS = ("schemes", "hosts", "fetcher", "item_type", "multi_part")
 
 _TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_-]*")
 _SCHEME_PATTERN = re.compile(r"[a-z][a-z0-9+.-]*")
 
 # The schemes of the built-in web connector. A declared connector may not claim them.
 _WEB_SCHEMES = frozenset({"http", "https"})
+# The scheme of the built-in file connector (bare file:// URIs). A declared connector may not claim it either.
+_FILE_SCHEMES = frozenset({"file"})
 
 # The schemes of the key namespaces the registry already has (ragnart://, claude-session://, opencode://). A declared
 # connector may not claim them, so no key is owned by two connectors.
@@ -140,6 +146,7 @@ class DeclaredConnector:
     spec: str
     capabilities: tuple[Capability, ...] = ()
     item_spec: str | None = None
+    multi_part: bool = False
 
 
 @dataclass(frozen=True)
@@ -259,6 +266,8 @@ def _schemes(value: object, label: str) -> tuple[str, ...]:
             )
         if folded in _WEB_SCHEMES:
             raise DeclarationError(f"{label}: scheme {folded!r} belongs to the built-in web connector")
+        if folded in _FILE_SCHEMES:
+            raise DeclarationError(f"{label}: scheme {folded!r} belongs to the built-in file connector")
         if folded in _RESERVED_SCHEMES:
             raise DeclarationError(f"{label}: scheme {folded!r} is a key namespace of the registry, not a declarable scheme")
         if folded in schemes:
@@ -274,6 +283,15 @@ def _hosts(value: object, label: str, field: str = "hosts") -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(host, str) and host.strip() for host in value):
         raise DeclarationError(f"{label}: {field} must be a list of host globs")
     return tuple(host.strip().lower() for host in value)
+
+
+def _multi_part(value: object, label: str) -> bool:
+    """Return an entry's multi_part flag (D100): absent is no, and the value must be a real yes or no (a YAML bool)."""
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise DeclarationError(f"{label}: multi_part must be yes or no")
+    return value
 
 
 def _check_spec(spec: object, label: str, field: str = "fetcher") -> str:
@@ -363,12 +381,14 @@ def _parse(
             spec = _resolve(spec, base_dir, label)
             if item_spec is not None:
                 item_spec = _resolve(item_spec, base_dir, label, "item_type")
+        multi_part = _multi_part(entry.get("multi_part"), label)
         capabilities: tuple[Capability, ...] = ()
         if allow_capabilities and CAPABILITIES_KEY in entry:
             capabilities = connector_capabilities(entry[CAPABILITIES_KEY], label)
         declared.append(
             DeclaredConnector(
                 type=name, schemes=schemes, hosts=hosts, spec=spec, capabilities=capabilities, item_spec=item_spec,
+                multi_part=multi_part,
             )
         )
     return declared
@@ -406,7 +426,7 @@ def capability_only_entries(cfg: object) -> dict[str, tuple[Capability, ...]]:
     """
     Return {connector type: its capabilities} for the capability-only entries of a client card's connectors list (D93).
     Such an entry has exactly the keys type and capabilities, for any connector type: a built-in type (filesystem,
-    claude_code, opencode, web), or a connector declared in the configuration or on the card. It declares no schemes,
+    claude_code, opencode, web, file), or a connector declared in the configuration or on the card. It declares no schemes,
     hosts, or fetcher, so it never claims an item and is never submitted; the declaration keeps the connector's own.
 
     Refused: a built-in type with a connector-only key (schemes, hosts, fetcher, item_type); a missing or empty

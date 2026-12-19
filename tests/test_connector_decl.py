@@ -649,3 +649,38 @@ def test_capability_only_entry_with_an_invalid_type_name_is_refused() -> None:
     cfg = {"connectors": [{"type": "Bad Type", "capabilities": [_cap()]}]}
     with pytest.raises(DeclarationError, match="must be lowercase letters"):
         capability_only_entries(cfg)
+
+
+# ---------------------------------------------------------------------------
+# multi_part (D100): declared and validated, defaulted to no, refused by name where it does not belong.
+# ---------------------------------------------------------------------------
+
+
+def test_multi_part_is_absent_by_default_and_read_as_a_bool() -> None:
+    assert declared_connectors(_cfg(_entry()))[0].multi_part is False
+    assert declared_connectors(_cfg(_entry(multi_part=True)))[0].multi_part is True
+    assert declared_connectors(_cfg(_entry(multi_part=False)))[0].multi_part is False
+
+
+@pytest.mark.parametrize("value", ["yes", "no", 1, 0, "true"])
+def test_multi_part_must_be_a_real_bool(value) -> None:
+    with pytest.raises(DeclarationError, match="multi_part must be yes or no"):
+        declared_connectors(_cfg(_entry(multi_part=value)))
+
+
+def test_multi_part_is_accepted_on_a_client_card_entry_and_refused_on_a_capability_only_one() -> None:
+    card = {"connectors": [{
+        "type": "examplestore", "schemes": ["examplestore"], "fetcher": "/abs/f.py:fetch", "multi_part": True,
+        "capabilities": [{"operation": "read", "types": ["pdf"], "provider": {"cli": "pdf-read"}}],
+    }]}
+    assert declared_connectors(card, allow_capabilities=True)[0].multi_part is True
+    with pytest.raises(DeclarationError, match="multi_part cannot be declared"):
+        capability_only_entries({"connectors": [{
+            "type": "web", "multi_part": False,
+            "capabilities": [{"operation": "read", "types": ["pdf"], "provider": {"cli": "pdf-read"}}],
+        }]})
+
+
+def test_multi_part_is_refused_on_a_built_in_type_entry() -> None:
+    with pytest.raises(DeclarationError, match="is the name of a built-in connector"):
+        declared_connectors(_cfg(_entry(type="web", multi_part=True)))

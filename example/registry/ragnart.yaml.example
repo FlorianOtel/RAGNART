@@ -58,6 +58,7 @@ auth:
 #     hosts: ["*.example.com"]
 #     fetcher: "/path/to/fetchers/examplestore.py:fetch"
 #     item_type: "/path/to/fetchers/examplestore.py:item_type"   # optional: the item's type hook (D93)
+#     multi_part: no                  # optional; yes when the fetcher returns several fragments (not built yet: refused)
 
 # optional: the http and https hosts the built-in web connector claims (a .url target's host, and a registry-level add).
 # Left out, it claims every host; an empty list claims none.

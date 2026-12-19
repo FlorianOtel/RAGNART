@@ -21,7 +21,8 @@ and the key of a registry-level add). The fetchers are the only part that differ
 
 The choice of fetcher happens before any fetch (select_fetcher, fetcher_for_uri). A declared connector is tried first:
 by host glob for an http or https URI, and by scheme for any other URI. Then the web connector claims an http or https
-URI by its hosts. A URI that nothing claims is refused as an unsupported item type, and it is never fetched.
+URI by its hosts. A URI that nothing claims is refused as an unsupported item type, and it is never fetched. A bare file:// URI is the
+built-in file connector's (file_fetcher): after the declared connectors and the web connector, it copies the local file.
 
 Connector contract (core, shared with connectors): item_caps(rag_cfg) returns (max_parts_per_item, fetch_max_total_bytes),
 the two caps core enforces on every fetch of a connector item: at most that many parts, and at most that many bytes in
@@ -56,13 +57,15 @@ import fnmatch
 import hashlib
 import importlib
 import importlib.util
+import shutil
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlsplit
 
 from . import capture
-from .catalogue import CONNECTOR_WEB
+from .catalogue import CONNECTOR_FILE, CONNECTOR_WEB
 from .connector_decl import (
     DEFAULT_WEB_HOSTS,
     DeclaredConnector,
@@ -75,6 +78,8 @@ from .connector_decl import (
 _SHORTCUT_SECTION = "InternetShortcut"
 _SHORTCUT_KEY = "URL"
 _SHORTCUT_SCHEMES = ("http", "https")
+_FILE_SCHEME = "file"
+_FILE_HOSTS = ("", "localhost")
 
 # The loaded callables, by their "<path>:<name>" spec. A spec is loaded once per process.
 _LOADED: dict[str, "Fetcher"] = {}
@@ -318,6 +323,12 @@ def web_claims(uri: str, web_host_globs: tuple[str, ...], exclude_host_globs: tu
     return any(fnmatch.fnmatchcase(host, pattern) for pattern in web_host_globs)
 
 
+def file_claims(uri: str) -> bool:
+    """True when the built-in file connector claims the URI: a bare file:// URI with no host (or localhost)."""
+    parts = urlsplit(uri)
+    return parts.scheme.lower() == _FILE_SCHEME and parts.netloc.lower() in _FILE_HOSTS
+
+
 def claim_connector_type(uri: str, cfg: dict, base_dir: Path | None = None) -> str | None:
     """
     Return the type of the connector that fetcher_for_uri would choose for the URI, or None when no connector claims it.
@@ -330,6 +341,8 @@ def claim_connector_type(uri: str, cfg: dict, base_dir: Path | None = None) -> s
         return claimant.type
     if web_claims(uri, web_hosts(cfg), web_excluded_hosts(cfg)):
         return CONNECTOR_WEB
+    if file_claims(uri):
+        return CONNECTOR_FILE
     return None
 
 
@@ -350,6 +363,8 @@ def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetche
     for connector in connectors:
         if scheme in connector.schemes:
             return load_callable(connector.spec)
+    if file_claims(uri):
+        return file_fetcher
     raise _unclaimed(uri)
 
 
@@ -360,7 +375,7 @@ def last_path_segment(url: str) -> str | None:
     return unquote(segments[-1]) if segments else None
 
 
-def http_fetcher(url: str, dest_dir: str) -> FetchedItem:
+def http_fetcher(url: str, dest_dir: str, *, transport=None) -> FetchedItem:
     """
     Fetch a public http or https item through ragnart/capture.py (fetch_item), and write its raw bytes into dest_dir as
     target.<file type>. The file type is the server's media type, or the URL's extension when that is missing or generic
@@ -374,9 +389,12 @@ def http_fetcher(url: str, dest_dir: str) -> FetchedItem:
     and is permanent. Raises FetchTransientError for a transport error, a timeout, HTTP 429 or a 5xx answer, ItemGone
     for HTTP 404 or 410 and for a host name that does not exist, ItemAccessDenied for HTTP 401 or 403, and CaptureError
     (permanent) for every other refusal or failure.
+
+    transport is an httpx transport passed to capture.fetch_item (tests use httpx.MockTransport); None sends real requests.
     """
+    kwargs = {} if transport is None else {"transport": transport}
     try:
-        item = capture.fetch_item(url)
+        item = capture.fetch_item(url, **kwargs)
     except capture.CaptureError as exc:
         if exc.transient:
             raise FetchTransientError(str(exc)) from exc
@@ -392,6 +410,48 @@ def http_fetcher(url: str, dest_dir: str) -> FetchedItem:
     return FetchedItem(
         uri=url, parts=[Part(path=str(path), file_type=file_type, part_uri=url, title=title)],
         modified_at=item["modified_at"], version=item["version"],
+    )
+
+
+def _file_path(uri: str) -> Path:
+    """The local path a bare file:// URI names. ValueError for a URI the file connector does not claim."""
+    if not file_claims(uri):
+        raise _unclaimed(uri)
+    return Path(unquote(urlsplit(uri).path))
+
+
+def file_fetcher(uri: str, dest_dir: str) -> FetchedItem:
+    """
+    Copy the local file a bare file:// URI names into dest_dir as target.<suffix>: the built-in file connector's fetch.
+    The file's bytes are its one part, whose part URI is the URI and whose title is the file name. modified_at is the
+    file's modification time in UTC. The item's URI is the URI that was requested.
+
+    ItemGone when there is no file at the path (a missing file or a broken link), ItemAccessDenied when the file cannot
+    be read, ItemTooLarge when it is over DEFAULT_FETCH_MAX_TOTAL_BYTES (checked before it is read). ValueError for a
+    folder, a file with no suffix (its type is unknown), or a URI with a host.
+    """
+    path = _file_path(uri)
+    if not path.exists():
+        raise ItemGone(f"no file at {path}")
+    if path.is_dir():
+        raise ValueError(f"{path} is a folder, not a file; a folder is not an origin")
+    file_type = path.suffix[1:].lower()
+    if not file_type:
+        raise ValueError(f"{path.name} has no file suffix, so its file type is unknown")
+    try:
+        stat = path.stat()
+        if stat.st_size > DEFAULT_FETCH_MAX_TOTAL_BYTES:
+            raise ItemTooLarge(f"{path.name} is {stat.st_size} bytes, over the {DEFAULT_FETCH_MAX_TOTAL_BYTES} byte limit")
+        target = Path(dest_dir) / f"target.{file_type}"
+        shutil.copyfile(path, target)
+    except PermissionError as exc:
+        raise ItemAccessDenied(f"cannot read {path}") from exc
+    except FileNotFoundError as exc:
+        raise ItemGone(f"no file at {path}") from exc
+    modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+    return FetchedItem(
+        uri=uri, parts=[Part(path=str(target), file_type=file_type, part_uri=uri, title=path.name)],
+        modified_at=modified,
     )
 
 

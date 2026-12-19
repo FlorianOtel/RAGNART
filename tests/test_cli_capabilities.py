@@ -78,13 +78,13 @@ def test_a_native_markdown_file_prints_the_lines_and_exits_zero(tmp_path, home, 
     assert cli.main(["capabilities", str(note)]) == 0
 
     lines = _lines(capsys)
-    assert lines[:3] == [f"target: {note}", "connector: filesystem", "type: md (native)"]
-    assert lines[3:5] == ["read: available (native)", "edit: available (native)"]
-    assert lines[5].startswith("live_edit: not available on this host (")
-    assert lines[6].startswith("render: not available on this host (")
-    assert lines[7].startswith("fetch: not available on this host (")
-    assert lines[8].startswith("observe: not available on this host (")
-    assert len(lines) == 3 + len(OPERATIONS)
+    assert lines[:4] == [f"target: {note}", "connector: filesystem", "multi_part: no", "type: md (native)"]
+    assert lines[4:6] == ["read: available (native)", "edit: available (native)"]
+    assert lines[6].startswith("live_edit: not available on this host (")
+    assert lines[7].startswith("render: not available on this host (")
+    assert lines[8].startswith("fetch: not available on this host (")
+    assert lines[9].startswith("observe: not available on this host (")
+    assert len(lines) == 4 + len(OPERATIONS)
 
 
 def test_json_prints_one_object_with_each_operation(tmp_path, home, empty_path, capsys):
@@ -112,9 +112,9 @@ def test_a_local_docx_with_no_card_at_all_exits_zero_and_enables_nothing(tmp_pat
 
     lines = _lines(capsys)
     assert lines[1] == "connector: filesystem"
-    assert lines[2] == "type: docx"
-    assert all("not available on this host" in line for line in lines[3:])
-    assert lines[3] == (
+    assert lines[3] == "type: docx"
+    assert all("not available on this host" in line for line in lines[4:])
+    assert lines[4] == (
         "read: not available on this host (no connector on this host enables read for docx)"
     )
 
@@ -134,8 +134,8 @@ def test_a_local_docx_with_a_card_capability_prints_the_provider_on_this_host(
     assert cli.main(["capabilities", str(doc)]) == 0
 
     lines = _lines(capsys)
-    assert lines[3] == "read: not available on this host (no connector on this host enables read for docx)"
-    assert lines[4] == "edit: available (the filesystem connector's cli fake-office-edit)"
+    assert lines[4] == "read: not available on this host (no connector on this host enables read for docx)"
+    assert lines[5] == "edit: available (the filesystem connector's cli fake-office-edit)"
 
 
 def test_a_missing_cli_provider_is_not_available_with_its_reason(tmp_path, home, empty_path, capsys, monkeypatch):
@@ -148,7 +148,7 @@ def test_a_missing_cli_provider_is_not_available_with_its_reason(tmp_path, home,
 
     assert cli.main(["capabilities", str(doc)]) == 0
 
-    assert _lines(capsys)[4] == (
+    assert _lines(capsys)[5] == (
         "edit: not available on this host (the filesystem connector's cli fake-office-edit is not on PATH)"
     )
 
@@ -165,9 +165,9 @@ def test_a_url_file_to_a_web_docx_shows_fetch_and_observe_from_the_web_connector
     lines = _lines(capsys)
     assert lines[0] == f"target: {DOCX_URI}"
     assert lines[1] == "connector: web"
-    assert lines[2] == "type: docx"
-    assert lines[7] == "fetch: available (the web connector's fetcher)"
-    assert lines[8] == "observe: available (ragnart observe, harness-reported)"
+    assert lines[3] == "type: docx"
+    assert lines[8] == "fetch: available (the web connector's fetcher)"
+    assert lines[9] == "observe: available (ragnart observe, harness-reported)"
 
 
 def test_an_unclaimed_uri_exits_one_with_the_refusal_line(tmp_path, home, empty_path, capsys, monkeypatch):
@@ -288,11 +288,11 @@ def test_b2_a_configured_scheme_is_not_refused_and_its_untyped_item_is_unknown(
 
     lines = _lines(capsys)
     assert lines[1] == "connector: examplestore"
-    assert lines[2] == (
+    assert lines[3] == (
         "type: unknown (the path has no extension and the examplestore connector's item_type hook gives none)"
     )
-    assert lines[3].startswith("read: not available on this host (the item type is unknown: ")
-    assert lines[7] == "fetch: available (the examplestore connector's fetcher)"
+    assert lines[4].startswith("read: not available on this host (the item type is unknown: ")
+    assert lines[8] == "fetch: available (the examplestore connector's fetcher)"
 
 
 def test_b2_the_json_of_an_unknown_type_gives_null_and_the_reason(tmp_path, home, empty_path, capsys, monkeypatch, config_loader):
@@ -314,7 +314,7 @@ def test_b2_a_web_page_with_no_extension_is_typed_html_with_no_configuration(tmp
 
     lines = _lines(capsys)
     assert lines[1] == "connector: web"
-    assert lines[2] == "type: html"
+    assert lines[3] == "type: html"
 
 
 def test_a_malformed_configuration_fails_as_other_commands_do(tmp_path, home, empty_path, capsys, monkeypatch):
@@ -336,8 +336,8 @@ def test_b3_a_notebook_resource_with_an_external_origin_is_observable_and_names_
 
     lines = _lines(capsys)
     assert lines[1] == "connector: filesystem"
-    assert lines[2] == "type: md (native)"
-    assert lines[3] == f"origin: {CONFIG_SCHEME_URI}"
+    assert lines[3] == "type: md (native)"
+    assert lines[4] == f"origin: {CONFIG_SCHEME_URI}"
     assert "observe: available (ragnart observe, harness-reported)" in lines
 
 
@@ -358,7 +358,7 @@ def test_b3_a_notebook_resource_without_an_origin_is_not_observable(tmp_path, ho
 
     lines = _lines(capsys)
     assert not any(line.startswith("origin:") for line in lines)
-    assert lines[8] == "observe: not available on this host (no connector on this host enables observe for md)"
+    assert lines[9] == "observe: not available on this host (no connector on this host enables observe for md)"
 
 
 def test_g1_a_capability_only_card_entry_for_a_configured_connector_enables_its_operation(
@@ -394,3 +394,28 @@ def test_g1_registries_loads_a_card_with_a_capability_only_entry_for_an_undeclar
     # The card loads: a capability-only entry is never a declared connector, so no other command refuses it.
     assert cli.main(["capabilities", "/nonexistent/file.pdf"]) == 1
     assert cli.load_client_card() is not None
+
+
+def test_a_bare_file_uri_shows_the_file_connector_and_multi_part_no(tmp_path, home, empty_path, capsys, monkeypatch):
+    monkeypatch.delenv("RAGNART_CONFIG", raising=False)
+
+    assert cli.main(["capabilities", "file:///srv/share/report.pdf"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1] == "connector: file"
+    assert lines[2] == "multi_part: no"
+
+
+def test_a_declared_multi_part_connector_shows_yes_in_text_and_true_in_json(
+    tmp_path, home, empty_path, capsys, monkeypatch, config_loader,
+):
+    _write_config(tmp_path, monkeypatch, {"connectors": [{
+        "type": "examplestore", "schemes": ["examplestore"], "fetcher": "fetchers/examplestore.py:fetch",
+        "multi_part": True,
+    }]})
+
+    assert cli.main(["capabilities", CONFIG_SCHEME_URI]) == 0
+    assert "multi_part: yes" in capsys.readouterr().out.splitlines()
+
+    assert cli.main(["capabilities", CONFIG_SCHEME_URI, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["multi_part"] is True

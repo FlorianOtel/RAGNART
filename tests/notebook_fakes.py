@@ -14,9 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from conftest import copy_test_catalogue
+from ragnart import notebook
 from ragnart.hashing import hash_file
 from ragnart.lock import ENV_HOLDERS
 from ragnart.notebook import _format_references, add, commit, init, read_index
+from ragnart.origin_fetch import FetchedOrigin, OriginFetchError
 
 PROJECT_NAME = "ACME-Q2"
 REGISTRY = "home"
@@ -111,6 +113,28 @@ def link_citations(root: Path, text: str) -> str:
 
     text = re.sub(r"\[(Resource-\d+|Collateral-\d+)\](?!\()", linked, text)
     return re.sub(r"(?<![\w\[/])((?:Resource|Collateral)-\d+)(?![\w\]/(])", linked, text)
+
+
+def stub_origin_fetch(monkeypatch, outcomes: dict) -> list[str]:
+    """
+    Replace notebook.fetch_origin (the one origin fetch of commit) with a stub, and return the list the stub appends each
+    fetched URI to. `outcomes` maps a URI to what its fetch gives: bytes (a fragment of type md), a (bytes, file type)
+    pair, or an OriginFetchError, which is raised. A URI not in `outcomes` fails the test.
+    """
+    calls: list[str] = []
+
+    def fake(uri, config, dest_dir, *, config_dir=None, transport=None):
+        calls.append(uri)
+        outcome = outcomes[uri]
+        if isinstance(outcome, OriginFetchError):
+            raise outcome
+        data, file_type = outcome if isinstance(outcome, tuple) else (outcome, "md")
+        path = Path(dest_dir) / f"fetched.{file_type}"
+        path.write_bytes(data)
+        return FetchedOrigin(path=str(path), file_type=file_type, title=None, modified_at=None, version=None)
+
+    monkeypatch.setattr(notebook, "fetch_origin", fake)
+    return calls
 
 
 def write_text(path: Path, text: str) -> Path:
