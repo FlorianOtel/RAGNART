@@ -616,11 +616,27 @@ class PictureRecord:
     page:      the page (PDF) or slide (PPTX) the picture sits on; 0 when docling gives none (DOCX, standalone image).
     text:      the indexable text: the description, a blank line, then the OCR text, empty parts dropped.
     generated: True when the vision model described the picture; False when the text is the OCR text alone.
+    unavailable: True when the picture got no description because the vision server could not be reached or did not
+               answer in time (a connection-level failure, which trips the item's breaker, or a picture skipped after
+               it tripped). Such a picture can be described on a later attempt; ingest_content uses this to requeue the
+               item once (DescriptionUnavailableError) instead of indexing it without its descriptions.
     """
 
     page: int
     text: str
     generated: bool
+    unavailable: bool = False
+
+
+class DescriptionUnavailableError(Exception):
+    """
+    The vision server could not be reached or did not answer in time for at least one picture of the item.
+
+    Raised by ingest_content before anything is written, when the caller asks for it (retry_unavailable_descriptions).
+    The intake worker treats it as a transient error (its class name is in intake_worker._TRANSIENT_ERROR_NAMES): the
+    request is requeued once and the item's old points stay. On the last attempt the item is indexed as D86 says, a
+    picture with OCR text as an OCR-only chunk, a picture without OCR text not at all.
+    """
 
 
 @dataclass(frozen=True)
@@ -851,7 +867,16 @@ def _picture_record(
         logger.warning("picture OCR failed: %s (%s)", exc, where)
         ocr_text = ""
     description = _describe_picture(image_url, pil, where, breaker, remaining)
-    return PictureRecord(page=page, text=_join_picture_text(description, ocr_text), generated=description is not None)
+    # The breaker trips only on a connection-level failure (unreachable server, timeout), and once tripped every later
+    # picture of the item is skipped. So a missing description with a tripped breaker means the server was unavailable,
+    # not that it answered badly for this picture.
+    unavailable = description is None and breaker.tripped
+    return PictureRecord(
+        page=page,
+        text=_join_picture_text(description, ocr_text),
+        generated=description is not None,
+        unavailable=unavailable,
+    )
 
 
 def _document_pictures(
@@ -1848,6 +1873,7 @@ async def ingest_content(
     project_id: str = GLOBAL_PROJECT_ID,
     image_description_url: str | None = None,
     conversion: ConversionContext | None = None,
+    retry_unavailable_descriptions: bool = False,
 ) -> IngestResult:
     """
     Parse, chunk, embed and upsert one endpoint item, replacing its earlier points.
@@ -1863,6 +1889,13 @@ async def ingest_content(
     and indexed as picture chunks after its text chunks. image_description_url is the picture-description server
     (image_description.server_url of the registry configuration). None means no server is configured, so every
     picture is indexed from its OCR text alone and each one logs a picture-description failure.
+
+    Vision server unavailable: when a picture got no description because the server could not be reached or timed
+    out (PictureRecord.unavailable), and retry_unavailable_descriptions is True, DescriptionUnavailableError is raised
+    after the parse and before anything is written or deleted, so the intake worker can requeue the item with its old
+    points intact. With retry_unavailable_descriptions False (the last attempt, the tests and the tools), the item is
+    indexed: a picture with OCR text becomes an OCR-only chunk, a picture without OCR text gets no chunk, and one
+    warning line counts both.
 
     Conversion (D88): with conversion None, every type is parsed in process (the tests and the tools). With a
     ConversionContext, every type that uses docling (pdf, docx, pptx, the image types, html) is converted in a
@@ -1915,6 +1948,9 @@ async def ingest_content(
         tag:         The item's tag, written to every point. '' when the item has none.
         project_id:  The ragnart project the item attaches to, written to every point. 'global' when
                      the item attaches to none. The caller resolves it (the API checks it exists).
+        retry_unavailable_descriptions: Raise DescriptionUnavailableError instead of indexing when the vision server
+                     was unavailable for a picture (see above). The intake worker sets it while the request may still be
+                     requeued.
 
     Returns:
         An IngestResult. Admission refusals come back as status 'ignored' with the reason, the
@@ -2034,6 +2070,23 @@ async def ingest_content(
         _delete_item_points(qdrant_client, collection_name, source_id, key)
         logger.warning("Skipping %s — %s", key, reason)
         return IngestResult("ignored", reason, 0, None, CURRENT_PIPELINE_VERSION)
+
+    # Pictures whose description the vision server could not make (unreachable or timed out). Checked before anything
+    # is written or deleted, so a requeued item keeps its old points.
+    all_pictures = list(parsed.pictures) + [picture for part in parsed.parts or [] for picture in part.pictures]
+    unavailable = [picture for picture in all_pictures if picture.unavailable]
+    if unavailable:
+        without_text = sum(1 for picture in unavailable if not picture.text.strip())
+        summary = (
+            f"{len(unavailable)} of {len(all_pictures)} picture(s) not described, the vision server could not be "
+            f"reached or timed out; {without_text} of them have no OCR text"
+        )
+        if retry_unavailable_descriptions:
+            raise DescriptionUnavailableError(summary)
+        logger.warning(
+            "picture descriptions unavailable, indexed without them: %s; those without OCR text are not indexed (%s)",
+            summary, key,
+        )
 
     item_text = parsed.text
     # The file name shown on hits: the last part of the key, or the session title for chats.

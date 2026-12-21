@@ -183,6 +183,10 @@ async def _apply_upsert(
         chat_meta=row["metadata"],
         modified_at=row["modified_at"],
         image_description_url=image_description_url,
+        # While the request may still be requeued, a picture the vision server could not describe (unreachable or
+        # timed out) requeues the item instead of indexing it without that description. The same count and limit as
+        # every transient error (_apply_request).
+        retry_unavailable_descriptions=(row.get("interrupted_count") or 0) < MAX_TRANSIENT_REQUEUES,
     )
     if row["spool_path"] is not None and Path(row["spool_path"]).is_dir():
         # A multi-part upsert (D91): its spool is a folder, with the parts and a manifest that names each part's type and URI.
@@ -323,6 +327,9 @@ _TRANSIENT_ERROR_NAMES = frozenset({
     "ConnectError", "RemoteProtocolError", "TimeoutError",
     # A .url target's fetch failed for a reason that may pass (ragnart/url_fetch.py), raised here or in a conversion child.
     "FetchTransientError",
+    # The vision server could not be reached or timed out for a picture of the item (ragnart/ingest.py); raised by
+    # ingest_content only while the request may still be requeued, so the last attempt indexes the item as D86 says.
+    "DescriptionUnavailableError",
 })
 # Qdrant's client wraps an HTTP 408 or 503 in UnexpectedResponse / ResponseHandlingException; the status is in its text.
 _TRANSIENT_STATUS_MARKERS = ("408 (Request Timeout)", "503 (Service Unavailable)")
