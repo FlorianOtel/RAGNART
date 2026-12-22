@@ -3,7 +3,7 @@
 Multimodal retrieval evaluation harness (E0 of docs/multimodal-RAG--Implementation-plan.md).
 
 Measures whether non-text material (slide screenshots, charts, diagrams, pictures inside PDF and DOCX
-files, and standalone images) becomes findable by what it shows, under four indexing variants, on one
+files, and standalone images) becomes findable by what it shows, under several indexing variants, on one
 labelled catalogue. PPTX is out of scope for E0. The Qdrant collection is an in-memory qdrant-client instance per run: no live collection,
 alias or server is touched. Text is embedded through ragnart.embeddings (bge-m3 via Ollama, BM25 via
 fastembed) and fused with ragnart.search's RRF shape; reranking goes through ragnart.rerank.
@@ -13,6 +13,8 @@ Variants:
   desc-qwen3vl4b         as ocr, image chunk text = VLM description + "\\n\\n" + OCR text.
   desc-granite2b         as desc-qwen3vl4b with granite3.2-vision:2b.
   desc-granite5-4b       as desc-qwen3vl4b with granite-vision-5.0:4b-q4km (vendor GGUF imported into Ollama).
+  desc-palmyra7b         as desc-qwen3vl4b with Writer/palmyra-vision (the Molmo-7B-D architecture and weights), served
+                         by vLLM with FP8 quantization on load, behind an OpenAI-compatible URL given with --vlm-url.
   imgvec-qwen3vlemb2b    as ocr, plus each image embedded by Qwen3-VL-Embedding-2B and stored as the
                          named dense vector "image"; retrieval = RRF of bge-m3 dense, BM25 sparse, image.
 
@@ -73,11 +75,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ragnart.config import ConfigError, load_config  # noqa: E402
 
-VARIANTS = ("ocr", "desc-qwen3vl4b", "desc-granite2b", "desc-granite5-4b", "imgvec-qwen3vlemb2b")
+VARIANTS = ("ocr", "desc-qwen3vl4b", "desc-granite2b", "desc-granite5-4b", "desc-palmyra7b", "imgvec-qwen3vlemb2b")
 VARIANT_VLM_MODEL = {
     "desc-qwen3vl4b": "qwen3-vl:4b",
     "desc-granite2b": "granite3.2-vision:2b",
     "desc-granite5-4b": "granite-vision-5.0:4b-q4km",
+    # The served model name of the vLLM server (its --served-model-name); the server is not Ollama, so --vlm-url names it.
+    "desc-palmyra7b": "palmyra-vision-7b",
 }
 DEFAULT_MAX_TOKENS = 1000   # qwen3-vl emits a separate reasoning field that counts against this budget
 KINDS = ("image", "docx", "pdf", "xlsx", "md")

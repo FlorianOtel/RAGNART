@@ -2,8 +2,8 @@
 title: "Multimodal RAG: implementation log (branch multimodal-RAG)"
 created_at: 2026-12-08--22-56
 created_by: Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating)
-updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: big-file intake entry, measurement findings, two Open-issues items closed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality); Claude Code (Claude Opus 5.5, session monitor-pipeline-version-migrations -- S1 migration done on home)
-updated_at: 2026-12-12--19-40
+updated_by: Claude Code (Claude Opus 5.5); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating, 2026-12-10 -- D88 built: big-file intake entry, measurement findings, two Open-issues items closed); Claude Code (Claude Haiku 5.5 via /brain Actor, Claude Opus 5.5 orchestrating -- notebook commit and unprocessable finality); Claude Code (Claude Opus 5.5, session monitor-pipeline-version-migrations -- S1 migration done on home); Claude Code (Claude Opus 5.5, 2026-12-22 -- E0 rerun with palmyra-vision 7B: not adopted)
+updated_at: 2026-12-22--10-30
 context: >
   CF-2 (OCR and image description, docs/Implementation-plan.md CF-2, docs/Open-issues.md item "OCR and image description (CF-2) are parked") explored on branch multimodal-RAG in its own worktree; evaluate first (E0), build only if it proves its value; merge into main only when working and adding value; absorb-or-keep of these two docs decided at merge. Companion to docs/multimodal-RAG--Implementation-plan.md.
 ---
@@ -22,6 +22,7 @@ registries run the same pinned models; the aws rows are filled when the aws run 
 | qwen3-vl:4b | Ollama library | 0.40.18 | a1b29c246319cdcb1f3842f36d29f198f737c0cf516ba1bcba34b1b974e87980 | registry home | GPU (Ollama llamacpp runner, 100% GPU when loaded) |
 | granite3.2-vision:2b | Ollama library | 0.40.18 | 3be41a661804ad72cd08269816c5a145f1df6479ad07e2b3a7e29dba575d2669 | registry home | GPU (100% GPU when loaded) |
 | granite-vision-5.0:4b-q4km | vendor GGUF imported (IBM official GGUF Q4_K_M with mmproj-bf16, created as a local Ollama model) | 0.40.18 | 9c23903fea6dcb9ce1f65b95b0454da7281e2b8a48a45d89046a2d2dd953eb1c | registry home | GPU (100% GPU when loaded) |
+| palmyra-vision 7B (variant desc-palmyra7b, E0 rerun) | Hugging Face Writer/palmyra-vision, served by vLLM 0.18.0 with FP8 quantization on load (`--hf-overrides` architecture MolmoForCausalLM) | n/a (vLLM, not Ollama) | Hugging Face revision c85c32364a2dcbcd0a717b31ad86f25883e37e37 | registry home | GPU (10.3 GB at `--gpu-memory-utilization 0.85`) |
 | bge-m3 (text embedder, shared by all variants) | Ollama library | 0.40.18 | 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab | registry home | GPU |
 | Qwen3-VL-Embedding-2B (image vector, variant imgvec-qwen3vlemb2b) | Hugging Face Qwen/Qwen3-VL-Embedding-2B, loaded through sentence-transformers | n/a (Transformers, not Ollama) | Hugging Face revision 9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda | registry home | CPU, fp32, 8 threads (Transformers 5.5.4, sentence-transformers 5.7.0, torch 2.15.0 CPU build) |
 
@@ -57,6 +58,41 @@ Home results only. The aws run is pending model approval.
 - R2 (image vector): not met on home. imgvec-qwen3vlemb2b, fused with RRF, gives image-content recall@5 0.316, equal to OCR only and 10.5 points below the best description variant. Peak RAM 22 GB and 25 s per picture on CPU fp32. Stage 2 is not built.
 - Caveats: 19 image-content queries, so the gain is 2 queries. No page-labelled queries on home. The aws run waits for model approval and will confirm or overturn R1 there.
 - Next: aws E0 run (granite-vision-5.0 and qwen3-vl only, after approval). Then S1 stage-1 core with granite-vision-5.0, with description requests issued directly so that errors and empty answers are counted (docling's picture-description enrichment hides them).
+
+### Rerun with palmyra-vision 7B (2026-12-21)
+
+The operator asked whether palmyra-vision 7B would describe pictures better than granite-vision-5.0. The E0 harness was
+run again on the home catalogue (the same 28 queries and 137 pictures, k = 5, reranker on, seed 0, temperature 0, the
+E0 prompt, max tokens 1000), with the OCR baseline and granite-vision-5.0 run again the same day, so that the three rows
+compare like with like. Variant `desc-palmyra7b` in `utils/rag_mm_bench.py`.
+
+| Corpus | Variant | recall@5 | MRR | s/image | Peak RAM | Empty / errors / length stop (of 137) |
+|---|---|---|---|---|---|---|
+| home | ocr | 0.536 (IC 0.316, TC 1.000) | 0.420 (IC 0.224, TC 0.833) | 7.7 (OCR) | 4547 MiB | n/a |
+| home | desc-granite5-4b | 0.607 (IC 0.421, TC 1.000) | 0.492 (IC 0.330, TC 0.833) | 7.9 OCR + 1.4 VLM | 4551 MiB | 0 / 0 / 0 |
+| home | desc-palmyra7b | 0.536 (IC 0.316, TC 1.000) | 0.444 (IC 0.259, TC 0.833) | 7.9 OCR + 3.0 VLM | 4146 MiB | 0 / 0 / 0 |
+
+- The model: the Hugging Face checkpoint `Writer/palmyra-vision` is Molmo-7B-D-0924 (allenai, Apache-2.0) under
+  another name: the same 585 tensor names and configuration, and the same SHA-256 for each of the seven weight shards.
+  Its repository declares no licence. It is stored as FP32 (8.0B parameters, about 32 GB) and needs its custom code
+  (`trust_remote_code`). Neither llama.cpp nor Ollama supports the architecture, and there is no GGUF, AWQ or GPTQ
+  build of it under that name; vLLM serves it as MolmoForCausalLM.
+- Recall: palmyra-vision gives image-content recall@5 0.316, equal to OCR only and 10.5 points below granite-vision-5.0.
+  It ranks two chart queries first that granite ranks second and fourth, and misses three that granite finds, one
+  of them a query that OCR alone ranks first.
+- Faithfulness: on dense dashboards and tables palmyra-vision misreads the visible text (titles and axis labels
+  misspelt, a table described as a bar chart, months and years that the picture does not show); granite-vision-5.0
+  reads the same pictures correctly. Checked by eye on one picture, and by comparing the two descriptions on the
+  pictures of the queries that changed.
+- Decision: palmyra-vision is not adopted. granite-vision-5.0 stays the pinned description model (D86).
+- Runtime notes (the setup was removed after the run):
+  - The checkpoint's image preprocessing imports tensorflow on a resize path it does not use (the default is
+    torch-bilinear), and transformers refuses remote code whose imports are missing. The local copy wrapped that import
+    in try/except.
+  - FP8 weights take 8.5 GiB on the GPU and 278 s to load from the NAS. At `--gpu-memory-utilization` 0.72 vLLM has no
+    room for its KV cache; at 0.90 Ollama's bge-m3 has 156 MiB left, and its runner aborts on the GPU instead of
+    falling back to the CPU; 0.85 leaves room for both.
+  - The OCR and granite-vision-5.0 rows match the 2026-12-08 runs (the same recall; MRR within 0.013).
 
 ### Log entries
 

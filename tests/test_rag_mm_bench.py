@@ -259,10 +259,11 @@ def test_prompt_hash_is_stable_and_sensitive():
 
 def test_variant_names_and_vlm_models():
     assert mm.VARIANTS == (
-        "ocr", "desc-qwen3vl4b", "desc-granite2b", "desc-granite5-4b", "imgvec-qwen3vlemb2b")
+        "ocr", "desc-qwen3vl4b", "desc-granite2b", "desc-granite5-4b", "desc-palmyra7b", "imgvec-qwen3vlemb2b")
     assert mm.VARIANT_VLM_MODEL["desc-qwen3vl4b"] == "qwen3-vl:4b"
     assert mm.VARIANT_VLM_MODEL["desc-granite2b"] == "granite3.2-vision:2b"
     assert mm.VARIANT_VLM_MODEL["desc-granite5-4b"] == "granite-vision-5.0:4b-q4km"
+    assert mm.VARIANT_VLM_MODEL["desc-palmyra7b"] == "palmyra-vision-7b"
     assert "imgvec-qwen3vlemb2b" not in mm.VARIANT_VLM_MODEL
 
 
