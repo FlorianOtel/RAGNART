@@ -26,13 +26,16 @@ HOSTS_ONLY = {"type": "examplehosts", "hosts": ["*.example.org"], "fetcher": "fe
 
 
 def test_submitted_connectors_map_the_web_connector_and_each_declared_one_to_its_schemes():
-    """The web connector owns http and https; a declared connector owns its schemes; hosts-only owns none."""
+    """
+    The web connector owns http and https; a declared connector owns its listed schemes and its derived composites
+    (D102); a hosts-only connector owns its derived composites alone.
+    """
     submitted = submitted_connectors(_cfg(SCHEMES_AND_HOSTS, HOSTS_ONLY))
 
     assert submitted == {
         "web": frozenset({"http", "https"}),
-        "examplestore": frozenset({"examplestore"}),
-        "examplehosts": frozenset(),
+        "examplestore": frozenset({"examplestore", "examplestore+http", "examplestore+https", "examplestore+file"}),
+        "examplehosts": frozenset({"examplehosts+http", "examplehosts+https", "examplehosts+file"}),
     }
 
 

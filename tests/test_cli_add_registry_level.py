@@ -28,6 +28,7 @@ from submission_fixtures import (
     HOME_INGEST,
     SECRETS,
     FakeClient,
+    default_registries,
     install_fake_registry,
     make_card,
     outside_notebook,
@@ -105,7 +106,7 @@ def test_a_valid_submission_card_loads_its_connectors_and_submitted_schemes(tmp_
     assert submission.registries["home"]["submit"]["web"]["source_id"] == "home-web"
     assert submission.submitted == {
         "web": frozenset({"http", "https"}),
-        "examplestore": frozenset({"examplestore"}),
+        "examplestore": frozenset({"examplestore", "examplestore+http", "examplestore+https", "examplestore+file"}),
     }
     assert submission.card_dir == tmp_path / "card"
 
@@ -149,14 +150,18 @@ def test_a_malformed_submit_block_is_refused_at_load(tmp_path, mutate, message):
         load_client_submission(path)
 
 
-def test_a_submit_for_a_type_with_no_schemes_is_refused(tmp_path):
+def test_a_submit_for_a_hosts_only_type_is_accepted_for_the_composites_its_type_owns(tmp_path):
+    """A connector with no listed scheme still owns its derived composites (D102), so a submit entry for it is valid."""
     connectors = [{"type": "examplestore", "hosts": ["share.example.invalid"], "fetcher": "fetchers/examplestore.py:fetch"}]
     registries = make_card_registries(tmp_path)
     registries["home"]["submit"]["examplestore"] = {"source_id": "home-examplestore", "secret_file": "/x"}
     path = make_card(tmp_path, registries=registries, connectors=connectors)
 
-    with pytest.raises(ClientCardError, match="does not submit for that connector"):
-        load_client_submission(path)
+    submission = load_client_submission(path)
+
+    assert submission.submitted["examplestore"] == frozenset(
+        {"examplestore+http", "examplestore+https", "examplestore+file"}
+    )
 
 
 def test_a_declared_connector_with_a_builtin_type_name_is_refused(tmp_path):
@@ -329,8 +334,11 @@ def test_a_share_link_is_keyed_by_the_canonical_uri_of_its_connector(work, fake,
     assert out == f"{FILE_URI}  submitted to registry home\n"
 
 
-def test_a_hosts_only_connector_cannot_add_at_registry_level_and_the_error_names_it(tmp_path, monkeypatch, capsys):
-    """A connector that claims hosts but owns no scheme cannot key an item; it is refused before any fetch."""
+def test_a_connector_whose_fetch_returns_another_keys_is_refused_after_one_fetch(tmp_path, monkeypatch, capsys):
+    """
+    A connector that claims hosts but returns the item under a key another connector owns cannot add it: the check is
+    after the one fetch (D102), and nothing is sent. The fetcher here is examplestore's, so its key is examplestore://.
+    """
     hosts_only = {"type": "hostsonly", "hosts": ["*.hosts-only.example.invalid"], "fetcher": "fetchers/examplestore.py:fetch"}
     card = make_card(tmp_path, connectors=[*CONNECTORS, hosts_only])
     outside_notebook(tmp_path, monkeypatch, card)
@@ -339,9 +347,51 @@ def test_a_hosts_only_connector_cannot_add_at_registry_level_and_the_error_names
     code, _out, err = _run(capsys, "--origin", "https://files.hosts-only.example.invalid/x", "--registry", "home")
 
     assert code == cli.EXIT_FATAL
-    assert "connector hostsonly declares hosts only and owns no scheme" in err
-    assert "cannot add an item at registry level" in err
+    assert "connector hostsonly fetched https://files.hosts-only.example.invalid/x" in err
+    assert "the item is keyed examplestore://drive-1/item-7, which connector examplestore owns" in err
     assert fake.calls == []
+
+
+DERIVED_ORIGIN = "derivedstore+https://files.derived.example.invalid/item-9"
+DERIVED_FETCHER = (
+    "from ragnart.url_fetch import FetchedItem, Part\n"
+    "\n"
+    "\n"
+    "def fetch(uri, dest_dir):\n"
+    "    import os\n"
+    "    path = os.path.join(dest_dir, 'target.md')\n"
+    "    with open(path, 'wb') as handle:\n"
+    "        handle.write(b'# Derived item\\n')\n"
+    "    return FetchedItem(uri=uri, parts=[Part(path=path, file_type='md', part_uri=uri, title='Derived item')])\n"
+)
+
+
+def test_a_connector_with_no_listed_scheme_adds_its_item_by_its_derived_scheme(tmp_path, monkeypatch, capsys):
+    """
+    A connector that lists neither schemes nor hosts owns <type>+https from its type (D102): its item is addressed by
+    that scheme, fetched, and keyed by the same URI.
+    """
+    card_dir = tmp_path / "card"
+    write_private(card_dir / "fetchers" / "derivedstore.py", DERIVED_FETCHER)
+    write_private(card_dir / "secrets" / "home-derivedstore", "secret-home-derivedstore-0004\n")
+    registries = default_registries(card_dir)
+    registries["home"]["submit"]["derivedstore"] = {
+        "source_id": "home-derivedstore", "secret_file": str(card_dir / "secrets" / "home-derivedstore"),
+    }
+    derived = {"type": "derivedstore", "fetcher": "fetchers/derivedstore.py:fetch"}
+    card = make_card(tmp_path, registries=registries, connectors=[*CONNECTORS, derived])
+    outside_notebook(tmp_path, monkeypatch, card)
+    fake = install_fake_registry(monkeypatch)
+
+    code, out, err = _run(capsys, "--origin", DERIVED_ORIGIN, "--registry", "home")
+
+    assert code == cli.EXIT_OK, err
+    [(method, call)] = fake.calls
+    assert method == "upsert_content"
+    assert call["key"] == DERIVED_ORIGIN
+    assert call["content"] == b"# Derived item\n"
+    assert fake.made[0]["source_id"] == "home-derivedstore"
+    assert out == f"{DERIVED_ORIGIN}  submitted to registry home\n"
 
 
 def test_a_fetched_uri_no_submitted_connector_owns_is_an_error_and_nothing_is_sent(work, fake, monkeypatch, capsys):

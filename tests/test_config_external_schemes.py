@@ -11,6 +11,11 @@ import pytest
 from ragnart.config import ConfigError, external_origin_schemes
 
 
+def _derived(index: int) -> set[str]:
+    """The composite schemes the declared connector fake-store-<index> owns from its type (D102)."""
+    return {f"fake-store-{index}+http", f"fake-store-{index}+https", f"fake-store-{index}+file"}
+
+
 def _declared(*schemes_and_hosts: tuple) -> dict:
     connectors = []
     for index, (schemes, hosts) in enumerate(schemes_and_hosts):
@@ -35,7 +40,7 @@ def test_no_scheme_declared_accepts_none():
 
 def test_declared_schemes_alone_are_accepted():
     config = _declared((["fakestore"], None))
-    assert external_origin_schemes(config) == frozenset({"fakestore"})
+    assert external_origin_schemes(config) == frozenset({"fakestore"} | _derived(0))
 
 
 def test_the_legacy_list_and_the_declared_schemes_are_united():
@@ -43,11 +48,12 @@ def test_the_legacy_list_and_the_declared_schemes_are_united():
         "external_origins": {"schemes": ["mail"]},
         **_declared((["fakestore", "FakeAlt"], None), (["other"], ["*.other.test"])),
     }
-    assert external_origin_schemes(config) == frozenset({"mail", "fakestore", "fakealt", "other"})
+    expected = {"mail", "fakestore", "fakealt", "other"} | _derived(0) | _derived(1)
+    assert external_origin_schemes(config) == frozenset(expected)
 
 
-def test_a_host_only_connector_adds_no_scheme():
-    assert external_origin_schemes(_declared((None, ["*.fake.test"]))) == frozenset()
+def test_a_host_only_connector_adds_its_derived_composites_and_no_listed_scheme():
+    assert external_origin_schemes(_declared((None, ["*.fake.test"]))) == frozenset(_derived(0))
 
 
 def test_the_built_in_web_connector_adds_no_scheme():
@@ -59,7 +65,9 @@ def test_the_built_in_web_connector_adds_no_scheme():
 def test_a_relative_fetcher_path_does_not_stop_the_scheme_read():
     # The configuration is read as it is in the file, so its fetcher path may still be relative here.
     config = {"connectors": [{"type": "fake-store", "schemes": ["fakestore"], "fetcher": "fetchers/fake.py:fetch"}]}
-    assert external_origin_schemes(config) == frozenset({"fakestore"})
+    assert external_origin_schemes(config) == frozenset(
+        {"fakestore", "fake-store+http", "fake-store+https", "fake-store+file"}
+    )
 
 
 def test_a_malformed_declaration_is_a_config_error():

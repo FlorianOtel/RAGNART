@@ -1319,15 +1319,10 @@ def _submit_fetched(
     /v1/upsert/parts), each part keeping its own part URI. The endpoint source is the submitted connector that owns the
     key's scheme (D90).
 
-    A declared connector with hosts only owns no scheme, so it cannot key an item: it is refused before anything is
-    fetched, and the message names it.
+    The connector that fetches the URI must own the key the fetch returns (its scheme, D102): a declared connector whose
+    fetch comes back under a key another connector owns is refused after that one fetch, and the message names both.
     """
     claimant = declared_connector_for_uri(uri, submission.connectors, submission.card_dir)
-    if claimant is not None and not claimant.schemes:
-        raise FatalError(
-            f"connector {claimant.type} declares hosts only and owns no scheme, so it cannot add an item at registry level: "
-            f"give it a scheme in the client card's connectors list (its items are keyed by <scheme>://...)"
-        )
     # Refuse an input that no connector owns before anything is fetched.
     _connector_for_uri(uri, submission)
     with tempfile.TemporaryDirectory(prefix="ragnart-add-") as fetch_dir:
@@ -1346,6 +1341,11 @@ def _submit_fetched(
             return EXIT_NOTEBOOK_REFUSED
         key = item.uri
         connector = _connector_for_uri(key, submission)
+        if claimant is not None and connector != claimant.type:
+            raise FatalError(
+                f"connector {claimant.type} fetched {uri}, but the item is keyed {key}, which connector {connector} "
+                "owns: a connector adds only the items whose key it owns (its type, D102), so nothing is sent"
+            )
         if len(item.parts) > 1:
             return _submit_parts(args, key, connector, item.parts, submission, registry_name, accessed_at)
         part = item.parts[0]

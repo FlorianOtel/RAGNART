@@ -25,9 +25,15 @@ from ragnart.connector_decl import (
     declared_connector_types,
     declared_connectors,
     declared_schemes,
+    owned_schemes,
     web_excluded_hosts,
     web_hosts,
 )
+
+
+def _derived(type_name: str) -> set[str]:
+    """The composite schemes a connector owns from its type alone (D102)."""
+    return {f"{type_name}+http", f"{type_name}+https", f"{type_name}+file"}
 
 
 def _entry(**overrides) -> dict:
@@ -94,11 +100,9 @@ def test_the_fetcher_is_not_imported_when_the_configuration_is_read(tmp_path):
     ({"schemes": ["x"], "fetcher": "/a.py:fetch"}, "missing key(s) ['type']"),
     ({"type": "x-store", "schemes": ["x"]}, "missing key(s) ['fetcher']"),
     ({"type": "x-store", "schemes": ["x"], "fetcher": "/a.py:fetch", "extra": 1}, "unknown key(s) ['extra']"),
-    ({"type": "x-store", "fetcher": "/a.py:fetch"}, "needs schemes, hosts, or both"),
     ({"type": "x-store", "schemes": "x", "fetcher": "/a.py:fetch"}, "schemes must be a list"),
     ({"type": "x-store", "schemes": ["1x"], "fetcher": "/a.py:fetch"}, "is not a URI scheme"),
     ({"type": "x-store", "schemes": ["x", "X"], "fetcher": "/a.py:fetch"}, "listed twice"),
-    ({"type": "x-store", "hosts": [], "fetcher": "/a.py:fetch"}, "needs schemes, hosts, or both"),
     ({"type": "x-store", "hosts": "*.test", "fetcher": "/a.py:fetch"}, "hosts must be a list"),
     ({"type": "x-store", "hosts": ["*.test"], "fetcher": "no-colon"}, "must be '<file.py>:<callable>'"),
     ({"type": "x-store", "hosts": ["*.test"], "fetcher": "/a.py:not an id"}, "must be '<file.py>:<callable>'"),
@@ -107,6 +111,19 @@ def test_the_fetcher_is_not_imported_when_the_configuration_is_read(tmp_path):
 def test_a_malformed_entry_is_refused_and_named(entry, message):
     with pytest.raises(DeclarationError, match=re.escape(message)):
         declared_connectors({"connectors": [entry]}, base_dir=Path("/cfg"))
+
+
+def test_an_entry_with_neither_schemes_nor_hosts_is_valid_and_owns_its_derived_schemes():
+    entry = declared_connectors(_cfg(_entry(schemes=None, hosts=None)))[0]
+    assert entry.schemes == () and entry.hosts == ()
+    assert owned_schemes(entry) == frozenset(_derived("fake-store"))
+
+
+@pytest.mark.parametrize("scheme", ["fake-store+https", "other-mail+https", "fakestore+file"])
+def test_a_composite_scheme_in_schemes_is_refused_whatever_its_connector(scheme):
+    # The composite is refused whether its connector part is this entry's type or another one: the type owns it.
+    with pytest.raises(DeclarationError, match="is composite .* schemes holds bare schemes only"):
+        declared_connectors(_cfg(_entry(schemes=[scheme])))
 
 
 def test_a_connectors_value_that_is_not_a_list_is_refused():
@@ -125,7 +142,14 @@ def test_a_built_in_connector_name_is_refused(name):
 
 
 @pytest.mark.parametrize("name", ["Upper", "1store", "has space", "", "dotted.name"])
-def test_a_type_name_must_be_lowercase_letters_digits_dash_or_underscore(name):
+def test_a_type_name_must_be_lowercase_letters_digits_or_dash(name):
+    with pytest.raises(DeclarationError, match="must be lowercase letters"):
+        declared_connectors(_cfg(_entry(type=name)))
+
+
+@pytest.mark.parametrize("name", ["under_score", "x_store"])
+def test_an_underscore_in_a_declared_type_is_refused(name):
+    # A composite origin's connector part is [a-z0-9.-]+, so a type with '_' could never name one (D102).
     with pytest.raises(DeclarationError, match="must be lowercase letters"):
         declared_connectors(_cfg(_entry(type=name)))
 
@@ -164,13 +188,31 @@ def test_a_relative_fetcher_without_a_configuration_folder_is_refused():
 def test_the_types_and_schemes_are_read_without_resolving_a_relative_path():
     cfg = _cfg(_entry(fetcher="fetchers/fake.py:fetch"))
     assert declared_connector_types(cfg) == frozenset({"fake-store"})
-    assert declared_schemes(cfg) == frozenset({"fakestore"})
+    assert declared_schemes(cfg) == frozenset({"fakestore"} | _derived("fake-store"))
 
 
-def test_declared_schemes_is_the_union_over_the_entries():
+def test_declared_schemes_is_the_union_over_the_entries_with_their_derived_composites():
     cfg = _cfg(_entry(schemes=["alpha", "beta"]), _entry(type="gamma-store", schemes=["gamma"], hosts=None))
-    assert declared_schemes(cfg) == frozenset({"alpha", "beta", "gamma"})
+    expected = {"alpha", "beta", "gamma"} | _derived("fake-store") | _derived("gamma-store")
+    assert declared_schemes(cfg) == frozenset(expected)
     assert declared_schemes({}) == frozenset()
+
+
+def test_owned_schemes_is_the_listed_bare_schemes_and_the_composites_of_the_type():
+    connector = declared_connectors(_cfg(_entry()))[0]
+    assert owned_schemes(connector) == frozenset({"fakestore"} | _derived("fake-store"))
+
+
+def test_owned_schemes_of_a_hosts_only_entry_is_its_derived_composites_alone():
+    connector = declared_connectors(_cfg(_entry(schemes=None)))[0]
+    assert owned_schemes(connector) == frozenset(_derived("fake-store"))
+
+
+def test_owned_schemes_is_not_the_inner_scheme_of_another_type():
+    # A type is a connector name: 'fake' does not own the composites of 'fake-store'.
+    connector = declared_connectors(_cfg(_entry(type="fake", schemes=None)))[0]
+    assert "fake-store+https" not in owned_schemes(connector)
+    assert owned_schemes(connector) == frozenset(_derived("fake"))
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +548,7 @@ def test_regression_plain_declared_connectors_unchanged() -> None:
             spec="/base/f.py:fetch",
         )
     ]
-    assert submitted_connectors(cfg)["examplestore"] == frozenset({"examplestore"})
+    assert submitted_connectors(cfg)["examplestore"] == frozenset({"examplestore"} | _derived("examplestore"))
 
 
 # item_type (D93, F2): the optional item type hook of a declared connector, validated like fetcher.

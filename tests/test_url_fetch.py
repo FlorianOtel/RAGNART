@@ -239,6 +239,20 @@ def test_a_scheme_no_connector_owns_is_unsupported():
     assert str(excinfo.value) == _unclaimed("fakestore://x/y")
 
 
+def test_a_derived_composite_is_claimed_by_its_connector_type_without_a_listed_scheme(tmp_path):
+    # D102: a connector owns <type>+http, <type>+https and <type>+file from its type, so a connector that lists no
+    # scheme still claims them.
+    path = _fetcher_file(tmp_path)
+    cfg = {"connectors": [{"type": "examplemail", "fetcher": f"{path}:fetch"}]}
+    assert fetcher_for_uri("examplemail+https://mail.example.test/item", cfg) is load_callable(f"{path}:fetch")
+    assert claim_connector_type("examplemail+file:///store/item.eml", cfg) == "examplemail"
+    assert declared_connector_for_uri("examplemail+https://mail.example.test/item", cfg).type == "examplemail"
+    # Another connector's composite is not claimed by it: the connector part names the owner.
+    with pytest.raises(ValueError) as excinfo:
+        fetcher_for_uri("other-mail+https://mail.example.test/item", cfg)
+    assert str(excinfo.value) == _unclaimed("other-mail+https://mail.example.test/item")
+
+
 def test_fetcher_for_uri_gives_http_urls_the_host_selection(tmp_path):
     path = _fetcher_file(tmp_path)
     cfg = {"connectors": [{"type": "fake-store", "hosts": ["*.docs.test"], "fetcher": f"{path}:fetch"}]}

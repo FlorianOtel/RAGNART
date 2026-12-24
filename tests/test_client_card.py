@@ -431,7 +431,9 @@ def test_a_declared_connector_with_fetcher_and_capabilities_is_carried_in_the_su
     assert [c.operation for c in submission.capabilities["examplestore"]] == ["edit", "observe"]
     assert submission.capabilities["examplestore"][0].notes == "see the add-on"
     assert submission.connectors["connectors"][0]["type"] == "examplestore"
-    assert submission.submitted["examplestore"] == frozenset({"examplestore"})
+    assert submission.submitted["examplestore"] == frozenset(
+        {"examplestore", "examplestore+http", "examplestore+https", "examplestore+file"}
+    )
     assert load_client_card(path) == _BASE_REGISTRIES_EXPECTED(tmp_path / "secrets")
 
 
@@ -483,7 +485,9 @@ def test_a_capability_only_entry_beside_a_full_entry_of_another_type_is_kept_in_
 
     submission = load_client_submission(path)
     assert [entry["type"] for entry in submission.connectors["connectors"]] == ["otherstore"]
-    assert submission.submitted["otherstore"] == frozenset({"otherstore"})
+    assert submission.submitted["otherstore"] == frozenset(
+        {"otherstore", "otherstore+http", "otherstore+https", "otherstore+file"}
+    )
     assert "examplestore" not in submission.submitted
 
 

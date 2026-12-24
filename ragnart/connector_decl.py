@@ -10,10 +10,11 @@ whose items the connector owns, the http or https host globs it resolves, and th
       hosts: ["*.example.com"]
       fetcher: "/path/to/fetchers/examplestore.py:fetch"
 
-  type:     a name of lowercase letters, digits, '-' or '_', starting with a letter. It is not a built-in type
+  type:     a name of lowercase letters, digits or '-', starting with a letter. It is not a built-in type
             (filesystem, claude_code, opencode, web, file) and it is unique among the declared connectors.
-  schemes:  optional, a list of URI schemes, compared lowercased. http and https are the built-in web connector's;
-            file is the built-in file connector's.
+  schemes:  optional, a list of bare URI schemes (not composite), compared lowercased. http and https are the built-in
+            web connector's; file is the built-in file connector's. A composite scheme such as slack+https is refused:
+            the connector owns its composite schemes from its type (D102, owned_schemes).
   hosts:    optional, a list of host globs, matched case-insensitively. The first entry whose glob matches a
             http or https URL's host is the one that fetches it.
   fetcher:  "<file.py>:<callable>" or "<package.module>:<callable>". A relative file path resolves against the folder
@@ -26,14 +27,16 @@ whose items the connector owns, the http or https host globs it resolves, and th
             a capability check needs the item's type (ragnart/capability_resolve.py). Without it, or when it returns
             None, the type is the extension of the URI's last path segment.
 
-An entry has at least one of schemes and hosts. A declared connector's items are submitted, and their payload is
-bytes.
+An entry needs neither schemes nor hosts: a connector whose items are keyed only by its derived composite schemes
+declares neither. A declared connector's items are submitted, and their payload is bytes.
 
-Origins must be openable (D97, LF-10): every origin of every item names a location the operator can open. A connector
-that keys its items by an external URI gives their origin as `<type>+<url>`, the connector name, '+', then an absolute
-http, https or file URL (ragnart/notebook.py split_connector_scheme, opened_url), and lists that composite scheme in
-its schemes. A connector or add-on that cannot produce one declares it, and fsck check 7 reports such an origin. The
-connector name of a composite origin is `[a-z0-9.-]+` (D97), so a `type` with an underscore cannot name one.
+Origins must be openable (D97, LF-10, D102): every origin of every item names a location the operator can open. A
+connector that keys its items by an external URI gives their origin as `<type>+<url>`, the connector's type, '+', then
+an absolute http, https or file URL (ragnart/connector_scheme.py split_connector_scheme, opened_url). The connector
+owns `<type>+http`, `<type>+https` and `<type>+file` from its type alone (owned_schemes): they are not listed in
+schemes, and a composite scheme listed there is refused at load. The prefix names the system that owns the item, never
+the item's kind: a mail and a calendar event of one system share one connector, and the kind is in the URL path. fsck
+check 7 reports an origin that is not openable.
 
 The built-in web connector's hosts. The optional top-level `web_connector` key names the http or https host globs the
 web connector claims when a fetch names an item, and the host globs it never claims:
@@ -48,8 +51,9 @@ declared connector whose host glob matches it still claims it. web_hosts() reads
 reads `exclude_hosts`.
 
 Submitted connectors. A declared connector's items are submitted (ragnart/catalogue.py is_submitted_connector), and so
-are the items of the built-in web connector. submitted_connectors() maps each of them to the URI schemes it owns, and
-submitted_connector_for_key() answers which one owns a key. The ingestion API and the intake use these; neither
+are the items of the built-in web connector. submitted_connectors() maps each of them to the URI schemes it owns
+(owned_schemes: its bare schemes and its derived composites), and submitted_connector_for_key() answers which one owns a
+key. The ingestion API and the intake use these; neither
 reads a fetcher.
 
 This module imports only the standard library, ragnart.catalogue and ragnart.schema, so the configuration loader and
@@ -64,6 +68,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .catalogue import CONNECTOR_TYPES, CONNECTOR_WEB
+from .connector_scheme import OPENABLE_INNER_SCHEMES, split_connector_scheme
 from .schema import (
     CAPABILITY_TYPES,
     CLAUDE_KEY_PREFIX,
@@ -111,7 +116,7 @@ _PROVIDER_FORMS = (frozenset({"mcp"}), frozenset({"mcp", "tool"}), frozenset({"s
 _CAPABILITY_ONLY_KEYS = frozenset({"type", CAPABILITIES_KEY})
 _CONNECTOR_ONLY_KEYS = ("schemes", "hosts", "fetcher", "item_type", "multi_part")
 
-_TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_-]*")
+_TYPE_PATTERN = re.compile(r"[a-z][a-z0-9-]*")
 _SCHEME_PATTERN = re.compile(r"[a-z][a-z0-9+.-]*")
 
 # The schemes of the built-in web connector. A declared connector may not claim them.
@@ -133,7 +138,8 @@ class DeclarationError(ValueError):
 @dataclass(frozen=True)
 class DeclaredConnector:
     """
-    One declared connector: its type, the lowercased schemes and host globs it owns, and its fetcher spec.
+    One declared connector: its type, the lowercased bare schemes and host globs it lists, and its fetcher spec.
+    owned_schemes adds the composite schemes its type gives it (D102).
 
     spec is the '<path>:<callable>' or '<module>:<callable>' string, with a relative file path made absolute against
     the configuration's folder when declared_connectors() is given that folder. item_spec is the same form of the
@@ -160,6 +166,14 @@ class Capability:
     types: frozenset[str]
     provider: dict[str, str]
     notes: str | None
+
+
+def owned_schemes(connector: DeclaredConnector) -> frozenset[str]:
+    """
+    The URI schemes a declared connector owns (D102): the bare schemes it lists, and its composite schemes
+    `<type>+http`, `<type>+https` and `<type>+file`, derived from its type. Every check of ownership reads this set.
+    """
+    return frozenset(connector.schemes) | frozenset(f"{connector.type}+{inner}" for inner in OPENABLE_INNER_SCHEMES)
 
 
 def _capability(entry: object, label: str) -> Capability:
@@ -264,6 +278,11 @@ def _schemes(value: object, label: str) -> tuple[str, ...]:
             raise DeclarationError(
                 f"{label}: scheme {scheme!r} is not a URI scheme (a letter, then letters, digits, '+', '-' or '.')"
             )
+        if split_connector_scheme(folded) is not None:
+            raise DeclarationError(
+                f"{label}: scheme {folded!r} is composite ('<connector>+<url scheme>'); a connector owns its composite "
+                "schemes automatically from its type (D102); schemes holds bare schemes only"
+            )
         if folded in _WEB_SCHEMES:
             raise DeclarationError(f"{label}: scheme {folded!r} belongs to the built-in web connector")
         if folded in _FILE_SCHEMES:
@@ -344,7 +363,7 @@ def _parse(
     for index, entry in enumerate(block, start=1):
         label = f"'{CONNECTORS_KEY}' entry {index}"
         if not isinstance(entry, dict):
-            raise DeclarationError(f"{label} must be a mapping with a type, a fetcher, and schemes or hosts")
+            raise DeclarationError(f"{label} must be a mapping with a type and a fetcher")
         allowed_keys = _ENTRY_KEYS | {CAPABILITIES_KEY} if allow_capabilities else _ENTRY_KEYS
         unknown = set(entry) - allowed_keys
         if unknown:
@@ -354,20 +373,18 @@ def _parse(
             raise DeclarationError(f"{label}: missing key(s) {sorted(missing)}")
 
         name = entry["type"]
+        if isinstance(name, str) and name in CONNECTOR_TYPES:
+            raise DeclarationError(f"{label}: type {name!r} is the name of a built-in connector")
         if not isinstance(name, str) or not _TYPE_PATTERN.fullmatch(name):
             raise DeclarationError(
-                f"{label}: type {name!r} must be lowercase letters, digits, '-' or '_', starting with a letter"
+                f"{label}: type {name!r} must be lowercase letters, digits or '-', starting with a letter"
             )
-        if name in CONNECTOR_TYPES:
-            raise DeclarationError(f"{label}: type {name!r} is the name of a built-in connector")
         if name in seen_types:
             raise DeclarationError(f"{label}: type {name!r} is declared twice")
         seen_types.add(name)
 
         schemes = _schemes(entry.get("schemes"), label)
         hosts = _hosts(entry.get("hosts"), label)
-        if not schemes and not hosts:
-            raise DeclarationError(f"{label}: needs schemes, hosts, or both")
         for scheme in schemes:
             if scheme in scheme_owner:
                 raise DeclarationError(
@@ -468,7 +485,7 @@ def capability_only_entries(cfg: object) -> dict[str, tuple[Capability, ...]]:
             raise DeclarationError(f"{label}: missing key(s) ['{CAPABILITIES_KEY}']")
         if name not in CONNECTOR_TYPES and not _TYPE_PATTERN.fullmatch(name):
             raise DeclarationError(
-                f"{label}: type {name!r} must be lowercase letters, digits, '-' or '_', starting with a letter"
+                f"{label}: type {name!r} must be lowercase letters, digits or '-', starting with a letter"
             )
         if name in full_types:
             raise DeclarationError(
@@ -551,21 +568,24 @@ def declared_connector_types(cfg: dict) -> frozenset[str]:
 
 
 def declared_schemes(cfg: dict) -> frozenset[str]:
-    """Return the URI schemes owned by the declared connectors. The configuration's fetcher paths are not resolved."""
-    return frozenset(scheme for connector in _parse(cfg, None, resolve=False) for scheme in connector.schemes)
+    """
+    Return the URI schemes owned by the declared connectors: their bare schemes and their derived composites
+    (owned_schemes). The configuration's fetcher paths are not resolved.
+    """
+    return frozenset(scheme for connector in _parse(cfg, None, resolve=False) for scheme in owned_schemes(connector))
 
 
 def submitted_connectors(cfg: dict, *, allow_capabilities: bool = False) -> dict[str, frozenset[str]]:
     """
     Return {connector type: the URI schemes it owns} for every submitted connector: the built-in web connector
-    (http and https), then each declared connector in the order the file lists them.
-
-    A declared connector with hosts only owns no scheme, so its value is an empty set: it takes no keys by scheme.
-    The configuration's fetcher paths are not resolved. allow_capabilities as in declared_connectors().
+    (http and https), then each declared connector in the order the file lists them, with owned_schemes (its bare
+    schemes and its derived composites). A declared connector that lists no scheme still owns its composites, so its
+    value is not empty. The configuration's fetcher paths are not resolved. allow_capabilities as in
+    declared_connectors().
     """
     owned: dict[str, frozenset[str]] = {CONNECTOR_WEB: _WEB_SCHEMES}
     for connector in _parse(cfg, None, resolve=False, allow_capabilities=allow_capabilities):
-        owned[connector.type] = frozenset(connector.schemes)
+        owned[connector.type] = owned_schemes(connector)
     return owned
 
 

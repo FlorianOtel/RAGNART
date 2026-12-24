@@ -50,8 +50,9 @@ auth:
 # a store-only endpoint source is registered for it with utils/rag_source_register.py.
 # Every origin of an item must be openable (D97). A connector that keys its items by an external URI names their origin
 # `<type>+<url>`: the connector name, '+', then an absolute http, https or file URL (for example
-# `examplestore+https://...`). It lists that composite scheme in its schemes, and in external_origins.schemes. A
-# connector or add-on that cannot produce an openable origin says so; `ragnart fsck` reports such an origin (check 7).
+# `examplestore+https://...`). Its type gives it that composite scheme, so its schemes list only bare schemes (D102);
+# a composite listed there is refused at load. A connector or add-on that cannot produce an openable origin says so;
+# `ragnart fsck` reports such an origin (check 7).
 # connectors:
 #   - type: examplestore
 #     schemes: ["examplestore"]

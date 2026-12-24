@@ -191,12 +191,15 @@ def test_a_malformed_uri_key_is_422(api, config, secret, key):
     assert _spool_files(config) == []
 
 
-def test_a_source_whose_connector_declares_hosts_only_takes_no_keys(api, config):
-    """A declared connector with hosts and no schemes owns no key scheme, so its source submits no key."""
+def test_a_source_whose_connector_declares_hosts_only_takes_its_derived_composites_and_no_plain_url(api, config):
+    """
+    A declared connector with hosts and no schemes owns its derived composites (D102), not a plain https key: a plain
+    https key is refused, and the message names the composite schemes the source takes.
+    """
     response = _upload(api, HOSTS_SECRET, "https://www.example.test/docs/guide")
 
     assert response.status_code == 422
-    assert "none declared" in response.json()["detail"]
+    assert "examplehosts+https://" in response.json()["detail"]
     assert _spool_files(config) == []
 
 

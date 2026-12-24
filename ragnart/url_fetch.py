@@ -70,6 +70,7 @@ from .connector_decl import (
     DEFAULT_WEB_HOSTS,
     DeclaredConnector,
     declared_connectors,
+    owned_schemes,
     web_excluded_hosts,
     web_hosts,
 )
@@ -286,7 +287,7 @@ def _claimant(uri: str, connectors: list[DeclaredConnector]) -> DeclaredConnecto
                 return connector
         return None
     for connector in connectors:
-        if scheme in connector.schemes:
+        if scheme in owned_schemes(connector):
             return connector
     return None
 
@@ -361,7 +362,7 @@ def fetcher_for_uri(uri: str, cfg: dict, base_dir: Path | None = None) -> Fetche
     if scheme in _SHORTCUT_SCHEMES:
         return select_fetcher(uri, connectors, web_hosts(cfg), web_excluded_hosts(cfg))
     for connector in connectors:
-        if scheme in connector.schemes:
+        if scheme in owned_schemes(connector):
             return load_callable(connector.spec)
     if file_claims(uri):
         return file_fetcher
